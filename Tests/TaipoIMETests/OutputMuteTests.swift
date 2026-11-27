@@ -46,10 +46,11 @@ final class ProbeRecorder: VoiceRecorder {
     }
     func stop() -> [Float] { onStop(); stopped += 1; return samples }
     func cancel() { onCancel(); cancelled += 1 }
+    func snapshot(maxSamples: Int) -> [Float] { Array(samples.suffix(maxSamples)) }
 }
 
 final class MuteFixture {
-    let suite = "taipo-tests-\(UUID().uuidString)"
+    let suite: String
     let defaults: UserDefaults
     let device: FakeOutputDevice
     let inner = ProbeRecorder()
@@ -60,10 +61,10 @@ final class MuteFixture {
     var marker: String? { defaults.string(forKey: MutingRecorder.markerKey) }
 
     init(device: FakeOutputDevice = FakeOutputDevice()) throws {
-        defaults = try #require(UserDefaults(suiteName: suite))
+        (defaults, suite) = try TestDefaults.make()
         self.device = device
     }
-    deinit { defaults.removePersistentDomain(forName: suite) }
+    deinit { TestDefaults.remove(suite) }
 }
 
 @Test("H10: unmuted output is muted, and its UID recorded, before the inner recorder starts")
@@ -71,7 +72,7 @@ func h10MuteBeforeStart() throws {
     let f = try MuteFixture()
     var mutedAtStart: Bool?
     var markerAtStart: String?
-    f.inner.onStart = { mutedAtStart = f.device.mutes["builtin"]; markerAtStart = f.marker }
+    f.inner.onStart = { [unowned f] in mutedAtStart = f.device.mutes["builtin"]; markerAtStart = f.marker }
     try f.recorder.start()
     #expect(mutedAtStart == true)
     #expect(markerAtStart == "builtin")
@@ -221,7 +222,7 @@ func h20NoDoubleRestore() throws {
 func h10MarkerWriteAhead() throws {
     let f = try MuteFixture()
     var markerAtMute: String?
-    f.device.onWrite = { _, muted in if muted { markerAtMute = f.marker } }
+    f.device.onWrite = { [unowned f] _, muted in if muted { markerAtMute = f.marker } }
     try f.recorder.start()
     #expect(markerAtMute == "builtin")
 }
@@ -230,7 +231,7 @@ func h10MarkerWriteAhead() throws {
 func h11MutedDuringStop() throws {
     let f = try MuteFixture()
     var mutedAtStop: Bool?
-    f.inner.onStop = { mutedAtStop = f.device.mutes["builtin"] }
+    f.inner.onStop = { [unowned f] in mutedAtStop = f.device.mutes["builtin"] }
     try f.recorder.start()
     _ = f.recorder.stop()
     #expect(mutedAtStop == true)
@@ -241,7 +242,7 @@ func h11MutedDuringStop() throws {
 func h13MutedDuringCancel() throws {
     let f = try MuteFixture()
     var mutedAtCancel: Bool?
-    f.inner.onCancel = { mutedAtCancel = f.device.mutes["builtin"] }
+    f.inner.onCancel = { [unowned f] in mutedAtCancel = f.device.mutes["builtin"] }
     try f.recorder.start()
     f.recorder.cancel()
     #expect(mutedAtCancel == true)

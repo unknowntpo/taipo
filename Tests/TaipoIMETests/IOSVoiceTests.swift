@@ -1,0 +1,1532 @@
+import Foundation
+import Testing
+import TaipoCore
+@testable import TaipoIME
+@testable import TaipoVoiceIPC
+import TaipoVoice
+
+// Spec 037 Stage 1: the iOS voice round trip on macOS, with a fake App Group container, a fake
+// clock, a fake recorder, a fake recognizer and a fake URL opener (Behavior 10).
+// Every text below is an illustration (示意), never user speech or a real recognition result.
+
+// MARK: - Fakes
+
+/// The App Group container in memory; counts every access (IV2).
+final class MemoryContainer: VoiceContainer {
+    var files: [String: Data] = [:]
+    var reads = 0, writes = 0, removes = 0
+    var readNames: [String] = []
+    /// Every write and remove in order, e.g. "write command.json".
+    var journal: [String] = []
+    func read(_ name: String) -> Data? { reads += 1; readNames.append(name); return files[name] }
+    func write(_ name: String, _ data: Data) throws { writes += 1; files[name] = data; journal.append("write \(name)") }
+    func remove(_ name: String) { removes += 1; files[name] = nil; journal.append("remove \(name)") }
+    func names() -> [String] { Array(files.keys) }
+    var accesses: Int { reads + writes + removes }
+}
+
+final class FakeNotifier: VoiceNotifier {
+    var posted: [VoiceSignal] = []
+    func post(_ signal: VoiceSignal) { posted.append(signal) }
+}
+
+final class FakeClock {
+    var now: Double = 0
+}
+
+/// Captures `seconds` of audio per recording.
+final class PhoneRecorder: VoiceAudioRecorder {
+    var seconds: Double
+    var starts = 0, stops = 0, sessionEnds = 0
+    var failStart = false
+    /// Records "recorder stop" and "recorder end" in order with the container's journal (IV56).
+    var journal: (String) -> Void = { _ in }
+    init(seconds: Double = 1.0) { self.seconds = seconds }
+    func start() throws {
+        if failStart { throw CocoaError(.featureUnsupported) }
+        starts += 1
+    }
+    func stop() -> [Float] {
+        stops += 1
+        journal("recorder stop")
+        return Array(repeating: 0, count: Int((seconds * VoiceTiming.sampleRate).rounded()))
+    }
+    func endSession() { sessionEnds += 1; journal("recorder end") }
+}
+
+final class FakeTranscriber: VoiceTranscriber {
+    enum Mode { case text(String), fail }
+    var mode: Mode
+    var calls = 0
+    /// When true, completions wait for `finish()` (an asynchronous recognizer).
+    var deferred = false
+    private var pending: [() -> Void] = []
+    init(_ mode: Mode) { self.mode = mode }
+    func finish() { let work = pending; pending = []; work.forEach { $0() } }
+    func finishOne() { if !pending.isEmpty { pending.removeFirst()() } }
+    func transcribe(_ samples: [Float], completion: @escaping (Result<String, VoiceRecognitionError>) -> Void) {
+        calls += 1
+        if deferred {
+            let mode = mode
+            pending.append {
+                switch mode {
+                case let .text(t): completion(.success(t))
+                case .fail: completion(.failure(.modelUnavailable))
+                }
+            }
+            return
+        }
+        switch mode {
+        case let .text(t): completion(.success(t))
+        case .fail: completion(.failure(.modelUnavailable))
+        }
+    }
+}
+
+final class FixedResolver: ReturnTargetResolver {
+    var value: ReturnTarget
+    init(_ value: ReturnTarget) { self.value = value }
+    func target() -> ReturnTarget { value }
+}
+
+func throwawayDefaults() -> UserDefaults {
+    // An absolute-path suite keeps the plist in the temporary directory, not ~/Library/Preferences.
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("taipo-ios-voice-tests")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    return UserDefaults(suiteName: dir.appendingPathComponent(UUID().uuidString).path)!
+}
+
+/// One keyboard and one main app sharing one container, as on the phone.
+final class Harness {
+    let container = MemoryContainer()
+    lazy var store = VoiceStore(container: container)
+    let clock = FakeClock()
+    let keyboardNotifier = FakeNotifier()
+    let appNotifier = FakeNotifier()
+    let recorder: PhoneRecorder
+    let transcriber: FakeTranscriber
+    var hasFullAccess = true
+    var containerAvailable = true
+    var s2Enabled = false
+    var microphoneGranted = true
+    var responders: [ResponderKind] = [.other, .scene, .application]
+    var storeCalls = 0
+    var keyboardOpens: [(OpenRoute, URL)] = []
+    var appOpens: [URL] = []
+    var openSucceeds = true
+    var inserted: [String] = []
+    var unloads = 0
+    var foreground = true
+    var backgroundTasks = 0
+    /// When set, the microphone prompt waits for `grantMicrophone()` (IV62).
+    var microphonePromptOpen = false
+    private var microphoneWaiters: [(Bool) -> Void] = []
+    func grantMicrophone() { let w = microphoneWaiters; microphoneWaiters = []; w.forEach { $0(microphoneGranted) } }
+    /// Keyboard events in order: "commit", "insert".
+    var keyboardEvents: [String] = []
+    var logs: [String] = []
+    var ids = ["S1", "S2", "S3", "S4", "S5"]
+    let resolver: ReturnTargetResolver
+    lazy var keyboard = makeKeyboard()
+    /// A keyboard controller; a fresh `memory` stands for a new keyboard process.
+    func makeKeyboard(memory: KeyboardVoiceMemory = KeyboardVoiceMemory()) -> KeyboardVoiceController {
+        KeyboardVoiceController(environment: KeyboardVoiceEnvironment(
+        hasFullAccess: { [unowned self] in hasFullAccess },
+        store: { [unowned self] in storeCalls += 1; return containerAvailable ? store : nil },
+        s2Enabled: { [unowned self] in s2Enabled },
+        now: { [unowned self] in clock.now },
+        newSessionID: { [unowned self] in ids.removeFirst() },
+        responders: { [unowned self] in responders },
+        open: { [unowned self] route, url in keyboardOpens.append((route, url)) },
+        notifier: keyboardNotifier,
+        insert: { [unowned self] text in inserted.append(text); keyboardEvents.append("insert") },
+        commitComposition: { [unowned self] in keyboardEvents.append("commit \(container.files[VoiceStore.File.command] == nil)") },
+        log: { [unowned self] in logs.append($0) }
+        ), memory: memory)
+    }
+    lazy var app = VoiceSessionController(environment: VoiceAppEnvironment(
+        store: containerAvailable ? store : nil,
+        recorder: recorder,
+        transcriber: transcriber,
+        postProcess: postProcess,
+        now: { [unowned self] in clock.now },
+        notifier: appNotifier,
+        resolver: resolver,
+        open: { [unowned self] url, done in
+            appOpens.append(url)
+            container.journal.append("open \(url.absoluteString)")
+            done(openSucceeds)
+        },
+        s2Enabled: { [unowned self] in s2Enabled },
+        requestMicrophone: { [unowned self] done in
+            if microphonePromptOpen { microphoneWaiters.append(done) } else { done(microphoneGranted) }
+        },
+        log: { [unowned self] in logs.append($0) },
+        unloadModel: { [unowned self] in unloads += 1 },
+        isForeground: { [unowned self] in foreground },
+        beginBackgroundTask: { [unowned self] in
+            backgroundTasks += 1
+            container.journal.append("bg begin")
+            return { [unowned self] in container.journal.append("bg end") }
+        }
+    ))
+    let postProcess: (String) -> String
+
+    init(recognizer: FakeTranscriber.Mode = .text("示意文字"), seconds: Double = 1.0,
+         resolver: ReturnTargetResolver = FixedResolver(.url(URL(string: "mobilenotes://")!)),
+         postProcess: @escaping (String) -> String = { FillerFilter.clean($0) }) {
+        recorder = PhoneRecorder(seconds: seconds)
+        transcriber = FakeTranscriber(recognizer)
+        let container = container
+        recorder.journal = { [unowned container] in container.journal.append($0) }
+        self.resolver = resolver
+        self.postProcess = postProcess
+    }
+
+    /// Puts a result of `session`, created `age` seconds ago, in the container.
+    func placeResult(session: String, age: Double, text: String = "示意結果") throws {
+        try store.write(VoiceResult(session: session, text: text, createdAt: clock.now - age))
+    }
+
+    /// Makes the keyboard remember `session` as the one it started last.
+    func keyboardStarts(_ session: String) {
+        ids = [session] + ids
+        keyboard.viewWillAppear()
+        keyboard.voiceKeyTapped()
+        keyboard.viewDidDisappear()
+        keyboardOpens.removeAll()
+    }
+
+    func run(_ step: String, inForeground: Bool = true) {
+        switch step {
+        case "start": app.handle(url: VoiceURL.start(session: "S1"), inForeground: true)
+        case "startBackground": app.handle(url: VoiceURL.start(session: "S1"), inForeground: false)
+        case "stop": app.stopTapped()
+        case "interrupt": app.interrupted()
+        case "tick": app.tick()
+        case "endS2": app.endS2Session()
+        default:
+            if step.hasPrefix("advance:"), let s = Double(step.dropFirst(8)) { clock.now += s; return }
+            Issue.record("unknown step \(step)")
+        }
+    }
+}
+
+// MARK: - Case files
+
+struct IOSVoiceCase: Sendable, CustomTestStringConvertible {
+    let id: String, name: String
+    let strings: [String: String]
+    let numbers: [String: Double]
+    let flags: [String: Bool]
+    let steps: [String]
+    var testDescription: String { "\(id) \(name)" }
+
+    func string(_ key: String) -> String? { strings[key] }
+
+    static func load(_ file: String, kind: String? = nil) -> [IOSVoiceCase] {
+        guard let url = Bundle.module.url(forResource: file, withExtension: "json", subdirectory: "Cases"),
+              let data = try? Data(contentsOf: url),
+              let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
+        return rows.filter { kind == nil || $0["kind"] as? String == kind }.map { row in
+            var strings: [String: String] = [:], numbers: [String: Double] = [:], flags: [String: Bool] = [:]
+            for (k, v) in row {
+                if let s = v as? String { strings[k] = s }
+                else if let n = v as? NSNumber {
+                    if CFGetTypeID(n) == CFBooleanGetTypeID() { flags[k] = n.boolValue } else { numbers[k] = n.doubleValue }
+                }
+            }
+            return IOSVoiceCase(id: strings["id"] ?? "?", name: strings["name"] ?? "?", strings: strings,
+                                numbers: numbers, flags: flags, steps: row["steps"] as? [String] ?? [])
+        }
+    }
+}
+
+@Test("IV6/IV9/IV10/IV11/IV12/IV40/IV44/IV45/IV54: the result case file loads with both sides of every boundary")
+func iosResultCaseFileLoads() {
+    let cases = IOSVoiceCase.load("ios-voice-result-cases")
+    #expect(cases.count == 17)
+    let ages = Set(cases.compactMap { $0.numbers["age"] })
+    #expect(ages.isSuperset(of: [119.9, 120.1, 599.9, 600.1]))
+}
+
+@Test("IV4/IV15-IV20/IV37/IV48/IV59: the session case file loads with both sides of every boundary")
+func iosSessionCaseFileLoads() {
+    let cases = IOSVoiceCase.load("ios-voice-session-cases")
+    #expect(cases.count == 29)
+    #expect(Set(cases.compactMap { $0.numbers["recordSeconds"] }) == [0.49, 0.499, 0.4999375, 0.5, 0.501, 0.51])
+    #expect(Set(cases.compactMap { $0.numbers["heartbeatAge"] }).isSuperset(of: [4.9, 5.1]))
+}
+
+@Test("IV6, IV9-IV12, IV40, IV44, IV45, IV54: keyboard result handling", arguments: IOSVoiceCase.load("ios-voice-result-cases"))
+func iosResultCase(_ c: IOSVoiceCase) throws {
+    let h = Harness()
+    h.clock.now = 1000
+    if let latest = c.string("latest") { h.keyboardStarts(latest) }
+    try h.placeResult(session: try #require(c.string("resultSession")), age: try #require(c.numbers["age"]))
+    let readsBefore = h.container.reads
+    switch try #require(c.string("event")) {
+    case "tapLater", "refreshLater":
+        // OD18: the button is shown at 200 s; the clock then runs to `age` while the keyboard stays up.
+        try h.placeResult(session: c.string("resultSession")!, age: 200)
+        h.keyboard.viewWillAppear()
+        #expect(h.keyboard.banner == .insertResult, "precondition: the button is shown")
+        h.clock.now += c.numbers["age"]! - 200
+        if c.string("event") == "tapLater" { h.keyboard.insertButtonTapped() } else { h.keyboard.refreshStatus() }
+    case "appear": h.keyboard.viewWillAppear()
+    case "tap":
+        h.keyboard.viewWillAppear()
+        #expect(h.keyboard.banner == .insertResult, "precondition: the button is shown")
+        h.keyboard.insertButtonTapped()
+    case "signalThenAppear":
+        h.keyboard.viewWillAppear()
+        h.keyboard.resultReadySignal()
+        h.keyboard.viewWillAppear()
+    case "appearThenSignal":
+        h.keyboard.viewWillAppear()
+        h.keyboard.resultReadySignal()
+    case "hiddenSignal":
+        h.keyboard.resultReadySignal()
+        #expect(h.container.reads == readsBefore, "a hidden keyboard reads nothing")
+    case "visibleSignal":
+        h.store.removeResult()
+        h.keyboard.viewWillAppear()
+        #expect(h.inserted.isEmpty, "precondition: nothing to insert on appear")
+        try h.placeResult(session: c.string("resultSession")!, age: c.numbers["age"]!)
+        h.keyboard.resultReadySignal()
+    case "voiceKey":
+        h.keyboard.viewWillAppear()
+        #expect(h.keyboard.banner == .insertResult, "precondition: the old result is offered")
+        h.container.journal.removeAll()
+        h.keyboard.voiceKeyTapped()
+        #expect(h.container.journal.prefix(2) == ["remove result.json", "write command.json"])
+        #expect(h.keyboardOpens.count == 1, "the new session starts")
+    default: Issue.record("unknown event")
+    }
+    #expect(h.inserted.count == Int(c.numbers["expectInserts"] ?? -1))
+    #expect((h.store.result != nil) == c.flags["expectKept"])
+    #expect((h.keyboard.banner == .insertResult) == c.flags["expectButton"])
+}
+
+@Test("IV4, IV15-IV19, IV37, IV59: main app session states", arguments: IOSVoiceCase.load("ios-voice-session-cases", kind: "app"))
+func iosSessionAppCase(_ c: IOSVoiceCase) throws {
+    let mode: FakeTranscriber.Mode = c.string("recognizer") == "fail" ? .fail : .text(c.string("recognizer") ?? "示意文字")
+    let h = Harness(recognizer: mode, seconds: c.numbers["recordSeconds"] ?? 1.0)
+    h.s2Enabled = c.flags["s2"] ?? false
+    h.microphoneGranted = c.flags["mic"] ?? true
+    for step in c.steps { h.run(step) }
+    let state = try #require(h.store.state)
+    #expect(state.code.rawValue == c.string("expectState"))
+    if let starts = c.numbers["expectStarts"] { #expect(h.recorder.starts == Int(starts)) }
+    if let result = c.flags["expectResult"] { #expect((h.store.result != nil) == result) }
+    if let s2 = c.flags["expectS2"] { #expect((h.store.s2 != nil) == s2) }
+    if let beat = c.numbers["expectHeartbeat"] { #expect(state.heartbeat == beat) }
+    if let opens = c.numbers["expectAppOpens"] { #expect(h.appOpens.count == Int(opens)) }
+    if state.code == .recording { #expect(state.session == "S1") }
+}
+
+@Test("IV20, IV37: keyboard banner from state.json", arguments: IOSVoiceCase.load("ios-voice-session-cases", kind: "keyboard"))
+func iosSessionKeyboardCase(_ c: IOSVoiceCase) throws {
+    let h = Harness()
+    h.clock.now = 1000
+    let code = try #require(VoiceStateCode(rawValue: c.string("stateCode") ?? ""))
+    if c.string("stateSession") == "latest" { h.keyboardStarts("S0"); h.container.files[VoiceStore.File.command] = nil }
+    let stateSession: String? = c.string("stateSession") == "none" ? nil : "S0"
+    try h.store.write(VoiceState(code: code, session: stateSession, heartbeat: h.clock.now - (c.numbers["heartbeatAge"] ?? 0)))
+    h.keyboard.viewWillAppear()
+    h.keyboard.refreshStatus()
+    let expected: KeyboardVoiceBanner = switch c.string("expectBanner") {
+    case "recording": .recording
+    case "recognizing": .recognizing
+    case "interrupted": .interrupted
+    case "error": .error(code)
+    default: .none
+    }
+    #expect(h.keyboard.banner == expected)
+    if let opens = c.numbers["expectOpens"] {
+        let latestBefore = h.keyboard.latestSession
+        h.keyboard.voiceKeyTapped()
+        #expect(h.keyboardOpens.count == Int(opens))
+        if c.flags["expectStop"] == true {
+            #expect(h.store.command?.action == .stop && h.store.command?.session == "S0", "the voice key stops the live session")
+            #expect(h.keyboardNotifier.posted == [.commandReady])
+            #expect(h.keyboard.latestSession == "S0", "the stopped session is the latest")
+        } else if opens == 0 {
+            #expect(h.store.command == nil, "no command while a session is in progress")
+            #expect(h.keyboard.latestSession == latestBefore)
+        }
+    }
+}
+
+// MARK: - Behavior
+
+@Test("IV1: typing baseline — K1-K5 hold; .left/.right reach the host with an empty buffer, stay inside a composition")
+func iv1TypingBaselineAndArrows() throws {
+    let target = FakeTarget()
+    let keyboard = try bridge(target)
+    keyboard.press(.left)
+    keyboard.press(.right)
+    #expect(target.log == ["cursor -1", "cursor 1"])
+    for key in parseKeys("ji3") { keyboard.press(key) }
+    target.log.removeAll()
+    keyboard.press(.left)
+    #expect(!target.log.contains { $0.hasPrefix("cursor") }, "inside a composition the arrow stays in Taipo")
+    #expect(target.marked == "我")
+}
+
+@Test("IV2: without Full Access the voice key explains, opens nothing and touches no App Group file")
+func iv2NoFullAccess() {
+    let h = Harness()
+    h.hasFullAccess = false
+    h.keyboard.viewWillAppear()
+    h.keyboard.voiceKeyTapped()
+    #expect(h.keyboard.banner == .needsFullAccess)
+    #expect(h.keyboardOpens.isEmpty)
+    #expect(h.storeCalls == 0 && h.container.accesses == 0)
+    // Positive control: with Full Access the same tap opens the app once.
+    h.hasFullAccess = true
+    h.keyboard.voiceKeyTapped()
+    #expect(h.keyboardOpens.count == 1)
+}
+
+@Test("IV3: the voice key commits the composition, writes start with a new session ID and opens that session's URL")
+func iv3Start() throws {
+    let h = Harness()
+    h.clock.now = 42
+    h.keyboard.viewWillAppear()
+    h.keyboard.voiceKeyTapped()
+    let command = try #require(h.store.command)
+    #expect(command == VoiceCommand(action: .start, session: "S1", createdAt: 42))
+    #expect(h.keyboardOpens.map(\.1) == [VoiceURL.start(session: "S1")])
+    #expect(VoiceURL.startSession(in: h.keyboardOpens[0].1) == "S1")
+    #expect(h.keyboard.latestSession == "S1")
+    #expect(h.keyboardEvents == ["commit true"], "the composition is committed before the command is written")
+    let json = String(decoding: try #require(h.container.files[VoiceStore.File.command]), as: UTF8.self)
+    #expect(!json.contains("document") && !json.contains("field"), "no text field identity (OD8)")
+}
+
+@Test("IV3: a composition ㄋㄧˇ is sent to the host before voice starts")
+func iv3CommitsComposition() throws {
+    let target = FakeTarget()
+    let keyboard = try bridge(target)
+    for key in parseKeys("su3") { keyboard.press(key) }
+    #expect(!target.marked.isEmpty && target.text.isEmpty, "precondition: composing")
+    keyboard.commitComposition()
+    #expect(!target.text.isEmpty && target.marked.isEmpty)
+}
+
+@Test("IV5: stop writes s2twp-then-FillerFilter text for the command's session, signals once, ends in ready")
+func iv5RecognitionAndPostProcessing() throws {
+    let converter = try OpenCCConverter.bundled()
+    let pipeline = VoicePostProcess.compose(s2twp: { converter.convert($0, script: .traditionalTW) },
+                                            clean: FillerFilter.clean)
+    let raw = "嗯，这个软件"
+    let h = Harness(recognizer: .text(raw), postProcess: pipeline)
+    h.run("start")
+    h.run("stop")
+    let result = try #require(h.store.result)
+    #expect(result.text == FillerFilter.clean(converter.convert(raw, script: .traditionalTW)))
+    #expect(result.text == "這個軟體")
+    #expect(result.session == "S1")
+    #expect(h.appNotifier.posted == [.resultReady])
+    #expect(h.store.state?.code == .ready)
+    // Order: s2twp runs first, then clean.
+    let order = VoicePostProcess.compose(s2twp: { $0 + "s" }, clean: { $0 + "c" })
+    #expect(order("x") == "xsc")
+    #expect(RecognizerSettings.mvp == RecognizerSettings(provider: "cpu", threads: 4, language: "zh", useITN: true))
+}
+
+@Test("IV6: auto insert compares only the session ID — the text field may have changed in between (OD8)")
+func iv6NoFieldComparison() throws {
+    let h = Harness()
+    h.keyboardStarts("A")
+    try h.placeResult(session: "A", age: 3)
+    h.keyboard.viewWillAppear()   // a different field: the keyboard knows nothing about fields
+    #expect(h.inserted == ["示意結果"])
+    #expect(h.store.result == nil)
+}
+
+@Test("IV7: S2 switch on — while a session is alive the voice key only signals; after it ends it opens the app")
+func iv7S2KeyboardPath() throws {
+    let h = Harness()
+    h.s2Enabled = true
+    h.clock.now = 100
+    try h.store.write(VoiceS2Session(session: "S0", startedAt: 90, heartbeat: 99.5))
+    try h.store.write(VoiceState(code: .recording, session: "S0", heartbeat: 99.5))
+    h.keyboard.viewWillAppear()
+    h.keyboard.voiceKeyTapped()
+    #expect(h.keyboardOpens.isEmpty)
+    #expect(h.keyboardNotifier.posted == [.commandReady])
+    #expect(h.store.command?.action == .stop)
+    // Idle inside the session: a new segment starts by signal too.
+    try h.store.write(VoiceState(code: .ready, session: "S0", heartbeat: 99.5))
+    h.keyboard.voiceKeyTapped()
+    #expect(h.keyboardOpens.isEmpty)
+    #expect(h.store.command?.action == .start)
+    #expect(h.keyboardNotifier.posted == [.commandReady, .commandReady], "start signals too")
+    #expect(h.keyboard.latestSession == h.store.command?.session)
+    // The session is over (heartbeat 5.5 s old): back to S1.
+    h.clock.now = 105
+    h.keyboard.voiceKeyTapped()
+    #expect(h.keyboardOpens.count == 1)
+}
+
+@Test("IV7: S2 switch on — the app starts a new segment from a background command only while the session lives")
+func iv7S2AppPath() throws {
+    let h = Harness()
+    h.s2Enabled = true
+    h.run("start")
+    h.run("stop")
+    try h.store.write(VoiceCommand(action: .start, session: "S9", createdAt: 0))
+    h.app.commandSignal(inForeground: false)
+    #expect(h.recorder.starts == 2)
+    #expect(h.store.state?.code == .recording && h.store.state?.session == "S9")
+    h.app.endS2Session()
+    try h.store.write(VoiceCommand(action: .start, session: "S10", createdAt: 0))
+    h.app.commandSignal(inForeground: false)
+    #expect(h.recorder.starts == 2)
+    #expect(h.store.state?.code == .cannotStartInBackground)
+}
+
+@Test("IV32: S1 auto return — after stop, result.json is written first, then mobilenotes:// opens once")
+func iv32S1AutoReturn() throws {
+    let h = Harness(resolver: ChosenReturnTargetResolver(settings: VoiceSettings(defaults: throwawayDefaults())))
+    h.run("start")
+    h.container.journal.removeAll()
+    h.run("stop")
+    #expect(h.appOpens == [URL(string: "mobilenotes://")!])
+    let resultIndex = try #require(h.container.journal.firstIndex(of: "write result.json"))
+    let openIndex = try #require(h.container.journal.firstIndex(of: "open mobilenotes://"))
+    #expect(resultIndex < openIndex)
+    #expect(h.app.returnStatus == .opened)
+}
+
+@Test("IV33: S2 auto return — recording is in state.json and s2.json before the target opens")
+func iv33S2AutoReturn() throws {
+    let h = Harness()
+    h.s2Enabled = true
+    h.run("start")
+    #expect(h.appOpens == [URL(string: "mobilenotes://")!])
+    let journal = h.container.journal
+    let openIndex = try #require(journal.firstIndex(of: "open mobilenotes://"))
+    #expect(journal[..<openIndex].contains("write state.json"))
+    #expect(journal[..<openIndex].contains("write s2.json"))
+    #expect(h.store.s2?.session == "S1")
+    #expect(h.store.state?.code == .recording)
+    h.run("advance:1")
+    h.run("tick")
+    #expect(h.store.s2?.heartbeat == 1, "s2.json heartbeat follows the clock")
+    h.run("stop")
+    #expect(h.appOpens.count == 1, "a segment stop inside S2 does not open the target again")
+    #expect(h.store.result != nil)
+}
+
+@Test("IV34: the return target defaults to Notes; LINE once chosen")
+func iv34DefaultTarget() {
+    let settings = VoiceSettings(defaults: throwawayDefaults())
+    let resolver = ChosenReturnTargetResolver(settings: settings)
+    #expect(settings.returnChoice == .notes)
+    #expect(resolver.target() == .url(URL(string: "mobilenotes://")!))
+    settings.returnChoice = .line
+    #expect(resolver.target() == .url(URL(string: "line://")!))
+}
+
+@Test("IV35: the S2 switch is off by default; off ignores a live s2.json and never opens a session")
+func iv35S2OffByDefault() throws {
+    let settings = VoiceSettings(defaults: throwawayDefaults())
+    #expect(settings.s2Enabled == false)
+    let h = Harness()
+    h.s2Enabled = settings.s2Enabled
+    h.clock.now = 100
+    try h.store.write(VoiceS2Session(session: "S0", startedAt: 90, heartbeat: 99.5))
+    try h.store.write(VoiceState(code: .ready, session: "S0", heartbeat: 99.5))
+    h.keyboard.viewWillAppear()
+    h.keyboard.voiceKeyTapped()
+    #expect(h.keyboardOpens.count == 1)
+    #expect(h.keyboardNotifier.posted.isEmpty)
+    #expect(!h.container.readNames.contains(VoiceStore.File.s2), "the keyboard never reads s2.json while S2 is off")
+    h.store.removeS2()
+    h.run("start")
+    #expect(h.store.s2 == nil)
+    #expect(!h.app.s2Active)
+    settings.s2Enabled = true
+    #expect(settings.s2Enabled, "positive control: the switch can be turned on")
+}
+
+@Test("IV36: the keyboard is 330 pt high and its content (326 pt) fits")
+func iv36KeyboardHeight() {
+    #expect(KeyboardMetrics.height == 330)
+    #expect(KeyboardMetrics.contentHeight == 326)
+    #expect(KeyboardMetrics.contentHeight <= KeyboardMetrics.height)
+}
+
+// MARK: - Failure and retry
+
+@Test("IV13: after insertion no file in the container holds the recognized text")
+func iv13NoTextLeftAfterConsume() throws {
+    let h = Harness()
+    h.keyboardStarts("A")
+    try h.placeResult(session: "A", age: 1, text: "獨特示意")
+    h.keyboard.viewWillAppear()
+    #expect(h.inserted == ["獨特示意"])
+    for (_, data) in h.container.files {
+        #expect(!String(decoding: data, as: UTF8.self).contains("獨特示意"))
+    }
+}
+
+@Test("IV14: container unavailable — the voice key shows container_unavailable; typing still works")
+func iv14ContainerUnavailable() throws {
+    let h = Harness()
+    h.containerAvailable = false
+    h.keyboard.viewWillAppear()
+    h.keyboard.voiceKeyTapped()
+    #expect(h.keyboard.banner == .containerUnavailable)
+    #expect(h.keyboardOpens.isEmpty)
+    let target = FakeTarget()
+    let typing = try bridge(target)
+    for key in parseKeys("ji3{Enter}") { typing.press(key) }
+    #expect(target.text == "我")
+}
+
+@Test("IV18: model_unavailable is shown by the keyboard that started the session")
+func iv18KeyboardShowsModelUnavailable() throws {
+    let h = Harness()
+    h.keyboardStarts("A")
+    try h.store.write(VoiceState(code: .modelUnavailable, session: "A", heartbeat: h.clock.now))
+    h.keyboard.viewWillAppear()
+    #expect(h.keyboard.banner == .error(.modelUnavailable))
+}
+
+@Test("IV19: an empty result is never inserted")
+func iv19EmptyNeverInserted() {
+    let h = Harness(recognizer: .text("嗯"))
+    h.keyboardStarts("S1")
+    h.run("start")
+    h.run("stop")
+    h.keyboard.viewWillAppear()
+    #expect(h.inserted.isEmpty)
+    #expect(h.store.state?.code == .empty)
+}
+
+@Test("IV21: on macOS the guarded settings notification is still posted")
+func iv21MacNotificationStillPosted() async throws {
+    #if os(macOS)
+    final class Count: @unchecked Sendable { let lock = NSLock(); var value = 0 }
+    let count = Count()
+    let center = DistributedNotificationCenter.default()
+    let observer = center.addObserver(forName: DecisionSettings.changed, object: nil, queue: .main) { _ in
+        count.lock.withLock { count.value += 1 }
+    }
+    defer { center.removeObserver(observer) }
+    DecisionSettings.setEnabled(false, in: throwawayDefaults())
+    for _ in 0..<50 where count.lock.withLock({ count.value }) == 0 { try await Task.sleep(for: .milliseconds(100)) }
+    #expect(count.lock.withLock { count.value } > 0)
+    // The other three guarded posts (Inspector.swift, Decision.swift setSource, Voice.swift setEnabled).
+    func expectPost(_ name: Notification.Name, _ post: () -> Void) async throws {
+        let hits = Count()
+        let token = center.addObserver(forName: name, object: nil, queue: .main) { _ in hits.lock.withLock { hits.value += 1 } }
+        defer { center.removeObserver(token) }
+        post()
+        for _ in 0..<50 where hits.lock.withLock({ hits.value }) == 0 { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(hits.lock.withLock { hits.value } > 0, "\(name.rawValue) not posted")
+    }
+    try await expectPost(DecisionSettings.changed) { DecisionSettings.setSource(.clefMini, in: throwawayDefaults()) }
+    try await expectPost(TaipoIME.VoiceSettings.changed) { TaipoIME.VoiceSettings.setEnabled(false, in: throwawayDefaults()) }
+    try await expectPost(InspectorFeed.name) {
+        InspectorFeed.postDistributed(InspectorEvent(kind: .decode, keys: "iv21", rows: [], chosen: nil, millis: 0, note: nil))
+    }
+    #endif
+}
+
+@Test("IV38: auto return fails — opened once, no retry, manual return shown, result kept for the keyboard")
+func iv38OpenFails() throws {
+    let h = Harness()
+    h.openSucceeds = false
+    h.keyboardStarts("S1")
+    h.run("start")
+    h.run("stop")
+    #expect(h.appOpens.count == 1)
+    #expect(h.app.returnStatus == .manualReturn)
+    #expect(h.store.result != nil)
+    h.keyboard.viewWillAppear()
+    #expect(h.inserted.count == 1)
+}
+
+@Test("IV39: return target off — nothing opens, manual return shown")
+func iv39NoTarget() {
+    let settings = VoiceSettings(defaults: throwawayDefaults())
+    settings.returnChoice = .off
+    let h = Harness(resolver: ChosenReturnTargetResolver(settings: settings))
+    h.run("start")
+    h.run("stop")
+    #expect(h.appOpens.isEmpty)
+    #expect(h.app.returnStatus == .manualReturn)
+}
+
+@Test("IV41: responder chain — UIApplication first, else UIScene, else none and no command")
+func iv41ResponderOrder() {
+    #expect(ResponderOpenPlan.choose([.other, .scene, .application]) == .application)
+    #expect(ResponderOpenPlan.choose([.other, .scene]) == .scene)
+    #expect(ResponderOpenPlan.choose([.other]) == OpenRoute.none)
+    let h = Harness()
+    h.responders = [.other]
+    h.keyboard.viewWillAppear()
+    h.keyboard.voiceKeyTapped()
+    #expect(h.keyboardOpens.isEmpty)
+    #expect(h.keyboard.banner == .cannotOpen)
+    #expect(h.store.command == nil)
+    h.responders = [.scene]
+    h.keyboard.voiceKeyTapped()
+    #expect(h.keyboardOpens.map(\.0) == [.scene])
+}
+
+@Test("IV42: leftover state — a stale recording or an idle after S2 shows idle and lets a new session start")
+func iv42LeftoverState() throws {
+    let h = Harness()
+    h.clock.now = 1000
+    try h.store.write(VoiceState(code: .recording, session: "S0", heartbeat: 940))
+    h.keyboard.viewWillAppear()
+    #expect(h.keyboard.banner == .interrupted)
+    h.keyboard.voiceKeyTapped()
+    #expect(h.keyboardOpens.count == 1)
+    #expect(h.store.command?.session == "S1")
+    try h.store.write(VoiceState(code: .idle, session: nil, heartbeat: 999))
+    h.keyboard.viewWillAppear()
+    #expect(h.keyboard.banner == .none)
+}
+
+@Test("IV46: the state machine asks only the ReturnTargetResolver")
+func iv46ResolverSeam() {
+    let resolver = FixedResolver(.url(URL(string: "taipotesthost://")!))
+    let h = Harness(resolver: resolver)
+    h.run("start")
+    h.run("stop")
+    #expect(h.appOpens == [URL(string: "taipotesthost://")!])
+    resolver.value = .none
+    h.run("start")
+    h.run("stop")
+    #expect(h.appOpens.count == 1)
+    #expect(h.app.returnStatus == .manualReturn)
+}
+
+// MARK: - Observability
+
+@Test("IV28: logs, state.json and command.json never contain any character of the recognized text")
+func iv28NoTextInLogsOrFiles() throws {
+    let text = "鷹鷲鶚"
+    let h = Harness(recognizer: .text(text))
+    h.keyboard.viewWillAppear()
+    h.keyboard.voiceKeyTapped()
+    h.keyboard.viewDidDisappear()
+    let session = try #require(h.store.command?.session)
+    h.app.handle(url: VoiceURL.start(session: session), inForeground: true)
+    h.app.tick()
+    h.app.stopTapped()
+    h.keyboard.viewWillAppear()
+    #expect(h.inserted == [text], "positive control: the text did travel")
+    #expect(!h.logs.isEmpty, "positive control: something was logged")
+    let files = [VoiceStore.File.state, VoiceStore.File.command].compactMap { h.container.files[$0] }
+    #expect(files.count == 2)
+    let haystack = h.logs.joined(separator: "\n") + files.map { String(decoding: $0, as: UTF8.self) }.joined()
+    for c in text { #expect(!haystack.contains(c)) }
+}
+
+/// The repository root, from this file's path.
+let repoRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+
+func iosSwiftFiles() -> [URL] {
+    let dir = repoRoot.appendingPathComponent("iOS")
+    return (FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? [])
+        .filter { $0.pathExtension == "swift" }
+}
+
+@Test("IV43: the test recorder and corpus live only in TaipoUITestApp; no private API or documentIdentifier in iOS code")
+func iv43TestOnlyCodeAndNoPrivateAPI() throws {
+    let yml = try String(contentsOf: repoRoot.appendingPathComponent("iOS/project.yml"), encoding: .utf8)
+    // The block of a target under `targets:`: its two-space header line plus every deeper line.
+    func target(_ name: String) -> String? {
+        let lines = yml.components(separatedBy: "\n")
+        guard let section = lines.firstIndex(of: "targets:"),
+              let start = lines[section...].firstIndex(of: "  \(name):") else { return nil }
+        let body = lines[(start + 1)...].prefix { $0.isEmpty || $0.hasPrefix("    ") }
+        return ([lines[start]] + body).joined(separator: "\n")
+    }
+    let shipping = try #require(target("Taipo"), "the Taipo target exists")
+    let uiTest = try #require(target("TaipoUITestApp"), "the test app target exists")
+    #expect(!shipping.contains("TestSupport") && !shipping.contains("corpus") && !shipping.contains("TAIPO_UITEST"))
+    #expect(uiTest.contains("TestSupport") && uiTest.contains("TAIPO_UITEST") && uiTest.contains("corpus"), "positive control")
+    #expect(shipping.contains("VoiceApp"), "positive control: the shipping block was parsed")
+    let files = iosSwiftFiles()
+    let recorderFiles = try files.filter { try String(contentsOf: $0, encoding: .utf8).contains("CorpusRecorder") }
+    #expect(!recorderFiles.isEmpty, "positive control: the test recorder exists")
+    for file in recorderFiles {
+        let text = try String(contentsOf: file, encoding: .utf8)
+        if file.path.contains("/iOS/TestSupport/") { continue }
+        #expect(!text.contains("class CorpusRecorder"), "\(file.lastPathComponent) defines CorpusRecorder outside TestSupport")
+        #expect(linesOutsideUITestBlocks(text, containing: "CorpusRecorder").isEmpty,
+                "\(file.lastPathComponent) uses CorpusRecorder outside #if TAIPO_UITEST")
+    }
+    let definedInSupport = try files.contains { file in
+        guard file.path.contains("/iOS/TestSupport/") else { return false }
+        return try String(contentsOf: file, encoding: .utf8).contains("final class CorpusRecorder")
+    }
+    #expect(definedInSupport, "positive control: defined in TestSupport")
+    // Positive controls for the scanner itself.
+    #expect(linesOutsideUITestBlocks("let a = CorpusRecorder()", containing: "CorpusRecorder") == [1])
+    #expect(linesOutsideUITestBlocks("#if TAIPO_UITEST\nlet a = CorpusRecorder()\n#else\nlet b = CorpusRecorder()\n#endif",
+                                     containing: "CorpusRecorder") == [4])
+    #expect(linesOutsideUITestBlocks("#if TAIPO_UITEST\n#if DEBUG\nlet a = CorpusRecorder()\n#endif\n#endif",
+                                     containing: "CorpusRecorder").isEmpty)
+    for file in files {
+        let text = try String(contentsOf: file, encoding: .utf8)
+        for forbidden in ["_hostBundleID", "_UIRemoteKeyboards", "_systemNavigationAction", "_UIKeyboardArbiterClient",
+                          "LSApplicationWorkspace", "documentIdentifier"] {
+            #expect(!text.contains(forbidden), "\(file.lastPathComponent) contains \(forbidden)")
+        }
+    }
+}
+
+@Test("IV7: a Darwin notification posted by one notifier reaches an observer, and carries no data")
+func iv7DarwinNotifierRoundTrip() async throws {
+    let sender = DarwinNotifier()
+    let receiver = DarwinNotifier()
+    final class Box: @unchecked Sendable { var hits = 0 }
+    let box = Box()
+    await MainActor.run { receiver.observe(.commandReady) { box.hits += 1 } }
+    sender.post(.resultReady)
+    sender.post(.commandReady)
+    for _ in 0..<50 where await MainActor.run(body: { box.hits }) == 0 { try await Task.sleep(for: .milliseconds(50)) }
+    #expect(await MainActor.run { box.hits } == 1, "only the observed signal arrives")
+    withExtendedLifetime(receiver) {}
+}
+
+@Test("IV6: the keyboard view is rebuilt on return (Stage 0 report 3, E1); a new controller in the same process still auto inserts")
+func iv6SurvivesControllerRebuild() throws {
+    let h = Harness()
+    h.keyboardStarts("A")
+    let memory = h.keyboard.memory
+    var inserted: [String] = []
+    let rebuilt = KeyboardVoiceController(environment: KeyboardVoiceEnvironment(
+        hasFullAccess: { true }, store: { h.store }, s2Enabled: { false }, now: { h.clock.now },
+        newSessionID: { "X" }, responders: { [.application] }, open: { _, _ in }, notifier: FakeNotifier(),
+        insert: { inserted.append($0) }, commitComposition: {}), memory: memory)
+    try h.placeResult(session: "A", age: 3)
+    rebuilt.viewWillAppear()
+    #expect(inserted == ["示意結果"])
+    // Positive control: a controller with fresh memory (a new process) only offers the button.
+    try h.placeResult(session: "A", age: 3)
+    let fresh = KeyboardVoiceController(environment: KeyboardVoiceEnvironment(
+        hasFullAccess: { true }, store: { h.store }, s2Enabled: { false }, now: { h.clock.now },
+        newSessionID: { "Y" }, responders: { [.application] }, open: { _, _ in }, notifier: FakeNotifier(),
+        insert: { inserted.append($0) }, commitComposition: {}))
+    fresh.viewWillAppear()
+    #expect(inserted.count == 1)
+    #expect(fresh.banner == .insertResult)
+}
+
+// MARK: - Verifier findings (2026-11-26)
+
+@Test("IV12: a result whose session was already inserted is not inserted again (e.g. its delete failed)")
+func iv12AlreadyInsertedSession() throws {
+    let h = Harness()
+    h.keyboardStarts("A")
+    try h.placeResult(session: "A", age: 3)
+    h.keyboard.viewWillAppear()
+    #expect(h.inserted.count == 1)
+    try h.placeResult(session: "A", age: 3)
+    h.keyboard.resultReadySignal()
+    h.keyboard.viewDidDisappear()
+    h.keyboard.viewWillAppear()
+    #expect(h.inserted.count == 1)
+    // Positive control: the same result with the same latest session but no "inserted" record inserts.
+    let memory = KeyboardVoiceMemory()
+    try h.placeResult(session: "A", age: 3)
+    memory.latestSession = "A"
+    var again: [String] = []
+    let other = KeyboardVoiceController(environment: KeyboardVoiceEnvironment(
+        hasFullAccess: { true }, store: { h.store }, s2Enabled: { false }, now: { h.clock.now },
+        newSessionID: { "X" }, responders: { [.application] }, open: { _, _ in }, notifier: FakeNotifier(),
+        insert: { again.append($0) }, commitComposition: {}), memory: memory)
+    other.viewWillAppear()
+    #expect(again.count == 1)
+}
+
+@Test("IV7: the app handles each command once; a repeated Darwin signal does not start recording again")
+func iv7DuplicateCommandSignal() throws {
+    let h = Harness()
+    h.s2Enabled = true
+    h.run("start")
+    h.run("stop")
+    try h.store.write(VoiceCommand(action: .start, session: "S9", createdAt: 0))
+    h.app.commandSignal(inForeground: false)
+    #expect(h.recorder.starts == 2)
+    h.app.stopTapped()
+    h.app.commandSignal(inForeground: false)
+    #expect(h.recorder.starts == 2, "the same start command again")
+    // Positive control: a new command starts.
+    try h.store.write(VoiceCommand(action: .start, session: "S10", createdAt: 1))
+    h.app.commandSignal(inForeground: false)
+    #expect(h.recorder.starts == 3)
+}
+
+@Test("IV47: S1 stop and S1 interruption release the recorder; an S2 segment stop does not, the S2 end does")
+func iv47S1ReleasesRecorder() {
+    let stop = Harness()
+    stop.run("start")
+    stop.run("stop")
+    #expect(stop.recorder.sessionEnds == 1)
+
+    let interrupt = Harness()
+    interrupt.run("start")
+    interrupt.run("interrupt")
+    #expect(interrupt.recorder.sessionEnds == 1)
+
+    let s2 = Harness()
+    s2.s2Enabled = true
+    s2.run("start")
+    s2.run("stop")
+    #expect(s2.recorder.sessionEnds == 0, "control: a segment stop keeps the microphone")
+    s2.run("endS2")
+    #expect(s2.recorder.sessionEnds == 1)
+}
+
+@Test("IV48: the app ignores a second start URL while recording; the session stays the first one")
+func iv48SecondStartIgnored() throws {
+    let h = Harness()
+    h.run("start")
+    h.app.handle(url: VoiceURL.start(session: "S9"), inForeground: true)
+    #expect(h.recorder.starts == 1)
+    #expect(h.store.state?.session == "S1")
+    #expect(h.app.recordingSession == "S1")
+}
+
+@Test("IV49: the S2 session ends while recognition is pending; the result is written and state.json ends idle")
+func iv49IdleSurvivesLateRecognition() throws {
+    let h = Harness()
+    h.s2Enabled = true
+    h.transcriber.deferred = true
+    h.run("start")
+    h.run("stop")
+    h.run("endS2")
+    h.transcriber.finish()
+    #expect(h.store.result != nil)
+    #expect(h.store.state?.code == .idle)
+    // Positive control: without the session end the same completion ends in ready.
+    let c = Harness()
+    c.s2Enabled = true
+    c.transcriber.deferred = true
+    c.run("start")
+    c.run("stop")
+    c.transcriber.finish()
+    #expect(c.store.state?.code == .ready)
+}
+
+@Test("IV50: without the App Group container the app records nothing, opens nothing, and reports container_unavailable")
+func iv50AppContainerUnavailable() {
+    let h = Harness()
+    h.containerAvailable = false
+    h.run("start")
+    #expect(h.recorder.starts == 0)
+    #expect(h.app.recordingSession == nil)
+    h.run("stop")
+    #expect(h.appOpens.isEmpty)
+    #expect(h.app.lastCode == .containerUnavailable)
+    // Positive control: with the container the same start records.
+    let c = Harness()
+    c.run("start")
+    #expect(c.recorder.starts == 1)
+}
+
+@Test("IV52: the S2 session end unloads the model once, after any pending recognition; a segment stop does not")
+func iv52UnloadOnS2End() {
+    let h = Harness()
+    h.s2Enabled = true
+    h.run("start")
+    h.run("stop")
+    #expect(h.unloads == 0, "control: a segment stop keeps the model")
+    h.run("endS2")
+    #expect(h.unloads == 1)
+
+    let late = Harness()
+    late.s2Enabled = true
+    late.transcriber.deferred = true
+    late.run("start")
+    late.run("stop")
+    late.run("endS2")
+    #expect(late.unloads == 0, "recognition still pending")
+    late.transcriber.finish()
+    #expect(late.unloads == 1)
+}
+
+/// IV43: 1-based line numbers that contain `needle` outside any `#if TAIPO_UITEST` branch.
+func linesOutsideUITestBlocks(_ text: String, containing needle: String) -> [Int] {
+    var stack: [Bool] = []  // true while inside the TAIPO_UITEST branch of that #if
+    var hits: [Int] = []
+    for (index, raw) in text.components(separatedBy: "\n").enumerated() {
+        let line = raw.trimmingCharacters(in: .whitespaces)
+        if line.hasPrefix("#if ") { stack.append(line == "#if TAIPO_UITEST"); continue }
+        if line.hasPrefix("#elseif") || line == "#else" { if !stack.isEmpty { stack[stack.count - 1] = false }; continue }
+        if line == "#endif" { _ = stack.popLast(); continue }
+        if raw.contains(needle) && !stack.contains(true) { hits.append(index + 1) }
+    }
+    return hits
+}
+
+// MARK: - Owner decisions OD17-OD19 (2026-11-26)
+
+@Test("IV53: S1 recording in the background; the keyboard's voice key stops it, the app does not jump, the result auto-inserts")
+func iv53KeyboardStopsLiveS1() throws {
+    for freshProcess in [false, true] {
+        let h = Harness()
+        h.keyboard.viewWillAppear()
+        h.keyboard.voiceKeyTapped()
+        let url = try #require(h.keyboardOpens.first?.1)
+        h.keyboard.viewDidDisappear()
+        h.app.handle(url: url, inForeground: true)
+        #expect(h.app.recordingSession == "S1")
+        h.run("advance:1")
+        h.run("tick")
+        // The user goes back to the original app without pressing stop.
+        if freshProcess { h.keyboard = h.makeKeyboard() }
+        h.keyboard.viewWillAppear()
+        h.keyboard.refreshStatus()
+        #expect(h.keyboard.banner == .recording)
+        h.keyboard.voiceKeyTapped()
+        #expect(h.keyboardOpens.count == 1, "no second jump")
+        h.app.commandSignal(inForeground: false)
+        #expect(h.recorder.stops == 1)
+        #expect(h.recorder.sessionEnds == 1)
+        #expect(h.store.result?.session == "S1")
+        #expect(h.appOpens.isEmpty, "the keyboard is already in the original app")
+        #expect(h.appNotifier.posted.contains(.resultReady))
+        h.keyboard.resultReadySignal()
+        #expect(h.inserted.count == 1, "fresh process: \(freshProcess)")
+    }
+    // Positive control: stop in the main app returns to the target.
+    let c = Harness()
+    c.run("start")
+    c.run("stop")
+    #expect(c.appOpens.count == 1)
+}
+
+@Test("IV55: switching S2 off during a session ends it like 「結束錄音段落」; the next S1 stop returns")
+func iv55S2SwitchOffEndsSession() {
+    let h = Harness()
+    h.s2Enabled = true
+    h.run("start")
+    #expect(h.store.s2 != nil)
+    h.s2Enabled = false
+    h.app.s2SwitchChanged(enabled: false)
+    #expect(h.store.s2 == nil)
+    #expect(!h.app.s2Active)
+    #expect(h.store.state?.code == .idle)
+    #expect(h.recorder.sessionEnds == 1)
+    let opensBefore = h.appOpens.count
+    h.run("start")
+    h.run("stop")
+    #expect(h.appOpens.count == opensBefore + 1, "S1 auto return works again")
+    // Positive control: the switch stays on, the session stays.
+    let c = Harness()
+    c.s2Enabled = true
+    c.run("start")
+    c.app.s2SwitchChanged(enabled: true)
+    #expect(c.store.s2 != nil && c.app.s2Active)
+}
+
+// MARK: - Owner decisions G-J and verifier round 2 (2026-11-26)
+
+/// The IV56 tokens of the journal, in order.
+func backgroundOrder(_ h: Harness) -> [String] {
+    h.container.journal.filter { ["bg begin", "bg end", "recorder stop", "recorder end", "write result.json"].contains($0) }
+}
+
+@Test("IV56: every S1 stop runs begin task → stop → write result → release recorder → end task; an S2 segment releases nothing")
+func iv56BackgroundTaskOrder() throws {
+    let s1Order = ["bg begin", "recorder stop", "write result.json", "recorder end", "bg end"]
+    // The main app's stop button.
+    let button = Harness()
+    button.run("start")
+    button.container.journal.removeAll()
+    button.run("stop")
+    #expect(backgroundOrder(button) == s1Order)
+    // The keyboard's stop (OD17), app in the background.
+    let keyboard = Harness()
+    keyboard.run("start")
+    keyboard.foreground = false
+    keyboard.container.journal.removeAll()
+    try keyboard.store.write(VoiceCommand(action: .stop, session: "S1", createdAt: 0))
+    keyboard.app.commandSignal(inForeground: false)
+    #expect(backgroundOrder(keyboard) == s1Order)
+    // An interruption.
+    let interrupt = Harness()
+    interrupt.run("start")
+    interrupt.container.journal.removeAll()
+    interrupt.run("interrupt")
+    #expect(backgroundOrder(interrupt) == s1Order)
+    // The 10-minute limit.
+    let limit = Harness()
+    limit.run("start")
+    limit.container.journal.removeAll()
+    limit.run("advance:600.1")
+    limit.run("tick")
+    #expect(backgroundOrder(limit) == s1Order)
+    // An asynchronous recognizer: nothing is released before the result.
+    let late = Harness()
+    late.transcriber.deferred = true
+    late.run("start")
+    late.container.journal.removeAll()
+    late.run("stop")
+    #expect(backgroundOrder(late) == ["bg begin", "recorder stop"])
+    late.transcriber.finish()
+    #expect(backgroundOrder(late) == s1Order)
+    // Control: an S2 segment.
+    let s2 = Harness()
+    s2.s2Enabled = true
+    s2.run("start")
+    s2.container.journal.removeAll()
+    s2.run("stop")
+    #expect(backgroundOrder(s2) == ["bg begin", "recorder stop", "write result.json", "bg end"])
+}
+
+@Test("IV58: a recognition finished in the background with no session unloads the model; a foreground stop does not")
+func iv58UnloadAfterBackgroundRecognition() throws {
+    let keyboard = Harness()
+    keyboard.run("start")
+    keyboard.foreground = false
+    try keyboard.store.write(VoiceCommand(action: .stop, session: "S1", createdAt: 0))
+    keyboard.app.commandSignal(inForeground: false)
+    #expect(keyboard.unloads == 1)
+    let interrupt = Harness()
+    interrupt.run("start")
+    interrupt.foreground = false
+    interrupt.run("interrupt")
+    #expect(interrupt.unloads == 1)
+    // Control: the app's own stop in the foreground (it unloads later, on entering the background).
+    let c = Harness()
+    c.run("start")
+    c.run("stop")
+    #expect(c.unloads == 0)
+}
+
+@Test("IV60: recognizing keeps a heartbeat; a late completion does not overwrite a newer recording, idle or unload")
+func iv60RecognizingHeartbeatAndLateCompletion() throws {
+    let h = Harness()
+    h.transcriber.deferred = true
+    h.run("start")
+    h.run("stop")
+    h.run("advance:1")
+    h.run("tick")
+    #expect(h.store.state?.code == .recognizing && h.store.state?.heartbeat == 1)
+    h.app.handle(url: VoiceURL.start(session: "S9"), inForeground: true)
+    #expect(h.store.state?.code == .recording)
+    h.transcriber.finish()
+    #expect(h.store.state?.code == .recording && h.store.state?.session == "S9", "the old completion does not overwrite")
+    #expect(h.store.result?.session == "S1", "the old result is still written")
+    // S2 ends with a recognition pending; a new S1 recording starts before it completes.
+    let s = Harness()
+    s.s2Enabled = true
+    s.transcriber.deferred = true
+    s.run("start")
+    s.run("stop")
+    s.run("endS2")
+    s.s2Enabled = false
+    s.app.handle(url: VoiceURL.start(session: "S9"), inForeground: true)
+    s.transcriber.finish()
+    #expect(s.store.state?.code == .recording)
+    #expect(s.unloads == 0, "no unload under a live recording")
+}
+
+@Test("IV61: with 「插入語音結果」 shown and a live recording, the key is 停, the button stays, and the key stops")
+func iv61KeyLabelFollowsRecording() throws {
+    for (age, live) in [(4.9, true), (5.1, false)] {
+        let h = Harness()
+        h.clock.now = 1000
+        h.keyboardStarts("A")
+        try h.placeResult(session: "B", age: 200)
+        try h.store.write(VoiceState(code: .recording, session: "S0", heartbeat: h.clock.now - age))
+        h.keyboard.viewWillAppear()
+        h.keyboard.refreshStatus()
+        #expect(h.keyboard.banner == .insertResult, "the button stays")
+        #expect(h.keyboard.isRecordingLive == live, "heartbeat \(age) s")
+        if live {
+            h.keyboard.voiceKeyTapped()
+            #expect(h.store.command?.action == .stop && h.store.command?.session == "S0")
+        }
+    }
+}
+
+@Test("IV62: a second start URL during the microphone prompt is ignored")
+func iv62PermissionPromptRace() {
+    let h = Harness()
+    h.microphonePromptOpen = true
+    h.app.handle(url: VoiceURL.start(session: "S1"), inForeground: true)
+    h.app.handle(url: VoiceURL.start(session: "S9"), inForeground: true)
+    h.grantMicrophone()
+    #expect(h.recorder.starts == 1)
+    #expect(h.app.recordingSession == "S1")
+}
+
+@Test("IV63: a start URL inside a live S2 session records without restarting the 10-minute limit")
+func iv63S2StartKeepsLimit() {
+    let h = Harness()
+    h.s2Enabled = true
+    h.run("start")
+    h.run("stop")
+    h.run("advance:300")
+    h.app.handle(url: VoiceURL.start(session: "S9"), inForeground: true)
+    #expect(h.app.recordingSession == "S9")
+    #expect(h.store.s2?.startedAt == 0, "the session start time is kept")
+    #expect(h.appOpens.count == 2, "the first start and this start each return once")
+    h.run("advance:300")
+    h.run("tick")
+    #expect(h.store.s2 == nil, "the session ends 600 s after its first start")
+}
+
+@Test("IV48: inside a live S2 session a recognizing state blocks the voice key too")
+func iv48S2Recognizing() throws {
+    let h = Harness()
+    h.s2Enabled = true
+    h.clock.now = 100
+    try h.store.write(VoiceS2Session(session: "S0", startedAt: 90, heartbeat: 99.5))
+    try h.store.write(VoiceState(code: .recognizing, session: "S0", heartbeat: 99.5))
+    h.keyboard.viewWillAppear()
+    h.keyboard.voiceKeyTapped()
+    #expect(h.store.command == nil)
+    #expect(h.keyboardNotifier.posted.isEmpty)
+    #expect(h.keyboard.banner == .recognizing)
+}
+
+@Test("IV7: inside a live S2 session a stale recording heartbeat makes the key start, not stop")
+func iv7S2StaleRecordingStarts() throws {
+    let h = Harness()
+    h.s2Enabled = true
+    h.clock.now = 100
+    try h.store.write(VoiceS2Session(session: "S0", startedAt: 90, heartbeat: 99.5))
+    try h.store.write(VoiceState(code: .recording, session: "S0", heartbeat: 94.9))
+    h.keyboard.viewWillAppear()
+    h.keyboard.voiceKeyTapped()
+    #expect(h.store.command?.action == .start)
+    #expect(h.keyboard.banner == .recording)
+}
+
+@Test("IV53: a new keyboard process stops an S2 segment and still auto-inserts; a stop for another session is ignored")
+func iv53S2NewProcessAndOtherSession() throws {
+    let h = Harness()
+    h.s2Enabled = true
+    h.run("start")
+    h.run("advance:1")
+    h.run("tick")
+    h.keyboard = h.makeKeyboard()
+    h.keyboard.viewWillAppear()
+    h.keyboard.voiceKeyTapped()
+    #expect(h.store.command?.action == .stop && h.store.command?.session == "S1")
+    #expect(h.keyboard.latestSession == "S1")
+    #expect(h.keyboard.banner == .recording)
+    h.app.commandSignal(inForeground: false)
+    h.keyboard.resultReadySignal()
+    #expect(h.inserted.count == 1)
+    // A stop command for another session does not stop the current recording.
+    let o = Harness()
+    o.run("start")
+    try o.store.write(VoiceCommand(action: .stop, session: "S9", createdAt: 0))
+    o.app.commandSignal(inForeground: false)
+    #expect(o.app.recordingSession == "S1")
+    #expect(o.recorder.stops == 0)
+}
+
+@Test("IV49: two pending recognitions at the session end; idle and unload wait for the last one")
+func iv49TwoPendingRecognitions() throws {
+    let h = Harness()
+    h.s2Enabled = true
+    h.transcriber.deferred = true
+    h.run("start")
+    h.run("stop")
+    try h.store.write(VoiceCommand(action: .start, session: "S9", createdAt: 1))
+    h.app.commandSignal(inForeground: false)
+    try h.store.write(VoiceCommand(action: .stop, session: "S9", createdAt: 2))
+    h.app.commandSignal(inForeground: false)
+    h.run("endS2")
+    h.transcriber.finishOne()
+    #expect(h.store.state?.code != .idle)
+    #expect(h.unloads == 0)
+    h.transcriber.finishOne()
+    #expect(h.store.state?.code == .idle)
+    #expect(h.unloads == 1)
+}
+
+@Test("IV3: only taipo://voice/start is a start URL")
+func iv3StartURLPath() {
+    #expect(VoiceURL.startSession(in: VoiceURL.start(session: "X")) == "X")
+    #expect(VoiceURL.startSession(in: URL(string: "taipo://voice/stop?session=X")!) == nil)
+    #expect(VoiceURL.startSession(in: URL(string: "taipo://other/start?session=X")!) == nil)
+}
+
+@Test("IV5: the result's creation time is the injected clock")
+func iv5ResultCreatedAt() {
+    let h = Harness()
+    h.clock.now = 123
+    h.run("start")
+    h.run("stop")
+    #expect(h.store.result?.createdAt == 123)
+}
+
+@Test("IV13: the real DirectoryContainer writes, reads and removes in a temporary directory")
+func iv13DirectoryContainer() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("taipo-iv13-\(UUID().uuidString)")
+    let container = DirectoryContainer(url: dir)
+    try container.write("x.json", Data("示意".utf8))
+    #expect(container.read("x.json") == Data("示意".utf8))
+    #expect(container.names().contains("x.json"))
+    container.remove("x.json")
+    #expect(container.read("x.json") == nil)
+    #expect(!container.names().contains("x.json"))
+}
+
+@Test("IV64: XCUITests add no screenshots or attachments; the scheme turns automatic capture off; the xcresult check exists")
+func iv64NoUITestAttachments() throws {
+    let uiTests = try String(contentsOf: repoRoot.appendingPathComponent("iOS/UITests/TaipoUITests.swift"), encoding: .utf8)
+    for forbidden in ["screenshot()", "XCTAttachment", "add("] {
+        #expect(!uiTests.contains(forbidden), "TaipoUITests.swift contains \(forbidden)")
+    }
+    #expect(uiTests.contains("XCUIApplication"), "positive control: the UI test file was read")
+    let yml = try String(contentsOf: repoRoot.appendingPathComponent("iOS/project.yml"), encoding: .utf8)
+    #expect(yml.contains("captureScreenshotsAutomatically: false"))
+    let script = repoRoot.appendingPathComponent("scripts/ios/check-xcresult-attachments.sh")
+    #expect(FileManager.default.isExecutableFile(atPath: script.path))
+}
+
+// MARK: - Verifier round 3 (2026-11-27)
+
+@Test("IV60: a late completion does not release the recorder of a newer recording")
+func iv60LateCompletionKeepsNewRecorder() {
+    let h = Harness()
+    h.transcriber.deferred = true
+    h.run("start")
+    h.run("stop")
+    h.app.handle(url: VoiceURL.start(session: "S9"), inForeground: true)
+    h.transcriber.finish()
+    #expect(h.recorder.sessionEnds == 0, "S9 is still recording")
+    h.run("stop")
+    h.transcriber.finish()
+    #expect(h.recorder.sessionEnds == 1)
+}
+
+@Test("IV56: interruption order — too short releases at once; with an async recognizer it waits for the result")
+func iv56InterruptionOrder() {
+    let short = Harness(seconds: 0.3)
+    short.run("start")
+    short.container.journal.removeAll()
+    short.run("interrupt")
+    #expect(backgroundOrder(short) == ["bg begin", "recorder stop", "recorder end", "bg end"])
+    let late = Harness()
+    late.transcriber.deferred = true
+    late.run("start")
+    late.container.journal.removeAll()
+    late.run("interrupt")
+    #expect(backgroundOrder(late) == ["bg begin", "recorder stop"])
+    late.transcriber.finish()
+    #expect(backgroundOrder(late) == ["bg begin", "recorder stop", "write result.json", "recorder end", "bg end"])
+}
+
+@Test("IV58: a too-short background interruption unloads; a background completion under a newer recording does not")
+func iv58UnloadEdges() {
+    let short = Harness(seconds: 0.3)
+    short.run("start")
+    short.foreground = false
+    short.run("interrupt")
+    #expect(short.unloads == 1)
+    let busy = Harness()
+    busy.transcriber.deferred = true
+    busy.run("start")
+    busy.foreground = false
+    busy.run("stop")
+    busy.app.handle(url: VoiceURL.start(session: "S9"), inForeground: true)
+    busy.transcriber.finish()
+    #expect(busy.unloads == 0)
+}
+
+@Test("IV59: the S1 limit counts from the recording start, does not return in the background, and leaves S2 to its own limit")
+func iv59LimitEdges() {
+    let h = Harness()
+    h.clock.now = 1000
+    h.run("start")
+    h.run("advance:599.9")
+    h.run("tick")
+    #expect(h.app.recordingSession == "S1")
+    h.run("advance:0.2")
+    h.run("tick")
+    #expect(h.app.recordingSession == nil)
+    #expect(h.store.result != nil)
+    let background = Harness()
+    background.run("start")
+    background.foreground = false
+    background.run("advance:600.1")
+    background.run("tick")
+    #expect(background.store.result != nil)
+    #expect(background.appOpens.isEmpty, "no return from the background")
+    let s2 = Harness()
+    s2.s2Enabled = true
+    s2.run("start")
+    s2.run("advance:600.1")
+    s2.run("tick")
+    #expect(s2.store.s2 == nil, "the S2 limit ended the session")
+    #expect(s2.appOpens.count == 1, "only the session start returned")
+}
+
+@Test("IV62: inside S2, a start command while a start URL waits for the microphone does not record twice")
+func iv62S2CommandDuringPrompt() throws {
+    let h = Harness()
+    h.s2Enabled = true
+    h.run("start")
+    h.run("stop")
+    h.microphonePromptOpen = true
+    h.app.handle(url: VoiceURL.start(session: "S9"), inForeground: true)
+    try h.store.write(VoiceCommand(action: .start, session: "S10", createdAt: 5))
+    h.app.commandSignal(inForeground: false)
+    h.grantMicrophone()
+    #expect(h.recorder.starts == 2)
+    #expect(h.app.recordingSession == "S9")
+}
+
+@Test("IV53: in S2 the voice key stops the live recording and shows the recording banner at once")
+func iv53S2StopBannerWithoutRefresh() {
+    let h = Harness()
+    h.s2Enabled = true
+    h.run("start")
+    #expect(h.keyboard.banner != .recording, "precondition: the keyboard has not refreshed")
+    h.keyboard.voiceKeyTapped()
+    #expect(h.store.command?.action == .stop)
+    #expect(h.keyboard.banner == .recording)
+}
+
+@Test("IV65: 停 over 「插入語音結果」 hides the button; the new result replaces the old one and auto-inserts once")
+func iv65NewResultReplacesOffered() throws {
+    let h = Harness()
+    h.keyboard.viewWillAppear()
+    h.keyboard.voiceKeyTapped()
+    let url = try #require(h.keyboardOpens.first?.1)
+    h.keyboard.viewDidDisappear()
+    h.app.handle(url: url, inForeground: true)
+    h.run("advance:1")
+    h.run("tick")
+    try h.placeResult(session: "OLD", age: 200, text: "舊示意")
+    h.keyboard.viewWillAppear()
+    h.keyboard.refreshStatus()
+    #expect(h.keyboard.banner == .insertResult, "precondition: the old result is offered")
+    #expect(h.keyboard.isRecordingLive, "precondition: the key is 停")
+    h.keyboard.voiceKeyTapped()
+    #expect(h.keyboard.banner == .recording, "the button is hidden")
+    h.app.commandSignal(inForeground: false)
+    #expect(h.store.result?.session == "S1", "the new result replaced the old one")
+    h.keyboard.resultReadySignal()
+    #expect(h.inserted.count == 1)
+    #expect(!h.inserted.contains("舊示意"), "the old result is never inserted")
+}
+
+// MARK: - Verifier round 4 (2026-11-27)
+
+/// The keyboard starts S1, the app records it, and an old result of another session is offered.
+private func offerOldResultWhileRecording(_ h: Harness) throws {
+    h.keyboard.viewWillAppear()
+    h.keyboard.voiceKeyTapped()
+    let url = try #require(h.keyboardOpens.first?.1)
+    h.keyboard.viewDidDisappear()
+    h.app.handle(url: url, inForeground: true)
+    h.run("advance:1")
+    h.run("tick")
+    try h.placeResult(session: "OLD", age: 200, text: "舊示意")
+    h.keyboard.viewWillAppear()
+    h.keyboard.refreshStatus()
+    #expect(h.keyboard.banner == .insertResult, "precondition: the old result is offered")
+}
+
+@Test("IV65: 停 deletes the offered result; the keyboard reappearing before the new result shows no button")
+func iv65StopDeletesOffered() throws {
+    let h = Harness()
+    h.transcriber.deferred = true
+    try offerOldResultWhileRecording(h)
+    h.container.journal.removeAll()
+    h.keyboard.voiceKeyTapped()
+    #expect(h.store.result == nil, "the old result is deleted on 停")
+    #expect(h.container.journal.prefix(2) == ["remove result.json", "write command.json"], "delete before the stop command")
+    h.app.commandSignal(inForeground: false)
+    h.keyboard.viewDidDisappear()
+    h.keyboard.viewWillAppear()
+    h.keyboard.refreshStatus()
+    #expect(h.keyboard.banner != .insertResult, "no button before the new result")
+    h.transcriber.finish()
+    h.keyboard.resultReadySignal()
+    #expect(h.inserted.count == 1)
+    #expect(!h.inserted.contains("舊示意"))
+}
+
+@Test("IV65: after 停, a failed or empty recognition inserts nothing and the old button does not come back")
+func iv65StopThenNoResult() throws {
+    for mode in [FakeTranscriber.Mode.fail, .text("")] {
+        let h = Harness(recognizer: mode)
+        try offerOldResultWhileRecording(h)
+        h.keyboard.voiceKeyTapped()
+        h.app.commandSignal(inForeground: false)
+        h.keyboard.resultReadySignal()
+        h.keyboard.viewDidDisappear()
+        h.keyboard.viewWillAppear()
+        h.keyboard.refreshStatus()
+        #expect(h.inserted.isEmpty)
+        #expect(h.keyboard.banner != .insertResult)
+        #expect(h.store.result == nil)
+    }
+}
+
+@Test("IV65: inside S2, 停 also deletes the offered result")
+func iv65S2StopDeletesOffered() throws {
+    let h = Harness()
+    h.s2Enabled = true
+    h.run("start")
+    h.run("advance:1")
+    h.run("tick")
+    try h.placeResult(session: "OLD", age: 200, text: "舊示意")
+    h.keyboard.viewWillAppear()
+    #expect(h.keyboard.banner == .insertResult, "precondition: the old result is offered")
+    h.container.journal.removeAll()
+    h.keyboard.voiceKeyTapped()
+    #expect(h.store.command?.action == .stop)
+    #expect(h.store.result == nil)
+    #expect(h.container.journal.prefix(2) == ["remove result.json", "write command.json"], "delete before the stop command")
+}
+
+@Test("IV60: an S1 late completion does not release the recorder inside an S2 session")
+func iv60S1LateCompletionInsideS2() {
+    let h = Harness()
+    h.transcriber.deferred = true
+    h.run("start")
+    h.run("stop")
+    h.s2Enabled = true
+    h.app.handle(url: VoiceURL.start(session: "S9"), inForeground: true)
+    h.run("stop")
+    h.transcriber.finishOne()
+    #expect(h.recorder.sessionEnds == 0, "the S2 session keeps the microphone")
+}
+
+@Test("IV58: no background unload while another recognition is pending or inside an S2 session")
+func iv58NoUnloadWhileBusy() {
+    let two = Harness()
+    two.transcriber.deferred = true
+    two.run("start")
+    two.run("stop")
+    two.app.handle(url: VoiceURL.start(session: "S9"), inForeground: true)
+    two.run("stop")
+    two.foreground = false
+    two.transcriber.finishOne()
+    #expect(two.unloads == 0, "one recognition is still pending")
+    two.transcriber.finishOne()
+    #expect(two.unloads == 1)
+    let s2 = Harness()
+    s2.s2Enabled = true
+    s2.run("start")
+    s2.foreground = false
+    try? s2.store.write(VoiceCommand(action: .stop, session: s2.app.recordingSession ?? "", createdAt: 1))
+    s2.app.commandSignal(inForeground: false)
+    #expect(s2.app.recordingSession == nil, "precondition: the segment stopped")
+    #expect(s2.store.result != nil, "precondition: recognized")
+    #expect(s2.unloads == 0, "the S2 session is still open")
+}

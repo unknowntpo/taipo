@@ -5,9 +5,8 @@ import TaipoCore
 
 @Test("P1: the learning switch defaults to on and round-trips through a preferences domain")
 func learningSwitchRoundTrip() throws {
-    let suite = "taipo-tests-\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let (defaults, suite) = try TestDefaults.make()
+    defer { TestDefaults.remove(suite) }
     #expect(LearningSettings.isEnabled(in: defaults), "default keeps today's behaviour")
     LearningSettings.setEnabled(false, in: defaults)
     #expect(!LearningSettings.isEnabled(in: defaults))

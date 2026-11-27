@@ -31,12 +31,45 @@ public actor ClefMini: CandidateDecider {
     /// p95 147 → 131 ms, same accuracy.
     public static let mlxCacheLimitBytes = 32 * 1024 * 1024
 
+    public enum PrefixCacheMode: String, Sendable, CaseIterable {
+        case none
+        case perCall
+        case persistent
+    }
+
+    private final class PrefixCacheBox: @unchecked Sendable {
+        var prefixIds: [Int] = []
+        var kv: [KVCache] = []
+        var lastLogP: MLXArray?
+        var step: Int = 64
+
+        func reset() {
+            prefixIds = []
+            kv = []
+            lastLogP = nil
+        }
+    }
+
     private let container: ModelContainer
+    private let prefixCache = PrefixCacheBox()
     public let lambda: Double
 
     private init(container: ModelContainer, lambda: Double) {
         self.container = container
         self.lambda = lambda
+    }
+
+    /// Current MLX allocator memory counters in bytes.
+    public static func mlxMemoryStats() -> (active: Int, cache: Int, peak: Int) {
+        (Memory.activeMemory, Memory.cacheMemory, Memory.peakMemory)
+    }
+
+    /// Clears any retained prefix KV cache buffers.
+    public func resetPrefixCache() async {
+        let box = prefixCache
+        await container.perform { _ in
+            box.reset()
+        }
     }
 
     /// Spec 004 D8: a missing directory is reported, never a crash.
@@ -65,19 +98,115 @@ public actor ClefMini: CandidateDecider {
 
     /// Sum of token log-probabilities of each text after the context.
     public func languageScores(context: String, texts: [String]) async throws -> [Double] {
+        try await languageScores(context: context, texts: texts, cacheMode: .none)
+    }
+
+    /// Sum of token log-probabilities of each text after the context, with optional prefix KV cache reuse.
+    public func languageScores(
+        context: String,
+        texts: [String],
+        cacheMode: PrefixCacheMode,
+        kvStep: Int = 64
+    ) async throws -> [Double] {
         let prefix = "以下是使用者正在輸入的一段文字：\n" + context
-        return await container.perform { (model: ModelContext) -> [Double] in
+        let box = prefixCache
+        return try await container.perform { (model: ModelContext) -> [Double] in
             let prefixIds = model.tokenizer.encode(text: prefix, addSpecialTokens: false)
+            guard !prefixIds.isEmpty else { return Array(repeating: -.infinity, count: texts.count) }
+
+            if cacheMode == .none {
+                return texts.map { text in
+                    let textIds = model.tokenizer.encode(text: text, addSpecialTokens: false)
+                    guard !textIds.isEmpty else { return -.infinity }
+                    let ids = prefixIds + textIds
+                    let logits = model.model(MLXArray(ids.map(Int32.init)).reshaped(1, ids.count), cache: nil)
+                    // Position i predicts token i+1; score the text tokens only.
+                    let predicted = logits[0, (prefixIds.count - 1)..<(ids.count - 1)]
+                    let logp = predicted - logSumExp(predicted, axis: -1, keepDims: true)
+                    let picked = takeAlong(logp, MLXArray(textIds.map(Int32.init)).reshaped(textIds.count, 1), axis: -1)
+                    return Double(picked.sum().item(Float.self))
+                }
+            }
+
+            let cache: [KVCache]
+            let lastLogP: MLXArray
+
+            switch cacheMode {
+            case .none:
+                fatalError("unreachable")
+            case .perCall:
+                let fresh = try makePromptCache(model: model.model, parameters: nil)
+                for entry in fresh {
+                    (entry as? KVCacheSimple)?.step = kvStep
+                }
+                let prefixLogits = model.model(MLXArray(prefixIds.map(Int32.init)).reshaped(1, prefixIds.count), cache: fresh)
+                let lastLogit = prefixLogits[0, (prefixIds.count - 1)..<prefixIds.count]
+                let logP = lastLogit - logSumExp(lastLogit, axis: -1, keepDims: true)
+                MLX.eval(fresh.flatMap { $0.innerState() } + [logP])
+                cache = fresh
+                lastLogP = logP
+            case .persistent:
+                let allocatedCap = (box.kv.first as? KVCacheSimple)?.innerState().first?.dim(2) ?? 0
+                if box.kv.isEmpty || !canTrimPromptCache(box.kv) || box.step != kvStep || (allocatedCap > 256 && prefixIds.count <= 256) {
+                    box.reset()
+                }
+                var lcp = 0
+                let limit = min(box.prefixIds.count, prefixIds.count)
+                while lcp < limit && box.prefixIds[lcp] == prefixIds[lcp] {
+                    lcp += 1
+                }
+                if !box.kv.isEmpty, lcp == prefixIds.count, lcp == box.prefixIds.count, let cachedLogP = box.lastLogP {
+                    cache = box.kv
+                    lastLogP = cachedLogP
+                } else if !box.kv.isEmpty, lcp > 0 {
+                    // Always evaluate at least the final prefix token to obtain next-token log-probabilities.
+                    let keep = min(lcp, prefixIds.count - 1)
+                    let toTrim = box.prefixIds.count - keep
+                    if toTrim > 0 {
+                        trimPromptCache(box.kv, numTokens: toTrim)
+                    }
+                    let tail = Array(prefixIds[keep...])
+                    let tailLogits = model.model(MLXArray(tail.map(Int32.init)).reshaped(1, tail.count), cache: box.kv)
+                    let lastLogit = tailLogits[0, (tail.count - 1)..<tail.count]
+                    let logP = lastLogit - logSumExp(lastLogit, axis: -1, keepDims: true)
+                    MLX.eval(box.kv.flatMap { $0.innerState() } + [logP])
+                    box.prefixIds = prefixIds
+                    box.lastLogP = logP
+                    cache = box.kv
+                    lastLogP = logP
+                } else {
+                    let fresh = try makePromptCache(model: model.model, parameters: nil)
+                    for entry in fresh {
+                        (entry as? KVCacheSimple)?.step = kvStep
+                    }
+                    let prefixLogits = model.model(MLXArray(prefixIds.map(Int32.init)).reshaped(1, prefixIds.count), cache: fresh)
+                    let lastLogit = prefixLogits[0, (prefixIds.count - 1)..<prefixIds.count]
+                    let logP = lastLogit - logSumExp(lastLogit, axis: -1, keepDims: true)
+                    MLX.eval(fresh.flatMap { $0.innerState() } + [logP])
+                    box.prefixIds = prefixIds
+                    box.kv = fresh
+                    box.lastLogP = logP
+                    box.step = kvStep
+                    cache = fresh
+                    lastLogP = logP
+                }
+            }
+
             return texts.map { text in
                 let textIds = model.tokenizer.encode(text: text, addSpecialTokens: false)
                 guard !textIds.isEmpty else { return -.infinity }
-                let ids = prefixIds + textIds
-                let logits = model.model(MLXArray(ids.map(Int32.init)).reshaped(1, ids.count), cache: nil)
-                // Position i predicts token i+1; score the text tokens only.
-                let predicted = logits[0, (prefixIds.count - 1)..<(ids.count - 1)]
-                let logp = predicted - logSumExp(predicted, axis: -1, keepDims: true)
-                let picked = takeAlong(logp, MLXArray(textIds.map(Int32.init)).reshaped(textIds.count, 1), axis: -1)
-                return Double(picked.sum().item(Float.self))
+                let firstLogP = lastLogP[0, textIds[0]]
+                if textIds.count == 1 {
+                    return Double(firstLogP.item(Float.self))
+                }
+                let candPrefix = Array(textIds.dropLast())
+                let candLogits = model.model(MLXArray(candPrefix.map(Int32.init)).reshaped(1, candPrefix.count), cache: cache)
+                let candLogP = candLogits[0] - logSumExp(candLogits[0], axis: -1, keepDims: true)
+                let restIds = Array(textIds.dropFirst())
+                let picked = takeAlong(candLogP, MLXArray(restIds.map(Int32.init)).reshaped(restIds.count, 1), axis: -1)
+                let score = Double((firstLogP + picked.sum()).item(Float.self))
+                trimPromptCache(cache, numTokens: candPrefix.count)
+                return score
             }
         }
     }

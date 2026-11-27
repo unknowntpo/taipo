@@ -1,0 +1,11 @@
+[
+  {"id": "J2", "name": "before-first-tick", "given": "免持錄音開始後 0.399 s（I − 1 ms）", "expect": "預覽推論 0 次", "kind": "tick", "advance": 0.399, "expectPreviews": 0},
+  {"id": "J2", "name": "at-first-tick", "given": "免持錄音開始後 0.4 s（I）", "expect": "預覽推論 1 次", "kind": "tick", "advance": 0.4, "expectPreviews": 1},
+  {"id": "J3", "name": "delay-below-interval", "given": "預覽延遲 0.39 s（< I），錄音 2.0 s", "expect": "5 個時點都執行，跳過 0 次", "kind": "delay", "delay": 0.39, "duration": 2.0, "expectPreviews": 5, "expectSkips": 0},
+  {"id": "J3", "name": "delay-above-interval", "given": "預覽延遲 0.41 s（> I），錄音 2.0 s", "expect": "執行 3 次（0.4、1.2、2.0 s），跳過 2 次，不補跑", "kind": "delay", "delay": 0.41, "duration": 2.0, "expectPreviews": 3, "expectSkips": 2},
+  {"id": "J4", "name": "window-exact", "given": "快照 128000 樣本（W = 8 s）", "expect": "預覽輸入為全部 128000 樣本，不加「…」", "kind": "window", "snapshotSamples": 128000, "expectInputSamples": 128000, "expectFirstSample": 0, "expectEllipsis": false},
+  {"id": "J4", "name": "window-plus-one", "given": "快照 128001 樣本（W 秒＋1）", "expect": "預覽輸入為最後 128000 樣本，文字以「…」開頭", "kind": "window", "snapshotSamples": 128001, "expectInputSamples": 128000, "expectFirstSample": 1, "expectEllipsis": true},
+  {"id": "J5", "name": "filler-removed", "given": "預覽回傳「嗯 這個」", "expect": "浮動條顯示「這個」", "kind": "display", "previewText": "嗯 這個", "expectShown": "這個"},
+  {"id": "J5", "name": "only-filler-is-empty", "given": "預覽回傳「嗯」", "expect": "浮動條只有波形（文字為空）", "kind": "display", "previewText": "嗯", "expectShown": ""},
+  {"id": "J5", "name": "empty-is-plain-waveform", "given": "預覽回傳空字串", "expect": "浮動條只有波形（文字為空）", "kind": "display", "previewText": "", "expectShown": ""}
+]

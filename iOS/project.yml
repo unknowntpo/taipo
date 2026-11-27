@@ -1,0 +1,202 @@
+# Spec 037 iOS project. Generate: scripts/ios/prepare-assets.sh, then: cd iOS && xcodegen generate
+# The frameworks compile the repository's SwiftPM sources directly, so Xcode never resolves the root
+# package (mlx, swift-transformers, whisper). Taipo is the shipping app; TaipoUITestApp adds the
+# test-only corpus recorder (TestSupport, TAIPO_UITEST) and is only used by the simulator UI tests.
+name: TaipoiOS
+options:
+  bundleIdPrefix: com.unknowntpo.taipo.ios
+  deploymentTarget:
+    iOS: "17.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: JBXD9S5382
+    TARGETED_DEVICE_FAMILY: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+targetTemplates:
+  KitFramework:
+    type: framework
+    platform: iOS
+    settings:
+      base:
+        APPLICATION_EXTENSION_API_ONLY: YES
+        GENERATE_INFOPLIST_FILE: YES
+        SKIP_INSTALL: YES
+        DEFINES_MODULE: YES
+  VoiceApp:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+      - path: ../Sources/TaipoVoice/Resources/opencc
+        type: folder
+        buildPhase: resources
+      - path: Vendor/model
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - target: TaipoCore
+      - target: TaipoVoiceHelperProtocol
+      - target: TaipoIME
+      - target: TaipoVoiceIPC
+      - target: TaipoOpenCC
+      - framework: Vendor/SherpaOnnxC.xcframework
+        embed: true
+    entitlements:
+      path: App/App.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.unknowntpo.taipo.ios]
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Taipo
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIBackgroundModes: [audio]
+        NSMicrophoneUsageDescription: Taipo 錄下你說的話，在手機上辨識成文字。錄音只在記憶體，不存檔，不上傳。
+        CFBundleURLTypes:
+          - CFBundleURLName: com.unknowntpo.taipo.ios.voice
+            CFBundleURLSchemes: [taipo]
+  VoiceKeyboard:
+    type: app-extension
+    platform: iOS
+    sources: [Keyboard]
+    dependencies:
+      - target: TaipoCore
+        embed: false
+      - target: TaipoVoiceHelperProtocol
+        embed: false
+      - target: TaipoIME
+        embed: false
+      - target: TaipoVoiceIPC
+        embed: false
+    entitlements:
+      path: Keyboard/Keyboard.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.unknowntpo.taipo.ios]
+    info:
+      path: Keyboard/Info.plist
+      properties:
+        CFBundleDisplayName: Taipo
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.keyboard-service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).KeyboardViewController
+          NSExtensionAttributes:
+            IsASCIICapable: false
+            PrefersRightToLeft: false
+            PrimaryLanguage: zh-Hant
+            RequestsOpenAccess: true
+    settings:
+      base:
+        LD_RUNPATH_SEARCH_PATHS: ["$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks"]
+targets:
+  TaipoCore:
+    templates: [KitFramework]
+    sources:
+      - path: ../Sources/TaipoCore
+        excludes: ["Resources"]
+      - path: ../Sources/TaipoCore/Resources/zh.tsv
+        buildPhase: resources
+      - path: ../Sources/TaipoCore/Resources/en.tsv
+        buildPhase: resources
+      - path: Shims/BundleModule.swift
+  TaipoVoiceHelperProtocol:
+    templates: [KitFramework]
+    sources: [../Sources/TaipoVoiceHelperProtocol]
+  TaipoIME:
+    templates: [KitFramework]
+    sources: [../Sources/TaipoIME]
+    dependencies:
+      - target: TaipoCore
+        embed: false
+      - target: TaipoVoiceHelperProtocol
+        embed: false
+  TaipoVoiceIPC:
+    templates: [KitFramework]
+    sources: [../Sources/TaipoVoiceIPC]
+  TaipoOpenCC:
+    templates: [KitFramework]
+    sources:
+      - path: ../Sources/TaipoVoice/OpenCCConverter.swift
+      - path: Shims/BundleModule.swift
+    dependencies:
+      - target: TaipoIME
+        embed: false
+  Taipo:
+    templates: [VoiceApp]
+    dependencies:
+      - target: TaipoKeyboard
+        embed: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.unknowntpo.taipo.ios
+  TaipoKeyboard:
+    templates: [VoiceKeyboard]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.unknowntpo.taipo.ios.keyboard
+  TaipoUITestApp:
+    templates: [VoiceApp]
+    sources:
+      - path: TestSupport
+      - path: Vendor/corpus
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - target: TaipoUITestKeyboard
+        embed: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.unknowntpo.taipo.ios.uitest
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: ["$(inherited)", "TAIPO_UITEST"]
+  TaipoUITestKeyboard:
+    templates: [VoiceKeyboard]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.unknowntpo.taipo.ios.uitest.keyboard
+  TaipoTestHost:
+    type: application
+    platform: iOS
+    sources: [HostApp]
+    info:
+      path: HostApp/Info.plist
+      properties:
+        CFBundleDisplayName: Test Host
+        UILaunchScreen: {}
+        CFBundleURLTypes:
+          - CFBundleURLName: com.unknowntpo.taipo.ios.testhost
+            CFBundleURLSchemes: [taipotesthost]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.unknowntpo.taipo.ios.testhost
+  TaipoUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: TaipoUITestApp
+      - target: TaipoTestHost
+        embed: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.unknowntpo.taipo.ios.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: TaipoUITestApp
+schemes:
+  Taipo:
+    build:
+      targets:
+        Taipo: all
+  TaipoUITests:
+    build:
+      targets:
+        TaipoUITestApp: all
+        TaipoTestHost: all
+    test:
+      targets: [TaipoUITests]
+      # Owner decision J: no automatic screenshots or screen recordings (they could show recognized text).
+      captureScreenshotsAutomatically: false
+      deleteScreenshotsWhenEachTestSucceeds: true

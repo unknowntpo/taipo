@@ -5,7 +5,7 @@ import whisper
 /// Spec 012 Behavior 3: Breeze-ASR-25 through whisper.cpp (Metal), language fixed to zh, greedy.
 /// The model loads lazily (first `load()` or `transcribe`) and is freed by `unload()` (W9).
 /// All whisper calls run on one serial queue; a whisper context is not thread safe.
-public final class WhisperRecognizer: SpeechRecognizer, @unchecked Sendable {
+public final class WhisperRecognizer: ManagedSpeechRecognizer, @unchecked Sendable {
     public enum Failure: LocalizedError {
         case modelMissing(URL)
         case loadFailed(URL)
@@ -45,6 +45,17 @@ public final class WhisperRecognizer: SpeechRecognizer, @unchecked Sendable {
         queue.async {
             if let context = self.context { whisper_free(context) }
             self.context = nil
+        }
+    }
+
+    /// Frees the model on the serial queue and suspends until finished (Spec 030 Z2 mutual exclusion).
+    public func unloadAndWait() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            queue.async {
+                if let context = self.context { whisper_free(context) }
+                self.context = nil
+                continuation.resume()
+            }
         }
     }
 

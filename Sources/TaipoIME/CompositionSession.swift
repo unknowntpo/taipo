@@ -5,6 +5,8 @@ public enum Key: Equatable, Sendable {
     /// Unmodified layout key: a–z, A–Z, 0–9, `,` `.` `;` `/` `-`.
     case char(Character)
     case space, enter, escape, backspace, up, down
+    /// Unmodified ← / →: kept inside the composition while composing (Spec 002 Behavior 14).
+    case left, right
     /// Any other key, or any key with ⌘ / ⌃ / ⌥.
     case other
 
@@ -26,7 +28,7 @@ public struct Response: Equatable, Sendable {
     }
 }
 
-/// Composition state for one input client (Spec 002 Behavior 1–12).
+/// Composition state for one input client (Spec 002 Behavior 1–12, 14).
 public final class CompositionSession {
     /// Spec 005: above this many keys, leading phrases are committed automatically…
     public static let autoCommitAbove = 24
@@ -120,6 +122,9 @@ public final class CompositionSession {
             let step = key == .down ? 1 : -1
             selectedIndex = min(max(selectedIndex + step, 0), candidates.count - 1)
             isSelecting = true
+            return Response(consumed: true, commit: nil)
+        case .left, .right:
+            guard !buffer.isEmpty else { return pass() }
             return Response(consumed: true, commit: nil)
         case .char, .other:
             guard !buffer.isEmpty else { return pass() }

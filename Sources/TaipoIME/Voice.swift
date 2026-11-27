@@ -18,7 +18,11 @@ public enum VoiceSettings {
     public static let modelBytes: Int64 = 1_080_732_091
 
     public static var modelDirectory: URL {
+        #if os(macOS)
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Taipo/models")
+        #else
+        URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support/Taipo/models")
+        #endif
     }
     public static var modelURL: URL { modelDirectory.appendingPathComponent(modelFileName) }
 
@@ -28,16 +32,32 @@ public enum VoiceSettings {
 
     public static func setEnabled(_ value: Bool, in defaults: UserDefaults? = DecisionSettings.sharedDefaults) {
         defaults?.set(value, forKey: enabledKey)
+        #if os(macOS)
         DistributedNotificationCenter.default().postNotificationName(changed, object: nil, deliverImmediately: true)
+        #endif
     }
 
     public static func isModelInstalled(at url: URL = modelURL) -> Bool {
         FileManager.default.fileExists(atPath: url.path)
     }
 
-    /// W3: right Shift is only intercepted when the switch is on and the model is installed.
-    public static func isAvailable(defaults: UserDefaults? = DecisionSettings.sharedDefaults, modelURL: URL = modelURL) -> Bool {
-        isEnabled(in: defaults) && isModelInstalled(at: modelURL)
+    /// W3 / Spec 030 Z5: right Shift is only intercepted when the switch is on and the selected backend's files are installed.
+    public static func isAvailable(
+        defaults: UserDefaults? = DecisionSettings.sharedDefaults,
+        modelURL: URL = modelURL,
+        sherpaLibraryURL: URL = sherpaLibraryURL,
+        senseVoiceModelURL: URL = senseVoiceModelURL,
+        senseVoiceTokensURL: URL = senseVoiceTokensURL
+    ) -> Bool {
+        guard isEnabled(in: defaults) else { return false }
+        if isExperimentalSenseVoiceEnabled(in: defaults) {
+            return isSenseVoiceInstalled(
+                libraryURL: sherpaLibraryURL,
+                modelURL: senseVoiceModelURL,
+                tokensURL: senseVoiceTokensURL
+            )
+        }
+        return isModelInstalled(at: modelURL)
     }
 }
 
@@ -104,11 +124,146 @@ public protocol VoiceRecorder: AnyObject {
     func stop() -> [Float]
     /// Stops and discards.
     func cancel()
+    /// Spec 031 Behavior 9: the newest `maxSamples` samples recorded so far, without stopping or
+    /// consuming them; empty when not recording. `stop()` still returns the whole recording.
+    func snapshot(maxSamples: Int) -> [Float]
+}
+
+/// Spec 031 Behavior 9: the in-memory sample store behind a recorder. A snapshot copies the tail and
+/// leaves the store as it was, so `take()` returns the same samples whether or not snapshots were read.
+public struct VoiceSampleBuffer: Sendable {
+    public let capacity: Int
+    public private(set) var samples: [Float] = []
+
+    public init(capacity: Int) { self.capacity = capacity }
+
+    /// Appends up to the capacity; the rest is dropped.
+    public mutating func append<C: Collection>(_ frames: C) where C.Element == Float {
+        let room = capacity - samples.count
+        if room > 0 { samples.append(contentsOf: frames.prefix(room)) }
+    }
+
+    public func snapshot(maxSamples: Int) -> [Float] {
+        Array(samples.suffix(max(0, maxSamples)))
+    }
+
+    /// Returns every sample and empties the store.
+    public mutating func take() -> [Float] {
+        defer { samples = [] }
+        return samples
+    }
+
+    public mutating func clear() { samples.removeAll(keepingCapacity: true) }
 }
 
 /// Turns 16 kHz mono samples into text (Behavior 3). Must honour task cancellation.
 public protocol SpeechRecognizer: AnyObject, Sendable {
     func transcribe(_ samples: [Float]) async throws -> String
+    /// The recognition timeout `VoiceSession` waits for `transcribe(samples)` (Spec 012: 10 s).
+    /// Spec 034 Behavior 8 (2026-11-25): Qwen's budget grows with the chunk count. A wrapper must
+    /// forward this, or the session cuts a long Qwen final at 10 s.
+    func recognitionTimeout(for samples: [Float]) -> TimeInterval
+}
+
+public extension SpeechRecognizer {
+    func recognitionTimeout(for samples: [Float]) -> TimeInterval { VoiceSession.recognitionTimeout }
+}
+
+/// Spec 031: what one preview inference produced.
+public enum VoicePreviewOutcome: Sendable, Equatable {
+    /// The preview ran; the text is the engine's output (s2twp applied, `FillerFilter` not yet).
+    case text(String)
+    /// The recognizer was busy (a refresh, the final inference or another preview); nothing was queued.
+    case skipped
+    /// The selected engine does not preview (Breeze, OD4); nothing ran.
+    case inactive
+    /// Spec 034 Behavior 5: the tail window has no speech; no request was sent and the bar keeps
+    /// the last preview text.
+    case gated
+}
+
+/// Spec 031 Behavior 8: a recognizer that can also run a preview inference on 16 kHz mono samples.
+/// A preview never waits in line: when the recognizer is busy it returns `.skipped` at once.
+public protocol VoicePreviewRecognizer: SpeechRecognizer {
+    func preview(_ samples: [Float]) async throws -> VoicePreviewOutcome
+    /// The preview interval for the engine selected now: Spec 031 I = 0.4 s, Spec 034 I_Q = 0.8 s.
+    /// Read once when a recording starts.
+    var previewInterval: Double { get }
+    /// Spec 034 Behavior 11 (QW32): the selected engine's warm-up hint and helper state, or nil when
+    /// the engine has no hint. Read on the main actor at every redraw, so it must never block.
+    var warmUp: VoiceWarmUp? { get }
+}
+
+public extension VoicePreviewRecognizer {
+    var previewInterval: Double { VoiceSession.previewInterval }
+    var warmUp: VoiceWarmUp? { nil }
+}
+
+/// Spec 034 QW32: what the bar needs to tell a cold start in this recording from a warm helper.
+public struct VoiceWarmUp: Equatable, Sendable {
+    /// The bar text, for example 「Qwen 載入中…」.
+    public let hint: String
+    /// The helper is launched and `ready` has not come back yet.
+    public let isStarting: Bool
+    /// Helper launches begun so far, counted when a launch starts.
+    public let launches: Int
+
+    public init(hint: String, isStarting: Bool, launches: Int) {
+        self.hint = hint
+        self.isStarting = isStarting
+        self.launches = launches
+    }
+}
+
+/// Spec 031 Behavior 11: the non-content preview counters of one recording.
+public struct VoicePreviewSummary: Sendable, Equatable {
+    public var runs = 0
+    public var skips = 0
+    public var errors = 0
+    /// Spec 034 Behavior 13: ticks whose tail window the gate rejected (no request sent).
+    public var gated = 0
+    /// Elapsed time of each finished preview inference, in ms.
+    public var elapsedMs: [Double] = []
+    public var maxWindowSeconds = 0.0
+
+    public init() {}
+
+    public var p50Ms: Double {
+        guard !elapsedMs.isEmpty else { return 0 }
+        let sorted = elapsedMs.sorted()
+        return sorted[(sorted.count - 1) / 2]
+    }
+
+    public var maxMs: Double { elapsedMs.max() ?? 0 }
+}
+
+/// Spec 031 Behavior 5: fits the preview text into the bar. The text keeps its end; when it is too
+/// wide, characters are dropped from the start and the line starts with "…".
+public enum VoicePreviewLine {
+    public static let ellipsis = "…"
+
+    public static func fit(_ text: String, maxWidth: Double, measure: (String) -> Double) -> String {
+        guard measure(text) > maxWidth else { return text }
+        var tail = Substring(text.hasPrefix(ellipsis) ? String(text.dropFirst()) : text)
+        while !tail.isEmpty, measure(ellipsis + tail) > maxWidth { tail = tail.dropFirst() }
+        return tail.isEmpty ? "" : ellipsis + tail
+    }
+}
+
+/// Spec 031 Behavior 5, OD8: the bar width while recording never shrinks within one recording and
+/// never exceeds `maximum`. `reset()` at the start of each recording.
+public struct VoiceBarWidth: Sendable {
+    public static let maximum = 560.0
+    private var widest = 0.0
+
+    public init() {}
+
+    public mutating func reset() { widest = 0 }
+
+    public mutating func width(needed: Double) -> Double {
+        widest = min(Self.maximum, max(widest, needed))
+        return widest
+    }
 }
 
 /// What the floating bar shows (Behavior 8). The composition area is never used for voice status.
@@ -116,8 +271,10 @@ public enum VoiceBar: Equatable, Sendable {
     case hidden
     /// Recording, but no microphone levels yet (W16): muted bars with a travelling pulse.
     case arming
-    /// Recording; one smoothed level per band, 0…1 (see `VoiceSpectrum`, `LevelSmoother`).
-    case listening(levels: [Float])
+    /// Recording; one smoothed level per band, 0…1 (see `VoiceSpectrum`, `LevelSmoother`), and the
+    /// preview text (Spec 031), empty when there is none. Before the first preview text, a Qwen helper
+    /// that cold-started in this recording shows its hint here instead (Spec 034 QW32); the hint is never inserted.
+    case listening(levels: [Float], text: String = "")
     case recognizing
     /// One line, shown for `VoiceSession.errorDuration`.
     case error(String)
@@ -304,13 +461,19 @@ public struct VoiceReport: Sendable, Equatable {
 
     public static let minimumHold = 0.3
     public static let maximumRecording = 60.0
-    public static let recognitionTimeout = 10.0
+    nonisolated public static let recognitionTimeout = 10.0
     public static let errorDuration = 2.0
+    /// Spec 031 OD2: the preview interval I.
+    nonisolated public static let previewInterval = 0.4
+    /// Spec 031 OD3: the preview tail window W.
+    nonisolated public static let previewWindow = 8.0
     static let sampleRate = 16_000.0
 
     public private(set) var state = State.idle
     public weak var host: VoiceHost?
     public var onReport: ((VoiceReport) -> Void)?
+    /// Spec 031 Behavior 11: one summary per recording when the recognizer previews. Never holds text.
+    public var onPreviewSummary: ((VoicePreviewSummary) -> Void)?
 
     private let recorder: VoiceRecorder
     private let recognizer: SpeechRecognizer
@@ -327,8 +490,41 @@ public struct VoiceReport: Sendable, Equatable {
     private var stopPending = false
     private var task: Task<Void, Never>?
 
+    // Spec 031 preview state, per recording.
+    private var previewTask: Task<Void, Never>?
+    /// The recording whose preview inference is in flight (Behavior 3: at most one).
+    private var previewInFlight: Int?
+    private var previewText = ""
+    /// Spec 034 QW32 (2026-11-25): helper launches when this recording started; nil until known.
+    private var warmUpBaseline: Int?
+    /// QW32: a helper cold start happened in this recording, so the hint shows until it ends.
+    private var coldStarted = false
+    /// QW32: the hint ended in this recording (the first preview text or a preview error came back).
+    private var warmUpOver = false
+    /// The last smoothed levels, so a preview result can redraw the bar with the current waveform.
+    private var lastLevels: [Float]?
+    private var recordingStarted = 0.0
+    /// Non-nil while recording with a preview recognizer; emitted once when the recording ends.
+    private var previewSummary: VoicePreviewSummary?
+    private(set) var previewLaunches = 0
+    /// Whether a preview inference of any recording is in flight (tests).
+    var isPreviewInFlight: Bool { previewInFlight != nil }
+
+    /// A fixed interval from the caller (budget bench); nil means the recognizer's own.
+    private let fixedInterval: Double?
+    /// The interval of the current recording (Spec 034 Behavior 11: I_Q for Qwen).
+    private var interval: Double
+    private let window: Double
+
+    /// `previewInterval` and `previewWindow` exist for the Spec 031 budget bench; the IME uses the
+    /// defaults (OD2, OD3). Without `previewInterval`, each recording uses the recognizer's
+    /// `previewInterval` (Spec 034 Behavior 11).
     public init(recorder: VoiceRecorder, recognizer: SpeechRecognizer, isAvailable: @escaping () -> Bool,
-                schedule: @escaping (Double, @escaping @MainActor () -> Void) -> Void, now: @escaping () -> Double) {
+                schedule: @escaping (Double, @escaping @MainActor () -> Void) -> Void, now: @escaping () -> Double,
+                previewInterval: Double? = nil, previewWindow: Double = VoiceSession.previewWindow) {
+        self.fixedInterval = previewInterval
+        self.interval = previewInterval ?? VoiceSession.previewInterval
+        self.window = previewWindow
         self.recorder = recorder
         self.recognizer = recognizer
         self.isAvailable = isAvailable
@@ -372,11 +568,13 @@ public struct VoiceReport: Sendable, Equatable {
             return true
         case (.recording, .escape):
             recorder.cancel()
+            endPreview()
             reset()
             host?.showVoiceBar(.hidden)
             return true
         case (.recording, _):
             recorder.cancel()
+            endPreview()
             reset()
             host?.showVoiceBar(.hidden)
             return false
@@ -390,22 +588,54 @@ public struct VoiceReport: Sendable, Equatable {
 
     /// Focus left the client, or ✕ on the bar (W12): stop and discard whatever is in progress.
     public func cancel() {
-        if state == .recording { recorder.cancel() }
+        if state == .recording {
+            recorder.cancel()
+            endPreview()
+        }
         if state == .recording || state == .recognizing { host?.showVoiceBar(.hidden) }
         task?.cancel()
         reset()
         clearError()
     }
 
+    /// Spec 012 W26: the microphone failed after `start()` returned (the device starts off the main
+    /// thread). The same error as a start that throws; the recording is discarded and the recorder
+    /// cancelled, so a `MutingRecorder` restores the output (Spec 027).
+    public func microphoneFailed(_ message: String) {
+        guard state == .recording else { return }
+        recorder.cancel()
+        endPreview()
+        fail("麥克風無法使用：\(message)")
+    }
+
     /// The microphone band levels, 0…1, from `VoiceSpectrum`; shown smoothed (W17) and only while
     /// recording (W11). The first update ends arming (W16).
     public func updateLevels(_ levels: [Float]) {
         guard state == .recording else { return }
-        host?.showVoiceBar(.listening(levels: smoother.smooth(levels)))
+        let smoothed = smoother.smooth(levels)
+        lastLevels = smoothed
+        host?.showVoiceBar(.listening(levels: smoothed, text: barText()))
+    }
+
+    /// Spec 034 QW32 (2026-11-25): the preview text, or the warm-up hint while there is none. A
+    /// helper launch that began after this recording started (or is starting now) counts as a cold
+    /// start; the hint then stays until the first preview text or a preview error, even after
+    /// `ready`. A warm helper never shows it. The hint lives only here, never in `previewText`, so
+    /// it is never inserted or logged.
+    private func barText() -> String {
+        guard previewText.isEmpty, !warmUpOver, let previewer = recognizer as? VoicePreviewRecognizer,
+              let warmUp = previewer.warmUp else { return previewText }
+        let baseline = warmUpBaseline ?? warmUp.launches
+        warmUpBaseline = baseline
+        if warmUp.isStarting || warmUp.launches != baseline { coldStarted = true }
+        return coldStarted ? warmUp.hint : previewText
     }
 
     /// Waits for the pending recognition (tests and tools).
     public func settle() async { await task?.value }
+
+    /// Waits for the latest preview inference (tests and tools).
+    public func settlePreview() async { await previewTask?.value }
 
     private func reset() {
         state = .idle
@@ -424,16 +654,97 @@ public struct VoiceReport: Sendable, Equatable {
         }
         state = .recording
         smoother = LevelSmoother()
+        previewText = ""
+        coldStarted = false
+        warmUpOver = false
+        warmUpBaseline = (recognizer as? VoicePreviewRecognizer)?.warmUp?.launches
+        lastLevels = nil
         host?.showVoiceBar(.arming)
         let recording = generation
         schedule(Self.maximumRecording) { [weak self] in
             guard let self, self.state == .recording, self.generation == recording else { return }
             self.finishRecording()
         }
+        if let previewer = recognizer as? VoicePreviewRecognizer {
+            interval = fixedInterval ?? previewer.previewInterval
+            previewSummary = VoicePreviewSummary()
+            recordingStarted = now()
+            schedulePreviewTick(1, recording: recording)
+        }
+    }
+
+    // MARK: Spec 031 preview
+
+    /// Behavior 2: tick n is due at recording start + n × I, so the ticks do not drift.
+    private func schedulePreviewTick(_ n: Int, recording: Int) {
+        let due = recordingStarted + Double(n) * interval
+        schedule(max(0, due - now())) { [weak self] in
+            guard let self, self.state == .recording, self.generation == recording else { return }
+            self.schedulePreviewTick(n + 1, recording: recording)
+            self.previewTick(recording: recording)
+        }
+    }
+
+    /// Behavior 3, 4: skip while a preview is in flight; otherwise run one on the tail window.
+    private func previewTick(recording: Int) {
+        guard let previewer = recognizer as? VoicePreviewRecognizer else { return }
+        if previewInFlight == recording {
+            previewSummary?.skips += 1
+            return
+        }
+        let window = Int(self.window * Self.sampleRate)
+        let snapshot = recorder.snapshot(maxSamples: window + 1)
+        let trimmed = snapshot.count > window
+        let samples = trimmed ? Array(snapshot.suffix(window)) : snapshot
+        if var summary = previewSummary {
+            summary.maxWindowSeconds = max(summary.maxWindowSeconds, Double(samples.count) / Self.sampleRate)
+            previewSummary = summary
+        }
+        previewInFlight = recording
+        previewLaunches += 1
+        let started = now()
+        previewTask = Task { [weak self] in
+            let result: Result<VoicePreviewOutcome, Error>
+            do { result = .success(try await previewer.preview(samples)) } catch { result = .failure(error) }
+            self?.previewFinished(result, recording: recording, trimmed: trimmed, started: started)
+        }
+    }
+
+    /// Behavior 7: only a result for the recording still in progress updates the bar.
+    private func previewFinished(_ result: Result<VoicePreviewOutcome, Error>, recording: Int, trimmed: Bool,
+                                 started: Double) {
+        if previewInFlight == recording { previewInFlight = nil }
+        guard state == .recording, generation == recording else { return }
+        switch result {
+        case let .success(.text(text)):
+            previewSummary?.runs += 1
+            previewSummary?.elapsedMs.append((now() - started) * 1000)
+            let cleaned = FillerFilter.clean(text)
+            previewText = cleaned.isEmpty || !trimmed ? cleaned : VoicePreviewLine.ellipsis + cleaned
+            if !previewText.isEmpty { warmUpOver = true }  // QW32: the first preview text ends the hint
+            if let lastLevels { host?.showVoiceBar(.listening(levels: lastLevels, text: barText())) }
+        case .success(.skipped):
+            previewSummary?.skips += 1
+        case .success(.inactive):
+            break
+        case .success(.gated):
+            previewSummary?.gated += 1  // Spec 034 Behavior 5: nothing sent; the old text stays
+        case .failure:
+            previewSummary?.errors += 1  // Behavior 11 / J11: no error on the bar; the old text stays
+            warmUpOver = true  // QW32: a failed launch or decode ends the hint
+        }
+    }
+
+    /// Behavior 11: one summary when a recording ends (release, cap, Esc, other key, ✕, focus loss).
+    private func endPreview() {
+        guard let summary = previewSummary else { return }
+        previewSummary = nil
+        onPreviewSummary?(summary)
     }
 
     private func finishRecording() {
         let samples = recorder.stop()
+        endPreview()
         state = .recognizing
         handsFree = false
         stopPending = false
@@ -443,6 +754,7 @@ public struct VoiceReport: Sendable, Equatable {
         let audioSeconds = Double(samples.count) / Self.sampleRate
         let started = now()
         let recognizer = recognizer
+        let timeout = recognizer.recognitionTimeout(for: samples)
         task = Task { [weak self] in
             let result: Result<String, Error>
             do { result = .success(try await recognizer.transcribe(samples)) } catch { result = .failure(error) }
@@ -456,11 +768,11 @@ public struct VoiceReport: Sendable, Equatable {
                 self.onReport?(VoiceReport(audioSeconds: audioSeconds, recognitionSeconds: seconds, text: nil, error: "\(error)"))
             }
         }
-        schedule(Self.recognitionTimeout) { [weak self] in
+        schedule(timeout) { [weak self] in
             guard let self, self.state == .recognizing, self.generation == current else { return }
             self.task?.cancel()
             self.fail("辨識逾時")
-            self.onReport?(VoiceReport(audioSeconds: audioSeconds, recognitionSeconds: Self.recognitionTimeout,
+            self.onReport?(VoiceReport(audioSeconds: audioSeconds, recognitionSeconds: timeout,
                                        text: nil, error: "timeout"))
         }
     }

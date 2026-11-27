@@ -33,6 +33,7 @@ Spec 011 真人錄音 30 句：Breeze-ASR-25 MER 4.9%（apple 14.9%、qwen3-0.6b
    - 理由：輸入法本來就收得到按鍵（`flagsChanged`），不需要「輔助使用」權限；左 Shift 留給 Spec 013 英文模式切換。
    - 2026-10-26 使用者改為右 Shift：右 Command 在使用者 Mac 上無反應（原因未查）。
 2. **錄音**：在輸入法程式內以 16 kHz mono 錄進記憶體，最長 60 秒（到時自動結束）。音檔不寫入磁碟。第一次使用時系統會詢問麥克風權限（Info.plist 加 `NSMicrophoneUsageDescription`）。
+   - 2026-11-25（W26）：麥克風裝置的啟動不在主執行緒等待。`MicrophoneRecorder.start()` 只檢查權限就返回；`AVAudioEngine` 的啟動與停止都在一個專用的序列 queue 上依序執行。原因：每個輸入法程序的第一次錄音，裝置啟動在主執行緒上花了 1.2–3.0 秒，App 在這段時間等不到輸入法回應（見 Spec 034「Stage 5 紀錄」的游標轉圈項目）。裝置在返回之後才失敗時，顯示與啟動失敗相同的錯誤，並取消錄音（Spec 027 的靜音照常還原）。停止或取消之後才到的音訊不錄。
 3. **辨識**：Breeze-ASR-25，語言固定 zh。輸入法程式內以 Swift 呼叫，不依賴 Python。
    - 執行環境在 slice 1 決定：比較 whisper.cpp（Metal，Breeze GGML）與 WhisperKit（CoreML，以 whisperkittools 轉換），用 Spec 011 工具在使用者 30 句錄音上量測，選符合下方 Budget 且 MER 較低者。
    - 已決定（2026-10-26，W4）：whisper.cpp（Metal），模型 Breeze-ASR-25 GGML q5_0。
@@ -95,6 +96,7 @@ Spec 011 真人錄音 30 句：Breeze-ASR-25 MER 4.9%（apple 14.9%、qwen3-0.6b
 ### Failure and retry
 - W6：具名測試：辨識丟錯或逾時 → 不送出文字、顯示錯誤、之後按鍵正常（正向對照：成功時有送出）。
 - W7：[manual] 拒絕麥克風權限後按右 Shift：顯示錯誤，打字不受影響。
+- W26：具名測試：`MicrophoneRecorder.start()` 在裝置啟動結束前就返回（假裝置的啟動等測試放行，最多 2 秒；修正前等滿 2 秒）。啟動進行中停止或取消：立即返回，裝置最後是停止的，之後的音訊不錄。返回後才發生的裝置失敗回報一次、文字與啟動失敗相同；已取消的錄音不回報。`VoiceSession` 收到失敗時顯示「麥克風無法使用：…」、取消錄音、經 `MutingRecorder` 還原靜音並清除標記；不在錄音中時不做事。權限仍在返回前檢查（正向對照：透過 tap 的音訊照常錄到）。
 
 ### Budget
 - W8：[measure] 放開右 Shift 到文字送出，5 秒以內的句子 p50 ≤ 1.5 秒、p95 ≤ 3 秒（M1 Pro）。

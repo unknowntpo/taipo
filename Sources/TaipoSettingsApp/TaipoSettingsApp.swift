@@ -26,6 +26,10 @@ final class SettingsModel: ObservableObject {
     @Published var enabled = DecisionSettings.isEnabled() {
         didSet { DecisionSettings.setEnabled(enabled) }
     }
+    /// Spec 034 Stage 4: Clef-mini (Spec 004) or the shared Qwen3-ASR helper.
+    @Published var source = DecisionSettings.source() {
+        didSet { DecisionSettings.setSource(source) }
+    }
     @Published var learning = LearningSettings.isEnabled() {
         didSet { LearningSettings.setEnabled(learning) }
     }
@@ -112,7 +116,11 @@ struct SettingsView: View {
                 Toggle("引擎不確定時，用 Clef-mini 重新挑第一名", isOn: $model.enabled)
                 LabeledContent("模型", value: model.modelInstalled ? "Qwen3-0.6B（已安裝）" : "未安裝")
                 LabeledContent("狀態", value: model.status)
-                Text("切換立即生效，不需重新啟動輸入法。")
+                Picker("選字模型", selection: $model.source) {
+                    Text("Clef-mini（Qwen3-0.6B，在輸入法內）").tag(DecisionSource.clefMini)
+                    Text("實驗：共用 Qwen3-ASR 子程序").tag(DecisionSource.sharedQwenHelper)
+                }
+                Text("切換立即生效，不需重新啟動輸入法。共用 Qwen3-ASR 子程序只在實驗語音引擎選 Qwen3-ASR 時使用；子程序未就緒時保留引擎的順序。從 Clef-mini 改成共用後，要比較記憶體請重新啟動輸入法。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("學習") {

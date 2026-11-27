@@ -41,6 +41,7 @@ final class FakeRecorder: VoiceRecorder {
     }
     func stop() -> [Float] { stopped += 1; return samples }
     func cancel() { cancelled += 1 }
+    func snapshot(maxSamples: Int) -> [Float] { isRunning ? Array(samples.suffix(maxSamples)) : [] }
 }
 
 struct FakeError: Error {}
@@ -70,6 +71,8 @@ final class FakeHost: VoiceHost {
     private(set) var log: [String] = []
     private(set) var bar = VoiceBar.hidden
     private(set) var levels: [[Float]] = []
+    /// Spec 031: the preview text of every listening update, in order.
+    private(set) var texts: [String] = []
     var inserted: [String] { log.filter { $0.hasPrefix("insert:") }.map { String($0.dropFirst(7)) } }
     var showsError: Bool { if case .error = bar { true } else { false } }
 
@@ -79,8 +82,9 @@ final class FakeHost: VoiceHost {
         switch bar {
         case .hidden: name = "hidden"
         case .arming: name = "arming"
-        case let .listening(levels):
+        case let .listening(levels, text):
             self.levels.append(levels)
+            texts.append(text)
             if case .listening = self.bar { self.bar = bar; return }
             name = "listening"
         case .recognizing: name = "recognizing"
@@ -286,9 +290,8 @@ func fillerRemoval(input: String, expected: String) {
 
 @Test("W3: voice is available only when the switch is on and the model file is installed")
 func availability() throws {
-    let suite = "taipo-tests-\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let (defaults, suite) = try TestDefaults.make()
+    defer { TestDefaults.remove(suite) }
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("taipo-voice-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: dir) }
@@ -399,7 +402,7 @@ func availability() throws {
 extension VoiceBar {
     /// Listening with these levels, to within float rounding.
     func isListening(_ expected: [Float]) -> Bool {
-        guard case let .listening(levels) = self, levels.count == expected.count else { return false }
+        guard case let .listening(levels, _) = self, levels.count == expected.count else { return false }
         return zip(levels, expected).allSatisfy { abs($0 - $1) < 1e-5 }
     }
 }

@@ -1,0 +1,19 @@
+[
+  {"id": "QW33", "name": "score-one-candidate", "given": "版本 2 `score`：前綴與 1 個候選（示意）", "expect": "往返後相同；標頭版本 2、型別 0x03", "kind": "score", "accepted": true, "prefix": "以下是使用者正在輸入的一段文字：\n", "texts": ["這個"]},
+  {"id": "QW33", "name": "score-eight-candidates", "given": "8 個候選：中文、英文、4 位元組 UTF-8 字元與空字串（示意）", "expect": "往返後相同，順序不變", "kind": "score", "accepted": true, "prefix": "以下是使用者正在輸入的一段文字：\n今天", "texts": ["這個", "折個", "API", "Kubernetes 部署", "好 😀", "", "5k4ek7", "這個 hello"]},
+  {"id": "QW33", "name": "score-empty-prefix", "given": "前綴是空字串、2 個候選", "expect": "往返後相同", "kind": "score", "accepted": true, "prefix": "", "texts": ["a", "b"]},
+  {"id": "QW33", "name": "score-zero-candidates", "given": "0 個候選", "expect": "送出前拋錯", "kind": "score", "accepted": false, "prefix": "x", "texts": []},
+  {"id": "QW33", "name": "score-nine-candidates", "given": "9 個候選（上限 8）", "expect": "送出前拋錯", "kind": "score", "accepted": false, "prefix": "x", "texts": ["1", "2", "3", "4", "5", "6", "7", "8", "9"]},
+  {"id": "QW33", "name": "score-payload-at-cap", "given": "內容剛好 16,384 位元組（ASCII 前綴補滿）", "expect": "接受，往返後相同", "kind": "score-size", "accepted": true, "bytes": 16384},
+  {"id": "QW33", "name": "score-payload-over-cap", "given": "內容 16,385 位元組", "expect": "送出前拋錯；讀取端看到這個長度也拒絕", "kind": "score-size", "accepted": false, "bytes": 16385},
+  {"id": "QW33", "name": "scores-roundtrip", "given": "版本 2 `scores`：−1.5、−∞、0、−123.456，推論 12.5 ms", "expect": "往返後位元相同（−∞ 原樣）", "kind": "scores", "accepted": true, "scores": [-1.5, "-inf", 0, -123.456], "count": 4},
+  {"id": "QW33", "name": "scores-count-mismatch", "given": "請求 4 個候選，回應 3 個分數", "expect": "協定錯誤", "kind": "scores", "accepted": false, "scores": [-1, -2, -3], "count": 4},
+  {"id": "QW33", "name": "scores-malformed-length", "given": "`scores` 內容長度不是 12 ＋ 8 × 分數數", "expect": "協定錯誤", "kind": "scores-malformed", "accepted": false},
+  {"id": "QW33", "name": "v1-reader-score", "given": "標頭版本 1、型別 0x03（`score`）", "expect": "版本 1 讀取端：未知型別（協定錯誤）", "kind": "v1-reader", "accepted": false, "count": 3},
+  {"id": "QW33", "name": "v1-reader-scores", "given": "標頭版本 1、型別 0x84（`scores`）", "expect": "版本 1 讀取端：未知型別（協定錯誤）", "kind": "v1-reader", "accepted": false, "count": 132},
+  {"id": "QW33", "name": "score-reader-valid", "given": "讀取端：手寫的 `score` 內容，宣告 2 個候選，長度剛好（正向對照）", "expect": "接受", "kind": "score-reader", "accepted": true, "prefix": "x", "texts": ["a", "b"], "count": 2, "bytes": 0},
+  {"id": "QW33", "name": "score-reader-zero-count", "given": "讀取端：手寫的 `score` 內容宣告 0 個候選", "expect": "協定錯誤", "kind": "score-reader", "accepted": false, "prefix": "x", "texts": [], "count": 0, "bytes": 0},
+  {"id": "QW33", "name": "score-reader-nine-count", "given": "讀取端：手寫的 `score` 內容宣告並帶 9 個候選（上限 8）", "expect": "協定錯誤", "kind": "score-reader", "accepted": false, "prefix": "x", "texts": ["1", "2", "3", "4", "5", "6", "7", "8", "9"], "count": 9, "bytes": 0},
+  {"id": "QW33", "name": "score-reader-trailing-byte", "given": "讀取端：手寫的 `score` 內容在最後一個候選後多 1 個位元組", "expect": "協定錯誤", "kind": "score-reader", "accepted": false, "prefix": "x", "texts": ["a"], "count": 1, "bytes": 1},
+  {"id": "QW33", "name": "scores-body-too-long", "given": "讀取端：`scores` 宣告 1 個分數，但帶 2 個 f64", "expect": "協定錯誤", "kind": "scores-body", "accepted": false, "scores": [-1, -2], "count": 1}
+]

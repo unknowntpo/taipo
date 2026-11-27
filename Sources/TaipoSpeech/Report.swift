@@ -22,6 +22,11 @@ public struct EngineReport: Equatable, Sendable {
     /// Total processing seconds ÷ total audio seconds, over sentences with a known duration.
     public let rtf: Double?
     public let worst: [SentenceScore]
+
+    public func hidingWorst() -> EngineReport {
+        EngineReport(engine: engine, scored: scored, missing: missing, malformed: malformed,
+                     mer: mer, merS2twp: merS2twp, meanSeconds: meanSeconds, rtf: rtf, worst: [])
+    }
 }
 
 public enum Report {

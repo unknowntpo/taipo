@@ -16,6 +16,20 @@ for scheme in TaipoIMEApp TaipoSettingsApp; do
   xcodebuild -scheme "$scheme" -configuration Release -destination 'platform=macOS,arch=arm64' \
     -derivedDataPath .build/xcode -skipPackagePluginValidation -skipMacroValidation -quiet build
 done
+# Spec 033 Behavior 13: SenseVoice runs in a helper process. It only needs TaipoSherpa (no Metal),
+# so SwiftPM builds it.
+swift build -c release --product taipo-voice-helper
+HELPER_BIN="$(swift build -c release --show-bin-path)/taipo-voice-helper"
+HELPER="$APP/Contents/Helpers/TaipoVoiceHelper"
+# Spec 034 Behavior 15: Qwen3-ASR runs in TaipoQwenHelper, its own SwiftPM package (OD6 option A:
+# mlx-swift 0.33.0 next to the root package's 0.32.3). xcodebuild compiles its Metal shaders; the
+# helper loads them from Contents/Resources/TaipoQwenHelper.metallib by an explicit path.
+# Models are never downloaded here: the helper reads ~/Library/Application Support/Taipo/models/.
+(cd Packages/TaipoQwenHelper && xcodebuild -scheme TaipoQwenHelper -configuration Release \
+  -destination 'platform=macOS,arch=arm64' -derivedDataPath ../../.build/xcode-qwen \
+  -skipPackagePluginValidation -skipMacroValidation -quiet build)
+QWEN_PRODUCTS=.build/xcode-qwen/Build/Products/Release
+QWEN_HELPER="$APP/Contents/Helpers/TaipoQwenHelper"
 
 bundle_resources() {  # $1 = .app path
   cp -R "$PRODUCTS"/*.bundle "$1/Contents/Resources/"
@@ -23,11 +37,19 @@ bundle_resources() {  # $1 = .app path
 }
 
 rm -rf "$APP" "$SETTINGS"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks" "$SETTINGS/Contents/MacOS" "$SETTINGS/Contents/Resources"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks" "$APP/Contents/Helpers" "$SETTINGS/Contents/MacOS" "$SETTINGS/Contents/Resources"
 cp "$PRODUCTS/TaipoIMEApp" "$APP/Contents/MacOS/Taipo"
 # Spec 012: whisper.cpp ships as a dynamic framework (@rpath/whisper.framework); embed it.
 cp -R "$PRODUCTS/whisper.framework" "$APP/Contents/Frameworks/"
 install_name_tool -add_rpath @executable_path/../Frameworks "$APP/Contents/MacOS/Taipo"
+# Spec 033: sign the helper on its own first, ad-hoc and without hardened runtime (library
+# validation would block the sherpa-onnx dylib in ~/Library/Application Support/Taipo/runtimes/).
+# The bundle's --deep signing below signs it again the same way (ad-hoc, no runtime).
+cp "$HELPER_BIN" "$HELPER"
+codesign --force --sign - "$HELPER"
+cp "$QWEN_PRODUCTS/TaipoQwenHelper" "$QWEN_HELPER"
+cp "$QWEN_PRODUCTS/mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib" "$APP/Contents/Resources/TaipoQwenHelper.metallib"
+codesign --force --sign - "$QWEN_HELPER"
 cp Packaging/Info.plist "$APP/Contents/Info.plist"
 cp -R Packaging/*.lproj "$APP/Contents/Resources/"
 bundle_resources "$APP"
@@ -38,8 +60,10 @@ bundle_resources "$SETTINGS"
 for app in "$APP" "$SETTINGS"; do
   plutil -lint "$app/Contents/Info.plist" >/dev/null
   codesign --force --deep --sign - "$app"
-  codesign --verify --strict "$app"
+  codesign --verify --strict --deep "$app"
 done
+scripts/check-helper-signature.sh "$HELPER"
+scripts/check-helper-signature.sh "$QWEN_HELPER"
 echo "built $APP and $SETTINGS"
 [[ "${1:-}" == "--build" ]] && exit 0
 

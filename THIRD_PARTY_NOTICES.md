@@ -283,3 +283,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## OpenCC (Apache-2.0)
+
+`Sources/TaipoVoice/Resources/opencc/*.tsv` (`STPhrases.tsv`, `STPhrases_GeneratedFromRegionalPhrases.tsv`, `STCharacters.tsv`, `TWPhrases.tsv`, `TWVariantsPhrases.tsv`, `TWVariants.tsv`) are exported verbatim in plain-text form via `opencc_dict` from the Open Chinese Convert (OpenCC) `1.4.2` distribution (https://github.com/BYVoid/OpenCC), licensed under the Apache License, Version 2.0.

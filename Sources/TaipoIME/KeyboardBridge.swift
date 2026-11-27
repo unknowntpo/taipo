@@ -1,0 +1,100 @@
+import TaipoCore
+
+/// The host app's text field as an iOS keyboard sees it (`UITextDocumentProxy`), reduced to
+/// what Taipo needs, so the keyboard logic is testable on any platform (Spec 009).
+public protocol TextTarget: AnyObject {
+    func insert(_ string: String)
+    /// Replaces the current marked (composing) text; "" removes it.
+    func setMarked(_ string: String)
+    /// Commits the marked text as ordinary text.
+    func unmark()
+    func deleteBackward()
+    /// Moves the insertion point by `offset` characters (Spec 037 IV1: `.left`, `.right`).
+    func moveCursor(by offset: Int)
+}
+
+/// Connects a `CompositionSession` to a `TextTarget`: the iOS counterpart of the macOS
+/// controller's `apply` (Spec 009 K1–K5).
+public final class KeyboardBridge {
+    public let session: CompositionSession
+    private let target: TextTarget
+    private var shownMarked = ""
+
+    public init(session: CompositionSession, target: TextTarget) {
+        self.session = session
+        self.target = target
+    }
+
+    public func press(_ key: Key) {
+        let response = session.handle(key)
+        if let text = response.commit { commit(text) }
+        if !response.consumed { passThrough(key) }
+        refreshMarked()
+    }
+
+    /// A tap on candidate `index` in the candidate bar.
+    public func tapCandidate(_ index: Int) {
+        if let text = session.select(index) { commit(text) }
+        refreshMarked()
+    }
+
+    /// Commits the composition, if any, before voice input starts (Spec 037 Behavior 4).
+    public func commitComposition() {
+        if let text = session.commitComposition() { commit(text) }
+        refreshMarked()
+    }
+
+    /// Called after a short pause in typing: the deep search of Spec 006.
+    public func pause() {
+        if session.deepen() { refreshMarked() }
+    }
+
+    private func commit(_ text: String) {
+        target.setMarked(text)
+        target.unmark()
+        shownMarked = ""
+    }
+
+    private func passThrough(_ key: Key) {
+        switch key {
+        case .space: target.insert(" ")
+        case .enter: target.insert("\n")
+        case .backspace: target.deleteBackward()
+        case let .char(c): target.insert(String(c))
+        case .left: target.moveCursor(by: -1)
+        case .right: target.moveCursor(by: 1)
+        case .escape, .up, .down, .other: break
+        }
+    }
+
+    private func refreshMarked() {
+        let marked = session.markedText
+        guard marked != shownMarked else { return }
+        target.setMarked(marked)
+        shownMarked = marked
+    }
+}
+
+/// The Dachen layout drawn by the iOS keyboard: number row first (Zhuyin and tones live there).
+public enum KeyboardLayout {
+    public static let rows: [[Character]] = [
+        Array("1234567890-"),
+        Array("qwertyuiop"),
+        Array("asdfghjkl;"),
+        Array("zxcvbnm,./"),
+    ]
+}
+
+/// Spec 037 Behavior 2: the keyboard's fixed height and what its content needs.
+public enum KeyboardMetrics {
+    public static let height: Double = 330
+    public static let candidateBar: Double = 44
+    public static let keyRow: Double = 46
+    public static let keyRows = 5
+    public static let rowSpacing: Double = 9
+    public static let verticalPadding: Double = 8
+    /// 44 + 5 × 46 + 4 × 9 + 2 × 8 = 326 pt.
+    public static var contentHeight: Double {
+        candidateBar + Double(keyRows) * keyRow + Double(keyRows - 1) * rowSpacing + 2 * verticalPadding
+    }
+}

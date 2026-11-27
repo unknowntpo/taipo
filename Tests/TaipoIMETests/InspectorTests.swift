@@ -31,9 +31,8 @@ func feedRespectsSwitch() {
 
 @Test("V3: inspection defaults to off and round-trips through a preferences domain")
 func inspectorSwitch() throws {
-    let suite = "taipo-tests-\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let (defaults, suite) = try TestDefaults.make()
+    defer { TestDefaults.remove(suite) }
     #expect(!InspectorFeed.isEnabled(in: defaults))
     InspectorFeed.setEnabled(true, in: defaults)
     #expect(InspectorFeed.isEnabled(in: defaults))
@@ -78,4 +77,20 @@ func malformedInspectorNotification() {
     #expect(InspectorEvent(userInfo: ["other": "x"]) == nil)
     let valid = InspectorEvent(kind: .decode, keys: "ji3", rows: [], chosen: nil, millis: 1, note: nil)
     #expect(InspectorEvent(userInfo: valid.userInfo) == valid, "positive control")
+}
+
+@Test("Z12: InspectorFeed.publish rewrites the home prefix in a note to ~ and leaves keys and path-free notes unchanged")
+func inspectorFeedRedactsHomePathInNote() {
+    let home = FileManager.default.homeDirectoryForCurrentUser.path
+    let other = "/Users" + "/fixture"
+    var posted: [InspectorEvent] = []
+    let failing = InspectorEvent(kind: .voice, keys: "", rows: [], chosen: nil, millis: 5,
+                                 note: "失敗（找不到 \(home)/Library/Taipo/model.bin 與 \(other)/x.dylib）")
+    InspectorFeed.publish(failing, enabled: { true }) { posted.append($0) }
+    #expect(posted.first?.note == "失敗（找不到 ~/Library/Taipo/model.bin 與 ~/x.dylib）")
+
+    // Positive control: a note without a home path and the keys pass through as they are.
+    let plain = InspectorEvent(kind: .decode, keys: "ji3", rows: [], chosen: nil, millis: 1, note: "候選已更新")
+    InspectorFeed.publish(plain, enabled: { true }) { posted.append($0) }
+    #expect(posted.last == plain)
 }

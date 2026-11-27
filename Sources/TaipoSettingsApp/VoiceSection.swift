@@ -9,7 +9,25 @@ final class VoiceModel: ObservableObject {
     @Published var enabled = VoiceSettings.isEnabled() {
         didSet { VoiceSettings.setEnabled(enabled) }
     }
+    @Published var experimentalSenseVoice = VoiceSettings.isExperimentalSenseVoiceEnabled() {
+        didSet {
+            VoiceSettings.setExperimentalSenseVoiceEnabled(experimentalSenseVoice)
+            refreshAvailability()
+        }
+    }
+    /// Spec 034 Behavior 1: SenseVoice or Qwen3-ASR under the experimental flag.
+    @Published var experimentalEngine = VoiceSettings.experimentalEngine() {
+        didSet {
+            VoiceSettings.setExperimentalEngine(experimentalEngine)
+            refreshAvailability()
+        }
+    }
+    @Published var outputScript = VoiceSettings.outputScript() {
+        didSet { VoiceSettings.setOutputScript(outputScript) }
+    }
     @Published var installed = VoiceSettings.isModelInstalled()
+    @Published var senseVoiceMissing = VoiceSettings.missingSenseVoiceComponents()
+    @Published var qwenReadiness = VoiceSettings.qwenModelReadiness()
     @Published var progress: Double?
     @Published var message = ""
 
@@ -19,6 +37,21 @@ final class VoiceModel: ObservableObject {
     var status: String {
         if let progress { return String(format: "下載中 %.0f%%", progress * 100) }
         return installed ? "Breeze-ASR-25 q5_0（已安裝）" : "未安裝"
+    }
+
+    var senseVoiceStatus: String {
+        if senseVoiceMissing.isEmpty {
+            return "已就緒（按需載入、閒置 120 秒卸載）"
+        }
+        return "缺少：\(senseVoiceMissing.joined(separator: "、"))"
+    }
+
+    var qwenStatus: String { VoiceSettings.qwenStatusText(qwenReadiness) }
+
+    func refreshAvailability() {
+        installed = VoiceSettings.isModelInstalled()
+        senseVoiceMissing = VoiceSettings.missingSenseVoiceComponents()
+        qwenReadiness = VoiceSettings.qwenModelReadiness()
     }
 
     /// Downloads to a temporary name, checks size and SHA-256, then moves it into place.
@@ -112,7 +145,26 @@ struct VoiceSection: View {
             if !model.message.isEmpty { Text(model.message).font(.caption).foregroundStyle(.secondary) }
             Text("模型約 1.1 GB，存到 ~/Library/Application Support/Taipo/models/。開關關閉或模型未安裝時，右 Shift 照常運作，輸入法也不載入模型。錄音只留在記憶體，不存檔。第一次使用時系統會詢問麥克風權限。")
                 .font(.caption).foregroundStyle(.secondary)
+            Divider()
+            Toggle("實驗功能：使用實驗語音引擎", isOn: $model.experimentalSenseVoice)
+            if model.experimentalSenseVoice {
+                Picker("實驗引擎", selection: $model.experimentalEngine) {
+                    Text("SenseVoice-Small int8").tag(VoiceEngine.senseVoice)
+                    Text("Qwen3-ASR-0.6B（MLX 4-bit）").tag(VoiceEngine.qwen3ASR)
+                }
+                Picker("輸出字體", selection: $model.outputScript) {
+                    ForEach(VoiceOutputScript.allCases, id: \.self) { script in
+                        Text(script.displayName).tag(script)
+                    }
+                }
+            }
+            LabeledContent("SenseVoice 狀態", value: model.senseVoiceStatus)
+            Text("實驗引擎依賴 ~/Library/Application Support/Taipo/models/\(VoiceSettings.senseVoiceModelDirName)/ 與 ~/Library/Application Support/Taipo/runtimes/\(VoiceSettings.sherpaRuntimeDirName)/；首次按右 Shift 才載入、閒置 120 秒自動卸載，且絕不與 Breeze 同時常駐。")
+                .font(.caption).foregroundStyle(.secondary)
+            LabeledContent("Qwen3-ASR 狀態", value: model.qwenStatus)
+            Text("Qwen3-ASR 依賴 ~/Library/Application Support/Taipo/models/\(VoiceSettings.qwenModelDirName)/（約 0.7 GB，不會自動下載）；在獨立子程序內執行，閒置 120 秒結束，第一次載入時會在該目錄寫入 tokenizer.json。")
+                .font(.caption).foregroundStyle(.secondary)
         }
-        .onAppear { model.installed = VoiceSettings.isModelInstalled() }
+        .onAppear { model.refreshAvailability() }
     }
 }

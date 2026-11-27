@@ -34,7 +34,7 @@ func synth(_ sentences: [Sentence], _ options: Options) throws {
         ])
         if status != 0 { throw Failure("say failed for \(sentence.id)") }
     }
-    print("synthesized \(sentences.count) sentences into \(options.setDir.path)")
+    print("synthesized \(sentences.count) sentences into \(PrivacyScanner.redactHomePath(options.setDir.path))")
 }
 
 /// 16 kHz mono 16-bit WAV, one file per sentence; existing files are kept unless named by --redo.
@@ -51,7 +51,7 @@ func record(_ sentences: [Sentence], _ options: Options) async throws {
         AVLinearPCMIsBigEndianKey: false,
     ]
     let todo = sentences.filter { options.redo.contains($0.id) || !FileManager.default.fileExists(atPath: options.wav($0.id).path) }
-    print("\(todo.count) of \(sentences.count) sentences to record into \(options.setDir.path)")
+    print("\(todo.count) of \(sentences.count) sentences to record into \(PrivacyScanner.redactHomePath(options.setDir.path))")
     for (n, sentence) in todo.enumerated() {
         print("\n[\(n + 1)/\(todo.count)] \(sentence.id)  \(sentence.text)")
         print("Enter to start (s skip, q quit): ", terminator: "")

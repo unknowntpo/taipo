@@ -1,0 +1,22 @@
+[
+  {"id": "C6", "name": "samples-empty", "given": "0 個樣本", "expect": "往返後為 0 個樣本", "kind": "samples", "count": 0, "accepted": true},
+  {"id": "C6", "name": "samples-one", "given": "1 個樣本", "expect": "往返後位元組相同", "kind": "samples", "count": 1, "accepted": true},
+  {"id": "C6", "name": "samples-preview-window", "given": "128,000 個樣本（8 秒）", "expect": "往返後位元組相同", "kind": "samples", "count": 128000, "accepted": true},
+  {"id": "C6", "name": "samples-spec012-max", "given": "960,000 個樣本（60 秒）", "expect": "往返後位元組相同", "kind": "samples", "count": 960000, "accepted": true},
+  {"id": "C6", "name": "samples-at-cap", "given": "1,920,000 個樣本", "expect": "接受，往返後位元組相同", "kind": "samples", "count": 1920000, "accepted": true},
+  {"id": "C6", "name": "samples-over-cap", "given": "1,920,001 個樣本", "expect": "送出前拋錯，子程序沒收到資料", "kind": "samples", "count": 1920001, "accepted": false},
+  {"id": "C6", "name": "text-empty", "given": "0 位元組文字", "expect": "回傳空字串", "kind": "text", "text": "", "accepted": true},
+  {"id": "C6", "name": "text-mixed", "given": "中英混合加一個 4 位元組 UTF-8 字元", "expect": "原樣還原", "kind": "text", "text": "今天用 Swift 寫 helper 🎤 OK", "accepted": true},
+  {"id": "C6", "name": "text-at-cap", "given": "65,536 位元組文字", "expect": "接受", "kind": "text", "bytes": 65536, "accepted": true},
+  {"id": "C6", "name": "text-over-cap", "given": "65,537 位元組文字", "expect": "協定錯誤，不回傳部分文字", "kind": "text", "bytes": 65537, "accepted": false},
+  {"id": "QW8", "name": "v2-load-roundtrip", "given": "版本 2 `load`：模型目錄、語言 `Chinese`、cache 上限 33,554,432 位元組", "expect": "往返後相同；標頭版本 2；內容沒有 dylib 路徑", "kind": "qwen-load", "accepted": true, "text": "/opt/taipo/models/mlx-community-Qwen3-ASR-0.6B-4bit", "language": "Chinese", "count": 33554432},
+  {"id": "QW8", "name": "v2-load-unicode-dir", "given": "版本 2 `load`：模型目錄含中文、cache 上限 0", "expect": "往返後相同", "kind": "qwen-load", "accepted": true, "text": "/opt/模型/Qwen3-ASR", "language": "Chinese", "count": 0},
+  {"id": "QW8", "name": "v2-load-v1-reader", "given": "版本 2 `load` 交給版本 1 的讀取端", "expect": "協定錯誤（版本不符）", "kind": "qwen-load-v1-reader", "accepted": false, "text": "/opt/m", "language": "Chinese", "count": 1},
+  {"id": "QW8", "name": "v2-transcribe-empty", "given": "版本 2 `transcribe`，0 個樣本", "expect": "除了版本欄位，與版本 1 位元組相同", "kind": "v2-samples", "accepted": true, "count": 0},
+  {"id": "QW8", "name": "v2-transcribe-preview-window", "given": "版本 2 `transcribe`，128,000 個樣本（8 秒）", "expect": "除了版本欄位，與版本 1 位元組相同", "kind": "v2-samples", "accepted": true, "count": 128000},
+  {"id": "QW8", "name": "v2-transcribe-chunk-max", "given": "版本 2 `transcribe`，160,000 個樣本（一段的上限）", "expect": "除了版本欄位，與版本 1 位元組相同", "kind": "v2-samples", "accepted": true, "count": 160000},
+  {"id": "QW8", "name": "v2-text-mixed", "given": "版本 2 `text`：中英混合加一個 4 位元組 UTF-8 字元（示意）", "expect": "除了版本欄位，與版本 1 位元組相同；版本 2 讀取端原樣還原", "kind": "v2-text", "accepted": true, "text": "用 Kubernetes 部署 API 😀"},
+  {"id": "QW8", "name": "v2-text-empty", "given": "版本 2 `text`：0 位元組", "expect": "除了版本欄位，與版本 1 位元組相同", "kind": "v2-text", "accepted": true, "text": ""},
+  {"id": "QW8", "name": "v2-text-v1-reader", "given": "版本 2 `text` 交給版本 1 的讀取端，版本 1 `text` 交給版本 2 的讀取端", "expect": "兩者都是協定錯誤，不回傳文字", "kind": "v2-text-cross", "accepted": false, "text": "部分"},
+  {"id": "QW8", "name": "v2-error-gpu", "given": "版本 2 `error`：GPU 不可用", "expect": "往返後相同，代碼 5", "kind": "v2-error", "accepted": true, "count": 5}
+]

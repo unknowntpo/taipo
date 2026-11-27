@@ -39,11 +39,12 @@ Builds on: Spec 001
 6. **Backspace**：刪掉 buffer 最後一鍵；buffer 為空時交給 App。
 7. **↑／↓**：buffer 非空時移動選擇（不循環）；為空時交給 App。
 8. **學習**：送出的候選不是第一名時，呼叫 `Decoder.learn(input: buffer, chosen:)`；送出第一名時不學習。
-9. **其他鍵**（如 `!`、`?`、Tab、方向鍵 ←→、任何帶 ⌘／⌃／⌥ 的鍵）：buffer 非空時先送出選中的候選，再把該鍵交給 App。
+9. **其他鍵**（如 `!`、`?`、Tab、任何帶 ⌘／⌃／⌥ 的鍵）：buffer 非空時先送出選中的候選，再把該鍵交給 App。
 10. **語言 hint**：每次送出後，把送出候選的語言當作下一次解碼的 `previousLanguage`。
 11. **大寫**：buffer 第一鍵為大寫、送出的候選是英文詞庫或使用者詞時，首字母轉大寫。
 12. **失焦**：輸入法被切走或 App 失焦時，送出選中的候選。
 13. **安裝**：`scripts/install-ime.sh` 建置 `Taipo.app`（ad-hoc 簽章），放到 `~/Library/Input Methods/`。啟用輸入法由使用者在「系統設定」操作。
+14. **←／→**（無 ⌘／⌃／⌥ 修飾）：buffer 非空時吃掉這個鍵，不送出、不學習，組字區、候選與選擇都不變（組字區內的游標移動不在本 spec 範圍）；buffer 為空時交給 App。2026-11-26 Owner 核准：組字中按 ←→ 會整段送出，底線消失、無法回頭改字；↓ 選了非第一名再按 ← 還會學習。
 
 ## Acceptance
 
@@ -76,6 +77,7 @@ Builds on: Spec 001
 - I27：Backspace 可刪掉當一聲用的空白。見測試計畫。
 - I28：buffer 為空時，所有控制鍵都交給 App。見測試計畫。
 - I29：↓ 超過最後一個後再 ↑，回到前一個。見測試計畫。
+- I30：組字中按 ←／→ 不送出、不學習，組字區與候選不變；buffer 為空時交給 App。見測試計畫與具名測試。
 
 ### Budget
 - I17：[measure] 每次按鍵處理（含解碼）p95 ≤ 16 ms（一個 60 Hz frame）。實測（2026-10-17）：1.91 ms，n=1740。`swift run -c release taipo-bench session`
@@ -127,6 +129,10 @@ Builds on: Spec 001
 | I27 | backspace-removes-tone-space | `up{Space}{BS}` | 組字區 = up |
 | I28 | empty-buffer-control-keys-pass | `{Up}{Down}{Esc}{BS}{Enter}{Space}` | 送出 = （無）; 最後一鍵交給 App |
 | I29 | up-after-clamp | `hrllo{Down}{Down}{Up}` | 組字區 = hello |
+| I30 | left-right-keep-composition | `ji3{Left}{Right}` | 組字區 = 我; 送出 = （無）; 最後一鍵被吃掉 |
+| I30 | left-keeps-selection | `ji3{Down}{Left}` | 組字區 = 婐; 送出 = （無）; 最後一鍵被吃掉 |
+| I30 | left-after-down-does-not-learn | `up{Space}{Down}{Left}{Esc}up{Space}` | 組字區 = 因; 送出 = （無） |
+| I30 | left-right-empty-pass | `{Left}{Right}` | 送出 = （無）; 最後一鍵交給 App |
 <!-- test-plan:end -->
 
 ## 簡化審查

@@ -56,6 +56,11 @@ public final class MutingRecorder: VoiceRecorder {
         return samples
     }
 
+    /// Spec 031 Behavior 9: snapshots pass through; muting is unaffected.
+    public func snapshot(maxSamples: Int) -> [Float] {
+        inner.snapshot(maxSamples: maxSamples)
+    }
+
     public func cancel() {
         inner.cancel()
         restore()

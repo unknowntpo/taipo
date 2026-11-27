@@ -44,9 +44,8 @@ func decide(_ session: CompositionSession, _ decider: FakeDecider, enabled: Bool
 
 @Test("D1: the switch defaults to off and round-trips through a preferences domain")
 func toggleRoundTrip() throws {
-    let suite = "taipo-tests-\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let (defaults, suite) = try TestDefaults.make()
+    defer { TestDefaults.remove(suite) }
     #expect(!DecisionSettings.isEnabled(in: defaults))
     DecisionSettings.setEnabled(true, in: defaults)
     #expect(DecisionSettings.isEnabled(in: UserDefaults(suiteName: suite)))

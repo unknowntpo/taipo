@@ -35,6 +35,12 @@ public struct InspectorEvent: Codable, Sendable, Equatable {
         self.note = note
     }
 
+    /// The same event with the user's home prefix in `note` rewritten to `~`.
+    func redactingHomePathInNote() -> InspectorEvent {
+        InspectorEvent(kind: kind, keys: keys, rows: rows, chosen: chosen, millis: millis,
+                       note: note.map(VoicePrivacyLog.redactHomePath))
+    }
+
     public static func rows(from candidates: [Candidate], lm: [Double]? = nil, limit: Int = 8) -> [Row] {
         candidates.prefix(limit).enumerated().map { i, c in
             Row(text: c.text, language: c.language.rawValue, source: c.source.rawValue,
@@ -76,10 +82,13 @@ public enum InspectorFeed {
     public static func publish(_ event: InspectorEvent, enabled: () -> Bool = { isEnabled() },
                                post: (InspectorEvent) -> Void = postDistributed) {
         guard enabled() else { return }
-        post(event)
+        // Spec 030 Z12: a note can carry an error message with a file path; never send the home path.
+        post(event.redactingHomePathInNote())
     }
 
     public static func postDistributed(_ event: InspectorEvent) {
+        #if os(macOS)
         DistributedNotificationCenter.default().postNotificationName(name, object: nil, userInfo: event.userInfo, deliverImmediately: true)
+        #endif
     }
 }

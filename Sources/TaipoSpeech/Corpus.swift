@@ -17,18 +17,40 @@ public struct ResultRecord: Codable, Equatable, Sendable {
     public let text: String
     public let seconds: Double
     public let audioSeconds: Double?
+    public let firstTokenMs: Double?
+    public let endpointLatencyMs: Double?
+    public let endpoints: Int?
+    public let rule2Seconds: Double?
 
     enum CodingKeys: String, CodingKey {
         case id, engine, text, seconds
         case audioSeconds = "audio_seconds"
+        case firstTokenMs = "first_token_ms"
+        case endpointLatencyMs = "endpoint_latency_ms"
+        case endpoints
+        case rule2Seconds = "rule2_s"
     }
 
-    public init(id: String, engine: String, text: String, seconds: Double, audioSeconds: Double?) {
+    public init(
+        id: String,
+        engine: String,
+        text: String,
+        seconds: Double,
+        audioSeconds: Double?,
+        firstTokenMs: Double? = nil,
+        endpointLatencyMs: Double? = nil,
+        endpoints: Int? = nil,
+        rule2Seconds: Double? = nil
+    ) {
         self.id = id
         self.engine = engine
         self.text = text
         self.seconds = seconds
         self.audioSeconds = audioSeconds
+        self.firstTokenMs = firstTokenMs
+        self.endpointLatencyMs = endpointLatencyMs
+        self.endpoints = endpoints
+        self.rule2Seconds = rule2Seconds
     }
 }
 

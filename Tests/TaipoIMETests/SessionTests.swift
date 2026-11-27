@@ -34,6 +34,8 @@ func parseKeys(_ script: String) -> [Key] {
             case "BS": keys.append(.backspace)
             case "Up": keys.append(.up)
             case "Down": keys.append(.down)
+            case "Left": keys.append(.left)
+            case "Right": keys.append(.right)
             default: keys.append(.other)
             }
             rest = rest[rest.index(after: close)...]
@@ -228,4 +230,26 @@ func deepenNoOp() throws {
     for key in parseKeys("su3cl3ji3") { _ = exact.handle(key) }
     #expect(!exact.deepen())
     #expect(exact.markedText == "你好我")
+}
+
+@Test("I30: ←/→ while composing keep the composition")
+func leftRightKeepComposition() throws {
+    let session = try makeSession()
+    for key in parseKeys("ji3{Down}") { _ = session.handle(key) }
+    let candidates = session.displayCandidates
+    for key in parseKeys("{Left}{Right}{Left}") {
+        #expect(session.handle(key) == Response(consumed: true, commit: nil))
+    }
+    #expect(session.buffer == "ji3")
+    #expect(session.markedText == "婐")
+    #expect(session.displayCandidates == candidates)
+    #expect(session.commitComposition() == "婐")
+}
+
+@Test("I30: ←/→ with an empty buffer pass to the app")
+func leftRightEmptyPass() throws {
+    let session = try makeSession()
+    for key in parseKeys("{Left}{Right}") {
+        #expect(session.handle(key) == Response(consumed: false, commit: nil))
+    }
 }

@@ -21,8 +21,32 @@ public enum DecisionSettings {
 
     public static func setEnabled(_ value: Bool, in defaults: UserDefaults? = sharedDefaults) {
         defaults?.set(value, forKey: enabledKey)
+        #if os(macOS)
         DistributedNotificationCenter.default().postNotificationName(changed, object: nil, deliverImmediately: true)
+        #endif
     }
+
+    /// Spec 034 Stage 4: which model makes the decision. Absent or unknown means `ClefMini` (Spec 004).
+    public static let sourceKey = "decisionModelSource"
+
+    public static func source(in defaults: UserDefaults? = sharedDefaults) -> DecisionSource {
+        defaults?.string(forKey: sourceKey).flatMap(DecisionSource.init(rawValue:)) ?? .clefMini
+    }
+
+    public static func setSource(_ value: DecisionSource, in defaults: UserDefaults? = sharedDefaults) {
+        defaults?.set(value.rawValue, forKey: sourceKey)
+        #if os(macOS)
+        DistributedNotificationCenter.default().postNotificationName(changed, object: nil, deliverImmediately: true)
+        #endif
+    }
+}
+
+/// Spec 034 Stage 4: the decision model's source.
+public enum DecisionSource: String, Sendable, CaseIterable {
+    /// Spec 004: Qwen3-0.6B in the IME process.
+    case clefMini = "clef-mini"
+    /// Spec 034 OD11 plan C: Qwen3-ASR's text decoder in TaipoQwenHelper, shared with voice.
+    case sharedQwenHelper = "shared-qwen-helper"
 }
 
 /// Picks the candidate the user most likely meant. Returns an index into `candidates`,
@@ -51,6 +75,10 @@ extension CandidateDecider {
 
 public enum DecisionPolicy {
     public static let maxCandidates = 5
+    /// Spec 004 Behavior 2: the prompt before the context (the same literal as `ClefMini.languageScores`).
+    public static let languagePrompt = "以下是使用者正在輸入的一段文字：\n"
+    /// Spec 004: λ (the same value as `ClefMini.defaultLambda`).
+    public static let defaultLambda = 2.0
 
     /// Spec 004 D3: only ask the model when the engine is unsure. (A tail-first exclusion was
     /// dropped: no tail in 4,500 corpus inputs had a close or cross-language runner-up.)

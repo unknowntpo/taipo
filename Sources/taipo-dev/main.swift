@@ -2,7 +2,8 @@ import Foundation
 
 // Repository gates (see docs/process/workflow.md):
 //   taipo-dev render-test-plan [--check]   render case files into specs; --check fails on drift
-//   taipo-dev check-traceability            every untagged acceptance ID has a test or case row
+//   taipo-dev check-traceability            every untagged acceptance ID (one or two capital letters + digits,
+//                                           e.g. C6 or QW8; Spec 034 Behavior 14) has a test or case row
 
 let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
 let marker = try! NSRegularExpression(pattern: #"<!-- test-plan:start (\S+) -->\n[\s\S]*?<!-- test-plan:end -->"#)
@@ -61,9 +62,20 @@ let marker = try! NSRegularExpression(pattern: #"<!-- test-plan:start (\S+) -->\
     return lines.joined(separator: "\n")
 }
 
+/// Spec 031: behaviour cases described in prose (`given` / `expect`), with test parameters alongside.
+@MainActor func renderGivenTable(_ rows: [[String: Any]]) -> String {
+    var lines = ["| ID | Case | Given | Expect |", "| --- | --- | --- | --- |"]
+    for row in rows {
+        let cells = ["id", "name", "given", "expect"].map { row[$0] as? String ?? "?" }
+        lines.append("| " + cells.joined(separator: " | ") + " |")
+    }
+    return lines.joined(separator: "\n")
+}
+
 @MainActor func renderTable(_ path: String) throws -> String {
     let rows = try caseRows(path)
     if rows.first?["keys"] != nil { return renderSessionTable(rows) }
+    if rows.first?["given"] != nil { return renderGivenTable(rows) }
     var lines = ["| ID | Case | Input | Prev | Learn first | Expect |", "| --- | --- | --- | --- | --- | --- |"]
     for row in try caseRows(path) {
         let learn = (row["learn"] as? [[String]])?.map { "\($0[0])→\($0[1])" }.joined(separator: ", ") ?? "—"
@@ -101,7 +113,7 @@ let marker = try! NSRegularExpression(pattern: #"<!-- test-plan:start (\S+) -->\
 
 @MainActor func checkTraceability() throws -> Int32 {
     let tests = try testSources()
-    let idLine = try NSRegularExpression(pattern: #"^- ([A-Z]\d+)[:：](.*)$"#, options: .anchorsMatchLines)
+    let idLine = try NSRegularExpression(pattern: #"^- ([A-Z]{1,2}\d+)[:：](.*)$"#, options: .anchorsMatchLines)
     var missing: [String] = []
     var checked = 0
     for spec in try specs() {

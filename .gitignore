@@ -17,3 +17,12 @@ Data/raw/
 *.profraw
 results/
 models/
+
+# Spec 032 Stage A Python scripts
+scripts/asr/ctc_bias/__pycache__/
+
+# Spec 037: iOS assets from scripts/ios/prepare-assets.sh and the generated Xcode project
+iOS/Vendor/
+iOS/*.xcodeproj/
+*.xcframework/
+*.onnx

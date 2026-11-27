@@ -1,0 +1,114 @@
+[
+  {
+    "id": "QW5",
+    "name": "ascii-ascii",
+    "given": "`API`｜`Gateway`（示意）",
+    "expect": "`API Gateway`（加一個空格）",
+    "texts": [
+      "API",
+      "Gateway"
+    ],
+    "joined": "API Gateway"
+  },
+  {
+    "id": "QW5",
+    "name": "digit-letter",
+    "given": "`v2`｜`beta`（示意）",
+    "expect": "`v2 beta`",
+    "texts": [
+      "v2",
+      "beta"
+    ],
+    "joined": "v2 beta"
+  },
+  {
+    "id": "QW5",
+    "name": "zh-en",
+    "given": "`用`｜`Kubernetes`（示意）",
+    "expect": "`用Kubernetes`（不加）",
+    "texts": [
+      "用",
+      "Kubernetes"
+    ],
+    "joined": "用Kubernetes"
+  },
+  {
+    "id": "QW5",
+    "name": "en-zh",
+    "given": "`Kubernetes`｜`部署`（示意）",
+    "expect": "`Kubernetes部署`",
+    "texts": [
+      "Kubernetes",
+      "部署"
+    ],
+    "joined": "Kubernetes部署"
+  },
+  {
+    "id": "QW5",
+    "name": "zh-zh",
+    "given": "`今天`｜`下午`（示意）",
+    "expect": "`今天下午`",
+    "texts": [
+      "今天",
+      "下午"
+    ],
+    "joined": "今天下午"
+  },
+  {
+    "id": "QW5",
+    "name": "punct-left",
+    "given": "`好。`｜`OK`（示意）",
+    "expect": "`好。OK`（標點旁不加）",
+    "texts": [
+      "好。",
+      "OK"
+    ],
+    "joined": "好。OK"
+  },
+  {
+    "id": "QW5",
+    "name": "punct-right",
+    "given": "`OK`｜`, go`（示意）",
+    "expect": "`OK, go`（標點旁不加）",
+    "texts": [
+      "OK",
+      ", go"
+    ],
+    "joined": "OK, go"
+  },
+  {
+    "id": "QW5",
+    "name": "empty-middle",
+    "given": "`API`｜空｜`Gateway`",
+    "expect": "`API Gateway`（只有一個空格）",
+    "texts": [
+      "API",
+      "",
+      "Gateway"
+    ],
+    "joined": "API Gateway"
+  },
+  {
+    "id": "QW5",
+    "name": "empty-edges",
+    "given": "空｜`API`｜空",
+    "expect": "`API`（沒有多餘空格）",
+    "texts": [
+      "",
+      "API",
+      ""
+    ],
+    "joined": "API"
+  },
+  {
+    "id": "QW5",
+    "name": "all-empty",
+    "given": "空｜空",
+    "expect": "空字串",
+    "texts": [
+      "",
+      ""
+    ],
+    "joined": ""
+  }
+]

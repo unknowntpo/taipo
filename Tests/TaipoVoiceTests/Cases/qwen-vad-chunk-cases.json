@@ -1,0 +1,1086 @@
+[
+  {
+    "id": "QW3",
+    "name": "digital-silence-10s",
+    "given": "10 秒數位靜音（合成）",
+    "expect": "0 個請求",
+    "signal": [
+      [
+        "silence",
+        500,
+        0
+      ]
+    ],
+    "expectRequests": 0
+  },
+  {
+    "id": "QW3",
+    "name": "white-noise-60dbfs-10s",
+    "given": "10 秒 −60 dBFS 白雜訊（合成）",
+    "expect": "0 個請求",
+    "signal": [
+      [
+        "noise",
+        500,
+        -60
+      ]
+    ],
+    "expectRequests": 0
+  },
+  {
+    "id": "QW3",
+    "name": "white-noise-40dbfs-10s",
+    "given": "10 秒 −40 dBFS 白雜訊（合成）",
+    "expect": "0 個請求",
+    "signal": [
+      [
+        "noise",
+        500,
+        -40
+      ]
+    ],
+    "expectRequests": 0
+  },
+  {
+    "id": "QW3",
+    "name": "tone-bursts-control-10s",
+    "given": "10 秒：−30 dBFS 300 Hz 間歇音與 −60 dBFS 白雜訊交替（正向對照）",
+    "expect": "1 個請求",
+    "signal": [
+      [
+        "tone",
+        25,
+        -30
+      ],
+      [
+        "noise",
+        25,
+        -60
+      ]
+    ],
+    "repeat": 10,
+    "expectRequests": 1
+  },
+  {
+    "id": "QW3",
+    "name": "absolute-threshold-minus-1db",
+    "given": "2 秒：90 框格 −80 dBFS、10 框格 −51 dBFS（絕對門檻 −50 的 −1 dB）",
+    "expect": "0 個請求",
+    "signal": [
+      [
+        "const",
+        45,
+        -80
+      ],
+      [
+        "const",
+        10,
+        -51
+      ],
+      [
+        "const",
+        45,
+        -80
+      ]
+    ],
+    "expectRequests": 0,
+    "expectSpeechFrames": 0
+  },
+  {
+    "id": "QW3",
+    "name": "absolute-threshold-plus-1db",
+    "given": "2 秒：90 框格 −80 dBFS、10 框格 −49 dBFS（絕對門檻的 ＋1 dB）",
+    "expect": "1 個請求",
+    "signal": [
+      [
+        "const",
+        45,
+        -80
+      ],
+      [
+        "const",
+        10,
+        -49
+      ],
+      [
+        "const",
+        45,
+        -80
+      ]
+    ],
+    "expectRequests": 1,
+    "expectSpeechFrames": 10
+  },
+  {
+    "id": "QW3",
+    "name": "relative-threshold-minus-1db",
+    "given": "2 秒：90 框格 −40 dBFS、10 框格 −31 dBFS（相對門檻 雜訊底＋10 dB 的 −1 dB）",
+    "expect": "0 個請求",
+    "signal": [
+      [
+        "const",
+        45,
+        -40
+      ],
+      [
+        "const",
+        10,
+        -31
+      ],
+      [
+        "const",
+        45,
+        -40
+      ]
+    ],
+    "expectRequests": 0,
+    "expectSpeechFrames": 0
+  },
+  {
+    "id": "QW3",
+    "name": "relative-threshold-plus-1db",
+    "given": "2 秒：90 框格 −40 dBFS、10 框格 −29 dBFS（相對門檻的 ＋1 dB）",
+    "expect": "1 個請求",
+    "signal": [
+      [
+        "const",
+        45,
+        -40
+      ],
+      [
+        "const",
+        10,
+        -29
+      ],
+      [
+        "const",
+        45,
+        -40
+      ]
+    ],
+    "expectRequests": 1,
+    "expectSpeechFrames": 10
+  },
+  {
+    "id": "QW18",
+    "name": "speech-7-frames",
+    "given": "2 秒：93 框格 −80 dBFS、7 框格 −30 dBFS（140 ms）",
+    "expect": "0 個請求（需要 8 個框格）",
+    "signal": [
+      [
+        "const",
+        50,
+        -80
+      ],
+      [
+        "const",
+        7,
+        -30
+      ],
+      [
+        "const",
+        43,
+        -80
+      ]
+    ],
+    "expectRequests": 0,
+    "expectSpeechFrames": 7,
+    "expectRequired": 8
+  },
+  {
+    "id": "QW18",
+    "name": "speech-8-frames",
+    "given": "2 秒：92 框格 −80 dBFS、8 框格 −30 dBFS（160 ms）",
+    "expect": "1 個請求",
+    "signal": [
+      [
+        "const",
+        50,
+        -80
+      ],
+      [
+        "const",
+        8,
+        -30
+      ],
+      [
+        "const",
+        42,
+        -80
+      ]
+    ],
+    "expectRequests": 1,
+    "expectSpeechFrames": 8,
+    "expectRequired": 8
+  },
+  {
+    "id": "QW18",
+    "name": "short-rule-49-frames",
+    "given": "49 框格：10 框格 −45 dBFS、39 框格 −52 dBFS（短錄音規則）",
+    "expect": "1 個請求（只看 −50 dBFS）",
+    "signal": [
+      [
+        "const",
+        20,
+        -52
+      ],
+      [
+        "const",
+        10,
+        -45
+      ],
+      [
+        "const",
+        19,
+        -52
+      ]
+    ],
+    "expectRequests": 1,
+    "expectSpeechFrames": 10,
+    "expectRequired": 8
+  },
+  {
+    "id": "QW18",
+    "name": "standard-rule-50-frames",
+    "given": "50 框格：10 框格 −45 dBFS、40 框格 −52 dBFS（一般規則）",
+    "expect": "0 個請求（需高於雜訊底＋10 dB）",
+    "signal": [
+      [
+        "const",
+        20,
+        -52
+      ],
+      [
+        "const",
+        10,
+        -45
+      ],
+      [
+        "const",
+        20,
+        -52
+      ]
+    ],
+    "expectRequests": 0,
+    "expectSpeechFrames": 0,
+    "expectRequired": 8
+  },
+  {
+    "id": "QW18",
+    "name": "short-spread-5db",
+    "given": "30 框格：10 框格 −44 dBFS、20 框格 −49 dBFS（最大−雜訊底 5 dB）",
+    "expect": "0 個請求",
+    "signal": [
+      [
+        "const",
+        10,
+        -49
+      ],
+      [
+        "const",
+        10,
+        -44
+      ],
+      [
+        "const",
+        10,
+        -49
+      ]
+    ],
+    "expectRequests": 0,
+    "expectSpeechFrames": 0
+  },
+  {
+    "id": "QW18",
+    "name": "short-spread-7db",
+    "given": "30 框格：10 框格 −42 dBFS、20 框格 −49 dBFS（最大−雜訊底 7 dB）",
+    "expect": "1 個請求",
+    "signal": [
+      [
+        "const",
+        10,
+        -49
+      ],
+      [
+        "const",
+        10,
+        -42
+      ],
+      [
+        "const",
+        10,
+        -49
+      ]
+    ],
+    "expectRequests": 1,
+    "expectSpeechFrames": 30,
+    "expectRequired": 8
+  },
+  {
+    "id": "QW18",
+    "name": "short-half-minus-1",
+    "given": "10 框格：4 框格 −40 dBFS、6 框格 −60 dBFS（需要 ⌈10÷2⌉＝5）",
+    "expect": "0 個請求",
+    "signal": [
+      [
+        "const",
+        3,
+        -60
+      ],
+      [
+        "const",
+        4,
+        -40
+      ],
+      [
+        "const",
+        3,
+        -60
+      ]
+    ],
+    "expectRequests": 0,
+    "expectSpeechFrames": 4,
+    "expectRequired": 5
+  },
+  {
+    "id": "QW18",
+    "name": "short-half-exact",
+    "given": "10 框格：5 框格 −40 dBFS、5 框格 −60 dBFS",
+    "expect": "1 個請求",
+    "signal": [
+      [
+        "const",
+        3,
+        -60
+      ],
+      [
+        "const",
+        5,
+        -40
+      ],
+      [
+        "const",
+        2,
+        -60
+      ]
+    ],
+    "expectRequests": 1,
+    "expectSpeechFrames": 5,
+    "expectRequired": 5
+  },
+  {
+    "id": "QW18",
+    "name": "short-half-odd-minus-1",
+    "given": "9 框格：3 框格 −60、4 框格 −40、2 框格 −60 dBFS（需要 ⌈9÷2⌉＝5，向上取整）",
+    "expect": "0 個請求",
+    "signal": [
+      [
+        "const",
+        3,
+        -60
+      ],
+      [
+        "const",
+        4,
+        -40
+      ],
+      [
+        "const",
+        2,
+        -60
+      ]
+    ],
+    "expectRequests": 0,
+    "expectSpeechFrames": 4,
+    "expectRequired": 5
+  },
+  {
+    "id": "QW18",
+    "name": "short-half-odd-exact",
+    "given": "9 框格：2 框格 −60、5 框格 −40、2 框格 −60 dBFS",
+    "expect": "1 個請求",
+    "signal": [
+      [
+        "const",
+        2,
+        -60
+      ],
+      [
+        "const",
+        5,
+        -40
+      ],
+      [
+        "const",
+        2,
+        -60
+      ]
+    ],
+    "expectRequests": 1,
+    "expectSpeechFrames": 5,
+    "expectRequired": 5
+  },
+  {
+    "id": "QW18",
+    "name": "floor-rank-minus-1db",
+    "given": "55 框格：5 框格 −80、40 框格 −45、10 框格 −36 dBFS（雜訊底取第 ⌈5.5⌉＝6 名＝−45；門檻 −35 的 −1 dB）",
+    "expect": "0 個請求",
+    "signal": [
+      [
+        "const",
+        5,
+        -80
+      ],
+      [
+        "const",
+        40,
+        -45
+      ],
+      [
+        "const",
+        10,
+        -36
+      ]
+    ],
+    "expectRequests": 0,
+    "expectSpeechFrames": 0
+  },
+  {
+    "id": "QW18",
+    "name": "floor-rank-plus-1db",
+    "given": "55 框格：5 框格 −80、40 框格 −45、10 框格 −34 dBFS（門檻 −35 的 ＋1 dB）",
+    "expect": "1 個請求",
+    "signal": [
+      [
+        "const",
+        5,
+        -80
+      ],
+      [
+        "const",
+        40,
+        -45
+      ],
+      [
+        "const",
+        10,
+        -34
+      ]
+    ],
+    "expectRequests": 1,
+    "expectSpeechFrames": 10,
+    "expectRequired": 8
+  },
+  {
+    "id": "QW18",
+    "name": "under-one-frame",
+    "given": "319 個樣本 −20 dBFS（不到一個框格）",
+    "expect": "0 個請求，不崩潰",
+    "signal": [],
+    "tailSamples": 319,
+    "tailDB": -20,
+    "expectRequests": 0
+  },
+  {
+    "id": "QW18",
+    "name": "empty",
+    "given": "0 個樣本",
+    "expect": "0 個請求，不崩潰",
+    "signal": [],
+    "expectRequests": 0
+  },
+  {
+    "id": "QW9",
+    "name": "trim-middle",
+    "given": "3 秒：0–49 框格 −80、50–99 框格 −30、100–149 框格 −80 dBFS",
+    "expect": "1 段，樣本 12,800..<35,200（兩端各留 200 ms）",
+    "signal": [
+      [
+        "const",
+        50,
+        -80
+      ],
+      [
+        "const",
+        50,
+        -30
+      ],
+      [
+        "const",
+        50,
+        -80
+      ]
+    ],
+    "expectRequests": 1,
+    "expectChunks": [
+      [
+        12800,
+        22400
+      ]
+    ]
+  },
+  {
+    "id": "QW9",
+    "name": "trim-speech-at-start",
+    "given": "3 秒：人聲從第 0 個樣本開始（0–49 框格）",
+    "expect": "1 段，樣本 0..<19,200（開頭不越界）",
+    "signal": [
+      [
+        "const",
+        50,
+        -30
+      ],
+      [
+        "const",
+        100,
+        -80
+      ]
+    ],
+    "expectRequests": 1,
+    "expectChunks": [
+      [
+        0,
+        19200
+      ]
+    ]
+  },
+  {
+    "id": "QW9",
+    "name": "trim-speech-at-end",
+    "given": "3 秒＋100 個樣本：人聲到最後一個完整框格（100–149 框格）",
+    "expect": "1 段，樣本 28,800..<48,100（結尾不越界）",
+    "signal": [
+      [
+        "const",
+        100,
+        -80
+      ],
+      [
+        "const",
+        50,
+        -30
+      ]
+    ],
+    "tailSamples": 100,
+    "tailDB": -30,
+    "expectRequests": 1,
+    "expectChunks": [
+      [
+        28800,
+        19300
+      ]
+    ]
+  },
+  {
+    "id": "QW4",
+    "name": "samples-0",
+    "given": "0 個樣本",
+    "expect": "0 個請求",
+    "signal": [],
+    "expectRequests": 0
+  },
+  {
+    "id": "QW4",
+    "name": "samples-159999",
+    "given": "159,999 個樣本（人聲到結尾）",
+    "expect": "1 段 159,999",
+    "signal": [
+      [
+        "const",
+        100,
+        -30
+      ],
+      [
+        "const",
+        60,
+        -80
+      ],
+      [
+        "const",
+        339,
+        -30
+      ]
+    ],
+    "tailSamples": 319,
+    "tailDB": -30,
+    "expectRequests": 1,
+    "expectChunks": [
+      [
+        0,
+        159999
+      ]
+    ]
+  },
+  {
+    "id": "QW4",
+    "name": "samples-160000",
+    "given": "160,000 個樣本",
+    "expect": "1 段 160,000",
+    "signal": [
+      [
+        "const",
+        100,
+        -30
+      ],
+      [
+        "const",
+        60,
+        -80
+      ],
+      [
+        "const",
+        340,
+        -30
+      ]
+    ],
+    "expectRequests": 1,
+    "expectChunks": [
+      [
+        0,
+        160000
+      ]
+    ]
+  },
+  {
+    "id": "QW4",
+    "name": "samples-160001",
+    "given": "160,001 個樣本；5–10 秒內沒有非人聲框格",
+    "expect": "在 160,000 硬切；1 個樣本的尾段沒有完整框格，不送出：1 段",
+    "signal": [
+      [
+        "const",
+        100,
+        -30
+      ],
+      [
+        "const",
+        60,
+        -80
+      ],
+      [
+        "const",
+        340,
+        -30
+      ]
+    ],
+    "tailSamples": 1,
+    "tailDB": -30,
+    "expectRequests": 1,
+    "expectChunks": [
+      [
+        0,
+        160000
+      ]
+    ]
+  },
+  {
+    "id": "QW4",
+    "name": "samples-960000",
+    "given": "960,000 個樣本（60 秒）；每段 5–10 秒內沒有非人聲框格",
+    "expect": "6 段，各 160,000（硬切）",
+    "signal": [
+      [
+        "const",
+        100,
+        -30
+      ],
+      [
+        "const",
+        60,
+        -80
+      ],
+      [
+        "const",
+        340,
+        -30
+      ]
+    ],
+    "repeat": 6,
+    "expectRequests": 6,
+    "expectChunks": [
+      [
+        0,
+        160000
+      ],
+      [
+        160000,
+        160000
+      ],
+      [
+        320000,
+        160000
+      ],
+      [
+        480000,
+        160000
+      ],
+      [
+        640000,
+        160000
+      ],
+      [
+        800000,
+        160000
+      ]
+    ]
+  },
+  {
+    "id": "QW4",
+    "name": "samples-1920000",
+    "given": "1,920,000 個樣本（120 秒）",
+    "expect": "12 段，各 160,000（硬切）",
+    "signal": [
+      [
+        "const",
+        100,
+        -30
+      ],
+      [
+        "const",
+        60,
+        -80
+      ],
+      [
+        "const",
+        340,
+        -30
+      ]
+    ],
+    "repeat": 12,
+    "expectRequests": 12,
+    "expectChunks": [
+      [
+        0,
+        160000
+      ],
+      [
+        160000,
+        160000
+      ],
+      [
+        320000,
+        160000
+      ],
+      [
+        480000,
+        160000
+      ],
+      [
+        640000,
+        160000
+      ],
+      [
+        800000,
+        160000
+      ],
+      [
+        960000,
+        160000
+      ],
+      [
+        1120000,
+        160000
+      ],
+      [
+        1280000,
+        160000
+      ],
+      [
+        1440000,
+        160000
+      ],
+      [
+        1600000,
+        160000
+      ],
+      [
+        1760000,
+        160000
+      ]
+    ]
+  },
+  {
+    "id": "QW4",
+    "name": "quietest-frame-wins",
+    "given": "15 秒；5–10 秒內有 −80 dBFS（第 400 框格）與 −90 dBFS（第 300 框格）兩個非人聲框格",
+    "expect": "切在 −90 dBFS 框格的中點 96,160：2 段 96,160 與 143,840",
+    "signal": [
+      [
+        "const",
+        100,
+        -30
+      ],
+      [
+        "const",
+        75,
+        -80
+      ],
+      [
+        "const",
+        125,
+        -30
+      ],
+      [
+        "const",
+        1,
+        -90
+      ],
+      [
+        "const",
+        99,
+        -30
+      ],
+      [
+        "const",
+        1,
+        -80
+      ],
+      [
+        "const",
+        349,
+        -30
+      ]
+    ],
+    "expectRequests": 2,
+    "expectChunks": [
+      [
+        0,
+        96160
+      ],
+      [
+        96160,
+        143840
+      ]
+    ]
+  },
+  {
+    "id": "QW4",
+    "name": "window-lower-bound-4.98s",
+    "given": "15 秒；5–10 秒附近唯一的低能量框格在 4.98 秒（第 249 框格）",
+    "expect": "不採用：在 160,000 硬切，2 段 160,000 與 80,000",
+    "signal": [
+      [
+        "const",
+        100,
+        -30
+      ],
+      [
+        "const",
+        75,
+        -80
+      ],
+      [
+        "const",
+        74,
+        -30
+      ],
+      [
+        "const",
+        1,
+        -90
+      ],
+      [
+        "const",
+        500,
+        -30
+      ]
+    ],
+    "expectRequests": 2,
+    "expectChunks": [
+      [
+        0,
+        160000
+      ],
+      [
+        160000,
+        80000
+      ]
+    ]
+  },
+  {
+    "id": "QW4",
+    "name": "window-lower-bound-5.00s",
+    "given": "15 秒；唯一的低能量框格在 5.00 秒（第 250 框格）",
+    "expect": "採用：切在 80,160，2 段 80,160 與 159,840",
+    "signal": [
+      [
+        "const",
+        100,
+        -30
+      ],
+      [
+        "const",
+        75,
+        -80
+      ],
+      [
+        "const",
+        75,
+        -30
+      ],
+      [
+        "const",
+        1,
+        -90
+      ],
+      [
+        "const",
+        499,
+        -30
+      ]
+    ],
+    "expectRequests": 2,
+    "expectChunks": [
+      [
+        0,
+        80160
+      ],
+      [
+        80160,
+        159840
+      ]
+    ]
+  },
+  {
+    "id": "QW4",
+    "name": "window-upper-bound-9.98s",
+    "given": "15 秒；唯一的低能量框格在 9.98 秒（第 499 框格，結束於 10.00 秒）",
+    "expect": "採用：切在 159,840，2 段 159,840 與 80,160",
+    "signal": [
+      [
+        "const",
+        100,
+        -30
+      ],
+      [
+        "const",
+        75,
+        -80
+      ],
+      [
+        "const",
+        324,
+        -30
+      ],
+      [
+        "const",
+        1,
+        -90
+      ],
+      [
+        "const",
+        250,
+        -30
+      ]
+    ],
+    "expectRequests": 2,
+    "expectChunks": [
+      [
+        0,
+        159840
+      ],
+      [
+        159840,
+        80160
+      ]
+    ]
+  },
+  {
+    "id": "QW4",
+    "name": "window-upper-bound-10.00s",
+    "given": "15 秒；唯一的低能量框格在 10.00 秒（第 500 框格，超出前 10 秒）",
+    "expect": "不採用：在 160,000 硬切，2 段 160,000 與 80,000",
+    "signal": [
+      [
+        "const",
+        100,
+        -30
+      ],
+      [
+        "const",
+        75,
+        -80
+      ],
+      [
+        "const",
+        325,
+        -30
+      ],
+      [
+        "const",
+        1,
+        -90
+      ],
+      [
+        "const",
+        249,
+        -30
+      ]
+    ],
+    "expectRequests": 2,
+    "expectChunks": [
+      [
+        0,
+        160000
+      ],
+      [
+        160000,
+        80000
+      ]
+    ]
+  },
+  {
+    "id": "QW4",
+    "name": "quietest-tie-earliest",
+    "given": "15 秒；5–10 秒內兩個 −90 dBFS 框格（第 300 與第 400 框格）同分",
+    "expect": "取較早者：切在 96,160，2 段 96,160 與 143,840",
+    "signal": [
+      [
+        "const",
+        100,
+        -30
+      ],
+      [
+        "const",
+        75,
+        -80
+      ],
+      [
+        "const",
+        125,
+        -30
+      ],
+      [
+        "const",
+        1,
+        -90
+      ],
+      [
+        "const",
+        99,
+        -30
+      ],
+      [
+        "const",
+        1,
+        -90
+      ],
+      [
+        "const",
+        349,
+        -30
+      ]
+    ],
+    "expectRequests": 2,
+    "expectChunks": [
+      [
+        0,
+        96160
+      ],
+      [
+        96160,
+        143840
+      ]
+    ]
+  }
+]

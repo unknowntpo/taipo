@@ -38,26 +38,22 @@ enum AppState {
 }
 
 /// Spec 004: the Clef-mini decider, loaded in the background the first time the switch is on.
+/// Spec 034 Stage 4: with `decisionModelSource` = shared Qwen helper, ClefMini is never loaded; the
+/// decider shares `VoiceState.qwen` (its helper, serial queue and idle timer). Stage 5 (Owner
+/// decision D1): it acts whatever the voice master switch and the voice engine are. The rules live in
+/// `DecisionSourceSwitch` (behaviour tests); this is only the wiring.
 @MainActor
 enum DecisionState {
-    static var coordinator: DecisionCoordinator?
-    private static var loading = false
+    static let sources = DecisionSourceSwitch(
+        isEnabled: { DecisionSettings.isEnabled() },
+        source: { DecisionSettings.source() },
+        makeShared: { SharedHelperDecider(recognizer: VoiceState.qwen) },
+        loadClef: { try await ClefMini.load() },
+        onLog: { message in log.notice("\(message, privacy: .public)") })
 
-    static func refresh() {
-        guard DecisionSettings.isEnabled(), coordinator == nil, !loading else { return }
-        loading = true
-        Task { @MainActor in
-            let start = Date()
-            do {
-                let clef = try await ClefMini.load()
-                coordinator = DecisionCoordinator(decider: clef, delay: .zero)  // the IME already waits for the pause
-                log.notice("decision model loaded in \(Int(Date().timeIntervalSince(start) * 1000)) ms")
-            } catch {
-                log.error("decision model unavailable: \(String(describing: error), privacy: .public)")
-            }
-            loading = false
-        }
-    }
+    static var coordinator: DecisionCoordinator? { sources.coordinator }
+
+    static func refresh() { sources.refresh() }
 }
 
 /// Spec 012: the microphone and the whisper.cpp model are shared by every client's controller.
@@ -72,8 +68,45 @@ enum VoiceState {
     static let outputMute = CoreAudioOutputMute()
     static let recorder = MutingRecorder(wrapping: microphone, device: outputMute, defaults: .standard,
                                          onEvent: logOutputMute)
-    static let recognizer = WhisperRecognizer()
-    private static var loaded = false
+    static let whisper = WhisperRecognizer()
+    /// Spec 033 Stage 2: SenseVoice runs in `Contents/Helpers/TaipoVoiceHelper`, a process that is
+    /// killed and reaped on idle, switch and master-switch off (Behavior 2, 12). Selection, the
+    /// router gate and preview admission are unchanged. `helper_launch`/`helper_exit` go to the same
+    /// voice log (Behavior 11).
+    static let senseVoice = SenseVoiceRecognizer(
+        makeBackend: SenseVoiceRecognizer.helperBackendFactory(
+            VoiceHelperConfiguration(executableURL: VoiceHelperConfiguration.bundledExecutableURL(appBundle: Bundle.main.bundleURL)),
+            onLog: { message in voiceLog.notice("\(message, privacy: .public)") }
+        ),
+        onLog: { message in
+            voiceLog.notice("\(message, privacy: .public)")
+        }
+    )
+    static let recognizer = VoiceRecognizerRouter(
+        breeze: whisper,
+        senseVoice: senseVoice,
+        qwen: qwen,
+        selectedEngine: { VoiceSettings.selectedEngine() },
+        isVoiceEnabled: { VoiceSettings.isEnabled() },
+        isBreezeInstalled: { VoiceSettings.isModelInstalled() },
+        onLog: { message in
+            voiceLog.notice("\(message, privacy: .public)")
+        }
+    )
+    /// Spec 034 Stage 2: Qwen3-ASR runs in `Contents/Helpers/TaipoQwenHelper` (protocol version 2),
+    /// on the same helper lifecycle as SenseVoice. Selected only under the experimental flag with
+    /// `voiceExperimentalEngine` = Qwen; the model is read from Application Support, never downloaded.
+    static let qwen = Qwen3ASRRecognizer(
+        helper: VoiceHelperConfiguration(executableURL: VoiceHelperConfiguration.bundledQwenExecutableURL(appBundle: Bundle.main.bundleURL)),
+        onLog: { message in voiceLog.notice("\(message, privacy: .public)") }
+    )
+
+    /// Spec 012 W3 + Spec 030 Behavior 6 / Z9: intercept right Shift whenever voice input is enabled
+    /// and either experimental SenseVoice is selected (so missing runtime/model surfaces the 2 s error
+    /// bar without silently falling back to Breeze) or the default Breeze model is installed.
+    static var isSessionAvailable: Bool {
+        VoiceSettings.isEnabled() && (VoiceSettings.isExperimentalSenseVoiceEnabled() || VoiceSettings.isModelInstalled())
+    }
 
     /// Spec 027 Behavior 8: only the event name; never a device name or UID.
     static func logOutputMute(_ event: OutputMuteEvent) {
@@ -82,8 +115,6 @@ enum VoiceState {
 
     static func refresh() {
         if VoiceSettings.isAvailable() {
-            guard !loaded else { return }
-            loaded = true
             // Spec 027 H21: the first CoreAudio query in a process takes about 100 ms; pay it on a
             // background queue now, not on the first recording. Read-only: nothing is muted. A
             // separate instance, because the adapter holds no state and is not shared across threads.
@@ -91,20 +122,9 @@ enum VoiceState {
                 let warmUp = CoreAudioOutputMute()
                 _ = warmUp.defaultOutputUID().flatMap { warmUp.isMuted(uid: $0) }
             }
-            Task { @MainActor in
-                let start = Date()
-                do {
-                    try await recognizer.load()
-                    log.notice("voice model loaded in \(Int(Date().timeIntervalSince(start) * 1000)) ms")
-                } catch {
-                    loaded = false
-                    log.error("voice model unavailable: \(String(describing: error), privacy: .public)")
-                }
-            }
-        } else if loaded {
-            recognizer.unload()
-            loaded = false
-            log.notice("voice model unloaded")
+        }
+        Task { @MainActor in
+            await recognizer.refresh()
         }
     }
 }
@@ -116,7 +136,10 @@ final class VoiceBridge: VoiceHost {
     weak var session: VoiceSession?
     func commitComposition() { controller?.commitForVoice() }
     func showVoiceBar(_ bar: VoiceBar) {
-        if case let .error(message) = bar { voiceLog.notice("error shown: \(message, privacy: .public)") }
+        if case let .error(message) = bar {
+            let line = VoicePrivacyLog.errorShownEvent(message)
+            voiceLog.notice("\(line, privacy: .public)")
+        }
         VoiceBarPanel.show(bar, session: session, client: controller?.voiceClient)
     }
     func insertVoiceText(_ text: String) { controller?.insertForVoice(text) }
@@ -140,7 +163,7 @@ final class TaipoInputController: IMKInputController {
         if let voiceSession { return voiceSession }
         let session = VoiceSession(
             recorder: VoiceState.recorder, recognizer: VoiceState.recognizer,
-            isAvailable: { VoiceSettings.isAvailable() },
+            isAvailable: { VoiceState.isSessionAvailable },
             schedule: { delay, work in
                 DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated { work() } }
             },
@@ -149,11 +172,17 @@ final class TaipoInputController: IMKInputController {
         bridge.controller = self
         bridge.session = session
         session.host = bridge
+        // Spec 031 Behavior 11: one non-content line per recording; never preview or final text.
+        session.onPreviewSummary = { summary in
+            let line = VoicePrivacyLog.previewSummary(backend: VoiceSettings.selectedEngine(), summary)
+            voiceLog.notice("\(line, privacy: .public)")
+        }
         session.onReport = { report in
+            let backend = VoiceSettings.selectedEngine().rawValue
             voiceLog.notice("""
-                recognition done in \(report.recognitionSeconds, format: .fixed(precision: 2), privacy: .public) s, \
+                backend=\(backend, privacy: .public) recognition done in \(report.recognitionSeconds, format: .fixed(precision: 2), privacy: .public) s, \
                 audio \(report.audioSeconds, format: .fixed(precision: 1), privacy: .public) s, \
-                \(report.text?.count ?? 0, privacy: .public) chars, error \(report.error ?? "none", privacy: .public)
+                \(report.text?.count ?? 0, privacy: .public) chars, error \(report.error != nil ? "failed" : "none", privacy: .public)
                 """)
             guard InspectorFeed.isEnabled() else { return }
             let note = String(format: "音長 %.1f 秒，辨識 %.2f 秒：", report.audioSeconds, report.recognitionSeconds)
@@ -381,7 +410,7 @@ final class TaipoInputController: IMKInputController {
         showsMarkedText = !marked.isEmpty
     }
 
-    /// Maps an AppKit key event to the session's key vocabulary (Spec 002 Behavior 2–9).
+    /// Maps an AppKit key event to the session's key vocabulary (Spec 002 Behavior 2–9, 14).
     static func key(for event: NSEvent) -> Key {
         if !event.modifierFlags.intersection([.command, .control, .option]).isEmpty { return .other }
         switch event.keyCode {
@@ -391,6 +420,8 @@ final class TaipoInputController: IMKInputController {
         case 51: return .backspace
         case 126: return .up
         case 125: return .down
+        case 123: return .left
+        case 124: return .right
         default: break
         }
         // Keypad digits and operators are not Zhuyin keys.
@@ -523,11 +554,19 @@ final class FirstClickButton: NSButton {
 /// The pill: a flat surface in the system appearance with a 1 px hairline border and no shadow.
 final class VoiceBarView: NSView {
     static let inset: CGFloat = 8, buttonSide: CGFloat = 24, gap: CGFloat = 10, trailing: CGFloat = 16
+    static let labelPadding: CGFloat = 6
     private let cancel = FirstClickButton(frame: .zero)
     private let wave = WaveformView(frame: NSRect(x: 0, y: 0, width: WaveformView.width, height: WaveformView.height))
     private let spinner = NSProgressIndicator()
     private let working = NSTextField(labelWithString: "Thinking…")
     private let message = NSTextField(labelWithString: "")
+    /// Spec 031: the preview text, one line after the waveform.
+    private let preview = NSTextField(labelWithString: "")
+    /// Spec 031 OD8: the listening width only grows within one recording.
+    private var listeningWidth = VoiceBarWidth()
+    /// The last preview text and its fitted line; the fit reruns only when the text changes, not on
+    /// every 30 Hz level update.
+    private var fitted = (text: "", line: "")
     private var bar = VoiceBar.hidden
 
     override init(frame: NSRect) {
@@ -553,7 +592,9 @@ final class VoiceBarView: NSView {
             label.lineBreakMode = .byTruncatingTail
         }
         message.alignment = .center
-        for view in [cancel, wave, spinner, working, message] as [NSView] { addSubview(view) }
+        preview.font = .systemFont(ofSize: 12)
+        preview.lineBreakMode = .byClipping  // VoicePreviewLine.fit already kept the end
+        for view in [cancel, wave, spinner, working, message, preview] as [NSView] { addSubview(view) }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -567,6 +608,7 @@ final class VoiceBarView: NSView {
         cancel.contentTintColor = .secondaryLabelColor
         working.textColor = .labelColor
         message.textColor = .labelColor
+        preview.textColor = .labelColor
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -585,8 +627,26 @@ final class VoiceBarView: NSView {
             break
         case .arming:
             wave.arm()
-        case let .listening(levels):
+            listeningWidth.reset()
+            preview.stringValue = ""
+            fitted = ("", "")
+            width = listeningWidth.width(needed: width)
+        case let .listening(levels, text):
             wave.show(levels)
+            // Spec 031 Behavior 5: keep the end of the text, start with … when it does not fit.
+            // The label adds a few points of padding around its text; leave room for it.
+            let maxText = VoiceBarWidth.maximum - width - Self.gap - Self.labelPadding
+            if text != fitted.text {
+                let font = preview.font ?? .systemFont(ofSize: 12)
+                let line = VoicePreviewLine.fit(text, maxWidth: maxText) {
+                    Double(($0 as NSString).size(withAttributes: [.font: font]).width.rounded(.up))
+                }
+                fitted = (text, line)
+            }
+            let line = fitted.line
+            preview.stringValue = line
+            let needed = line.isEmpty ? width : width + Self.gap + preview.intrinsicContentSize.width
+            width = listeningWidth.width(needed: min(needed, VoiceBarWidth.maximum))
         case .recognizing:
             width = leading + 16 + 6 + working.intrinsicContentSize.width + Self.trailing
         case let .error(text):
@@ -601,6 +661,7 @@ final class VoiceBarView: NSView {
         spinner.isHidden = bar != .recognizing
         working.isHidden = bar != .recognizing
         message.isHidden = !isError
+        preview.isHidden = !isRecording || preview.stringValue.isEmpty
         cancel.isHidden = isError
         needsLayout = true
         return width.rounded(.up)
@@ -622,6 +683,9 @@ final class VoiceBarView: NSView {
         working.frame = NSRect(x: x + 16 + 6, y: (h - labelHeight) / 2,
                                width: max(0, bounds.width - x - 22 - Self.trailing + 2), height: labelHeight)
         message.frame = NSRect(x: 16, y: (h - labelHeight) / 2, width: max(0, bounds.width - 32), height: labelHeight)
+        let previewX = x + WaveformView.width + Self.gap
+        preview.frame = NSRect(x: previewX, y: (h - labelHeight) / 2,
+                               width: max(0, bounds.width - previewX - Self.trailing), height: labelHeight)
     }
 
     @objc private func cancelTapped() { VoiceBarPanel.session?.cancel() }
@@ -782,6 +846,11 @@ MainActor.assumeIsolated {
 MainActor.assumeIsolated {
     VoiceState.microphone.onLevels = { levels in
         DispatchQueue.main.async { MainActor.assumeIsolated { VoiceBarPanel.session?.updateLevels(levels) } }
+    }
+    // Spec 012 W26: the device starts off the main thread; a failure after `start()` returned ends the
+    // recording with the same error bar as a failure before it.
+    VoiceState.microphone.onStartFailure = { message in
+        DispatchQueue.main.async { MainActor.assumeIsolated { VoiceBarPanel.session?.microphoneFailed(message) } }
     }
 }
 // Spec 010: the Taipo app cleared the learned choices; forget them in memory, and trash the file again
