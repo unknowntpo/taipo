@@ -39,6 +39,6 @@
   {"id": "I29", "name": "up-after-clamp", "keys": "hrllo{Down}{Down}{Up}", "expectMarked": "hello"},
   {"id": "I30", "name": "left-right-keep-composition", "keys": "ji3{Left}{Right}", "expectMarked": "我", "expectCommitted": "", "expectLastConsumed": true},
   {"id": "I30", "name": "left-keeps-selection", "keys": "ji3{Down}{Left}", "expectMarked": "婐", "expectCommitted": "", "expectLastConsumed": true},
-  {"id": "I30", "name": "left-after-down-does-not-learn", "keys": "up{Space}{Down}{Left}{Esc}up{Space}", "expectMarked": "因", "expectCommitted": "", "note": "同 I7 commit-non-first-learns 的路徑，← 取代 Enter"},
+  {"id": "I30", "name": "left-after-down-does-not-learn", "keys": "up{Space}{Down}{Left}{Esc}{Esc}up{Space}", "expectMarked": "因", "expectCommitted": "", "note": "同 I7 commit-non-first-learns 的路徑，← 取代 Enter；Spec 036 OD2 C：← 後段游標在段上，第一個 Esc 回到結尾，第二個才清空"},
   {"id": "I30", "name": "left-right-empty-pass", "keys": "{Left}{Right}", "expectCommitted": "", "expectLastConsumed": false}
 ]

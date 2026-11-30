@@ -15,6 +15,13 @@ public struct Candidate: Sendable, Equatable {
         /// Key offset (UTF-8) in the input where this segment ends (Spec 005 auto-commit).
         public let end: Int
 
+        public init(text: String, language: Language, isTail: Bool, end: Int) {
+            self.text = text
+            self.language = language
+            self.isTail = isTail
+            self.end = end
+        }
+
         /// Joins segments as displayed: a space wherever an English segment meets another one.
         public static func join(_ segments: some Sequence<Segment>) -> String {
             var text = ""
@@ -36,6 +43,15 @@ public struct Candidate: Sendable, Equatable {
     /// Segments with their key spans (Chinese sentences, mixed and partial candidates).
     public var segments: [Segment] = []
 
+    /// Spec 036: the composition builds the candidate for text the user already sees.
+    public init(text: String, language: Language, edits: [Edit], score: Double, source: Source, segments: [Segment] = []) {
+        self.text = text
+        self.language = language
+        self.edits = edits
+        self.score = score
+        self.source = source
+        self.segments = segments
+    }
 }
 
 public struct DecodeResult: Sendable {

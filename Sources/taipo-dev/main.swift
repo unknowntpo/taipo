@@ -56,6 +56,16 @@ let marker = try! NSRegularExpression(pattern: #"<!-- test-plan:start (\S+) -->\
             parts.append("送出 = " + (c.isEmpty ? "（無）" : "`\(c.replacingOccurrences(of: " ", with: "␣"))`"))
         }
         if let consumed = row["expectLastConsumed"] as? Bool { parts.append(consumed ? "最後一鍵被吃掉" : "最後一鍵交給 App") }
+        // Spec 036: segments, segment cursor, locked segments, selection state, learn calls.
+        if let segments = row["expectSegments"] as? [String] { parts.append("段 = " + segments.joined(separator: "｜")) }
+        if let cursor = row["expectCursor"] as? String { parts.append("段游標 = " + (cursor == "end" ? "結尾" : "第 \(cursor) 段")) }
+        if let locked = row["expectLocked"] as? [Int] {
+            parts.append(locked.isEmpty ? "沒有鎖定段" : "鎖定段 = " + locked.map(String.init).joined(separator: "、"))
+        }
+        if let selecting = row["expectSelecting"] as? Bool { parts.append(selecting ? "選字狀態中" : "不在選字狀態") }
+        if let learned = row["expectLearned"] as? [[String]] {
+            parts.append(learned.isEmpty ? "不學習" : "學習 " + learned.map { "`\($0[0].replacingOccurrences(of: " ", with: "␣"))`→\($0[1])" }.joined(separator: "、"))
+        }
         let cells = [row["id"] as? String ?? "?", row["name"] as? String ?? "?", "`\(keys)`", parts.joined(separator: "; ")]
         lines.append("| " + cells.joined(separator: " | ") + " |")
     }

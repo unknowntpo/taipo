@@ -339,11 +339,12 @@ final class TaipoInputController: IMKInputController {
         updateMarkedText(client: client)
         for line in router.session?.takeDiagnostics() ?? [] { log.error("\(line, privacy: .public)") }
 
-        guard let session = router.session, !session.buffer.isEmpty, session.candidates.count > 1 else {
+        // Spec 036 Behavior 4: the window shows the current list (the segment's candidates on a segment).
+        guard let session = router.session, !session.buffer.isEmpty, session.currentCount > 1 else {
             AppState.candidates.hide()
             return
         }
-        let line = session.selectedIndex - session.pageStart
+        let line = session.currentIndex - session.pageStart
         AppState.candidates.update()
         AppState.candidates.show(kIMKLocateCandidatesBelowHint)
         AppState.candidates.selectCandidate(withIdentifier: AppState.candidates.candidateIdentifier(atLineNumber: line))
@@ -403,15 +404,30 @@ final class TaipoInputController: IMKInputController {
         return client.attributedSubstring(from: NSRange(location: start, length: cursor - start))?.string ?? ""
     }
 
+    /// Spec 036 Behavior 3 (OD6 A): one clause per segment; the current segment has a thick underline
+    /// and the caret at its start, so the candidate window opens near it.
     private func updateMarkedText(client: IMKTextInput) {
-        let marked = router.session?.markedText ?? ""
+        let session = router.session
+        let marked = session?.markedText ?? ""
         guard !marked.isEmpty || showsMarkedText else { return }
         let none = NSRange(location: NSNotFound, length: NSNotFound)
-        let attributed = NSAttributedString(string: marked, attributes: [
+        let length = marked.utf16.count
+        let attributed = NSMutableAttributedString(string: marked, attributes: [
             .underlineStyle: NSUnderlineStyle.single.rawValue,
             .markedClauseSegment: 0,
         ])
-        client.setMarkedText(attributed, selectionRange: NSRange(location: marked.utf16.count, length: 0), replacementRange: none)
+        let ranges = session?.segmentRanges ?? []
+        let current = session?.segmentCursor
+        var caret = length
+        for (i, range) in ranges.enumerated() {
+            let lower = min(range.lowerBound, length), upper = min(range.upperBound, length)
+            guard upper > lower else { continue }
+            let style: NSUnderlineStyle = i == current ? .thick : .single
+            attributed.addAttributes([.underlineStyle: style.rawValue, .markedClauseSegment: i],
+                                     range: NSRange(location: lower, length: upper - lower))
+            if i == current { caret = lower }
+        }
+        client.setMarkedText(attributed, selectionRange: NSRange(location: caret, length: 0), replacementRange: none)
         showsMarkedText = !marked.isEmpty
     }
 

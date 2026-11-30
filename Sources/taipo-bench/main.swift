@@ -86,6 +86,21 @@ if mode == "session" || mode == "all" {
     }
     samples.sort()
     print(String(format: "I17 keystroke p95: %.2f ms (limit 16), n=%d", samples[Int(Double(samples.count) * 0.95)], samples.count))
+
+    // Spec 036 CE27: ←, ↓ on a segment, a digit that locks it, then typing after the lock.
+    let sentence: [Key] = Array("w8").map(Key.char) + [.space] + Array("y94ej/").map(Key.char) + [.space] + Array("m06n041j4").map(Key.char)
+    let editing = sentence + [.left, .left, .left, .left, .down, .char("2"), .right] + Array("ji3cl3").map(Key.char) + [.enter]
+    var editSamples: [Double] = []
+    for _ in 0..<30 {
+        for key in editing {
+            let start = now()
+            _ = session.handle(key)
+            editSamples.append(now() - start)
+        }
+    }
+    editSamples.sort()
+    print(String(format: "CE27 editing keystroke p95: %.2f ms (limit 16), max %.2f ms, n=%d",
+                 editSamples[Int(Double(editSamples.count) * 0.95)], editSamples.last!, editSamples.count))
 }
 
 if mode == "decision-smoke" {

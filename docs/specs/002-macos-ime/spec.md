@@ -35,16 +35,16 @@ Builds on: Spec 001
 2. **輸入鍵**：無 ⌘／⌃／⌥ 修飾的 `a–z`、`A–Z`、`0–9`、`,` `.` `;` `/` `-` 加入 buffer；每次變動都重算候選，選擇回到第一名；組字區顯示目前選中的候選。
 3. **空白鍵**：buffer 為空時不處理（交給 App）。否則：若 `buffer + 空白` 的第一名是 0 編輯的中文候選，空白加入 buffer（一聲）；不然送出目前選中的候選，英文候選後面補一個空白，中文不補。
 4. **Enter**：buffer 非空時送出選中的候選（不換行）；buffer 為空時交給 App。
-5. **Esc**：清空 buffer、不送出；buffer 為空時交給 App。
-6. **Backspace**：刪掉 buffer 最後一鍵；buffer 為空時交給 App。
-7. **↑／↓**：buffer 非空時移動選擇（不循環）；為空時交給 App。
+5. **Esc**：清空 buffer、不送出；buffer 為空時交給 App。Spec 036 Behavior 10（OD2 C）：段游標在某段時，Esc 先結束選字狀態（該段回到 ↓ 之前的文字），再把段游標移回結尾；段游標在結尾時才清空。
+6. **Backspace**：刪掉 buffer 最後一鍵；buffer 為空時交給 App。Spec 036 Behavior 9（OD1 A）：段游標回到結尾；被刪的鍵屬於鎖定段時，該段不再鎖定。
+7. **↑／↓**：buffer 非空時移動選擇（不循環）；為空時交給 App。Spec 036 Behavior 4：段游標在某段時，移動的是該段的段候選；在結尾、有鎖定段時，是尾段候選。
 8. **學習**：送出的候選不是第一名時，呼叫 `Decoder.learn(input: buffer, chosen:)`；送出第一名時不學習。
 9. **其他鍵**（如 `!`、`?`、Tab、任何帶 ⌘／⌃／⌥ 的鍵）：buffer 非空時先送出選中的候選，再把該鍵交給 App。
 10. **語言 hint**：每次送出後，把送出候選的語言當作下一次解碼的 `previousLanguage`。
 11. **大寫**：buffer 第一鍵為大寫、送出的候選是英文詞庫或使用者詞時，首字母轉大寫。
 12. **失焦**：輸入法被切走或 App 失焦時，送出選中的候選。
 13. **安裝**：`scripts/install-ime.sh` 建置 `Taipo.app`（ad-hoc 簽章），放到 `~/Library/Input Methods/`。啟用輸入法由使用者在「系統設定」操作。
-14. **←／→**（無 ⌘／⌃／⌥ 修飾）：buffer 非空時吃掉這個鍵，不送出、不學習，組字區、候選與選擇都不變（組字區內的游標移動不在本 spec 範圍）；buffer 為空時交給 App。2026-11-26 Owner 核准：組字中按 ←→ 會整段送出，底線消失、無法回頭改字；↓ 選了非第一名再按 ← 還會學習。
+14. **←／→**（無 ⌘／⌃／⌥ 修飾）：buffer 非空時吃掉這個鍵，不送出、不學習，組字區、候選與選擇都不變；buffer 為空時交給 App。組字區內的段游標由 Spec 036 Behavior 2 定義：← ／ → 在段之間移動，結束選字狀態，不送出、不學習。2026-11-26 Owner 核准：組字中按 ←→ 會整段送出，底線消失、無法回頭改字；↓ 選了非第一名再按 ← 還會學習。
 
 ## Acceptance
 
@@ -131,7 +131,7 @@ Builds on: Spec 001
 | I29 | up-after-clamp | `hrllo{Down}{Down}{Up}` | 組字區 = hello |
 | I30 | left-right-keep-composition | `ji3{Left}{Right}` | 組字區 = 我; 送出 = （無）; 最後一鍵被吃掉 |
 | I30 | left-keeps-selection | `ji3{Down}{Left}` | 組字區 = 婐; 送出 = （無）; 最後一鍵被吃掉 |
-| I30 | left-after-down-does-not-learn | `up{Space}{Down}{Left}{Esc}up{Space}` | 組字區 = 因; 送出 = （無） |
+| I30 | left-after-down-does-not-learn | `up{Space}{Down}{Left}{Esc}{Esc}up{Space}` | 組字區 = 因; 送出 = （無） |
 | I30 | left-right-empty-pass | `{Left}{Right}` | 送出 = （無）; 最後一鍵交給 App |
 <!-- test-plan:end -->
 

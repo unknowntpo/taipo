@@ -10,12 +10,19 @@ struct SessionCase: Decodable, CustomTestStringConvertible, Sendable {
     var expectMarked: String?
     var expectCommitted: String?
     var expectLastConsumed: Bool?
+    /// Spec 036: segment texts, segment cursor (`end` or an index), locked segment indices,
+    /// selection state, and every `learn(input:chosen:)` call as `[keys, text]`.
+    var expectSegments: [String]?
+    var expectCursor: String?
+    var expectLocked: [Int]?
+    var expectSelecting: Bool?
+    var expectLearned: [[String]]?
     var note: String?
 
     var testDescription: String { "\(id): \(name)" }
 
-    static func load() throws -> [SessionCase] {
-        let url = try #require(Bundle.module.url(forResource: "session-cases", withExtension: "json", subdirectory: "Cases"))
+    static func load(_ name: String = "session-cases") throws -> [SessionCase] {
+        let url = try #require(Bundle.module.url(forResource: name, withExtension: "json", subdirectory: "Cases"))
         return try JSONDecoder().decode([SessionCase].self, from: Data(contentsOf: url))
     }
 }
@@ -58,7 +65,19 @@ func makeSession(userDictionaryAt url: URL? = nil) throws -> CompositionSession 
 
 @Test(arguments: try SessionCase.load())
 func sessionCase(_ c: SessionCase) throws {
+    try run(c)
+}
+
+/// Spec 036 test plan: `Cases/composition-edit-cases.json`.
+@Test(arguments: try SessionCase.load("composition-edit-cases"))
+func compositionEditCase(_ c: SessionCase) throws {
+    try run(c)
+}
+
+func run(_ c: SessionCase) throws {
     let session = try makeSession()
+    var learned: [[String]] = []
+    session.onLearn = { learned.append([$0, $1]) }
     var committed = ""
     var last: Response?
     for key in parseKeys(c.keys) {
@@ -69,6 +88,11 @@ func sessionCase(_ c: SessionCase) throws {
     if let marked = c.expectMarked { #expect(session.markedText == marked, "candidates: \(session.displayCandidates.prefix(5))") }
     if let text = c.expectCommitted { #expect(committed == text) }
     if let consumed = c.expectLastConsumed { #expect(last?.consumed == consumed) }
+    if let segments = c.expectSegments { #expect(session.segmentTexts == segments) }
+    if let cursor = c.expectCursor { #expect(session.segmentCursor.map(String.init) ?? "end" == cursor) }
+    if let locked = c.expectLocked { #expect(session.lockedSegments == locked) }
+    if let selecting = c.expectSelecting { #expect(session.isSelecting == selecting) }
+    if let expected = c.expectLearned { #expect(learned == expected) }
 }
 
 @Test("I11: commitComposition commits the selected candidate and clears")
