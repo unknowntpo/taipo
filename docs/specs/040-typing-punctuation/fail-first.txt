@@ -1,0 +1,69 @@
+Spec 040 fail-first, 2026-11-28. Stubs: Key.punctuation exists, but Key.typed never returns it;
+the session treats it like .other; Punctuation.rows is empty; PunctuationSettings ignores the domain.
+Command: swift test --filter PunctuationTests
+
+✘ Test run with 10 tests in 1 suite failed after 1.946 seconds with 107 issues.
+
+Failing tests and case rows (every PT ID with a test or case row fails; none passes):
+"PT12: keys outside the table keep today's path (commit, then the key goes to the app)"
+"PT13: a missing domain or a value of the wrong type means the defaults"
+"PT15: the client is asked only when nothing is composing and the trial switch decides"
+"PT1: AppKit characters map to layout keys, punctuation keys, or other keys"
+"PT1: the table is the Spec 040 table"
+"PT3: after ↓ the highlighted candidate is committed before the punctuation"
+"PT4: English mode passes punctuation keys to the app unchanged"
+"PT7: a session reads the switches on every punctuation key"
+"PT7: the switches are stored in the shared domain with their defaults"
+PT10: trial-after-accented
+PT10: trial-after-ascii-punct
+PT10: trial-after-cjk
+PT10: trial-after-fullwidth-digit
+PT10: trial-after-fullwidth-letter
+PT11: trial-off-client-letter
+PT11: trial-off-compose-word
+PT14: half-client-silent
+PT14: half-over-cjk
+PT2: full-colon
+PT2: full-comma
+PT2: full-corner-close
+PT2: full-corner-open
+PT2: full-double-corner-close
+PT2: full-double-corner-open
+PT2: full-enumeration-comma
+PT2: full-exclamation
+PT2: full-paren-close
+PT2: full-paren-open
+PT2: full-period
+PT2: full-question
+PT2: full-semicolon
+PT3: compose-comma
+PT3: compose-period
+PT3: compose-question
+PT5: half-colon
+PT5: half-comma
+PT5: half-compose
+PT5: half-corner-close
+PT5: half-corner-open
+PT5: half-double-corner-close
+PT5: half-double-corner-open
+PT5: half-enumeration-comma
+PT5: half-exclamation
+PT5: half-paren-close
+PT5: half-paren-open
+PT5: half-period
+PT5: half-question
+PT5: half-semicolon
+PT6: trial-client-digit
+PT6: trial-client-letter
+PT6: trial-client-upper
+PT6: trial-compose-chinese
+PT6: trial-compose-word
+PT8: trial-client-silent
+PT8: trial-start-of-text
+PT9: trial-after-space
+
+Sample assertion failures:
+PunctuationTests.swift:191:9: Expectation failed: (client.asked → 0) == (asked → 1)
+PunctuationTests.swift:127:5: Expectation failed: (session.handle(.punctuation("<")) → Response(consumed: false, commit: nil)) == (Response(consumed: true, commit: "，") → Response(consumed: true, commit: Optional("，")))
+PunctuationTests.swift:81:5: Expectation failed: (response → Response(consumed: false, commit: Optional("好"))).consumed → false
+PunctuationTests.swift:82:5: Expectation failed: (client.text → "好") == (c.before + c.expectCommitted → "好，")

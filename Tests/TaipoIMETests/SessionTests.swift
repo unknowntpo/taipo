@@ -53,7 +53,7 @@ func makeSession(userDictionaryAt url: URL? = nil) throws -> CompositionSession 
     let path = url ?? FileManager.default.temporaryDirectory.appendingPathComponent("taipo-ime-\(UUID().uuidString)/user.json")
     // Tests never read the machine's real switches (Spec 008).
     return CompositionSession(decoder: try Decoder(lexicon: sharedLexicon.get(), userDictionaryURL: path),
-                              isLearningEnabled: { true })
+                              isLearningEnabled: { true }, punctuationStyle: { .defaults })
 }
 
 @Test(arguments: try SessionCase.load())

@@ -7,12 +7,22 @@ public enum Key: Equatable, Sendable {
     case space, enter, escape, backspace, up, down
     /// Unmodified ← / →: kept inside the composition while composing (Spec 002 Behavior 14).
     case left, right
+    /// Spec 040: a key in `Punctuation.rows`, as AppKit reports it (`<` for Shift+`,`).
+    case punctuation(Character)
     /// Any other key, or any key with ⌘ / ⌃ / ⌥.
     case other
 
     public static func isLayoutCharacter(_ c: Character) -> Bool {
         guard c.isASCII, let v = c.asciiValue else { return false }
         return c.isLetter || c.isNumber || ",.;/-".utf8.contains(v)
+    }
+
+    /// Spec 040 Behavior 1: the key for the characters of an unmodified key press (after the
+    /// caller has handled ⌘ / ⌃ / ⌥, the named keys and the keypad).
+    public static func typed(_ characters: String?) -> Key {
+        guard let characters, characters.count == 1, let c = characters.first else { return .other }
+        if isLayoutCharacter(c) { return .char(c) }
+        return Punctuation.isKey(c) ? .punctuation(c) : .other
     }
 }
 
@@ -46,10 +56,17 @@ public final class CompositionSession {
     private var deepenedBuffer: String?
 
     private let isLearningEnabled: () -> Bool
+    /// Spec 040 Behavior 5–7: read on every punctuation key, so a change applies at once.
+    private let punctuationStyle: () -> PunctuationStyle
+    /// Spec 040 Behavior 6: the character before the insertion point in the client; nil when the
+    /// client does not say. Asked only when nothing is composing and the trial switch decides.
+    public var precedingCharacter: () -> Character? = { nil }
 
-    public init(decoder: Decoder, isLearningEnabled: @escaping () -> Bool = { LearningSettings.isEnabled() }) {
+    public init(decoder: Decoder, isLearningEnabled: @escaping () -> Bool = { LearningSettings.isEnabled() },
+                punctuationStyle: @escaping () -> PunctuationStyle = { PunctuationSettings.current() }) {
         self.decoder = decoder
         self.isLearningEnabled = isLearningEnabled
+        self.punctuationStyle = punctuationStyle
     }
 
     /// What the composition area shows: the selected candidate as it would be committed.
@@ -126,6 +143,8 @@ public final class CompositionSession {
         case .left, .right:
             guard !buffer.isEmpty else { return pass() }
             return Response(consumed: true, commit: nil)
+        case let .punctuation(c):
+            return Response(consumed: true, commit: punctuate(c))
         case .char, .other:
             guard !buffer.isEmpty else { return pass() }
             return Response(consumed: false, commit: commitSelected())
@@ -195,6 +214,16 @@ public final class CompositionSession {
     }
 
     private func pass() -> Response { Response(consumed: false, commit: nil) }
+
+    /// Spec 040 Behavior 2, 3, 5, 6: commit what is shown, then the punctuation, as one string.
+    /// The client is asked for the character before the cursor only when the trial switch decides.
+    private func punctuate(_ key: Character) -> String {
+        let text = buffer.isEmpty ? "" : commitSelected()
+        let style = punctuationStyle()
+        let previous: Character? = style.halfWidth || !style.halfWidthAfterASCII ? nil
+            : text.isEmpty ? precedingCharacter() : text.last
+        return text + Punctuation.output(for: key, style: style, previous: previous)
+    }
 
     /// Spec 005: once the buffer is longer than `autoCommitAbove` keys, commit the leading
     /// complete segments of the first candidate, keeping at least `keepKeys` keys composing.

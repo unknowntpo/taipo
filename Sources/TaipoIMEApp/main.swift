@@ -147,7 +147,12 @@ final class VoiceBridge: VoiceHost {
 
 @objc(TaipoInputController)
 final class TaipoInputController: IMKInputController {
-    private lazy var router = KeyRouter { CompositionSession(decoder: try AppState.decoder.get()) }
+    private lazy var router = KeyRouter { [unowned self] in
+        let session = CompositionSession(decoder: try AppState.decoder.get())
+        // Spec 040 Behavior 6: the character before the cursor; nil when the client does not report text.
+        session.precedingCharacter = { [weak self] in self?.client().flatMap { Self.textBeforeCursor($0).last } }
+        return session
+    }
     /// Whether the client currently shows marked text; avoids redundant empty updates.
     private var showsMarkedText = false
     /// True while `apply` reloads the candidate window, whose delegate callbacks must not move the selection.
@@ -410,7 +415,7 @@ final class TaipoInputController: IMKInputController {
         showsMarkedText = !marked.isEmpty
     }
 
-    /// Maps an AppKit key event to the session's key vocabulary (Spec 002 Behavior 2–9, 14).
+    /// Maps an AppKit key event to the session's key vocabulary (Spec 002 Behavior 2–9, 14; Spec 040).
     static func key(for event: NSEvent) -> Key {
         if !event.modifierFlags.intersection([.command, .control, .option]).isEmpty { return .other }
         switch event.keyCode {
@@ -426,8 +431,7 @@ final class TaipoInputController: IMKInputController {
         }
         // Keypad digits and operators are not Zhuyin keys.
         if event.modifierFlags.contains(.numericPad) { return .other }
-        guard let chars = event.characters, chars.count == 1, let c = chars.first, Key.isLayoutCharacter(c) else { return .other }
-        return .char(c)
+        return Key.typed(event.characters)  // Spec 040 Behavior 1: Shift+, is `.punctuation("<")`
     }
 }
 

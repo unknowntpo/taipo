@@ -33,6 +33,13 @@ final class SettingsModel: ObservableObject {
     @Published var learning = LearningSettings.isEnabled() {
         didSet { LearningSettings.setEnabled(learning) }
     }
+    /// Spec 040 Behavior 5–7.
+    @Published var punctuationHalfWidth = PunctuationSettings.current().halfWidth {
+        didSet { PunctuationSettings.setHalfWidth(punctuationHalfWidth) }
+    }
+    @Published var punctuationHalfWidthAfterASCII = PunctuationSettings.current().halfWidthAfterASCII {
+        didSet { PunctuationSettings.setHalfWidthAfterASCII(punctuationHalfWidthAfterASCII) }
+    }
     @Published var learnedCount = UserDictionaryStore.entryCount()
     @Published var clearMessage = ""
     @Published var status = "尚未載入"
@@ -135,6 +142,13 @@ struct SettingsView: View {
                 if !model.clearMessage.isEmpty {
                     Text(model.clearMessage).font(.caption).foregroundStyle(.secondary)
                 }
+            }
+            Section("標點") {
+                Toggle("中文模式標點用半形", isOn: $model.punctuationHalfWidth)
+                Toggle("實驗：英文或數字後的標點用半形", isOn: $model.punctuationHalfWidthAfterASCII)
+                    .disabled(model.punctuationHalfWidth)
+                Text("中文模式下 Shift+, 打出「，」、Shift+. 打出「。」，[ ] 打出「」。實驗開關開啟時，緊接在英文字母或數字後面的標點用半形（例：all,）；App 不提供游標前的文字時用全形。英文模式不受影響。切換立即生效。")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             VoiceSection()
             Section("試打") {

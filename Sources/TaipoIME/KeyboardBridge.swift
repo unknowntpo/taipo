@@ -60,7 +60,7 @@ public final class KeyboardBridge {
         case .space: target.insert(" ")
         case .enter: target.insert("\n")
         case .backspace: target.deleteBackward()
-        case let .char(c): target.insert(String(c))
+        case let .char(c), let .punctuation(c): target.insert(String(c))
         case .left: target.moveCursor(by: -1)
         case .right: target.moveCursor(by: 1)
         case .escape, .up, .down, .other: break
