@@ -1,26 +1,31 @@
 # Spec 036：組字區逐字改選（in-composition editing）
 
-Status: Draft（2026-11-26，設計 sub-agent 起草；Owner 已給 OD-A、OD-B、學習時機、←／→ 段游標與 Tab（T1）的決定，其餘待審）
-Date: 2026-11-26
-Traceability: pending（Acceptance ID 前綴為 `CE`；`E` 已被其他 spec 使用。Stage 1 建立 case file 與測試後才改為強制檢查）
-Builds on: Spec 001（解碼、`Candidate.Segment`）、Spec 002（輸入法殼；Behavior 5、6、8、9、14 與 I30）、Spec 004（decision model、`DecisionCoordinator`）、Spec 005（長輸入自動送出）、Spec 006（`deepen`）、Spec 008（「記住我的選擇」開關）、Spec 010（清除學習紀錄）、Spec 014（數字鍵選字）、Spec 017（英文數字鍵選字）、Spec 034（`SharedHelperDecider`、`DecisionSourceSwitch`）、Spec 035（鍵盤修正是學習訊號）
-前提：Spec 002 Behavior 14 與 I30（組字中 ←／→ 被吃掉、不送出、不學習）是並行修正，起草時只在 working tree，尚未 commit。本 spec 在它之上定義 ←／→ 的新意義。
+Status: Draft（2026-11-26 起草；2026-11-29 整理：以 `origin/main` `ba92d74` 核對程式碼，補上與 Spec 040 的互動，待決 OD 改為選項加按鍵例子，重排 Stage。Owner 已決定 OD-A、OD-B、學習時機、←／→ 段游標與 Tab（T1）；其餘 OD 待審）
+Date: 2026-11-26（修訂 2026-11-29）
+Traceability: pending（Acceptance ID 前綴為 `CE`；`E` 已被其他 spec 使用。最後一個沒有標記的 ID 有測試的那個 PR 才改為強制檢查：通常是 Stage 2；Spec 040 那時還沒 merge 的話，是實作 Behavior 16 的 PR）
+Builds on: Spec 001（解碼、`Candidate.Segment`）、Spec 002（輸入法殼；Behavior 5、6、7、8、9、14 與 I30）、Spec 004（decision model、`DecisionCoordinator`）、Spec 005（長輸入自動送出）、Spec 006（`deepen`）、Spec 008（「記住我的選擇」開關）、Spec 010（清除學習紀錄）、Spec 014（數字鍵選字）、Spec 017（英文數字鍵選字）、Spec 034（`SharedHelperDecider`、`DecisionSourceSwitch`）、Spec 035（鍵盤修正是學習訊號）、Spec 040（中文模式全形標點；draft PR #45，尚未 merge）
+Related: PR #44 研究 `docs/research/vcore-kafka-typing-eval-2026-11-28.md`（draft，branch `exp/kafka-typing-eval`）
+前提：Spec 002 Behavior 14 與 I30（組字中 ←／→ 被吃掉、不送出、不學習）已在 `main`（commit `3c323e7`）。本 spec 在它之上定義 ←／→ 的新意義。
 
 ## 名詞
 
 - **組字區**：輸入法以 `setMarkedText` 顯示、尚未送出的文字（marked text）。
 - **buffer**：組字區背後的按鍵序列（`CompositionSession.buffer`），以 UTF-8 位置計算。
-- **段**：組字區中的一個詞。來源是選中候選的 `Candidate.Segment`，每段有文字、語言、`isTail` 與按鍵終點 `end`（Decoder.swift 11–16 行）。段的按鍵範圍是「前一段的 `end`」到「本段的 `end`」。
+- **段**：組字區中的一個詞。來源是候選的 `Candidate.Segment`，每段有文字、語言、`isTail` 與按鍵終點 `end`（Evidence 2）。段的按鍵範圍是「前一段的 `end`」到「本段的 `end`」。
 - **段列表**：組字區目前的所有段，依序排列。
+- **顯示的文字**：段列表的文字依 `Candidate.Segment.join` 接起來的結果，也就是組字區顯示的文字。
 - **段游標**：指出「目前段」的位置。值是某一段，或「結尾」。
 - **目前段**：段游標所在的段。段游標在結尾時，沒有目前段。
 - **段候選**：目前段按鍵範圍的候選清單。
-- **改選**：使用者讓一段顯示和原本不同的文字（↓／↑、Tab、數字鍵、點選）。
+- **改選**：使用者讓一段顯示和原本不同的文字（↓／↑、Tab、數字鍵、點選、候選窗反白）。
 - **原文字**：一段在第一次被改選之前的文字。
 - **鎖定段**：文字不等於原文字的段。只有使用者能改它。
 - **尾段**：最後一個鎖定段之後的所有段，加上之後新打的按鍵。沒有鎖定段時，尾段就是整個 buffer。
-- **送出**：把組字區的文字以 `insertText` 交給 App，清空組字區。
-- **整段候選**：沒有鎖定段、段游標在結尾時的候選清單，也就是今天的 `CompositionSession.candidates`。
+- **尾段候選**：尾段按鍵的候選清單。沒有鎖定段時，尾段候選就是整段候選。
+- **整段候選**：沒有鎖定段時整個 buffer 的候選清單，也就是今天的 `CompositionSession.candidates`。
+- **目前清單**：↓／↑、數字鍵、點選與候選窗作用的清單。段游標在某段時是段候選；在結尾時是尾段候選。
+- **送出**：把顯示的文字以 `insertText` 交給 App，清空組字區。
+- **擋 Stage 1**：OD 清單中標這個記號的決定，Owner 要在派 Stage 1 之前決定。Owner 接受建議選項即可派工。
 
 ## Intent
 
@@ -29,54 +34,69 @@ Builds on: Spec 001（解碼、`Candidate.Segment`）、Spec 002（輸入法殼�
 可觀察結果：
 - 組字中按 ←／→，目前段的底線和其他段不同；不送出、不學習。
 - 在目前段按 ↓，候選窗只列出這一段按鍵範圍的候選；選了只換這一段，組字區保留。
-- 在目前段按 Tab，這一段換成下一個候選，不開啟選字狀態。
+- 組字區顯示什麼，送出就是什麼。
+- 在目前段按 Tab，這一段換成下一個候選，不開啟選字狀態（Stage 2）。
 - 使用者改選過的段，之後打字、`deepen` 與 decision model 都不會改它。
-- Enter 送出整個組字區。只有這時才學習改選。
+- Enter 送出整個組字區，並學習改選。其他送出路徑是否學習見 OD4。
+- 組字中按標點（Spec 040），送出整個組字區再接標點（OD13）。
 - buffer 為空時，←／→、Tab 照舊交給 App（終端機、表單不受影響）。
 
-### Problem（起草文字，待 Owner 接受）
+### Problem（起草文字，待 Owner 接受，OD12）
 
 「組字中我發現其中一個詞錯了，我要能只改那個詞、不必整句重打；Taipo 不能在我改完之後又把它改回去，也不能在我只是移動游標或看候選時就學習。」
 
 ## Evidence
 
-每一項只在這裡寫一次完整條件；後文以「Evidence n」引用。
+每一項只在這裡寫一次完整條件；後文以「Evidence n」引用。行號以 `origin/main` `ba92d74` 為準；未 merge 的 branch 只引用函式名稱。
 
-1. **今天的候選是整段的（讀程式碼，HEAD `57bb4ae`，2026-11-26）**。
-   - `CompositionSession.refresh` 每次按鍵都以 `decoder.decode(buffer, …)` 重算整個 buffer 的 `candidates`，並把 `selectedIndex` 設為 0。
-   - `markedText` 是 `candidates[selectedIndex]` 的整段文字。
-   - Enter、數字鍵（Spec 014）、點選（`select`）都呼叫 `commitSelected`，送出整段並清空。
-   - `highlight` 只改 `selectedIndex`，不送出。`candidateSelectionChanged` 在候選窗反白改變時呼叫它。
-   - Spec 002 Behavior 9：Tab 與其他鍵在 buffer 非空時先送出，再交給 App（`case .char, .other` 回傳 `consumed: false` 與送出文字）。
-   - `TaipoIMEApp.key(for:)` 只對應 Space、Enter、Esc、Backspace、↑、↓；Tab（keyCode 48）與 Shift+Tab 都是 `.other`。←、→ 在 working tree 的 Spec 002 I30 修正中加入。
-2. **段的資料已經存在（讀程式碼，同上）**。
-   - 中文句子候選由詞庫詞串成，`segments` 每個詞一段，`end` 是該詞在 buffer 的按鍵終點（`zhCandidates` 的 `sentences`）。
-   - 單一詞候選只有一段，範圍是整個 buffer。
-   - `.learned`（`user.choices` 命中）與 `.literal` 候選沒有 `segments`。英文候選是否有 `segments` 未查證（假設：沒有）。
-   - 中英混合（`.mixed`）與未完成（`.partial`）候選可能以 `isTail == true` 的段結尾。
-   - Spec 005 的 `autoCommit` 已經以 `segments` 的 `end` 切 buffer，送出前段。
-3. **組字區今天只有一個 clause（讀程式碼，`updateMarkedText`）**。整段文字只有一組屬性：`.underlineStyle: single`、`.markedClauseSegment: 0`；`selectionRange` 在文字結尾。各 App 如何畫多個 clause、粗底線與游標位置，沒有量測（假設：Cocoa 文字元件依 clause 分開畫底線）。
-4. **以段學習的效果有限（讀程式碼，推論）**。
-   - `Decoder.learn(input:chosen:)` 寫 `user.choices[input] = chosen`；`decode` 只在 buffer **整個等於** `input` 時才用它。
-   - `newUserWord` 在選的字已是詞庫詞時回傳 nil，不新增使用者詞。
+1. **今天的候選是整段的（讀程式碼，`origin/main` `ba92d74`，2026-11-29；未註明檔案的行號在 `Sources/TaipoIME/CompositionSession.swift`）**。
+   - `refresh`（214–218 行）在 buffer 改變時以 `decoder.decode(buffer, …)` 重算整個 buffer 的 `candidates`，把 `selectedIndex` 設為 0、`isSelecting` 設為 false。
+   - `markedText`（56–58 行）是 `candidates[selectedIndex]` 的整段文字。
+   - Enter（108–110 行）、選字狀態中的數字鍵（75–82 行，Spec 014）、點選（`select`，151–155 行）都呼叫 `commitSelected`（227–240 行），送出整段並清空。
+   - `commitSelected` 在 `selectedIndex != 0` 而且 Spec 008 開關開啟時呼叫 `decoder.learn(input: buffer, …)`（229–235 行）。Space 送出（97–107 行）、其他鍵送出（129–131 行）、失焦與語音開始（`commitComposition`，193–195 行）也走這條路，所以都會學習。只有英數切換（`toggleEnglishMode`，144–148 行）傳 `learn: false`。
+   - `highlight`（158–160 行）只改 `selectedIndex`，不送出。`candidateSelectionChanged`（`Sources/TaipoIMEApp/main.swift` 308–312 行）在候選窗反白改變時呼叫它。
+   - Spec 002 Behavior 9：Tab 與其他鍵在 buffer 非空時先送出，再交給 App（129–131 行，`consumed: false` 加上送出文字）。
+   - `TaipoInputController.key(for:)`（main.swift 414–433 行）對應 Space、Enter、Esc、Backspace、↑、↓、←、→。Tab（keyCode 48）與 Shift+Tab 都是 `.other`。←、→（keyCode 123、124）由 Spec 002 I30 加入（commit `3c323e7`）；`handle` 在 126–128 行吃掉它們。
+   - I30 的 case 在 `Tests/TaipoIMETests/Cases/session-cases.json` 40–43 行；`parseKeys` 的 `{Left}`、`{Right}` 在 `Tests/TaipoIMETests/SessionTests.swift` 37–38 行。
+2. **段的資料已經存在（讀程式碼，同上；`Sources/TaipoCore/Decoder.swift`）**。
+   - `Candidate.Segment`（11–29 行）有 `text`、`language`、`isTail`、`end`。
+   - 中文句子候選由詞庫詞串成，`segments` 每個詞一段，`end` 是該詞在 buffer 的按鍵終點（`zhCandidates` 的 `sentences`，285–287 行）。
+   - 單一詞候選只有一段，範圍是整個 buffer（271 行）。
+   - `.learned`（`user.choices` 命中，127–130 行）、`.literal`（113 行）與英文候選（`enCandidates`，407–422 行）都沒有 `segments`。起草時「英文候選沒有 `segments`」是假設，現在已由程式碼確認。
+   - 只有 `.partial` 候選以 `isTail == true` 的段結尾；`.mixed` 候選沒有 tail 段（395–401 行）。
+   - Spec 005 的 `autoCommit`（CompositionSession.swift 202–212 行）已經以 `segments` 的 `end` 切 buffer，送出前段。
+3. **組字區今天只有一個 clause（讀程式碼，main.swift `updateMarkedText` 401–411 行）**。整段文字只有一組屬性：`.underlineStyle: single`、`.markedClauseSegment: 0`；`selectionRange` 在文字結尾。各 App 如何畫多個 clause、粗底線與游標位置，沒有量測（假設：Cocoa 文字元件依 clause 分開畫底線）。
+4. **以段學習，學到的選擇在句子裡用不上（讀程式碼；PR #44 實測）**。
+   - `Decoder.learn(input:chosen:)`（173–176 行）寫 `user.choices[input] = chosen`；`decode` 只在 buffer **整個等於** `input` 時才用它（127–130 行）。
+   - `newUserWord`（440–448 行）在選的字已是詞庫詞時回傳 nil，不新增使用者詞。
    - 所以 `learn(input: 段的按鍵, chosen: 段的文字)` 只在下次單獨打這一段按鍵時生效；下次打整句時不影響（「她在」是詞庫詞，見 Evidence 5）。
-5. **詞庫資料（實測，`Sources/TaipoCore/Resources/zh.tsv` blob `300e12d582c3296bac2f5428a6db3602f6f2a6ef`；awk 精確比對；2026-11-26T01:49:59Z；1 分鐘 load average 128.86，計數與負載無關；1 輪）**。
-   - `w8 `（ㄊㄚ）：他 77,053、她 16,974、它 13,210、牠 1,895、塌 169。
+   - PR #44 量到同一個限制（`docs/research/vcore-kafka-typing-eval-2026-11-28.md`，branch `exp/kafka-typing-eval`，head `8f997b8`，2026-11-28）。9 個需要選字的詞，單獨打時選 1 次後 9/9 變成第一名；放回原句只有 3/9 全部修好。這 3 個都是 `en.tsv` 沒有的英文詞，由 `newUserWord` 加進使用者詞庫。中文詞 0/6 轉移到句中。
+   - 本 spec 決定「何時學」（Enter）與「以哪些按鍵學」（段的按鍵），不改「學到的選擇在哪裡套用」。見 OD5 與 Non-goals。
+5. **詞庫資料（實測，`Sources/TaipoCore/Resources/zh.tsv` blob `300e12d582c3296bac2f5428a6db3602f6f2a6ef`，`origin/main` 與 2026-11-26 相同；awk 精確比對；2026-11-29T02:01Z；1 分鐘 load average 19.72，計數與負載無關；1 輪）**。
+   - `w8 `（ㄊㄚ）共 8 列，前 5 名：他 77,053、她 16,974、它 13,210、牠 1,895、塌 169。
    - `y94`（ㄗㄞˋ）：在 149,249、再 18,287、載 2,351。
    - `w8 y94`：他在 569、她在 139。
    - `ej/ m06`（ㄍㄨㄥ ㄩㄢˊ）：公園 2,427、公元 137。
    - `n041j4`（ㄙㄢˋ ㄅㄨˋ）：散步 170、散布 109、散佈 97。
    - `w8 y94ej/ m06`、`ej/ m06n041j4`、`w8 y94ej/ m06n041j4` 都不是詞庫詞，所以整句一定是多段的句子候選（推論）。
-6. **decision model 與 `deepen` 換的是整段候選（讀程式碼）**。
-   - `DecisionCoordinator.schedule` 在停頓 150 ms 後、`DecisionPolicy.isAmbiguous(candidates)` 為真時呼叫 decider；結果經 `CompositionSession.promote(_:ifBuffer:)` 把一個整段候選移到第一名。
-   - `promote` 與 `deepen` 只檢查 `!isSelecting` 與 buffer 是否相同。有鎖定段後，這兩個檢查不足以保護鎖定段。
-   - decider 的前後文是 `textBeforeCursor`：游標前最多 20 個 UTF-16 單位。
-7. **Owner 回報的 bug（2026-11-26，記於 Spec 002 Behavior 14）**。組字中按 ←／→ 會整段送出，底線消失、無法回頭改字；↓ 選了非第一名再按 ←，還會學習。Spec 002 I30 修正前一半（吃掉 ←／→）；Spec 036 讓 ←／→ 有用途，並保持「游標移動不學習」。
+6. **decision model 與 `deepen` 換的是整段候選（讀程式碼，`origin/main` `ba92d74`）**。
+   - `DecisionCoordinator.schedule`（`Sources/TaipoIME/Decision.swift` 115 行起）在停頓後（108 行，預設 150 ms）、`DecisionPolicy.isAmbiguous(candidates)`（85–90 行）為真時呼叫 decider。它讀的是 `session.candidates`，也就是整段候選。
+   - 結果經 `CompositionSession.promote(_:ifBuffer:)`（165–171 行）把一個整段候選移到第一名。排程在 main.swift `scheduleDecision`（352 行起）。
+   - `promote` 與 `deepen`（176–184 行）只檢查 `!isSelecting` 與 buffer 是否相同。有鎖定段後，這兩個檢查不足以保護鎖定段。
+   - decider 的前後文是 `textBeforeCursor`（main.swift 394–399 行）：游標前最多 20 個 UTF-16 單位。
+7. **Owner 回報的 bug（2026-11-26，記於 Spec 002 Behavior 14）**。組字中按 ←／→ 會整段送出，底線消失、無法回頭改字；↓ 選了非第一名再按 ←，還會學習。Spec 002 I30（已 merge）修正前一半（吃掉 ←／→）；Spec 036 讓 ←／→ 有用途，並保持「游標移動不學習」。
 8. **每鍵延遲的餘裕（實測，引用 Spec 002 I17）**。每次按鍵處理（含解碼）p95 1.91 ms，n=1740（2026-10-17，`swift run -c release taipo-bench session`）；上限 16 ms。
+9. **Spec 040 改到同一條送出路徑（讀程式碼，PR #45，branch `feat/040-typing-punctuation`，head `bd68fb7`，尚未 merge；`git diff origin/main...origin/feat/040-typing-punctuation -- Sources/`，2026-11-29）**。
+   - 新增 `Key.punctuation(Character)` 與 `Key.typed(_:)`。`key(for:)` 最後改呼叫 `Key.typed`，所以 Shift+, 變成 `.punctuation("<")`。
+   - `handle` 新增 `.punctuation` 分支：回傳 `consumed: true` 與 `punctuate(c)` 的結果。
+   - `punctuate` 在 buffer 非空時呼叫 `commitSelected()`（預設 `learn: true`），再接上 `Punctuation.output(…)`，合成一個字串。所以它送出 `candidates[selectedIndex]`，學習規則與 Enter 相同（Spec 040 Behavior 3）。
+   - 試驗設定（Spec 040 Behavior 6）的「前一個字元」在組字中是送出文字的最後一個字元（`text.last`）。
+   - Tab 不在 `Punctuation.rows`，所以 `Key.typed` 把 Tab 歸為 `.other`。`!` 在表中，不再是 Spec 002 Behavior 9 的「其他鍵」。
+   - Spec 014 Behavior 2 也寫「學習規則同 Enter」（數字鍵選字）。
 
 ## Example
 
-詞庫數字是 Evidence 5 的實測值。整句的分段與段候選的排序是推論：起草時不能執行 decoder（另一個 agent 正在建置），Stage 0 以 `swift run taipo-dev explain` 擷取實際值後更新本節。句子是示意，不是使用者語料。
+詞庫數字是 Evidence 5 的實測值。整句的分段與段候選的排序是推論：本次整理只改文件，沒有執行 decoder。Stage 1 第一步（E1-1）以 `swift run taipo explain` 擷取實際值後更新本節。句子是示意，不是使用者語料。
 
 按鍵：`w8{Space}y94ej/{Space}m06n041j4`，buffer 是 `w8 y94ej/ m06n041j4`（19 個按鍵）。推論的分段：「他在」（0–6）｜「公園」（6–13）｜「散步」（13–19）。另一種可能是「他｜在｜公園｜散步」；兩者都讓下面的操作成立，只是段數不同。
 
@@ -89,14 +109,15 @@ Builds on: Spec 001（解碼、`Candidate.Segment`）、Spec 002（輸入法殼�
 | 3 | ← | 公園 | 他在〔公園〕散步 | 無 |
 | 4 | ← | 他在 | 〔他在〕公園散步 | 無 |
 | 5 | ← | 他在（第一段，不再移動） | 〔他在〕公園散步 | 無 |
-| 6 | ↓ | 他在；候選窗列出 `w8 y94` 的段候選：他在、她在、…（推論） | 〔她在〕公園散步 | 無（只是反白） |
-| 7 | 1（數字鍵；選字狀態中） | 他在 | 〔他在〕公園散步 | 無 |
+| 6 | ↓ | 他在；進入選字狀態；候選窗列出 `w8 y94` 的段候選：他在、她在、…（推論） | 〔她在〕公園散步 | 無 |
+| 7 | 1（選字狀態中的數字鍵） | 他在；選字狀態結束 | 〔他在〕公園散步 | 無 |
 | 8 | ↓ 再 2 | 他在；「她在」成為鎖定段，選字狀態結束 | 〔她在〕公園散步 | 無 |
 | 9 | Enter | — | 送出「她在公園散步」 | `learn(input: "w8 y94", chosen: "她在")`（Spec 008 開啟時） |
 
-步驟 7：選回原文字「他在」，這一段不是鎖定段。
+- 步驟 6：↓ 反白的候選立刻成為這一段的文字。這就是之後送出的文字（Behavior 4、11）。步驟 6 之後直接按 Enter，也送出「她在公園散步」並學習同一筆。
+- 步驟 7：選回原文字「他在」，這一段不是鎖定段。
 
-### 情境 B：用 Tab 改（T1，Owner 決定）
+### 情境 B：用 Tab 改（T1，Owner 決定；Stage 2）
 
 | 步驟 | 按鍵 | 組字區 | 說明 |
 | --- | --- | --- | --- |
@@ -109,9 +130,9 @@ Builds on: Spec 001（解碼、`Candidate.Segment`）、Spec 002（輸入法殼�
 | 狀態 | 事件 | 結果 |
 | --- | --- | --- |
 | 「她在」是鎖定段，段游標在結尾 | 再打 `ji3`（ㄨㄛˇ） | 只重算尾段 `ej/ m06n041j4ji3`；「她在」不變 |
-| 同上 | 停頓 150 ms，decision model 想換成以「他在」開頭的候選 | decision model 只能重排尾段的候選；「她在」不變 |
-| 同上 | 停頓後 `deepen` 找到不同的整段候選 | `deepen` 只對尾段執行；「她在」不變 |
-| 沒有鎖定段 | 同樣的事件 | 和今天相同（整段候選） |
+| 同上 | 停頓 150 ms，decision model 想換成以「他在」開頭的候選 | Stage 1：`promote` 不執行；Stage 2：decision model 只能重排尾段候選。兩者「她在」都不變 |
+| 同上 | 停頓後 `deepen` 找到不同的整段候選 | Stage 1：`deepen` 不執行；Stage 2：`deepen` 只對尾段執行。兩者「她在」都不變 |
+| 沒有鎖定段，段游標在結尾 | 同樣的事件 | 和今天相同（整段候選） |
 
 ### 情境 D：buffer 為空
 
@@ -120,11 +141,19 @@ Builds on: Spec 001（解碼、`Candidate.Segment`）、Spec 002（輸入法殼�
 | Tab（終端機） | 交給 App（shell 補全照常） |
 | ←、→ | 交給 App（游標照常移動） |
 
+### 情境 E：組字中按標點（Spec 040；OD4、OD13 建議）
+
+| 狀態 | 按鍵 | 送出 | 學習 |
+| --- | --- | --- | --- |
+| 段游標在「他在」，↓ 後顯示〔她在〕公園散步 | Shift+, | 一次送出「她在公園散步，」 | `learn(input: "w8 y94", chosen: "她在")` |
+| 沒有改選，段游標在「公園」 | Shift+, | 一次送出「他在公園散步，」 | 無 |
+| 沒有組字 | Shift+, | 照 Spec 040 | — |
+
 ## Force Analysis
 
-Context：Spec 002 的組字狀態機、Spec 004／034 的 decision model、Spec 008 的學習、Spec 035 的鍵盤修正訊號。
+Context：Spec 002 的組字狀態機、Spec 004／034 的 decision model、Spec 008 的學習、Spec 035 的鍵盤修正訊號、Spec 040 的標點送出。
 
-F1–F6 是 Owner 的決定（2026-11-26，經主 session 轉述）。標「補充」的列是本 spec 加的，附證據或標假設。
+F1–F6 是 Owner 的決定（2026-11-26，經主 session 轉述）。F17 是 Owner 對 Spec 040 Behavior 3 的同意（Spec 040 Status 行）。標「補充」的列是本 spec 加的，附證據或標假設。
 
 | ID | Force | 來源 | 類型 | 需 Owner |
 | --- | --- | --- | --- | --- |
@@ -144,13 +173,16 @@ F1–F6 是 Owner 的決定（2026-11-26，經主 session 轉述）。標「補�
 | F14 | 補充：以段的按鍵學習，只在下次單獨打那一段時生效。 | Evidence 4 | 品質 | 是（OD5） |
 | F15 | 補充：各 App 畫多個 clause 的方式與候選窗位置沒有量測。 | Evidence 3（假設） | 硬限制 | — |
 | F16 | 補充：設計只依一般、廣為人知的輸入法行為（macOS 內建注音、新酷音式的段游標）描述；不參考任何第三方輸入法原始碼。 | 主 session 指示 | 硬限制 | — |
+| F17 | 組字中按標點：送出顯示的候選，緊接著送出標點，一次送出；學習規則同 Enter。 | Spec 040 Behavior 3（Owner 同意）；Evidence 9 | 硬限制 | 是（OD4、OD13） |
+| F18 | 補充：組字區顯示什麼，送出就是什麼。Enter、數字鍵、標點今天都送出反白的候選（Spec 014、Spec 040 Behavior 3）。 | Evidence 1、9 | 硬限制 | — |
 
 衝突：
 - F2 對 Spec 014：今天數字鍵與點選直接送出整段。若 OD-A 也套用在整段候選，常見情況（只選一次就送出）多按一次 Enter。處理：OD3。
-- F6 對 F7：組字中按 Tab，今天是「送出再把 Tab 交給 App」（Spec 002 Behavior 9）。T1 之後 Tab 被吃掉；在終端機要先 Enter 再 Tab。buffer 為空時不受影響。處理：接受這個代價（Owner 決定 T1），寫進 Spec 002 Behavior 9 的修訂。
-- F3 對 Evidence 6：`promote` 與 `deepen` 換整段候選，會蓋掉鎖定段。處理：兩者只作用在尾段（Behavior 8）。
-- F4 對 Spec 002 Behavior 8：今天 Space、數字鍵、點選、其他鍵、失焦的送出都會學習非第一名。處理：段改選只在 Enter 學習（Owner）；整段候選的學習維持 Spec 002 Behavior 8；其他路徑見 OD4。
-- F4 對 F14：Enter 時學到的段，下次打整句不一定用上。處理：OD5，與 Spec 035 的有前後文條目連結。
+- F6 對 F7：組字中按 Tab，今天是「送出再把 Tab 交給 App」（Spec 002 Behavior 9）。T1 之後 Tab 被吃掉；在終端機要先 Enter 再 Tab。buffer 為空時不受影響。處理：接受這個代價（Owner 決定 T1），在 Stage 2 修訂 Spec 002 Behavior 9。
+- F3 對 Evidence 6：`promote` 與 `deepen` 換整段候選，會蓋掉鎖定段。處理：Stage 1 在有鎖定段時不執行兩者；Stage 2 讓兩者只作用在尾段（Behavior 8）。
+- F4 對 Spec 002 Behavior 8：今天 Space、數字鍵、點選、其他鍵、失焦的送出都會學習非第一名。處理：段改選依 OD4 學習；尾段候選的學習維持 Spec 002 Behavior 8（Behavior 11、12）。
+- F4 對 F17：Owner 說「只在 Enter 學習」（2026-11-26），之後又同意 Spec 040「標點的學習規則同 Enter」（2026-11-28）。兩者在有鎖定段時給出不同答案。處理：OD4。
+- F4 對 F14：Enter 時學到的段，下次打整句不一定用上（PR #44 量到中文詞 0/6）。處理：OD5；套用規則另開 spec。
 - F5 對 Spec 005：buffer 超過 24 鍵會自動送出前段，使用者可能來不及回頭改。處理：OD8。
 
 ### Solution Space
@@ -158,7 +190,7 @@ F1–F6 是 Owner 的決定（2026-11-26，經主 session 轉述）。標「補�
 | 方案 | 說明 | 滿足 | 取捨／變差 | 判定 |
 | --- | --- | --- | --- | --- |
 | S0 空設計 | 只有 Spec 002 I30（吃掉 ←／→）。改錯就 Backspace 重打，或在整段候選找。 | F4、F7–F13 | F1、F5 不滿足 | 否決 |
-| **S1 段游標＋鎖定段＋只重算尾段（建議）** | 段來自選中候選的 `segments`；改選的段鎖定；之後的解碼、`deepen`、decision model 只作用在尾段。全部在 `CompositionSession`。 | F1–F13、F15、F16 | 尾段之前、沒有鎖定的段不再重排（比 OD-B 允許的更保守）；學習效果有限（F14） | **採用** |
+| **S1 段游標＋鎖定段＋只重算尾段（建議）** | 段來自顯示的候選的 `segments`；改選的段鎖定；之後的解碼、`deepen`、decision model 只作用在尾段。全部在 `CompositionSession`。 | F1–F13、F15–F18 | 尾段之前、沒有鎖定的段不再重排（比 OD-B 允許的更保守）；學習效果有限（F14） | **採用** |
 | S2 有限制的整段重解 | decoder 新增「某些按鍵範圍固定為某字」的限制，每次重解整個 buffer，所有沒鎖定的段都可重排。 | F1–F5，重排範圍較大 | 要改 `TaipoCore` 的 DP；每鍵成本上升（F9）；行為較難預測（F8） | 延後：S1 上線後若「前段沒被重排」造成錯字再開 spec |
 | S3 逐字游標 | 游標以「字」而不是「詞」為單位，可在字之間插入或刪除按鍵（新酷音式的行為，一般知識）。 | F1 | 需要按鍵與字的對應、插入時重算分段；範圍大很多 | 延後（Non-goals） |
 | S4 滑鼠點組字區定位 | 點哪個字，段游標就到哪。 | F1 | 輸入法看不到滑鼠事件（Spec 035 Evidence 2） | 否決 |
@@ -171,10 +203,10 @@ Owner 問：「有辦法 Tab 來自動更正補全嗎？」以下是分析與決
 
 | 方案 | 說明 | 衝突與成本 | 判定 |
 | --- | --- | --- | --- |
-| **T1** | Tab = 目前段的下一個候選（段游標在結尾時是整段候選或尾段的下一個）。一次按鍵完成一次鍵盤修正，不開啟選字狀態。 | 組字中的 Tab 不再交給 App（F6 對 F7 衝突，見上）。不需新模型、不增記憶體，延遲同 ↓。只在使用者按下時才換字，符合 F8。 | **Owner 接受（2026-11-26，經主 session 轉述）** |
+| **T1** | Tab = 目前段的下一個候選（段游標在結尾時是尾段候選的下一個）。一次按鍵完成一次鍵盤修正，不開啟選字狀態。 | 組字中的 Tab 不再交給 App（F6 對 F7 衝突，見上）。不需新模型、不增記憶體，延遲同 ↓。只在使用者按下時才換字，符合 F8。 | **Owner 接受（2026-11-26，經主 session 轉述）** |
 | T2 | Tab = 接受後續字詞的補全建議。建議以淡色字顯示在組字區後面，只來自詞庫與使用者詞，只在有把握時顯示。 | 要定義「有把握」與顯示樣式；淡色字在不同 App 的畫法未量測（F15）；每鍵多一次前綴查詢（F9）；建議出現與消失會讓組字區閃動。 | 延後：另開 spec |
 | T3 | Tab = 請 decision model 自動更正整個組字區。 | 每次按 Tab 等一次 decider（Spec 034 `score` 來回 p95 約 113 ms，冷啟動另計；Spec 035 Evidence 4）；選字設定沒有開啟模型時無作用；模型可能改掉使用者已接受的段，違反 F3、F8。 | 延後：S1 上線、有改選紀錄後再評估 |
-| T4 | Tab 維持 Spec 002 Behavior 9（送出再交給 App）。 | 沒有新功能；F6 不滿足。 | 不採用 |
+| T4 | Tab 維持 Spec 002 Behavior 9（送出再交給 App）。 | 沒有新功能；F6 不滿足。 | 不採用（Stage 1 暫時沿用，Stage 2 換成 T1） |
 
 共同規則（所有方案）：buffer 為空時，Tab 一律交給 App（F7）。
 
@@ -191,155 +223,218 @@ Owner 問：「有辦法 Tab 來自動更正補全嗎？」以下是分析與決
    - 刪除逐字游標（S3）與滑鼠定位（S4）。
    - 刪除尾段之前、沒有鎖定的段的重排（S2 延後）。
    - 刪除 T2、T3。
+   - 刪除「預覽」狀態：↓／↑ 反白的候選直接成為該段的文字（F18）。
+   - 刪除 Stage 0 的探測版輸入法：Stage 1 已經是可安裝的最小版本，由它的真機確認（CE30）取代。
 3. **簡化**
-   - 段直接取自選中候選的 `segments`，不新增分段演算法。
+   - 段直接取自顯示的候選的 `segments`，不新增分段演算法。
    - 段候選直接用 `decoder.decode(段的按鍵, previousLanguage: 前一段的語言)`，不新增 decoder API。
    - 鎖定的定義只看「文字是否等於原文字」，不另存旗標。
    - 學習沿用 `Decoder.learn(input:chosen:)`，不新增資料格式。
-4. **縮短驗證週期**：全部規則在 `CompositionSession`，以 `session-cases.json` 跑 `swift test`。只有底線、游標與候選窗位置要真機看（`[manual]`）。
-5. **自動化**：`taipo-bench session` 加入含 ←／↓／Tab 的按鍵序列，量每鍵延遲。
+   - 所有送出路徑共用一個「送出顯示的文字」的函式；差別只在學不學鎖定段（Behavior 11、12、16）。
+   - Stage 1 遇到鎖定段時，`deepen` 與 `promote` 直接不執行；只作用在尾段的版本留到 Stage 2。
+4. **縮短驗證週期**：全部規則在 `CompositionSession`，以 `session-cases.json` 與具名測試跑 `swift test`。只有底線、游標與候選窗位置要真機看（`[manual]`）。
+5. **自動化**：`taipo-bench session` 加入含 ←／↓／數字鍵的按鍵序列，量每鍵延遲。
 
 ## Behavior
 
-起草時的預設值標「OD-n 建議」；Owner 決定後更新。
+標「OD-n 建議」的是建議選項；Owner 決定後更新。每條 Behavior 對應的 Acceptance ID 與 Stage 見「Stages」的對照表。
 
 1. **段列表**（F5；Evidence 2）：
-   - 沒有鎖定段時，段列表是選中候選的 `segments`。候選沒有 `segments`（`.learned`、`.literal`、英文）時，段列表只有一段：範圍是整個 buffer，文字是候選文字。
-   - `isTail == true` 的段（未完成的音節）留在段列表中顯示，但段游標不停在它上面（OD9 建議）。
-   - 有鎖定段時，段列表是：鎖定段與尾段之前的段保持原樣，加上尾段選中候選的 `segments`。
+   - 沒有鎖定段時，段列表是顯示的候選（`candidates[selectedIndex]`）的 `segments`。在結尾按 ↓ 換了整段候選，段列表跟著換。
+   - 候選沒有 `segments`（`.learned`、`.literal`、英文）時，段列表只有一段：範圍是整個 buffer，文字是候選文字。
+   - `isTail == true` 的段（未完成的音節）留在段列表中顯示，但段游標不停在它上面（OD9 建議 A）。
+   - 有鎖定段時，段列表是：尾段之前的段（鎖定或沒有鎖定）保持原樣，加上尾段候選中選中那一個的 `segments`。
+   - 鎖定段增加或解除時，尾段依定義改變：一段變成鎖定段時，尾段縮成它之後的段；最後一個鎖定段解除時，尾段變回整個 buffer。尾段候選改為「尾段目前的文字」加上 `decoder.decode(尾段的按鍵, previousLanguage: 最後一個鎖定段的語言，沒有鎖定段時用今天的 previousLanguage)` 的候選，去掉重複。第一個是目前的文字，選中第一個，所以組字區不變。例子：「她在」鎖定後打 `ji3`，再回到第一段選回「他在」：組字區仍是「他在」加上打 `ji3` 後的尾段文字，尾段候選第一個就是這段文字，Enter 送出它而且不學習。
+   - 有鎖定段之後，結尾原先選的整段候選不另外學習；學習只看鎖定段與尾段候選（Behavior 11）。
 2. **段游標與 ←／→**（F4、F5；取代 Spec 002 Behavior 14 中「組字區內的游標移動不在本 spec 範圍」）：
    - buffer 非空時，←／→（無 ⌘／⌃／⌥）被吃掉，不送出、不學習。
    - 每次 buffer 改變後，段游標回到結尾。
-   - ←：結尾 → 最後一個可停的段；某段 → 前一個可停的段；已在第一段時不動。
+   - ←：結尾 → 最後一個可停的段；某段 → 前一個可停的段；已在第一個可停的段時不動。
    - →：某段 → 下一個可停的段；最後一個可停的段 → 結尾；已在結尾時不動。
-   - 移動段游標時，結束選字狀態（`isSelecting = false`），段的文字不變。
+   - 移動段游標時，結束選字狀態（`isSelecting = false`）。目前段保留選字狀態中顯示的文字，不改回。
    - 只有一個可停的段時，← 從結尾移到這一段，→ 回到結尾。
    - buffer 為空時，←／→ 交給 App（Spec 002 I30 不變）。
-3. **顯示**（F5、F15）：
+3. **顯示**（F5、F15；OD6）：
+   - `CompositionSession` 提供每一段在顯示的文字中的 UTF-16 範圍，以及目前段的索引（段游標在結尾時為 nil）。`TaipoIMEApp` 只把它們轉成屬性。
    - `setMarkedText` 的每一段有自己的 `.markedClauseSegment` 值（0、1、2…）。
-   - 目前段用 `.underlineStyle: thick`，其他段用 `single`。段游標在結尾時全部 `single`（與今天相同）。
-   - `selectionRange` 的位置：段游標在某段時是該段的起點（UTF-16）；在結尾時是文字結尾（與今天相同）。目的是讓候選窗靠近目前段（推論，Stage 0 量測）。
-4. **段候選與 ↓／↑**（F5、F11）：
+   - 目前段用 `.underlineStyle: thick`，其他段用 `single`。段游標在結尾時全部 `single`（與今天相同）（OD6 建議 A）。
+   - `selectionRange` 的位置：段游標在某段時是該段的起點；在結尾時是文字結尾（與今天相同）。目的是讓候選窗靠近目前段（推論，CE30 確認）。
+4. **段候選與 ↓／↑**（F5、F11、F18）：
    - 段游標在結尾、沒有鎖定段：↓／↑ 與今天相同（整段候選，Spec 002 Behavior 7、Spec 014）。
-   - 段游標在結尾、有鎖定段：↓／↑ 移動尾段的候選；選中的候選只換尾段。
-   - 段游標在某段：段候選是「該段目前的文字」加上 `decoder.decode(該段的按鍵, previousLanguage: 前一段的語言)` 的候選，去掉重複，去掉 `.literal` 與 `.partial`。第一個一定是目前的文字。
-   - ↓／↑ 在段候選中移動反白（不循環，與 Spec 002 Behavior 7 相同），並進入選字狀態。反白的候選立刻顯示在該段（預覽），其他段不變。
-   - 候選窗顯示段候選；數字鍵 1–9 依 Spec 014 選那一頁的列。
+   - 段游標在結尾、有鎖定段：↓／↑ 在尾段候選中移動；選中的候選只換尾段。
+   - 段游標在某段：段候選是「該段的原文字」加上 `decoder.decode(該段的按鍵, previousLanguage: 前一段的語言)` 的候選，去掉重複，去掉 `.literal` 與 `.partial`。第一個一定是原文字。
+   - 段候選在第一次需要時（↓／↑、Tab、數字鍵、點選、候選窗）建立。之後到 buffer 改變之前不重建，順序固定。尾段候選也一樣，在 Behavior 1 的時機才重建。
+   - 反白從目前文字在目前清單中的位置開始。例子：「她在」是段候選第 2 個；第一段已經是「她在」時按 ↓，反白移到第 3 個；按 `1` 選回第 1 個「他在」。
+   - ↓／↑ 在目前清單中移動反白（不循環，與 Spec 002 Behavior 7 相同），並進入選字狀態。反白的候選立刻成為該段（段上）或尾段（結尾）的文字；其他段不變。顯示的文字就是之後送出的文字。
+   - 候選窗反白改變（`highlight`）與 ↓／↑ 相同，只是不進入選字狀態（與今天相同）。索引超出目前清單時不變。
+   - 候選窗顯示目前清單的那一頁；數字鍵 1–9 依 Spec 014 選那一頁的列（Behavior 5）。
 5. **改選與鎖定**（F2、F3；OD3）：
-   - 在某段以數字鍵或點選選一個段候選：該段換成這個文字，結束選字狀態，段游標停在該段，**不送出**。
-   - 在結尾以數字鍵或點選選整段候選：照 Spec 014 送出（OD3 建議，待 Owner 決定）。
+   - 段游標在某段時，以數字鍵或點選選一個段候選：該段換成這個文字，結束選字狀態，段游標停在該段，**不送出**。
+   - 段游標在結尾時，以數字鍵或點選選目前清單的一列：照 Spec 014 送出（OD3 建議 A）。送出的是換上這一列之後顯示的文字；學習見 Behavior 11、12。
    - 一段的文字不等於原文字時，它是鎖定段。選回原文字時，它不再是鎖定段。
-   - 原文字在該段第一次被改選時記下；buffer 改變使該段的按鍵改變時（Behavior 9），原文字與鎖定一起丟掉。
-6. **Tab（T1，Owner 決定）**（F6、F7、F11）：
-   - buffer 非空時，Tab（keyCode 48，無 ⌘／⌃／⌥／Shift）被吃掉：段游標在某段時，該段換成段候選的下一個；在結尾時，換成整段候選（或尾段候選）的下一個。
+   - buffer 改變使該段的按鍵改變時（Behavior 9），原文字與鎖定一起丟掉。
+6. **Tab（T1，Owner 決定；Stage 2）**（F6、F7、F11）：
+   - buffer 非空時，Tab（keyCode 48，無 ⌘／⌃／⌥／Shift）被吃掉：目前清單的反白移到下一個，並成為該段（段上）或尾段（結尾）的文字。
    - 最後一個之後回到第一個（循環），所以連按 Tab 可以回到原文字。
    - Tab 不進入選字狀態：之後的數字鍵仍是注音鍵（Spec 014 不受影響）。
    - 候選窗跟著反白（與 ↓ 相同的視窗），但不改變選字狀態。
    - 只有一個候選時，Tab 被吃掉，什麼都不變。
-   - Shift+Tab：上一個候選，循環（OD10 建議）。
+   - Shift+Tab：上一個候選，循環（OD10 建議 A）。
    - buffer 為空時，Tab 與 Shift+Tab 交給 App。
    - Tab 造成的改選和 ↓ 一樣：在段上會鎖定，在 Enter 時學習（Behavior 11）。
-7. **段游標不在結尾時打字**（F2；OD7）：
-   - 注音鍵、英文鍵、Space（當一聲）一律加在 buffer 結尾，段游標回到結尾。鎖定段不變。
+   - Stage 1 的 Tab 維持 Spec 002 Behavior 9（Behavior 12 的「其他鍵」）。
+7. **段游標不在結尾時打字**（F2、F11；OD7）：
+   - 注音鍵、英文鍵、當一聲的 Space 一律加在 buffer 結尾，段游標回到結尾。鎖定段不變（OD7 建議 A）。
+   - Space 是當一聲還是送出（Spec 002 I2），以「尾段的按鍵加空白」的解碼判斷。沒有鎖定段時與今天相同。
+   - Spec 017 的數字鍵直接選字只在段游標在結尾時判斷，看的是尾段候選的第一個。段游標在某段、不在選字狀態時，數字鍵是注音鍵。
 8. **尾段、`deepen` 與 decision model**（F3、F8、F10）：
    - buffer 改變時，只重算尾段：`decoder.decode(尾段的按鍵, previousLanguage: 最後一個鎖定段的語言)`。沒有鎖定段時與今天相同（整個 buffer）。
-   - `deepen` 只對尾段執行。
-   - `DecisionCoordinator` 只對尾段的候選做決定；前後文是 `textBeforeCursor` 加上尾段之前所有段的文字。
-   - `promote` 只在「尾段的按鍵」與「鎖定段的內容」都和排程時相同時才生效。
-   - 段游標不在結尾、或在選字狀態時，不執行 `deepen` 與 `promote`（與今天的 `!isSelecting` 相同）。
+   - Stage 1：有鎖定段、段游標不在結尾、或在選字狀態時，`deepen` 與 `promote` 都不執行（回傳 false）。沒有鎖定段而且段游標在結尾時，與今天相同。decider 的呼叫次數不超過今天（F10）。
+   - Stage 2：有鎖定段時，`deepen` 只對尾段執行；`DecisionCoordinator` 只對尾段候選做決定，前後文是 `textBeforeCursor` 加上尾段之前所有段的文字；`promote` 只在「尾段的按鍵」與「鎖定段的內容」都和排程時相同時才生效。段游標不在結尾或在選字狀態時，仍不執行。
    - 尾段之前、沒有鎖定的段不重算（S1 比 OD-B 允許的更保守）。
 9. **Backspace**（Spec 002 Behavior 6；OD1）：
-   - buffer 非空時刪掉 buffer 最後一個按鍵（與今天相同），段游標回到結尾（OD1 建議）。
+   - buffer 非空時刪掉 buffer 最後一個按鍵（與今天相同），段游標回到結尾（OD1 建議 A）。
    - 被刪的按鍵屬於某個鎖定段時，該段不再鎖定，併入尾段重算。
    - buffer 為空時交給 App。
 10. **Esc**（Spec 002 Behavior 5；OD2）：
-    - 選字狀態中：結束選字狀態，反白中的預覽回到進入選字狀態前的文字，組字區保留（OD2 建議）。
-    - 段游標在某段、不在選字狀態：段游標回到結尾，組字區保留（OD2 建議）。
-    - 段游標在結尾、不在選字狀態：清空組字區，不送出（與今天相同）。
+    - 段游標在某段、在選字狀態：結束選字狀態，該段回到進入選字狀態前的文字，組字區保留（OD2 建議 C）。
+    - 段游標在某段、不在選字狀態：段游標回到結尾，組字區保留（OD2 建議 C）。
+    - 段游標在結尾：清空組字區，不送出，不論是否在選字狀態（與今天相同）。
     - buffer 為空時交給 App。
-11. **Enter 送出與學習**（F2、F4、F12）：
-    - buffer 非空時，Enter 送出段列表的文字（依 `Candidate.Segment.join` 的規則接起來），清空組字區。
-    - Spec 008 開關開啟時，每個鎖定段呼叫一次 `Decoder.learn(input: 該段的按鍵, chosen: 該段的文字)`（OD5 建議 L1）。
-    - 沒有鎖定段時，維持 Spec 002 Behavior 8：送出的整段候選不是第一名才學習。
+11. **Enter 送出與學習**（F2、F4、F12、F18）：
+    - buffer 非空時，Enter 送出顯示的文字，清空組字區。選字狀態中顯示的文字也算在內。
+    - Spec 008 開關開啟時，每個鎖定段呼叫一次 `Decoder.learn(input: 該段的按鍵, chosen: 該段的文字)`（OD5 建議 A）。
+    - 尾段候選選的不是第一個時，再呼叫一次 `Decoder.learn(input: 尾段的按鍵, chosen: 尾段的文字)`。沒有鎖定段時尾段就是整個 buffer，所以這條等於 Spec 002 Behavior 8（今天的行為）。
     - 學習失敗時照 Spec 002 I14：照常送出，記錄診斷訊息。
     - 移動段游標、反白（↓／↑、Tab、`highlight`）都不學習。
-12. **其他送出路徑**（F4；OD4）：
-    - Space 送出、其他鍵（Spec 002 Behavior 9，Tab 除外）送出、失焦（`commitComposition`）、語音開始前的送出、英數切換（Spec 013）、Spec 005 自動送出：都送出段列表的文字。
-    - 這些路徑不學習鎖定段（OD4 建議，與 Owner「只在 Enter 學習」一致）。整段候選的學習維持各 spec 現狀。
-    - Spec 005 自動送出只送出不含鎖定段的前段；前段含鎖定段時，等到 Enter 或其他送出（OD8 建議）。
-13. **Spec 008 與 Spec 010**（F12）：開關關閉時不學習（Behavior 11 的 `learn` 不呼叫）。Spec 010 清除後，段候選依清除後的 decoder 計算。不新增資料檔。
-14. **紀錄與隱私**：診斷訊息與 os_log 只記代碼與數字（段數、段游標位置、是否鎖定、學習次數），不記段的文字與按鍵。Spec 007 inspector 照現狀（只在 Owner 開啟時）。
-15. **可移植性**（F13）：段列表、段游標、鎖定、尾段、Tab 的規則全部在 `CompositionSession`（library `TaipoIME`，不依賴 AppKit）。`TaipoIMEApp` 只做按鍵對應（`key(for:)` 新增 `.tab`、`.backtab`）、`setMarkedText` 屬性與候選窗。
+12. **其他送出路徑**（F4、F18；OD3、OD4、OD8）：
+    - 這些路徑都送出顯示的文字：Space 送出、其他鍵（Spec 002 Behavior 9；Stage 1 含 Tab）、段游標在結尾時的數字鍵與點選（Spec 014）、失焦與語音開始（`commitComposition`）、英數切換（Spec 013）。Spec 005 自動送出只送出前段（OD8）。
+    - 鎖定段的學習依 OD4。OD4 建議 A：結尾的數字鍵與點選和 Enter 相同，學習鎖定段（Spec 014 Behavior 2「學習規則同 Enter」）；其他路徑不學習鎖定段。
+    - 尾段候選的學習維持各 spec 現狀：Space、其他鍵、數字鍵、點選、失焦、語音開始在非第一個時學習；英數切換與自動送出不學習（Evidence 1）。
+    - Spec 005 自動送出（OD8 建議 A）：照今天以整個 buffer 的按鍵數判斷，前段取自段列表，含鎖定段也照樣送出；送出的鎖定段不學習。
+13. **Spec 008 與 Spec 010**（F12）：開關關閉時不學習（Behavior 11、12 的 `learn` 都不呼叫）。Spec 010 清除後，段候選與尾段候選依清除後的 decoder 計算。不新增資料檔。
+14. **紀錄與隱私**：診斷訊息與 os_log 只記代碼與數字（段數、段游標位置、是否鎖定、學習次數），不記段的文字與按鍵。Spec 007 inspector 照現狀（只在 Owner 開啟時；列出的是尾段候選）。
+15. **可移植性**（F13）：段列表、段游標、鎖定、尾段、Tab、標點送出的規則全部在 `CompositionSession`（library `TaipoIME`，不依賴 AppKit）。`TaipoIMEApp` 只做按鍵對應、`setMarkedText` 屬性與候選窗。Stage 2 才在 `key(for:)` 新增 `.tab`、`.backtab`。
+16. **標點鍵（Spec 040）**（F17、F18；OD4、OD13）：
+    - 本條在 Spec 040 merge 之後生效。Spec 040 的 `punctuate` 在組字中改走 Enter 的送出函式（Behavior 11），不直接呼叫 `commitSelected()`。PR #45 與本 spec 的 Stage 1 PR，後 merge 的那一個負責這個修改。
+    - buffer 非空時按標點鍵：送出顯示的文字，緊接著送出標點，合成一個字串一次送出，組字清空。段游標的位置與選字狀態都不影響（OD13 建議 A）。
+    - 學習依 OD4。OD4 建議 A：與 Enter 相同，學習鎖定段與尾段候選（Spec 040 Behavior 3）。
+    - Spec 040 Behavior 6 的「前一個字元」是整個送出文字的最後一個字元，不是目前段的最後一個字元。
+    - 沒有改選時，結果與 Spec 040 相同（Spec 040 PT3 不變）。
+    - buffer 為空、或在英文模式時，照 Spec 040。
 
-需要同步修訂的其他 spec（本 spec 接受後、實作同一個 PR）：Spec 002 Behavior 5（Esc）、6（Backspace 後段游標）、7（↓／↑ 的對象）、9（移除 Tab）、14（←／→ 的新意義）；Spec 014（數字鍵在段候選中的意義）；Spec 005（含鎖定段時的自動送出）。
+需要同步修訂的其他 spec（與實作同一個 PR）：
+- Stage 1：Spec 002 Behavior 5（段上的 Esc）、6（Backspace 後段游標）、7（↓／↑ 的對象）、14（←／→ 的新意義）；Spec 002 I30 case `left-after-down-does-not-learn` 的按鍵（`{Left}` 之後段游標在段上，要多一個 `{Esc}` 才清空，OD2 C）；Spec 014（數字鍵在段候選中的意義）；Spec 005（含鎖定段時的自動送出）。
+- Spec 040 已 merge 時（Stage 1）：Spec 040 Behavior 3 加一句「有段改選時依 Spec 036 Behavior 16」。OD4 選 B 時，另把 Spec 040 Behavior 3 與 Spec 014 Behavior 2 的「學習規則同 Enter」改成「同 Enter，但不學習鎖定段」。
+- Stage 2：Spec 002 Behavior 9（移除 Tab）。
 
 ## Stages
 
 前一階段未通過就停止並回報 Owner。
 
-### Stage 0：擷取與量測（spec 接受後、寫正式程式前）
+### Stage 1：最小可用版本（←／→、↓／↑、Enter；狀態機與輸入法接線，可安裝試用）
 
-- **E0-1 真實分段**：在另一個建置結束後，以 `swift run taipo-dev explain` 擷取情境 A 的整段候選與 `w8 y94` 的段候選，更新 Example 的推論欄位，記下時間與 HEAD。
-- **E0-2 clause 顯示探測**：在 scratchpad 做探測版輸入法（不 commit），只顯示固定示意字串「測試一二三」，分三個 clause，第二個用粗底線，`selectionRange` 在第二個 clause 起點。每個 App 記錄：clause 是否分開畫、粗底線是否可見、游標位置、候選窗位置。App 清單（Owner 可增減）：文字編輯、備忘錄、Safari textarea、Chrome textarea、Slack、VS Code、Terminal、iTerm2。安裝由主 session 與 Owner 決定。
-- 通過條件：至少文字編輯與備忘錄看得出目前段。不通過時回報 Owner，改用 OD6 的替代方案。
+- 開工條件：OD 清單中標「擋 Stage 1」的 OD 都有決定。
+- **E1-1 真實分段（第一個 commit）**：執行 `swift run taipo explain 'w8 y94ej/ m06n041j4'`、`swift run taipo explain 'w8 y94'`、`swift run taipo explain '5k4ek7bug'`、`swift run taipo explain '5k4ek7j'`。用結果更新 Example 的推論欄位與 CE 中的示意字，記下時間與 HEAD。分段和推論不同時，只改 Example 與 CE 的字，不改 Behavior。
+- 範圍：Behavior 1–5、7、8（Stage 1 部分）、9–15、16（Spec 040 已在 `origin/main` 時）。開工時以 `git log origin/main` 判斷 Spec 040 是否已 merge。
+- `CompositionSession`：段列表、段游標、段候選、鎖定、尾段重算、送出顯示的文字、Enter 學習、其他送出路徑。擴充 `session-cases.json` 與 `SessionTests.swift`。Traceability 仍是 pending：檢查器一旦強制，會要求 Stage 2 的 ID 也有測試。Stage 1 的 verifier 逐一確認上表 Stage 1 欄的 ID 都有名稱含 `CEn:` 的測試或 case row。
+- `TaipoIMEApp`：
+  - `updateMarkedText`：每段一個 clause、目前段粗底線、`selectionRange` 在目前段起點（OD6 A）。
+  - 候選窗：顯示目前清單；`candidateSelected` 在段上不送出；`apply` 依目前清單的長度決定是否顯示候選窗。
+  - `key(for:)` 不變（←／→ 已由 Spec 002 I30 對應；Tab 仍是 `.other`）。
+  - `scheduleDecision` 不變；保護在 `CompositionSession` 的 `deepen` 與 `promote`。
+- 通過條件：下表 Stage 1 的 ID 全部通過，而且 CE30 通過（Owner 在文字編輯與備忘錄看得出目前段）。CE30 不通過時停止，回報 Owner 改用 OD6 B 或 C。
 
-### Stage 1：狀態機（`CompositionSession`，單元測試）
+### Stage 2：Tab 與尾段的自動化
 
-- 段列表、段游標、段候選、鎖定、尾段、Tab、Backspace、Esc、Enter 學習、其他送出路徑。
-- 擴充 `session-cases.json` 與 `SessionTests.swift`；追蹤檢查改為強制。
-
-### Stage 2：輸入法接線（`TaipoIMEApp`）
-
-- `key(for:)`：Tab → `.tab`，Shift+Tab → `.backtab`；←／→ 沿用 Spec 002 I30。
-- `updateMarkedText`：每段一個 clause、目前段粗底線、`selectionRange`。
-- 候選窗：顯示目前段的段候選；`candidateSelected` 在段上不送出。
-- `scheduleDecision`：只排程尾段。
+- Behavior 6（T1；Shift+Tab 依 OD10）。`key(for:)`：Tab → `.tab`，Shift+Tab → `.backtab`；`parseKeys` 新增 `{Tab}`、`{Shift+Tab}`。
+- Behavior 8 的 Stage 2 部分：`deepen` 與 decision model 只作用在尾段；`scheduleDecision` 只排程尾段。
+- 修訂 Spec 002 Behavior 9（移除 Tab）。
+- 以加入 Tab 的按鍵序列重跑 CE27。
 
 ### Stage 3：Owner 真機確認
 
-見「真機驗證步驟」。
+見「真機驗證步驟」。各 App 的 clause 顯示表由 Owner 確認後，OD6 定案。
+
+### Behavior、Acceptance 與 Stage 對照
+
+| Behavior | Acceptance | Stage |
+| --- | --- | --- |
+| 1 段列表 | CE1、CE22、CE45 | 1 |
+| 2 段游標與 ←／→ | CE2、CE13、CE14、CE33 | 1 |
+| 3 顯示 | CE36、CE30 | 1 |
+| 4 段候選與 ↓／↑ | CE3、CE21、CE32、CE43 | 1 |
+| 5 改選與鎖定 | CE4、CE10、CE44 | 1 |
+| 6 Tab | CE6、CE7、CE8、CE20、CE40、CE41 | 2 |
+| 7 段游標不在結尾時打字 | CE9、CE38 | 1 |
+| 8 尾段（Stage 1 部分） | CE15、CE18、CE39 | 1 |
+| 8 尾段（Stage 2 部分） | CE16、CE17 | 2 |
+| 9 Backspace | CE19 | 1 |
+| 10 Esc | CE11 | 1 |
+| 11 Enter 送出與學習 | CE5、CE25、CE32 | 1 |
+| 12 其他送出路徑 | CE23、CE24、CE42 | 1 |
+| 13 Spec 008 與 Spec 010 | CE12、CE37 | 1 |
+| 14 紀錄與隱私 | CE25、CE29 | 1 |
+| 15 可移植性 | CE26 | 1 |
+| 16 標點鍵 | CE34、CE35 | 1（Spec 040 merge 後） |
+| Budget | CE27、CE28 | 1 |
+| 真機 | CE31 | 3 |
 
 ## Acceptance
 
-測試計畫的 case file 在 Stage 1 建立，起草時不建立檔案，也不放 test-plan 區塊。Example 的字以 Stage 0 E0-1 擷取的實際分段為準；下列以推論的「他在｜公園｜散步」描述。
+測試計畫的 case file 在 Stage 1 建立，本次整理不建立檔案，也不放 test-plan 區塊。Example 的字以 Stage 1 E1-1 擷取的實際分段為準；下列以推論的「他在｜公園｜散步」描述。「情境 A 的按鍵」指 `w8{Space}y94ej/{Space}m06n041j4`。「learn 紀錄」指測試注入、記錄每次 `learn(input:chosen:)` 呼叫的紀錄。每個 ID 只屬於一個 Stage（見上表）。
 
 ### Behavior
 - CE1：具名測試（case file）：段列表。情境 A 的 buffer 有 3 個可停的段；單一詞（`ji3` → 一段，範圍整個 buffer）；`.learned` 候選（先學 `up␣` → 音）只有一段。
 - CE2：具名測試（case file）：← 的邊界。結尾按 ← 1、2、3、4 次，段游標依序是散步、公園、他在、他在（第 3 與第 4 次兩側）。→ 從他在按 3 次回到結尾，第 4 次仍在結尾。全程 `consumed == true`、`commit == nil`、buffer 不變。
-- CE3：具名測試：段候選。段游標在「他在」按 ↓：`displayCandidates[0] == "他在"`，清單含「她在」，不含 `.literal` 與 `.partial`；組字區只有第一段改變。
+- CE3：具名測試：段候選。段游標在「他在」按 ↓：段候選第一個是「他在」，清單含「她在」，不含 `.literal` 與 `.partial`；組字區只有第一段改變。
 - CE4：具名測試（case file）：情境 A 步驟 8–9。`↓` `2` 後 `commit == nil`，組字區「她在公園散步」；Enter 送出「她在公園散步」。
-- CE5：具名測試：Enter 學習。情境 A 送出後，注入的 learn 紀錄剛好一筆 `("w8 y94", "她在")`。之後單獨打 `w8{Space}y94`，第一名是「她在」（`.learned`）。
+- CE5：具名測試：Enter 學習。情境 A 送出後，learn 紀錄剛好一筆 `("w8 y94", "她在")`。之後單獨打 `w8{Space}y94`，第一名是「她在」（`.learned`）。
 - CE6：具名測試（case file）：Tab（T1）。段游標在「他在」按 Tab 一次 → 「她在」（段候選第 2 個）；按 Tab 到最後一個之後再一次 → 回到「他在」（循環兩側）。之後按 `3` 加到 buffer（Tab 不進入選字狀態）。
-- CE7：具名測試：Shift+Tab 從第 2 個回到第 1 個；從第 1 個循環到最後一個（OD10 建議）。
+- CE7：具名測試：Shift+Tab 從第 2 個回到第 1 個；從第 1 個循環到最後一個（OD10 建議 A）。
 - CE8：具名測試（case file）：在結尾、沒有鎖定段時，Tab 換整段候選的下一個；Enter 送出它，學習同 Spec 002 Behavior 8。
-- CE9：具名測試：鎖定後打字。「她在」鎖定後打 `ji3`：第一段仍是「她在」，只有尾段改變，段游標在結尾。
+- CE9：具名測試：鎖定後打字。「她在」鎖定後、段游標在結尾時打 `ji3`：第一段仍是「她在」，只有尾段改變，段游標在結尾。
 - CE10：具名測試：選回原文字解除鎖定。`↓` `2` 再 `↓` `1` 後 Enter：送出「他在公園散步」，learn 紀錄為 0 筆。
-- CE11：具名測試：Esc（OD2 建議）。選字狀態中按 Esc：預覽回到原文字，buffer 保留；段游標在某段按 Esc：段游標回到結尾，buffer 保留；結尾按 Esc：清空（兩側）。
+- CE11：具名測試：Esc（OD2 建議 C）。段上選字狀態中按 Esc：該段回到原文字，buffer 保留；段游標在某段、不在選字狀態時按 Esc：段游標回到結尾，buffer 保留；結尾按 Esc：清空，包括結尾的選字狀態中（`ji3{Down}{Esc}` 清空，同 Spec 002 I21）。
 - CE12：具名測試：Spec 008 開關關閉時，情境 A 照樣送出「她在公園散步」，learn 紀錄為 0 筆；正向對照：開啟時 1 筆。
+- CE32：具名測試（case file）：顯示即送出。情境 A 的按鍵加 `{Left}{Left}{Left}{Down}{Enter}`：送出「她在公園散步」，learn 紀錄 1 筆 `("w8 y94", "她在")`。另一側：`{Left}{Left}{Left}{Down}{Up}{Enter}` 送出「他在公園散步」，learn 紀錄 0 筆。
+- CE33：具名測試（case file）：↓ 後移動段游標保留文字。情境 A 的按鍵加 `{Left}{Left}{Left}{Down}{Right}`：組字區「她在公園散步」，段游標在「公園」，`isSelecting == false`，`commit == nil`，learn 紀錄 0 筆；再按 `{Enter}` 後 learn 紀錄 1 筆。
+- CE34：具名測試：標點送出整個組字區（Spec 040 merge 後；OD4 A、OD13 A）。段游標在「他在」、按 ↓ 後按 Shift+,：`consumed == true`，一次送出「她在公園散步，」，learn 紀錄 1 筆。正向對照：沒有改選、段游標在「公園」時按 Shift+,：送出「他在公園散步，」，learn 紀錄 0 筆。
+- CE35：具名測試：標點的「前一個字元」取整個送出文字（Spec 040 merge 後）。試驗設定開：組字「這個 bug」（`5k4ek7bug`，推論分段「這個｜bug」，E1-1 確認）、段游標在「這個」時按 Shift+,，送出「這個 bug,」（半形）。另一側：組字「他在公園散步」、段游標在「他在」時按 Shift+,，送出全形「，」。
+- CE36：具名測試：段的顯示範圍。段游標在「公園」時，session 回報三段 UTF-16 範圍（起點, 長度）為 (0, 2)、(2, 2)、(4, 2)，目前段索引 1；段游標在結尾時，範圍相同、目前段索引為 nil。
+- CE38：具名測試（case file）：段游標不在結尾時打字。`{Left}{Left}{Left}{Down}2` 讓「她在」鎖定、段游標停在第一段，再打 `ji3`：`ji3` 加在 buffer 結尾，段游標回到結尾，第一段仍是「她在」。另一側：同樣鎖定後先按 `{Right}{Right}{Right}` 回到結尾再打 `ji3`，buffer 與組字區相同。
+- CE44：具名測試：點選。段游標在「他在」時 `select(1)` 回傳 nil（不送出），第一段變成「她在」，段游標不動；段游標在結尾、沒有鎖定段時 `select(1)` 照 Spec 014 送出第 2 個整段候選（OD3 建議 A，兩側）。
 
 ### Failure and retry
-- CE13：具名測試（case file）：游標移動不學習。`↓` 反白非第一名後按 ←、→、Tab 再 Esc 清空；learn 紀錄為 0 筆（同 Spec 002 I30 `left-after-down-does-not-learn` 的路徑）。
-- CE14：具名測試（case file）：buffer 為空時，←、→、Tab、Shift+Tab 都 `consumed == false`、`commit == nil`。正向對照：buffer 非空時 `consumed == true`。
+- CE13：具名測試（case file）：游標移動不學習。`up{Space}{Down}` 反白非第一名後按 ←、→，再按 Esc 直到清空；之後重打 `up{Space}`，第一名不變，learn 紀錄為 0 筆（同 Spec 002 I30 `left-after-down-does-not-learn` 的路徑）。
+- CE14：具名測試（case file）：buffer 為空時，←、→ 都 `consumed == false`、`commit == nil`。正向對照：buffer 非空時 `consumed == true`。
 - CE15：具名測試：decision model 不改鎖定段。以假 decider 回傳「以他在開頭的整段候選」；`promote` 回傳 false，「她在」不變。正向對照：沒有鎖定段時 `promote` 生效。
-- CE16：具名測試：`deepen` 只作用在尾段。注入回傳不同整段候選的 decoder；鎖定段不變，尾段可變。
-- CE17：具名測試：排程後鎖定段改變（排程時「她在」、決定到達前改回「他在」），`promote` 回傳 false。
-- CE18：具名測試（case file）：段游標在某段、不在選字狀態時，`deepen` 與 `promote` 都不執行；回到結尾後執行。
-- CE19：具名測試（case file）：Backspace 刪掉尾段的鍵，鎖定段不變；刪到鎖定段的鍵時，該段不再鎖定並重算；段游標回到結尾（OD1 建議）。兩側各一個 case：刪到鎖定段最後一鍵之前與之後。
+- CE16：具名測試：`deepen` 只作用在尾段（Stage 2）。有鎖定段時，鎖定段不變，尾段可變。
+- CE17：具名測試：排程後鎖定段改變（排程時「她在」、決定到達前改回「他在」），`promote` 回傳 false（Stage 2）。
+- CE18：具名測試：段游標在某段、不在選字狀態時，`deepen` 與 `promote` 都回傳 false；回到結尾、沒有鎖定段時照常執行。
+- CE19：具名測試（case file）：Backspace 刪掉尾段的鍵，鎖定段不變；刪到鎖定段的鍵時，該段不再鎖定並重算；段游標回到結尾（OD1 建議 A）。兩側各一個 case：刪到鎖定段最後一鍵之前與之後。
 - CE20：具名測試：Tab 在只有一個候選時被吃掉，組字區與候選不變。
-- CE21：具名測試：段的按鍵 `decode` 只回傳 `.literal` 時（測試用小詞庫），段候選只有目前的文字；↓ 與 Tab 不改變組字區。
-- CE22：具名測試：段游標不停在 `isTail` 段。以 Spec 003 混合輸入的 `.partial` 候選測：← 從結尾跳過尾巴的未完成段。
-- CE23：具名測試（case file）：其他送出路徑不學習鎖定段（OD4 建議）。Space 送出、`{!}` 送出、`commitComposition`、`toggleEnglishMode` 各一個 case：送出文字含「她在」，learn 紀錄為 0 筆。
-- CE24：具名測試：Spec 005 自動送出。前段沒有鎖定段時照 Spec 005 送出；前段含鎖定段時不自動送出（OD8 建議）。24 鍵與 25 鍵兩側。
+- CE21：具名測試：段的按鍵 `decode` 只回傳 `.literal` 時（測試用小詞庫），段候選只有目前的文字；↓ 不改變組字區。
+- CE22：具名測試：段游標不停在 `isTail` 段（OD9 建議 A）。`5k4ek7j`（Spec 003 X4，第一名「這個j」）：← 從結尾移到「這個」；再按 ← 仍在「這個」。
+- CE23：具名測試（case file）：其他送出路徑不學習鎖定段（OD4 建議 A）。改選「她在」後，Space 送出、`@`（Spec 040 Behavior 8 不改的鍵）送出、`commitComposition`、`toggleEnglishMode` 各一個 case：送出文字含「她在」，learn 紀錄為 0 筆。
+- CE24：具名測試（case file）：Spec 005 自動送出（OD8 建議 A）。前段沒有鎖定段時照 Spec 005 送出；前段含鎖定段時也送出，送出文字含鎖定段的文字，learn 紀錄為 0 筆。24 鍵與 25 鍵兩側。
 - CE25：具名測試：Enter 時 learn 丟出錯誤，仍送出「她在公園散步」，診斷訊息有一行且不含段文字（同 Spec 002 I14）。
 - CE26：具名測試（靜態）：`CompositionSession.swift` 不 import AppKit 或 InputMethodKit。
+- CE37：具名測試：Spec 010 清除。情境 A 送出後單獨打 `w8{Space}y94`，第一名是「她在」（正向對照）；呼叫 `clearUserDictionary` 後再打，第一名是「他在」，段候選不含 `.learned`。
+- CE39：具名測試：Stage 1 的 `deepen` 保護。以 Spec 006 R1 的輸入 `ao6vu;3q2lr3`：沒有鎖定段時 `deepen` 回傳 true（正向對照）；另一個 session 先在段上改選一段、回到結尾，`deepen` 回傳 false，組字區不變。
+- CE40：具名測試（case file）：Tab 不學習（Stage 2）。`up{Space}` 後按 Tab、Shift+Tab，再按 Esc 直到清空；重打 `up{Space}`，第一名不變，learn 紀錄為 0 筆。
+- CE41：具名測試（case file）：buffer 為空時，Tab、Shift+Tab 都 `consumed == false`、`commit == nil`（Stage 2）。正向對照：buffer 非空時 Tab `consumed == true`、`commit == nil`。
+- CE42：具名測試（case file）：結尾的數字鍵送出學習鎖定段（OD3 A、OD4 A）。情境 A 的按鍵加 `{Left}{Left}{Left}{Down}2{Right}{Right}{Right}{Down}1`：送出「她在公園散步」，learn 紀錄 1 筆 `("w8 y94", "她在")`。另一側：同樣改選後以 `@` 送出，learn 紀錄 0 筆。
+- CE43：具名測試：`highlight` 在段上。段游標在「他在」時 `highlight(1)`：第一段變成「她在」，`isSelecting` 不變，learn 紀錄 0 筆；`highlight(99)`（超出段候選）時組字區不變。
+- CE45：具名測試：打字後解除最後一個鎖定段。「她在」鎖定後打 `ji3`，回到第一段，以 ↓／↑ 與數字鍵選回「他在」：沒有鎖定段，組字區只有第一段改變，尾段候選第一個是目前的尾段文字；Enter 送出顯示的文字，learn 紀錄 0 筆。另一側：不選回、直接 Enter，learn 紀錄 1 筆。
 
 ### Budget
-- CE27：[measure] 每鍵處理 p95 ≤ 16 ms（Spec 002 I17 的上限），按鍵序列含 ←、↓、Tab、數字鍵選段（`swift run -c release taipo-bench session`，新增序列；M1 Pro；1 分鐘 load ≤ 6，否則標 PENDING）。
+- CE27：[measure] 每鍵處理 p95 ≤ 16 ms（Spec 002 I17 的上限），按鍵序列含 ←、↓、數字鍵選段、改選後打字（`swift run -c release taipo-bench session`，新增序列；M1 Pro；1 分鐘 load ≤ 6，否則標 PENDING）。Stage 2 加入 Tab 後重跑。
 - CE28：[measure] 輸入法程序 `phys_footprint` 不因本 spec 增加超過 1 MB（推論建議值；段列表只是幾個字串）。
 
 ### Observability
 - CE29：具名測試：以示意文字跑 CE4、CE25 後，`takeDiagnostics()` 的內容不含「她」「他」「在」。
-- CE30：[manual] Stage 0 E0-2 的各 App clause 顯示表由 Owner 確認。
+- CE30：[manual] Stage 1 安裝後，Owner 在文字編輯與備忘錄打情境 A 並按 ← 三次，確認每次只有目前段的底線變粗，候選窗靠近目前段。
 - CE31：[manual] Stage 3 的真機驗證步驟全部通過。
 
 ### Test plan（大綱）
@@ -348,73 +443,90 @@ Stage 1 擴充以下檔案，並以 `swift run taipo-dev render-test-plan` 把�
 
 | 檔案 | ID | 內容 |
 | --- | --- | --- |
-| `Tests/TaipoIMETests/Cases/session-cases.json` | CE1、CE2、CE4、CE6、CE8、CE11、CE13、CE14、CE18、CE19、CE23、CE24 | 沿用 `SessionCase`（`keys`、`expectMarked`、`expectCommitted`、`expectLastConsumed`）；新增可選欄位 `expectSegments`（段文字陣列）、`expectCursor`（段索引或 `end`）、`expectLocked`（鎖定段索引）、`expectLearned`（`[按鍵, 文字]` 陣列） |
-| `Tests/TaipoIMETests/SessionTests.swift` | CE3、CE5、CE7、CE9、CE10、CE12、CE15–CE17、CE20–CE22、CE25、CE26、CE29 | `@Test("CE15: …")` 具名測試；`makeSession` 注入 `isLearningEnabled` 與記錄 learn 的假 decoder 包裝；假 decider 沿用 Spec 004 測試的寫法 |
+| `Tests/TaipoIMETests/Cases/session-cases.json` | Stage 1：CE1、CE2、CE4、CE13、CE14、CE19、CE23、CE24、CE32、CE33、CE38、CE42。Stage 2：CE6、CE8、CE40、CE41 | 沿用 `SessionCase`（`keys`、`expectMarked`、`expectCommitted`、`expectLastConsumed`）；新增可選欄位 `expectSegments`（段文字陣列）、`expectCursor`（段索引或 `end`）、`expectLocked`（鎖定段索引）、`expectLearned`（`[按鍵, 文字]` 陣列） |
+| `Tests/TaipoIMETests/SessionTests.swift` | Stage 1：CE3、CE5、CE9、CE10、CE11、CE12、CE15、CE18、CE21、CE22、CE25、CE26、CE29、CE34、CE35、CE36、CE37、CE39、CE43、CE44、CE45。Stage 2：CE7、CE16、CE17、CE20 | `@Test("CE15: …")` 具名測試；`makeSession` 注入 `isLearningEnabled` 與記錄 learn 的假 decoder 包裝；假 decider 沿用 Spec 004 測試的寫法；CE34、CE35 沿用 Spec 040 測試注入 `punctuationStyle` 與 `precedingCharacter` 的寫法 |
 
-`parseKeys` 新增 `{Tab}`、`{Shift+Tab}`（`{Left}`、`{Right}` 已由 Spec 002 I30 加入）。每個邊界兩側各一個 case：← 在第一段前後、→ 在結尾前後、Tab 在最後一個前後、Backspace 在鎖定段邊界前後、自動送出 24／25 鍵、只有一個候選與兩個候選。
+每個邊界兩側各一個 case：← 在第一段前後、→ 在結尾前後、Tab 在最後一個前後、Backspace 在鎖定段邊界前後、自動送出 24／25 鍵、只有一個候選與兩個候選。
 
 ### 真機驗證步驟（Stage 3，`[manual]`）
 
 1. Owner 安裝含本 spec 的版本（安裝時機由主 session 與 Owner 決定）。
 2. 在文字編輯打 `w8{Space}y94ej/{Space}m06n041j4`。確認組字區顯示整句，底線全部一樣。
 3. 按 ← 三次。確認每次只有一段的底線變粗，App 裡沒有送出任何字。
-4. 按 ↓。確認候選窗只列出第一段的候選，位置靠近第一段。
+4. 按 ↓。確認候選窗只列出第一段的候選，位置靠近第一段，第一段立刻顯示反白的候選。
 5. 按 2。確認只有第一段變成「她在」，組字區仍在。
 6. 停頓 1 秒。確認「她在」沒有被換回。
 7. 按 Enter。確認 App 裡出現「她在公園散步」。
 8. 重做步驟 2–3，改按 Tab。確認第一段換成下一個候選，候選窗沒有進入數字選字（按 3 會加到組字區）。
 9. 在 Terminal、組字區為空時按 Tab。確認 shell 補全照常。
 10. 在 Terminal 組字中按 Tab。確認 Tab 被吃掉、沒有送字（T1 的已知代價）。
-11. 在備忘錄與 Safari textarea 重做步驟 2–7。記錄底線與候選窗位置。
+11. Spec 040 已 merge 時：重做步驟 2–5，按 Shift+,。確認 App 裡出現「她在公園散步，」。
+12. 在備忘錄、Safari textarea、Chrome textarea、Slack、VS Code、Terminal、iTerm2 重做步驟 2–7（Owner 可增減）。每個 App 記錄：clause 是否分開畫、粗底線是否可見、游標位置、候選窗位置。
 
 ## Open Decisions（待 Owner 決定）
 
 已決定（2026-11-26，經主 session 轉述）：OD-A 保留組字；OD-B 鎖定改選的段；只在 Enter 學習；←／→ 段游標與 ↓ 段候選；Tab = T1（T2、T3 延後，T4 不採用）。
 
-1. **OD1 — 段游標在某段時的 Backspace**：
-   - 選項 A（建議）：刪 buffer 最後一鍵，段游標回到結尾（與 Spec 002 Behavior 6 相同，可預測）。
-   - 選項 B：刪目前段的最後一鍵，重算該段與之後的段。代價：要在 buffer 中間刪鍵，分段可能整個改變。
-   - 選項 C：刪掉整個目前段（按鍵與文字）。代價：一次刪很多鍵，誤按代價高。
-2. **OD2 — Esc**：
-   - 選項 A（建議）：分層退出。先結束選字狀態，再把段游標移回結尾，最後才清空。理由：組字區現在有使用者的改選，一次 Esc 全清的代價變高。
-   - 選項 B：維持 Spec 002 Behavior 5，任何時候 Esc 都清空。
-3. **OD3 — OD-A 是否也套用在整段候選**：Owner 的 OD-A 沒有限定範圍。
-   - 選項 A（建議）：只套用在段候選。段游標在結尾時，數字鍵與點選照 Spec 014 直接送出。理由：最常見的操作（選一次就送出）不多按 Enter。
-   - 選項 B：全部套用。數字鍵與點選都只換字，一律 Enter 送出。代價：改變 Spec 014 的行為，常見操作多一次按鍵。
-4. **OD4 — Enter 以外的送出路徑是否學習鎖定段**：Space 送出、標點等其他鍵送出、失焦、語音開始、英數切換、自動送出。
-   - 選項 A（建議）：都不學習鎖定段；整段候選的學習維持現狀。理由：與 Owner「只在 Enter 學習」一致；失焦與語音開始不是使用者確認。
-   - 選項 B：使用者主動按的鍵（Space、標點）也學習；失焦、語音、自動送出不學習。
-5. **OD5 — 學習的粒度**（Evidence 4）：
-   - 選項 L1（建議）：`learn(input: 段的按鍵, chosen: 段的文字)`。不新增格式。代價：下次打整句時不一定用上。
-   - 選項 L2：再加 `learn(input: 整個 buffer, chosen: 整句)`。代價：`newUserWord` 會把整句加成使用者詞，使用者詞表變大。
-   - 選項 L3：把段改選當成 Spec 035 Behavior 6 觸發 (a) 的訊號（A = 原文字加相鄰字，B = 改選後的文字），建立有前後文的條目。代價：依賴 Spec 035 的接受與實作；建議 Spec 035 Stage 1 之後另開修訂。
-6. **OD6 — 段的顯示與候選窗**（Stage 0 E0-2 之後決定）：
-   - 選項 A（建議）：目前段粗底線，`selectionRange` 在目前段起點，候選窗交給 IMK 定位。
-   - 選項 B：App 畫不出粗底線時，目前段改用背景色（`.backgroundColor`）。代價：部分 App 可能忽略。
-   - 選項 C：候選窗第一列前加目前段的注音提示。代價：佔一列，Spec 014 的 1–9 編號要調整。
-7. **OD7 — 段游標不在結尾時打字**：
-   - 選項 A（建議）：加在 buffer 結尾，段游標回到結尾。
-   - 選項 B：插在目前段之後。代價：需要中間插鍵與重算分段（S3 的一部分）。
-8. **OD8 — 組字區最大長度與 Spec 005**：
-   - 選項 A（建議）：維持 Spec 005 的 24／12 鍵；前段含鎖定段時不自動送出，到 32 鍵（`Decoder.maxKeys`）之前由使用者送出。代價：尾段超過 32 鍵時只剩 `.literal`；需確認只算尾段的長度。
-   - 選項 B：有鎖定段時也照 Spec 005 自動送出，鎖定段跟著送出、不學習。
-   - 選項 C：提高 `autoCommitAbove`。代價：長句解碼變慢（Spec 005 的原因）。
-9. **OD9 — 段游標能否停在 `isTail` 段**：建議不能。未完成的音節沒有完整候選；使用者繼續打字即可。
-10. **OD10 — Shift+Tab**：建議上一個候選（循環），與 Tab 對稱。替代：Shift+Tab 交給 App。
-11. **OD11 — 與語音（Spec 012）和 Spec 035 的互動**：
-    - 語音開始時，組字區照現狀送出（`commitComposition`），鎖定段依 OD4 不學習（建議）。
-    - Spec 035 Behavior 6 觸發 (a) 的「第一候選」在本 spec 下要改成「每個鎖定段的原文字」；建議在 Spec 035 接受後一併修訂（見 OD5 L3）。
-    - Spec 035 的送字紀錄只記語音送字；本 spec 的 Enter 送出是鍵盤送字，不建立送字紀錄（不變）。
-12. **OD12 — Problem 文字**：請 Owner 接受或修改「Intent」中的 Problem 文字。
+下列例子都從情境 A 開始：打完 `w8{Space}y94ej/{Space}m06n041j4`，組字區「他在公園散步」。「改選後」指再按 `{Left}{Left}{Left}{Down}2`，讓第一段成為鎖定段「她在」，段游標停在第一段。
+
+1. **OD1 — 段游標在某段時的 Backspace**（擋 Stage 1）：
+   - 選項 A（建議）：刪 buffer 最後一鍵，段游標回到結尾。理由：與 Spec 002 Behavior 6 相同，可預測。例子：改選後按 Backspace → buffer 變成 `w8 y94ej/ m06n041j`，「她在」仍鎖定，尾段重算（散步的最後一鍵沒了），段游標在結尾。
+   - 選項 B：刪目前段的最後一鍵，重算該段與之後的段。例子：改選後按 Backspace → buffer 變成 `w8 y9ej/ m06n041j4`，「她在」不再鎖定，分段可能整個改變。代價：要在 buffer 中間刪鍵。
+   - 選項 C：刪掉整個目前段（按鍵與文字）。例子：改選後按 Backspace → buffer 變成 `ej/ m06n041j4`，組字區「公園散步」。代價：一次刪很多鍵，誤按代價高。
+2. **OD2 — Esc**（擋 Stage 1）：
+   - 選項 A：每一處都分層退出。先結束選字狀態，再把段游標移回結尾，最後才清空。例子：`ji3{Down}{Esc}` → 組字區回到「我」並保留（今天會清空）。代價：Spec 002 Behavior 5 與 I21 都要改。
+   - 選項 B：維持 Spec 002 Behavior 5，任何時候 Esc 都清空。例子：改選後按 Esc → 整句清空，「她在」的改選也沒了。
+   - 選項 C（建議）：只有段游標在某段時分層退出；段游標在結尾時照今天清空。例子：`{Left}{Left}{Left}{Down}{Esc}` → 第一段回到「他在」，段游標仍在第一段；再按 Esc → 段游標回到結尾；再按 Esc → 清空。`ji3{Down}{Esc}` → 清空（同今天）。理由：只有新的狀態有新的意義；Spec 002 I21 不必改。
+3. **OD3 — OD-A 是否也套用在結尾的數字鍵與點選**（擋 Stage 1）：
+   - 選項 A（建議）：只套用在段候選。段游標在結尾時，數字鍵與點選照 Spec 014 直接送出。例子：`ji3{Down}2` → 送出「婐」（同今天）。理由：最常見的操作（選一次就送出）不多按 Enter。
+   - 選項 B：全部套用。例子：`ji3{Down}2` → 組字區顯示「婐」，再按 Enter 才送出。代價：改變 Spec 014 的行為，常見操作多一次按鍵。
+4. **OD4 — 哪些送出會學習鎖定段**（擋 Stage 1）。Owner 說「只在 Enter 學習」（2026-11-26）；之後 Spec 040 Behavior 3 與 Spec 014 Behavior 2 都寫「學習規則同 Enter」（F17）。
+   - 選項 A（建議）：Enter、標點（Spec 040）、結尾的數字鍵與點選（Spec 014）學習鎖定段。Space 送出、其他鍵、失焦、語音開始、英數切換、自動送出不學習鎖定段。例子：改選後按 Shift+, → 送出「她在公園散步，」，學 `("w8 y94", "她在")`；改選後按 `@` → 送出「她在公園散步」，App 收到 `@`，不學習。理由：把「Enter」讀成「Enter 以及寫明『學習規則同 Enter』的送出」；失焦與語音開始不是使用者確認。
+   - 選項 B：只有 Enter 學習鎖定段。例子：改選後按 Shift+, → 送出「她在公園散步，」，不學習。代價：要修訂 Spec 040 Behavior 3 與 Spec 014 Behavior 2；使用者以標點結束句子時，改選學不到。
+   - 選項 C：所有使用者按下的送出（Enter、標點、數字鍵、點選、Space、其他鍵）都學習鎖定段；失焦、語音開始、英數切換、自動送出不學習。例子：改選後按 `@` → 也學 `("w8 y94", "她在")`。代價：Tab 之外的「其他鍵」常是使用者要切換欄位，不一定是確認。
+5. **OD5 — 學習的粒度**（擋 Stage 1；Evidence 4）：
+   - 選項 A（建議，原 L1）：每個鎖定段呼叫 `learn(input: 段的按鍵, chosen: 段的文字)`。不新增格式。例子：情境 A 送出後，單獨打 `w8{Space}y94` → 第一名「她在」；再打整句 `w8{Space}y94ej/{Space}m06n041j4` → 仍是「他在公園散步」。
+   - 選項 B（原 L2）：A 再加 `learn(input: 整個 buffer, chosen: 整句)`。例子：再打完全相同的整句 → 「她在公園散步」；打其他含 `w8{Space}y94` 的句子 → 仍是「他在」。代價：`newUserWord` 會把整句加成使用者詞，使用者詞表變大。
+   - 選項 C（原 L3）：把段改選當成 Spec 035 Behavior 6 觸發 (a) 的訊號（A = 原文字加相鄰字，B = 改選後的文字），建立有前後文的條目。例子：之後在句中打 `w8{Space}y94`，依前後文換成「她在」。代價：依賴 Spec 035 的接受與實作；建議 Spec 035 Stage 1 之後另開修訂。
+   - 與 PR #44 的關係：A 和 B 都寫進 `user.choices`，所以有 PR #44 量到的同一個限制（中文詞 0/6 轉移到句中）。本 spec 只決定「何時學」與「以哪些按鍵學」。讓學到的詞在句子裡用得上，要改 `Decoder` 套用學習的規則（PR #44「前 5 項修正」第 3 項），另開 spec。A 在每次 Enter 留下「段的按鍵、段的文字」，正好是那份 spec 需要的輸入；那份 spec 只改 `Decoder.learn` 與 `Decoder.decode` 的內部，本 spec 不必再改。
+6. **OD6 — 段的顯示與候選窗**（不擋 Stage 1；Stage 1 先用 A，CE30 之後定案）：
+   - 選項 A（建議）：目前段粗底線，`selectionRange` 在目前段起點，候選窗交給 IMK 定位。例子：段游標在「公園」時，「公園」是粗底線，其他是細底線。
+   - 選項 B：App 畫不出粗底線時，目前段改用背景色（`.backgroundColor`）。例子：「公園」有底色。代價：部分 App 可能忽略。
+   - 選項 C：候選窗第一列前加目前段的注音提示。例子：段游標在「公園」時，候選窗第一列是「ㄍㄨㄥ ㄩㄢˊ」。代價：佔一列，Spec 014 的 1–9 編號要調整。
+7. **OD7 — 段游標不在結尾時打字**（擋 Stage 1）：
+   - 選項 A（建議）：加在 buffer 結尾，段游標回到結尾。例子：段游標在「他在」時打 `ji3` → buffer `w8 y94ej/ m06n041j4ji3`，組字區「他在公園散步我」（推論）。
+   - 選項 B：插在目前段之後。例子：同樣按鍵 → buffer `w8 y94ji3ej/ m06n041j4`，組字區「他在我公園散步」（推論）。代價：需要中間插鍵與重算分段（S3 的一部分）。
+8. **OD8 — 含鎖定段時的 Spec 005 自動送出**（擋 Stage 1）：
+   - 選項 A（建議）：照 Spec 005 以整個 buffer 的按鍵數判斷（24／12 鍵）。前段取自段列表，含鎖定段也照樣送出；送出的鎖定段不學習（OD4）。例子：改選後繼續打字，buffer 到第 25 鍵時，「她在公園」等前段自動送出，learn 紀錄 0 筆。理由：規則與今天相同；不會出現超過 32 鍵只剩原始按鍵的情況。
+   - 選項 B：前段含鎖定段時不自動送出，等使用者送出。例子：改選後繼續打到 30 鍵，組字區仍保留「她在」。代價：尾段超過 32 鍵（`Decoder.maxKeys`）時只剩 `.literal`。
+   - 選項 C：同 A，但送出的鎖定段也學習。例子：第 25 鍵時自動送出，並學 `("w8 y94", "她在")`。代價：違反 Owner「只在 Enter 學習」的字面意義。
+9. **OD9 — 段游標能否停在 `isTail` 段**（擋 Stage 1）：
+   - 選項 A（建議）：不能。例子：`5k4ek7j`（組字區「這個j」）按 ← → 段游標停在「這個」。理由：未完成的音節沒有完整候選；使用者繼續打字即可。
+   - 選項 B：可以。例子：同樣按 ← → 段游標停在「j」，↓ 列出以 ㄨ 開頭的讀音候選。代價：段候選要處理未完成音節。
+10. **OD10 — Shift+Tab**（不擋 Stage 1；Stage 2）：
+    - 選項 A（建議）：上一個候選，循環，與 Tab 對稱。例子：段游標在「他在」，Tab → 「她在」，Shift+Tab → 「他在」。
+    - 選項 B：照 Spec 002 Behavior 9，先送出再交給 App。例子：段游標在「他在」，Tab → 「她在」，Shift+Tab → 送出「她在公園散步」，App 收到 Shift+Tab。
+11. **OD11 — 與 Spec 035 的互動**（不擋 Stage 1）：語音開始時的送出照 Behavior 12（`commitComposition`），學習依 OD4。
+    - 選項 A（建議）：Spec 035 接受後，另開修訂，把 Behavior 6 觸發 (a) 的「第一候選」改成「每個鎖定段的原文字」。在那之前，段改選不建立 Spec 035 條目。例子：改選後按 Enter → 只寫 `user.choices["w8 y94"]`，沒有 Spec 035 條目。
+    - 選項 B：在本 spec 的 Stage 1 PR 一併修訂 Spec 035。例子：改選後按 Enter → 另建 Spec 035 條目（A = 「他在」加前一個字，B = 「她在」）。代價：Spec 035 還是 Draft，修訂的對象可能再變。
+    - Spec 035 的送字紀錄只記語音送字；本 spec 的 Enter 送出是鍵盤送字，不建立送字紀錄（兩個選項都相同）。
+12. **OD12 — Problem 文字**（擋 spec 接受）：
+    - 選項 A（建議）：接受「Intent」中的 Problem 文字。例子：情境 A 就是這段文字描述的操作。
+    - 選項 B：Owner 修改文字後，起草者依新文字檢查 Behavior。
+13. **OD13 — 段游標不在結尾時按標點（Spec 040）**（Spec 040 已 merge 時擋 Stage 1）：
+    - 選項 A（建議）：段游標的位置與選字狀態都不影響；送出顯示的文字，再接標點。例子：改選後（段游標在第一段）按 Shift+, → 一次送出「她在公園散步，」。理由：與 Enter 相同；與 Spec 040 Behavior 3 的「一次送出」相同。
+    - 選項 B：段游標不在結尾時，第一次按標點只把段游標移回結尾，不送出；第二次才送出。例子：改選後按 Shift+, → 組字區不變，段游標回到結尾；再按 Shift+, → 送出「她在公園散步，」。代價：多按一次，和 Spec 040 Behavior 3 不同。
+    - 不列「把標點插在段游標的位置」：那需要在 buffer 中間插入（Non-goals）。
 
 ## Non-goals
 
 - 改變段的邊界（拆段、合段）。
-- 在 buffer 中間插入或刪除按鍵（OD1 選項 B、OD7 選項 B）。
+- 在 buffer 中間插入或刪除按鍵（OD1 選項 B、OD7 選項 B、在段游標位置插入標點）。
 - 逐字游標（S3）。
 - 滑鼠點組字區定位（S4）。
 - 補全建議（T2）與 decision model 自動更正整個組字區（T3）。
 - 重排尾段之前、沒有鎖定的段（S2）。
-- 新的學習資料格式（OD5 L3 屬於 Spec 035）。
+- 新的學習資料格式（OD5 選項 C 屬於 Spec 035）。
+- 讓學到的選擇在句子裡用得上（改 `Decoder` 套用 `user.choices` 的規則；PR #44 的問題，另開 spec）。
 - 參考或引用任何第三方輸入法的原始碼。
-- 起草本 spec 時建置、測試、安裝或下載任何東西。
+- 整理本 spec 時建置、測試、安裝或下載任何東西。
