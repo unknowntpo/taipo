@@ -5,8 +5,9 @@ public enum Language: String, Codable, Sendable {
 }
 
 public struct Candidate: Sendable, Equatable {
-    /// `mixed`: Chinese and English segments (Spec 003); `partial`: ends in an unfinished tail.
-    public enum Source: String, Sendable { case lexicon, user, learned, literal, mixed, partial }
+    /// `mixed`: Chinese and English segments (Spec 003); `partial`: ends in an unfinished tail;
+    /// `generated`: the Key2Text model's text for the whole buffer (Spec 043 Behavior 10).
+    public enum Source: String, Sendable { case lexicon, user, learned, literal, mixed, partial, generated }
 
     public struct Segment: Sendable, Equatable {
         public let text: String

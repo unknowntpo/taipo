@@ -1,0 +1,290 @@
+import Darwin
+import Foundation
+import TaipoKey2Text
+import TaipoVoiceHelperProtocol
+
+/// Spec 043 Behavior 12: the experimental switch, in the shared preferences domain.
+public enum Key2TextSettings {
+    public static let enabledKey = "typingExperimentalKey2Text"
+    public static let changed = Notification.Name("com.unknowntpo.inputmethod.Taipo.key2textSettingsChanged")
+
+    public static func isEnabled(in defaults: UserDefaults? = DecisionSettings.sharedDefaults) -> Bool {
+        defaults?.object(forKey: enabledKey) as? Bool ?? false
+    }
+
+    public static func setEnabled(_ enabled: Bool, in defaults: UserDefaults? = DecisionSettings.sharedDefaults) {
+        defaults?.set(enabled, forKey: enabledKey)
+        #if os(macOS)
+        DistributedNotificationCenter.default().postNotificationName(changed, object: nil, deliverImmediately: true)
+        #endif
+    }
+
+    /// Spec 043 Behavior 13: `<app>/Contents/Helpers/TaipoKey2TextHelper`.
+    public static let bundledHelperName = "TaipoKey2TextHelper"
+
+    public static func bundledExecutableURL(appBundle: URL) -> URL {
+        appBundle.appendingPathComponent("Contents/Helpers", isDirectory: true).appendingPathComponent(bundledHelperName)
+    }
+}
+
+/// Spec 043 Behavior 9.
+public enum Key2TextPolicy {
+    /// True when a pause should send the buffer to the helper: composing, not selecting, no locked
+    /// segment, no segment cursor, and the rule engine's first candidate is Chinese. An English
+    /// first candidate is left alone: the model turns a lone English word into noise (Evidence 5).
+    public static func shouldConvert(_ session: CompositionSession) -> Bool {
+        !session.buffer.isEmpty && !session.isSelecting && session.segmentCursor == nil
+            && session.lockedSegments.isEmpty && session.candidates.first?.language == .zh
+    }
+}
+
+public struct Key2TextResult: Equatable, Sendable {
+    public let text: String
+    /// The helper's own inference time.
+    public let helperMs: Double
+    /// Request write to response read, in the IME.
+    public let roundTripMs: Double
+}
+
+public enum Key2TextClientError: Error, Equatable, Sendable {
+    /// The helper answered with an error code and keeps running (Behavior 8).
+    case model(Key2TextErrorCode)
+    /// Timeout, crash or protocol error; the helper was ended.
+    case helperFailed(String)
+    /// Within 120 s of a failure; no restart (Behavior 8).
+    case restartGate
+    case spawnFailed(Int32)
+    /// A newer request replaced this one before it was sent.
+    case superseded
+    /// The switch was turned off.
+    case closed
+}
+
+/// Spec 043 Behavior 8: the IME side of `TaipoKey2TextHelper`. Requests run on a private queue;
+/// one is in flight and only the newest waiting one is kept. Completions run on that queue.
+public final class Key2TextHelperClient: @unchecked Sendable {
+    public struct Configuration: Sendable {
+        public var executableURL: URL
+        public var modelDirectory: URL
+        /// The first request after a start includes the model load.
+        public var firstTimeout: TimeInterval = 15
+        public var timeout: TimeInterval = 2
+        public var restartGate: TimeInterval = 120
+
+        public init(executableURL: URL, modelDirectory: URL) {
+            self.executableURL = executableURL
+            self.modelDirectory = modelDirectory
+        }
+    }
+
+    public typealias Completion = @Sendable (Result<Key2TextResult, Key2TextClientError>) -> Void
+
+    let configuration: Configuration
+    private let now: @Sendable () -> UInt64
+    private let worker = DispatchQueue(label: "com.unknowntpo.inputmethod.Taipo.key2text")
+    private let lock = NSLock()
+    // Guarded by `lock`.
+    private var busy = false
+    private var pending: (keys: String, completion: Completion)?
+    private var closed = false
+    private var runningPID: pid_t?
+    // Used only on `worker`.
+    private var process: HelperPipe?
+    private var answeredSinceStart = 0
+    private var nextID: UInt32 = 0
+    private var failedAtNs: UInt64?
+
+    public init(configuration: Configuration,
+                now: @escaping @Sendable () -> UInt64 = { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) }) {
+        self.configuration = configuration
+        self.now = now
+    }
+
+    deinit { process?.terminate() }
+
+    /// The helper's pid while one runs (tests).
+    public var helperPID: pid_t? { lock.withLock { runningPID } }
+
+    public func convert(_ keys: String, completion: @escaping Completion) {
+        enum Decision { case run, queued, closed }
+        let decision: Decision = lock.withLock {
+            if closed { return .closed }
+            if busy {
+                let replaced = pending
+                pending = (keys, completion)
+                if let replaced { worker.async { replaced.completion(.failure(.superseded)) } }
+                return .queued
+            }
+            busy = true
+            return .run
+        }
+        switch decision {
+        case .run: worker.async { self.run(keys, completion) }
+        case .queued: break
+        case .closed: completion(.failure(.closed))
+        }
+    }
+
+    /// Behavior 8: the switch was turned off. The helper ends; nothing completes successfully after this.
+    public func shutdown() {
+        let waiting: Completion? = lock.withLock {
+            closed = true
+            // Under the lock: `perform` clears `runningPID` under the same lock before it reaps, so
+            // this never signals a pid that was already reaped and reused.
+            if let pid = runningPID { kill(pid, SIGKILL) }
+            defer { pending = nil }
+            return pending?.completion
+        }
+        worker.async {
+            waiting?(.failure(.closed))
+            self.lock.withLock { self.runningPID = nil }
+            self.process?.terminate()
+            self.process = nil
+        }
+    }
+
+    private func run(_ keys: String, _ completion: @escaping Completion) {
+        var result = perform(keys)
+        let next: (keys: String, completion: Completion)? = lock.withLock {
+            if closed { result = .failure(.closed) }
+            let next = closed ? nil : pending
+            pending = nil
+            busy = next != nil
+            return next
+        }
+        completion(result)
+        if let next { run(next.keys, next.completion) }
+    }
+
+    private func perform(_ keys: String) -> Result<Key2TextResult, Key2TextClientError> {
+        // Over the frame limit: answer here. Sending would throw inside the I/O block, which would
+        // end a healthy helper and close the restart gate for 120 s.
+        guard keys.utf8.count <= Key2TextFrame.maxKeysBytes else { return .failure(.model(.tooManyKeys)) }
+        if process == nil {
+            if let failedAtNs, now() - failedAtNs < UInt64(configuration.restartGate * 1e9) {
+                return .failure(.restartGate)
+            }
+            do {
+                let spawned = try VoiceHelperSpawn.spawn(
+                    executablePath: configuration.executableURL.path,
+                    arguments: [configuration.modelDirectory.path],
+                    environment: VoiceHelperSpawn.environment(adding: [:])
+                )
+                process = HelperPipe(spawned)
+                answeredSinceStart = 0
+                let closedNow: Bool = lock.withLock {
+                    runningPID = spawned.pid
+                    return closed
+                }
+                if closedNow { kill(spawned.pid, SIGKILL) }
+            } catch {
+                failedAtNs = now()
+                return .failure(.spawnFailed(error.code))
+            }
+        }
+        guard let process else { return .failure(.closed) }
+        nextID &+= 1
+        let id = nextID
+        let seconds = answeredSinceStart == 0 ? configuration.firstTimeout : configuration.timeout
+        let endNs = now() + UInt64(seconds * 1e9)
+        let started = now()
+        do {
+            let request = try Key2TextFrame.encodeConvert(id: id, keys: keys)
+            try process.write(request, endNs: endNs, now: now)
+            let header = try Key2TextFrame.decodeHeader(try process.read(Key2TextFrame.headerSize, endNs: endNs, now: now))
+            guard header.requestID == id, !header.type.isRequest else { throw HelperPipe.Failure.violation }
+            let payload = try process.read(Int(header.length), endNs: endNs, now: now)
+            let response = try Key2TextFrame.decodeResponse(header, payload)
+            answeredSinceStart += 1
+            switch response {
+            case let .text(text, helperMs):
+                return .success(Key2TextResult(text: text, helperMs: helperMs,
+                                               roundTripMs: Double(now() - started) / 1e6))
+            case let .error(code):
+                return .failure(.model(code))
+            }
+        } catch {
+            lock.withLock { runningPID = nil }
+            process.terminate()
+            self.process = nil
+            failedAtNs = now()
+            return .failure(.helperFailed(String(describing: error)))
+        }
+    }
+}
+
+/// One helper process: non-blocking writes and `poll` reads against a monotonic deadline.
+final class HelperPipe {
+    enum Failure: Error { case timeout, closed, violation, io(Int32) }
+
+    let pid: pid_t
+    private var requestFD: Int32
+    private var responseFD: Int32
+    private var reaped = false
+
+    init(_ spawned: VoiceHelperSpawnedProcess) {
+        pid = spawned.pid
+        requestFD = spawned.requestFD
+        responseFD = spawned.responseFD
+        _ = fcntl(requestFD, F_SETFL, fcntl(requestFD, F_GETFL) | O_NONBLOCK)
+    }
+
+    deinit { terminate() }
+
+    private static func remainingMs(_ endNs: UInt64, _ now: () -> UInt64) -> Int32 {
+        let t = now()
+        return t >= endNs ? 0 : Int32(clamping: (endNs - t + 999_999) / 1_000_000)
+    }
+
+    func write(_ bytes: [UInt8], endNs: UInt64, now: () -> UInt64) throws {
+        var sent = 0
+        while sent < bytes.count {
+            guard now() < endNs else { throw Failure.timeout }
+            let n = bytes.withUnsafeBytes { Darwin.write(requestFD, $0.baseAddress! + sent, bytes.count - sent) }
+            if n > 0 { sent += n; continue }
+            let code = errno
+            if n < 0, code == EINTR { continue }
+            if n < 0, code == EAGAIN {
+                var p = pollfd(fd: requestFD, events: Int16(POLLOUT), revents: 0)
+                _ = poll(&p, 1, Self.remainingMs(endNs, now))
+                continue
+            }
+            throw code == EPIPE ? Failure.closed : Failure.io(code)
+        }
+    }
+
+    func read(_ count: Int, endNs: UInt64, now: () -> UInt64) throws -> [UInt8] {
+        var buffer = [UInt8](repeating: 0, count: count)
+        var got = 0
+        while got < count {
+            guard now() < endNs else { throw Failure.timeout }
+            var p = pollfd(fd: responseFD, events: Int16(POLLIN), revents: 0)
+            let ready = poll(&p, 1, Self.remainingMs(endNs, now))
+            if ready == 0 { continue }
+            if ready < 0 {
+                if errno == EINTR { continue }
+                throw Failure.io(errno)
+            }
+            let n = buffer.withUnsafeMutableBytes { Darwin.read(responseFD, $0.baseAddress! + got, count - got) }
+            if n > 0 {
+                got += n
+            } else if n == 0 {
+                throw Failure.closed
+            } else if errno != EINTR, errno != EAGAIN {
+                throw Failure.io(errno)
+            }
+        }
+        return buffer
+    }
+
+    /// SIGKILL, close both pipes, reap. Idempotent.
+    func terminate() {
+        guard !reaped else { return }
+        reaped = true
+        kill(pid, SIGKILL)
+        close(requestFD)
+        close(responseFD)
+        var status: Int32 = 0
+        while waitpid(pid, &status, 0) < 0, errno == EINTR {}
+    }
+}

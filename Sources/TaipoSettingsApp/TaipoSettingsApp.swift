@@ -2,6 +2,7 @@ import SwiftUI
 import TaipoCore
 import TaipoDecision
 import TaipoIME
+import TaipoKey2Text
 
 /// "Taipo" (~/Applications): the desktop switch for the on-device decision model (Spec 004 D6).
 @main
@@ -30,6 +31,12 @@ final class SettingsModel: ObservableObject {
     @Published var source = DecisionSettings.source() {
         didSet { DecisionSettings.setSource(source) }
     }
+    /// Spec 043 Behavior 12.
+    @Published var key2text = Key2TextSettings.isEnabled() {
+        didSet { Key2TextSettings.setEnabled(key2text) }
+    }
+    /// Spec 043 Behavior 12: the model files missing from the model folder.
+    var key2textMissing: [String] { Key2TextModelFiles.missing(in: Key2TextModelFiles.defaultDirectory()) }
     @Published var learning = LearningSettings.isEnabled() {
         didSet { LearningSettings.setEnabled(learning) }
     }
@@ -128,6 +135,12 @@ struct SettingsView: View {
                     Text("實驗：共用 Qwen3-ASR 子程序").tag(DecisionSource.sharedQwenHelper)
                 }
                 Text("切換立即生效，不需重新啟動輸入法。共用 Qwen3-ASR 子程序只在實驗語音引擎選 Qwen3-ASR 時使用；子程序未就緒時保留引擎的順序。從 Clef-mini 改成共用後，要比較記憶體請重新啟動輸入法。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Key2Text（實驗，完全在本機執行）") {
+                Toggle("停頓時用 Key2Text 模型轉出第一個候選", isOn: $model.key2text)
+                LabeledContent("模型", value: model.key2textMissing.isEmpty ? "已安裝" : "缺少 \(model.key2textMissing.joined(separator: "、"))")
+                Text("模型放在 ~/Library/Application Support/Taipo/models/key2text-int4/。開啟時選字重排不執行。模型失敗或太慢時保留引擎的候選。換模型檔後，關閉再打開這個開關即生效。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("學習") {

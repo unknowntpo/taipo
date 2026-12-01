@@ -307,6 +307,26 @@ public final class CompositionSession {
         return true
     }
 
+    /// Spec 043 Behavior 10: puts the Key2Text text first when the buffer is still `expected` and the
+    /// user is not selecting or editing a segment. A candidate with the same text is moved instead,
+    /// keeping its segments; an empty text or the current first text changes nothing.
+    @discardableResult
+    public func insertGenerated(_ text: String, ifBuffer expected: String) -> Bool {
+        guard !isSelecting, fixed.isEmpty, cursor == nil, buffer == expected, !buffer.isEmpty,
+              !text.isEmpty, candidates.first?.text != text else { return false }
+        if let index = candidates.firstIndex(where: { $0.text == text }) {
+            return promote(index, ifBuffer: expected)
+        }
+        let generated = Candidate(
+            text: text, language: .zh, edits: [], score: candidates.first?.score ?? 0, source: .generated,
+            segments: [Candidate.Segment(text: text, language: .zh, isTail: false, end: buffer.utf8.count)]
+        )
+        candidates.insert(generated, at: 0)
+        selectedIndex = 0
+        syncTail()
+        return true
+    }
+
     /// Spec 006: after a pause, decode the buffer again with the adaptive retry. Returns true when
     /// the candidates changed. Cheap no-op for short input, a buffer already deepened, or while selecting (Spec 014).
     /// Spec 036 Stage 1: also a no-op with a locked segment or with the cursor on a segment.

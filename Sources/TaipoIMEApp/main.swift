@@ -4,6 +4,7 @@ import os
 import TaipoCore
 import TaipoDecision
 import TaipoIME
+import TaipoKey2Text
 import TaipoVoice
 
 let log = Logger(subsystem: "com.unknowntpo.inputmethod.Taipo", category: "app")
@@ -54,6 +55,41 @@ enum DecisionState {
     static var coordinator: DecisionCoordinator? { sources.coordinator }
 
     static func refresh() { sources.refresh() }
+}
+
+/// Spec 043 Behavior 8, 12: the Key2Text helper client exists while the switch is on; turning the
+/// switch off ends the helper.
+@MainActor
+enum Key2TextState {
+    static var client: Key2TextHelperClient?
+    /// The last failure logged; a repeat is not logged again until a success (KX24: one line per change).
+    static var lastFailure: String?
+
+    static func logFailure(_ error: Key2TextClientError) {
+        let line: String
+        switch error {
+        case .restartGate: line = "key2text skipped: restart gate closed (120 s after a helper failure)"
+        case .helperFailed, .spawnFailed: line = "key2text failed: \(error); helper ended, restart gate closed for 120 s"
+        default: line = "key2text failed: \(error)"
+        }
+        guard line != lastFailure else { return }
+        lastFailure = line
+        log.notice("\(line, privacy: .public)")
+    }
+
+    static func refresh() {
+        if Key2TextSettings.isEnabled() {
+            guard client == nil else { return }
+            client = Key2TextHelperClient(configuration: .init(
+                executableURL: Key2TextSettings.bundledExecutableURL(appBundle: Bundle.main.bundleURL),
+                modelDirectory: Key2TextModelFiles.defaultDirectory()))
+            log.notice("key2text on")
+        } else if let current = client {
+            current.shutdown()
+            client = nil
+            log.notice("key2text off")
+        }
+    }
 }
 
 /// Spec 012: the microphone and the whisper.cpp model are shared by every client's controller.
@@ -366,6 +402,31 @@ final class TaipoInputController: IMKInputController {
                 if changed { self.apply(Response(consumed: true, commit: nil), client: client) }
                 Self.inspect(.deepen, session: session, millis: Date().timeIntervalSince(started) * 1000,
                              note: changed ? "候選已更新" : "沒有變化")
+                // Spec 043 Behavior 9–11: with Key2Text on, the model's text replaces the decision rerank.
+                if let helper = Key2TextState.client {
+                    guard Key2TextPolicy.shouldConvert(session) else { return }
+                    let buffer = session.buffer
+                    helper.convert(buffer) { [weak self] result in
+                        DispatchQueue.main.async {
+                            MainActor.assumeIsolated {
+                                // Behavior 8: the switch went off (or on again) while the request ran.
+                                guard let self, Key2TextState.client === helper else { return }
+                                switch result {
+                                case let .success(answer):
+                                    Key2TextState.lastFailure = nil
+                                    guard session.insertGenerated(answer.text, ifBuffer: buffer) else { return }
+                                    log.notice("key2text inserted \(session.markedText, privacy: .private) helper \(answer.helperMs, format: .fixed(precision: 1)) ms round trip \(answer.roundTripMs, format: .fixed(precision: 1)) ms")
+                                    self.apply(Response(consumed: true, commit: nil), client: client)
+                                case .failure(.superseded):
+                                    break
+                                case let .failure(error):
+                                    Key2TextState.logFailure(error)
+                                }
+                            }
+                        }
+                    }
+                    return
+                }
                 DecisionState.refresh()
                 guard let coordinator = DecisionState.coordinator else { return }
                 coordinator.onDecision = { buffer, decision, millis in
@@ -852,6 +913,11 @@ DistributedNotificationCenter.default().addObserver(forName: DecisionSettings.ch
     MainActor.assumeIsolated { DecisionState.refresh() }
 }
 MainActor.assumeIsolated { DecisionState.refresh() }
+// Spec 043 Behavior 12: start or end the Key2Text helper client when the switch changes.
+DistributedNotificationCenter.default().addObserver(forName: Key2TextSettings.changed, object: nil, queue: .main) { _ in
+    MainActor.assumeIsolated { Key2TextState.refresh() }
+}
+MainActor.assumeIsolated { Key2TextState.refresh() }
 // Spec 012: load or free the voice model when the switch changes or the model is downloaded.
 DistributedNotificationCenter.default().addObserver(forName: VoiceSettings.changed, object: nil, queue: .main) { _ in
     MainActor.assumeIsolated { VoiceState.refresh() }

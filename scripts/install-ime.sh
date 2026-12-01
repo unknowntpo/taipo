@@ -21,6 +21,11 @@ done
 swift build -c release --product taipo-voice-helper
 HELPER_BIN="$(swift build -c release --show-bin-path)/taipo-voice-helper"
 HELPER="$APP/Contents/Helpers/TaipoVoiceHelper"
+# Spec 043 Behavior 13: Key2Text runs in TaipoKey2TextHelper (CoreML only, no Metal shaders), so
+# SwiftPM builds it. The model folder is never written here.
+swift build -c release --product taipo-key2text-helper
+KEY2TEXT_HELPER_BIN="$(swift build -c release --show-bin-path)/taipo-key2text-helper"
+KEY2TEXT_HELPER="$APP/Contents/Helpers/TaipoKey2TextHelper"
 # Spec 034 Behavior 15: Qwen3-ASR runs in TaipoQwenHelper, its own SwiftPM package (OD6 option A:
 # mlx-swift 0.33.0 next to the root package's 0.32.3). xcodebuild compiles its Metal shaders; the
 # helper loads them from Contents/Resources/TaipoQwenHelper.metallib by an explicit path.
@@ -50,6 +55,8 @@ codesign --force --sign - "$HELPER"
 cp "$QWEN_PRODUCTS/TaipoQwenHelper" "$QWEN_HELPER"
 cp "$QWEN_PRODUCTS/mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib" "$APP/Contents/Resources/TaipoQwenHelper.metallib"
 codesign --force --sign - "$QWEN_HELPER"
+cp "$KEY2TEXT_HELPER_BIN" "$KEY2TEXT_HELPER"
+codesign --force --sign - "$KEY2TEXT_HELPER"
 cp Packaging/Info.plist "$APP/Contents/Info.plist"
 cp -R Packaging/*.lproj "$APP/Contents/Resources/"
 bundle_resources "$APP"
@@ -64,6 +71,7 @@ for app in "$APP" "$SETTINGS"; do
 done
 scripts/check-helper-signature.sh "$HELPER"
 scripts/check-helper-signature.sh "$QWEN_HELPER"
+scripts/check-helper-signature.sh "$KEY2TEXT_HELPER"
 echo "built $APP and $SETTINGS"
 [[ "${1:-}" == "--build" ]] && exit 0
 

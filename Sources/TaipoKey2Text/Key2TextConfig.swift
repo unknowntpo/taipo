@@ -1,0 +1,68 @@
+import Foundation
+
+/// Spec 043 Behavior 2: the tensor sizes of one exported Key2Text model, read from
+/// `coreml_config.json` so a retrained model with other sizes needs no code change.
+public struct Key2TextConfig: Equatable, Sendable, Decodable {
+    public let encLen: Int
+    public let cacheLen: Int
+    public let decLayers: Int
+    public let nHeads: Int
+    public let dModel: Int
+    public let outVocabSize: Int
+    public let variant: String
+
+    public var headDim: Int { dModel / nHeads }
+
+    public init(encLen: Int, cacheLen: Int, decLayers: Int, nHeads: Int, dModel: Int, outVocabSize: Int, variant: String) {
+        self.encLen = encLen
+        self.cacheLen = cacheLen
+        self.decLayers = decLayers
+        self.nHeads = nHeads
+        self.dModel = dModel
+        self.outVocabSize = outVocabSize
+        self.variant = variant
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case encLen = "enc_len"
+        case cacheLen = "cache_len"
+        case decLayers = "dec_layers"
+        case nHeads = "n_heads"
+        case dModel = "d_model"
+        case outVocabSize = "out_vocab_size"
+        case variant
+    }
+
+    public static func load(_ url: URL) throws -> Key2TextConfig {
+        let config = try JSONDecoder().decode(Key2TextConfig.self, from: Data(contentsOf: url))
+        guard config.encLen > 2, config.cacheLen > 1, config.nHeads > 0, config.dModel % config.nHeads == 0,
+              config.outVocabSize > Key2TextTokens.eos else {
+            throw Key2TextError.badModelFiles
+        }
+        return config
+    }
+}
+
+/// Special output token ids shared by training and export (`key2text_model.py` `OUT_SPECIAL_TOKENS`).
+public enum Key2TextTokens {
+    public static let pad = 0
+    public static let bos = 1
+    public static let eos = 2
+    public static let ctx = 3
+    public static let sep = 4
+    /// Never chosen while decoding: `<pad>`, `<bos>`, `<ctx>`, `<sep>`.
+    public static let banned: Set<Int> = [pad, bos, ctx, sep]
+}
+
+public enum Key2TextError: Error, Equatable, Sendable {
+    /// A model file is missing.
+    case missingModelFiles
+    /// A file exists but cannot be read or does not match the expected shape.
+    case badModelFiles
+    /// The keys do not fit the encoder (Behavior 3); the IME keeps the rule engine's candidates.
+    case tooManyKeys(Int)
+    /// A key outside printable ASCII; the model never saw it.
+    case unsupportedKey
+    /// CoreML failed while loading or predicting.
+    case inferenceFailed
+}
