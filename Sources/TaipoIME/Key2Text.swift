@@ -27,14 +27,53 @@ public enum Key2TextSettings {
     }
 }
 
-/// Spec 043 Behavior 9.
+/// Outcome of `Key2TextPolicy.finishBeforeCommit` (Spec 043 Behavior 10, FK3 exception).
+public enum Key2TextCommitWaitOutcome: Equatable, Sendable {
+    case skipped
+    case inserted(Key2TextResult)
+    case failed(Key2TextClientError)
+}
+
+/// Spec 043 Behavior 9–10 (whole-sentence mode).
 public enum Key2TextPolicy {
-    /// True when a pause should send the buffer to the helper: composing, not selecting, no locked
-    /// segment, no segment cursor, and the rule engine's first candidate is Chinese. An English
-    /// first candidate is left alone: the model turns a lone English word into noise (Evidence 5).
+    /// Spec 043 FK3 exception: Enter and punctuation may wait at most 200 ms when the current
+    /// buffer has no model result yet; regular typing keys never wait.
+    public static let commitWaitTimeout: TimeInterval = 0.2
+
+    /// True when a pause (or commit-wait on Enter/punctuation) should send the buffer to the
+    /// helper: composing, not selecting, no locked segment, and no segment cursor. Whole-sentence
+    /// mode removes the piece-wise English bypass so mixed and English buffers go end-to-end.
     public static func shouldConvert(_ session: CompositionSession) -> Bool {
         !session.buffer.isEmpty && !session.isSelecting && session.segmentCursor == nil
-            && session.lockedSegments.isEmpty && session.candidates.first?.language == .zh
+            && session.lockedSegments.isEmpty
+    }
+
+    /// Spec 043 Behavior 10 (FK3 exception): only Enter and punctuation may synchronously wait up
+    /// to `commitWaitTimeout` (200 ms) when Key2Text is active and the current buffer has no model
+    /// result yet. Regular typing keys, English mode, empty buffers, or already-converted buffers
+    /// return `.skipped` with zero wait.
+    public static func finishBeforeCommit(
+        for key: Key,
+        session: CompositionSession,
+        cancelPause: () -> Void,
+        convertSync: (String, TimeInterval) -> Result<Key2TextResult, Key2TextClientError>
+    ) -> Key2TextCommitWaitOutcome {
+        switch key {
+        case .enter, .punctuation: break
+        default: return .skipped
+        }
+        guard !session.isEnglishMode,
+              !session.hasGeneratedForCurrentBuffer,
+              shouldConvert(session) else { return .skipped }
+        cancelPause()
+        let buffer = session.buffer
+        switch convertSync(buffer, commitWaitTimeout) {
+        case let .success(answer):
+            _ = session.insertGenerated(answer.text, ifBuffer: buffer)
+            return .inserted(answer)
+        case let .failure(error):
+            return .failed(error)
+        }
     }
 }
 
@@ -44,6 +83,12 @@ public struct Key2TextResult: Equatable, Sendable {
     public let helperMs: Double
     /// Request write to response read, in the IME.
     public let roundTripMs: Double
+
+    public init(text: String, helperMs: Double, roundTripMs: Double) {
+        self.text = text
+        self.helperMs = helperMs
+        self.roundTripMs = roundTripMs
+    }
 }
 
 public enum Key2TextClientError: Error, Equatable, Sendable {
@@ -56,6 +101,8 @@ public enum Key2TextClientError: Error, Equatable, Sendable {
     case spawnFailed(Int32)
     /// A newer request replaced this one before it was sent.
     case superseded
+    /// The caller's display deadline (e.g. 200 ms on Enter/punctuation) expired; the helper keeps running.
+    case displayTimeout
     /// The switch was turned off.
     case closed
 }
@@ -85,6 +132,8 @@ public final class Key2TextHelperClient: @unchecked Sendable {
     private let lock = NSLock()
     // Guarded by `lock`.
     private var busy = false
+    private var inFlightKeys: String?
+    private var inFlightExtras: [Completion] = []
     private var pending: (keys: String, completion: Completion)?
     private var closed = false
     private var runningPID: pid_t?
@@ -110,12 +159,17 @@ public final class Key2TextHelperClient: @unchecked Sendable {
         let decision: Decision = lock.withLock {
             if closed { return .closed }
             if busy {
+                if pending == nil, inFlightKeys == keys {
+                    inFlightExtras.append(completion)
+                    return .queued
+                }
                 let replaced = pending
                 pending = (keys, completion)
                 if let replaced { worker.async { replaced.completion(.failure(.superseded)) } }
                 return .queued
             }
             busy = true
+            inFlightKeys = keys
             return .run
         }
         switch decision {
@@ -125,18 +179,40 @@ public final class Key2TextHelperClient: @unchecked Sendable {
         }
     }
 
+    /// Spec 043 Behavior 10 (FK3 exception): wait up to `timeout` (default 200 ms) for a model result on
+    /// Enter or punctuation. If the display deadline expires while the helper is still computing,
+    /// returns `.failure(.displayTimeout)` without killing the helper or closing the restart gate.
+    public func convertSync(_ keys: String, timeout: TimeInterval = Key2TextPolicy.commitWaitTimeout) -> Result<Key2TextResult, Key2TextClientError> {
+        let semaphore = DispatchSemaphore(value: 0)
+        let box = SyncResultBox()
+        convert(keys) { result in
+            box.set(result)
+            semaphore.signal()
+        }
+        let waitNs = max(0, Int64((timeout * 1e9).rounded()))
+        if semaphore.wait(timeout: .now() + .nanoseconds(Int(clamping: waitNs))) == .timedOut {
+            return .failure(.displayTimeout)
+        }
+        return box.get() ?? .failure(.displayTimeout)
+    }
+
     /// Behavior 8: the switch was turned off. The helper ends; nothing completes successfully after this.
     public func shutdown() {
-        let waiting: Completion? = lock.withLock {
+        let (waiting, extras): (Completion?, [Completion]) = lock.withLock {
             closed = true
             // Under the lock: `perform` clears `runningPID` under the same lock before it reaps, so
             // this never signals a pid that was already reaped and reused.
             if let pid = runningPID { kill(pid, SIGKILL) }
-            defer { pending = nil }
-            return pending?.completion
+            let waiting = pending?.completion
+            let extras = inFlightExtras
+            pending = nil
+            inFlightExtras = []
+            inFlightKeys = nil
+            return (waiting, extras)
         }
         worker.async {
             waiting?(.failure(.closed))
+            for extra in extras { extra(.failure(.closed)) }
             self.lock.withLock { self.runningPID = nil }
             self.process?.terminate()
             self.process = nil
@@ -145,14 +221,18 @@ public final class Key2TextHelperClient: @unchecked Sendable {
 
     private func run(_ keys: String, _ completion: @escaping Completion) {
         var result = perform(keys)
-        let next: (keys: String, completion: Completion)? = lock.withLock {
+        let (extras, next): ([Completion], (keys: String, completion: Completion)?) = lock.withLock {
             if closed { result = .failure(.closed) }
+            let extras = inFlightExtras
+            inFlightExtras = []
             let next = closed ? nil : pending
             pending = nil
             busy = next != nil
-            return next
+            inFlightKeys = next?.keys
+            return (extras, next)
         }
         completion(result)
+        for extra in extras { extra(result) }
         if let next { run(next.keys, next.completion) }
     }
 
@@ -287,4 +367,11 @@ final class HelperPipe {
         var status: Int32 = 0
         while waitpid(pid, &status, 0) < 0, errno == EINTR {}
     }
+}
+
+private final class SyncResultBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var result: Result<Key2TextResult, Key2TextClientError>?
+    func set(_ value: Result<Key2TextResult, Key2TextClientError>) { lock.withLock { result = value } }
+    func get() -> Result<Key2TextResult, Key2TextClientError>? { lock.withLock { result } }
 }

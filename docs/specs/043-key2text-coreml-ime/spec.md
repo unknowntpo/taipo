@@ -1,6 +1,6 @@
 # Spec 043：CoreML Key2Text 實驗選字（子程序）
 
-Status: Draft（2026-12-01 I 線起草。Owner 2026-12-01 回覆「好，先照你的做法試試看吧」，採 OD1 A、OD2 新 helper、OD3 照建議；Behavior 9 的英文規則由 Stage 0 量測加入，待 Owner 試打確認）
+Status: Active（2026-12-01 Stage 1 採 OD1 A 完成；同日 Owner 核准升級為 OD1 B 整句模式、移除 Behavior 9 英文排除規則，並核准 FK3 例外：僅 Enter 與標點鍵在尚無模型結果時最多同步等 200 ms）
 Date: 2026-12-01
 Traceability: enforced
 Builds on: Spec 002（`CompositionSession`）、Spec 004（停頓後選字）、Spec 033（helper 子程序與 frame 慣例）、Spec 036（逐字改選）、Spec 039（輸入法程序內不執行模型，PR #43，未 merge）、Spec 041（Key2Text 模型，Colab 線）
@@ -40,15 +40,15 @@ Builds on: Spec 002（`CompositionSession`）、Spec 004（停頓後選字）、
 
 ## Example
 
-按鍵寫法同 Spec 002，`␣` 是空白。KT001 的按鍵與正解取自上述 case file；輸出以 `taipo-key2text` 於 2026-12-01 擷取。
+按鍵寫法同 Spec 002，`␣` 是空白。KT001 的按鍵與正解取自上述 case file；在整句模式（Behavior 9–10）下，空白併入 buffer 不切句，整段中英混打送給模型：
 
-| 打字過程 | 送進 helper 的 buffer | 規則引擎首選是英文？ | 結果 |
+| 打字過程 | 送進 helper 的 buffer | 行為 | 結果 |
 | --- | --- | --- | --- |
-| `consumer` 停頓 | 不送 | 是 | 首選維持 `consumer` |
-| `consumer␣` | — | — | 送出 `consumer ` |
-| `u␣b06d83y94` 停頓 | `u b06d83y94` | 否 | 第一個候選換成「依然卡在」 |
+| `consumer␣group␣u␣b06d83y94` 停頓 150 ms | `consumer group u b06d83y94` | 停頓非同步送出 | 第一個候選換成「consumer group 依然卡在」 |
+| 續打 `␣rebalance` 後直接按 Enter（未停頓） | `consumer group u b06d83y94 rebalance` | FK3 例外：最多同步等 200 ms | 200 ms 內收到模型結果即送出「consumer group 依然卡在 rebalance」；逾時則 fail-open 送出畫面文字 |
+| 若於子句末按 `Shift+,`（`，`） | 同上 | 同上（Spec 040 標點落字） | 送出目前子句＋全形「，」，清空 buffer |
 
-整句 `consumer group u b06d83y94rebalance` 的正解是「consumer group 依然卡在 rebalance」；整句送進模型得到「consumer group依然卡在rebalance」（比對時忽略空白，算全對）。若把 `consumer` 單獨送進模型，會得到 `-consumer`，這是 Behavior 9 不送英文首選的原因。
+整句 `consumer group u b06d83y94rebalance` 的正解是「consumer group 依然卡在 rebalance」；整句送進模型得到「consumer group依然卡在rebalance」（比對時忽略空白，算全對）。Stage 1 片段模式下若把 `consumer` 單獨送進 Phase 1 模型會得到 `-consumer`，因此 Stage 1 曾排除英文首選；升級整句模式（Behavior 9–10）後，空白不切句，中英混打整句送模型並移除該排除規則。
 
 ## Force Analysis
 
@@ -56,7 +56,7 @@ Builds on: Spec 002（`CompositionSession`）、Spec 004（停頓後選字）、
 | --- | --- | --- | --- |
 | FK1 | 輸入法程序不執行模型，也不連結 CoreML 模型程式。 | Spec 039 Intent；Owner 2026-12-01 交辦 | 硬限制 |
 | FK2 | 模型失敗、太慢、沒裝時，打字照舊（fail-open）。 | Spec 039 FM3 | 品質 |
-| FK3 | 按鍵不等模型。 | Spec 039 Evidence 13 | 硬限制 |
+| FK3 | 一般打字按鍵永不等模型。**Owner 核准例外**：僅 Enter 與標點鍵在尚無該 buffer 的模型結果時，最多同步等 `200 ms`，逾時即 fail-open 送出目前畫面文字。 | Spec 039 Evidence 13；Owner 2026-12-01 核准 | 硬限制 |
 | FK4 | 換權重不改程式。 | Owner 2026-12-01（Stage 2 熱升級） | 品質 |
 | FK5 | CoreML 必須包 `autoreleasepool`，不得用 `.all`。 | Evidence 7 | 硬限制 |
 | FK6 | 一鍵關閉、回到規則引擎。 | Owner 2026-12-01 交辦 | 品質 |
@@ -66,15 +66,15 @@ Builds on: Spec 002（`CompositionSession`）、Spec 004（停頓後選字）、
 | FK10 | tokenizer 與 runner 不依賴 AppKit／InputMethodKit，日後 iOS 共用。 | Owner 2026-12-01 交辦 | 品質 |
 | FK11 | 模型看不到整句（Evidence 4、5）。 | 量測 | 假設已驗證 |
 
-衝突：FK11 對 Intent。整句模式（OD1 B）準確率高，但要大改 `CompositionSession`（FK7）。Evidence 5 顯示中文片段單獨轉換可達 90/120，所以先採片段（OD1 A）加 Behavior 9。
+衝突：FK11 對 Intent。Stage 1 先採片段模式（OD1 A）驗證端到端管線；Stage 2 依 Owner 2026-12-01 決定升級為整句模式（OD1 B），以 `wholeSentenceKey2Text` 開關隔離組字狀態機改動（每次組字重算時，若開關關閉且 buffer 內不含開啟期間輸入的鍵，100% 維持規則引擎行為；開關開啟，或組字中途關閉且 buffer 內仍留有開啟期間輸入的鍵時，對超過 32 鍵的尾段啟用分塊解碼防 raw key 外洩；僅切換開關不重解碼既已顯示的文字，Enter 送出當下畫面文字，FK6、FK7）。
 
 ### Solution Space
 
 | 方案 | 說明 | 滿足 | 代價 | 結論 |
 | --- | --- | --- | --- | --- |
 | S0 不做 | 只用規則引擎。 | FK1–FK7 | 不能試模型 | 否決 |
-| **S1 停頓後插入生成候選（OD1 A）** | 停頓 150 ms 後送 buffer；buffer 不變才插入。 | FK1–FK10 | 生成候選沒有逐字分段 | **採用** |
-| S2 整句模式（OD1 B） | 空白不送出，按 Enter 才整句轉換。 | 準確率 | FK7：大改組字狀態機 | 延後，看 S1 試用結果 |
+| S1 片段停頓後插入生成候選（OD1 A） | 停頓 150 ms 後送片段 buffer。 | FK1–FK10 | 模型看不到整句與英文上下文 | Stage 1 過渡採用 |
+| **S2 整句模式（OD1 B）** | 開關開啟時空白入 buffer、停用 24 鍵自動送出（改 158 鍵硬上限）、超過 32 鍵保留模型前綴錨點、Enter／標點最多等 200 ms。 | FK1–FK10、端到端整句 | `CompositionSession` 新增整句分支（以開關隔離） | **採用（Owner 2026-12-01）** |
 | S3 放進 `TaipoQwenHelper` | 新增一種 frame。 | 少一個子程序 | FK7、FK9：與 Qwen 同生共死 | 否決（OD2） |
 
 ## Simplification Review
@@ -107,11 +107,15 @@ Builds on: Spec 002（`CompositionSession`）、Spec 004（停頓後選字）、
    - 一次只有一個請求在途；在途時再停頓，只保留最新的一個待送。
    - 期限：helper 啟動後第一個請求 15 秒（含載入），之後每個請求 2 秒。
    - 逾時、崩潰、協定錯誤：結束 helper，120 秒內不重啟，期間維持規則引擎。
-9. **何時送出**（FK3、FK11）：停頓 150 ms、buffer 非空、沒有在選字、沒有鎖定段、游標不在段上，而且規則引擎首選的語言是中文。首選是英文時不送（Evidence 5）。
-10. **插入**（FK2、FK7）：回應到達時 buffer 必須與送出時相同，且仍然沒有選字、鎖定段或游標。
-    - 文字為空，或與目前第一名相同：不變。
-    - 與另一個候選文字相同：把那個候選移到第一名（保留它的分段）。
-    - 否則插入生成候選到第一名：語言中文、無修正、來源 `generated`、單一分段涵蓋整個 buffer。
+9. **何時送出（整句模式）**（FK3）：停頓 150 ms、buffer 非空、沒有在選字、沒有鎖定段、游標不在段上，且目前 buffer 尚未有模型結果時，送出整個 buffer（包含純中文、純英文與中英混打；移除先前「英文首選不送」規則）。
+10. **插入與整句組字狀態機（OD1 B）**（FK2、FK3、FK6、FK7）：
+    - 回應到達時 buffer 必須與送出時相同，且仍然沒有選字、鎖定段或游標。文字為空時不變；與目前第一名相同時不變更候選（回傳 false）但記錄該 buffer 已有模型結果；與另一個候選文字相同時移至第一名；否則插入生成候選到第一名（純 ASCII 英數標記 `.en`，其餘 `.zh`，來源 `generated`，單一分段涵蓋整個 buffer）。
+    - **整句模式（僅 Key2Text 開關開啟時生效；每次組字重算時，若開關關閉且 buffer 內不含開啟期間輸入的鍵，100% 維持規則引擎行為；開關開啟，或組字中途關閉且 buffer 內仍留有開啟期間輸入的鍵時，對 >32 鍵尾段啟用分塊解碼保護；僅切換開關本身不重解碼既已顯示的文字，Enter 送出當下畫面文字，FK6）**：
+      - 空白（Space）：空 buffer 透傳；`isSelecting` 時送出選中候選；組字中一律將 `" "` 併入 buffer（不送出）。
+      - 長度上限：停用 24 鍵 `autoCommitAbove`，改以 `158` 鍵（`enc_len − 2`）為硬上限，第 159 鍵到來前先送出目前整句（若第 159 鍵為 `.char` 則以該鍵開啟新 buffer；若為 `.space` 則送出 `目前文字 + " "` 並清空 buffer）。
+      - 數字鍵：非 `isSelecting` 時停用英文直選數字（避免中英混打按注音數字鍵誤送出）。
+      - 超過 32 鍵預覽與 fail-open：buffer ≤ 32 鍵時若未與錨點完全相等，由規則引擎即時解碼（避免音節中途停頓破壞組字）；buffer > 32 鍵時保留最近一次模型結果錨點 `lastGenerated` 作為前綴並僅以規則引擎解碼尾段（妥善保留英文詞間空白且不誤插中文聲調空白）；若無 `lastGenerated` 且 buffer > 32 鍵，含空白或聲調鍵（`3`/`4`/`6`/`7`）者以 ≤ 32 鍵逐塊解碼，前 32 鍵完全無空白與聲調鍵的連續 literal run（如網址／長識別字）則原樣輸出至下一個空白或結尾，不切斷送進模糊解碼。Backspace 退短於 `lastGenerated.buffer` 或關閉開關時清空錨點（`hasGeneratedForCurrentBuffer` 在開關關閉時亦即時回傳 false）。
+      - **FK3 例外（Owner 核准）**：僅 Enter 與標點鍵在尚無該 buffer 的模型結果時，最多同步等 `200 ms`（`convertSync`）；逾時回傳 `displayTimeout` 並 fail-open 送出目前畫面文字，不結束 helper、不觸發 120 秒重啟閘門。一般打字按鍵永不等待模型。
 11. **與 Spec 004 的關係**：Key2Text 開啟時，停頓後不跑選字重排。
 12. **設定**（FK6）：`UserDefaults` 鍵 `typingExperimentalKey2Text`（布林，預設關閉），存在 `com.unknowntpo.inputmethod.Taipo` domain，變更時發 `com.unknowntpo.inputmethod.Taipo.key2textSettingsChanged`。設定 App 有開關，模型檔不齊時顯示缺少的檔名。
 13. **打包**：`install-ime.sh` 建置 `taipo-key2text-helper`，複製到 `Contents/Helpers/TaipoKey2TextHelper`，ad-hoc 簽章，通過 `check-helper-signature.sh`。
@@ -128,16 +132,20 @@ Builds on: Spec 002（`CompositionSession`）、Spec 004（停頓後選字）、
 - KX7: `convert`、`text`、`error` frame 來回一致。
 - KX8: `TaipoIME`、`TaipoIMEApp`、`TaipoCore` 的原始碼沒有 `import CoreML`，`TaipoIMEApp` 的依賴與 `TaipoIME` 的依賴都不含 `TaipoKey2TextCoreML`；`TaipoKey2TextCoreML` 有（正向對照）。
 - KX9: 設定預設關閉，可在 preferences domain 來回存取。
-- KX10: `insertGenerated` 在 buffer 不變時把文字插入第一名，來源 `generated`，單一分段涵蓋整個 buffer；送出時得到這段文字。
+- KX10: `insertGenerated` 在 buffer 不變時把文字插入第一名，來源 `generated`，單一分段涵蓋整個 buffer，純 ASCII 英數標記 `.en` 其餘 `.zh`，並記錄 `hasGeneratedForCurrentBuffer`；送出時得到這段文字。
 - KX11: `insertGenerated` 的文字與另一個候選相同時，移動該候選而不新增。
-- KX12: 規則引擎首選是中文時 `Key2TextPolicy.shouldConvert` 為真；首選是英文時為假（同一個 session，正向對照）。
+- KX12: 整句模式移除英文排除後，中文、英文與中英混打的非空 buffer 的 `Key2TextPolicy.shouldConvert` 皆為真；空 buffer 為假（正向對照）。
 - KX26: `install-ime.sh` 依序建置 `taipo-key2text-helper`、複製到 `Contents/Helpers/TaipoKey2TextHelper`、ad-hoc 簽章、整包簽章、`check-helper-signature.sh`，之後才安裝；IME 用同一路徑找 helper。
-- KX27: `TaipoIMEApp` 在最外層註冊 Key2Text 開關的 observer 並在啟動時 refresh；停頓時先問 `shouldConvert`，Key2Text 開啟時不進入選字重排。
+- KX27: `TaipoIMEApp` 在最外層註冊 Key2Text 開關的 observer 並在啟動時 refresh；接線整句模式（`wholeSentenceKey2Text`）與 Enter／標點 200 ms `convertSync` 檢查；停頓時先問 `shouldConvert`，Key2Text 開啟時不進入選字重排。
+- KX39: 整句模式 Space：空 buffer 透傳；組字中併入 `" "` 不送出（含英文詞後與注音一聲）；`isSelecting` 時送出選中候選；開關關閉時維持規則引擎送出行為（正向對照）。
+- KX40: 整句模式停用 24 鍵自動送出，於第 159 鍵（`> 158`）到來前先送出目前整句再開啟新 buffer（正向對照：開關關閉時超過 24 鍵照常自動送出）。
+- KX41: 超過 32 鍵時保留 `lastGenerated.text` 作為前綴並解碼尾段，不被 `Decoder.maxKeys` 覆寫成原始鍵碼。
+- KX42: `Key2TextHelperClient.convertSync` 於期限內同步回傳 helper 結果，並與相同按鍵的在途請求合併。
 - KX13: 真模型（模型資料夾存在時）：helper 對 KT001 的中文片段 `u b06d83y94` 回傳「依然卡在」。
 
 ### Failure and retry
 - KX14: buffer 已改變、正在選字、或游標在段上時，`insertGenerated` 不變更候選。
-- KX15: 文字為空或與第一名相同時，`insertGenerated` 回傳 false。
+- KX15: 文字為空或與第一名相同時，`insertGenerated` 回傳 false（與第一名相同時仍記錄 `hasGeneratedForCurrentBuffer`）。
 - KX16: header 的 magic、版本、type 或長度錯誤時丟出對應錯誤；超過上限的 `convert` 在寫出前丟錯。
 - KX17: 模型資料夾不存在時，helper 回 `error(missingModelFiles)` 且仍在執行（第二個請求也得到同樣回應）。
 - KX18: helper 被 `kill -9` 後，client 回報失敗；120 秒內不重啟；閘門過後重新啟動。
@@ -153,6 +161,10 @@ Builds on: Spec 002（`CompositionSession`）、Spec 004（停頓後選字）、
 - KX37: 超過 1,024 byte 的按鍵在送出前回報 `tooManyKeys`，helper 不結束、不關閘門；1,024 byte 照常送出（正向對照）。
 - KX35: `Key2TextModelFiles.missing` 依序列出缺少的檔名，齊全時為空；預設資料夾是 `~/Library/Application Support/Taipo/models/key2text-int4`。
 - KX36: 請求在途時關閉開關（`shutdown`），該請求以 `closed` 結束，helper 被結束。
+- KX43: 無 `lastGenerated` 且 buffer 超過 32 鍵 fail-open（Enter／標點）時，含空白或聲調鍵者以 ≤ 32 鍵逐塊解碼，前 32 鍵無空白與聲調鍵的連續 literal run 原樣輸出至下一個空白或結尾，不送出整段原始注音鍵碼且不吞字。
+- KX44: Backspace 退短於 `lastGenerated.buffer` 或關閉開關（FK6）時清空 `lastGenerated` 與 `hasGeneratedForCurrentBuffer`。
+- KX45: `Key2TextHelperClient.convertSync` 超過顯示期限（200 ms）時回傳 `.displayTimeout` 並 fail-open，不結束 helper（PID 不變）、不觸發 120 秒重啟閘門。
+- KX46: 整句模式非 `isSelecting` 時，英文詞後的數字鍵 `1–9` 併入 buffer 不誤觸發直選送出（正向對照：`isSelecting` 或開關關閉時維持原行為）。
 
 ### Budget
 - KX21: [measure] Kafka 120 整句全對 ≥ 84（Colab 線基準）。2026-12-01 量到 84/120。指令：`swift run -c release taipo-key2text eval <模型資料夾> <kafka-domain-cases.json>`。
@@ -173,7 +185,7 @@ Builds on: Spec 002（`CompositionSession`）、Spec 004（停頓後選字）、
 
 - 本線 mutation：Behavior 2–10、12、13 共 19 個 mutant 全部被抓到。一個 mutant 存活：observer 巢狀放進 `DecisionSettings` 的 closure，KX27 原本只檢查第 0 欄。這正是 Stage 1 實際犯過的接線 bug（commit `327df86` 修正）。KX27 改成檢查大括號深度後抓到（`bf78f5b`）。
 - 獨立 verifier（Fable，commit `bf78f5b`）：PASS，`swift test` 566/566。它自己跑 60 個 mutant，37 個被抓、23 個存活。存活的大多是 Behavior 6（`autoreleasepool`）與 Behavior 8（期限、待送佇列）沒有測試，已補 KX28–KX31、KX35、KX36，並擴充 KX8、KX27。Behavior 6 只能由 KX23 的記憶體量測發現退化。
-- Failure 類 15 項（KX14–KX20、KX28–KX32、KX35–KX37），Behavior 類 15 項（KX1–KX13、KX26、KX27）。
+- Stage 1 時 Failure 類 17 項（KX14–KX20、KX28–KX37），Behavior 類 15 項（KX1–KX13、KX26、KX27）；整句模式新增 Behavior 4 項（KX39–KX42）與 Failure 4 項（KX43–KX46），合計 Behavior 19 項、Failure 21 項。
 - 本線補測時發現：超過 frame 上限的按鍵原本會在 I/O 區塊內丟錯，結束正常的 helper 並關閘門 120 秒。已改為送出前拒絕（KX37）。
 - CI（run 46615574142，2026-12-01）：KX28 要求 10 秒內回報逾時，但負載高的 runner 花了 27 秒。KX28、KX29、KX31、KX36 的時間界線改成 120 秒，假 helper 改成存活 600 秒。界線現在只證明 client 沒有等 helper 自己結束，不再量速度。這個 commit 只改測試，在獨立 verifier 對 `b556fd5` 的 PASS 之後。
 - 已知仍存活、接受為代價：通知未送出（Behavior 12）、`client === helper` 檢查（Behavior 8）、分段結尾差一（Behavior 10）。前兩者需要啟動輸入法才測得到，列入 Owner 試打（KX24、KX25）。
@@ -238,7 +250,7 @@ Builds on: Spec 002（`CompositionSession`）、Spec 004（停頓後選字）、
 1. **模型未安裝或載入失敗**：整個輸入階段用規則引擎。設定 App 顯示缺少的檔名（現行 Behavior 13）。
 2. **模型太慢**：組字區先顯示規則引擎的文字。模型在期限內回來且 buffer 未變時才換上。期限建議 200 ms（現行是第一次 15 s、之後 2 s，那是「不要結束 helper」的期限，不是顯示期限；兩者要分開）。
 3. **helper 失敗**：重啟閘門期間用規則引擎（現行 Behavior 8）。
-4. **政策排除**：規則引擎第一名是英文、正在選字、有鎖定段時，用規則引擎（現行 Behavior 9）。門檻的「片段全對」過了以後，「第一名是英文」這一條可以拿掉。
+4. **政策排除**：正在選字、有鎖定段、或游標在段上時用規則引擎（現行 Behavior 9；英文首選排除已隨整句模式移除）。
 5. **逐字改選**：模型文字目前只有一個分段，按 ← 無法改單一詞。模型為主時這是每天都會遇到的操作，所以需要一個決定：
    - **A（建議）**：按 ← 時切回規則引擎的分段與候選（Spec 036 的行為），模型文字放棄。簡單，沿用現有程式。
    - B：helper 回傳每個輸出片段對應的按鍵範圍，讓模型文字也能分段改選。需要改模型輸出或做對齊，屬於 Colab 線與本線的共同工作。
@@ -252,7 +264,6 @@ Builds on: Spec 002（`CompositionSession`）、Spec 004（停頓後選字）、
 
 ## Non-goals
 
-- 整句模式（OD1 B）：S1 試用後再決定。
 - Beam 搜尋、上下文前綴（`<ctx>`）、候選多筆。
 - 生成候選的逐字改選（Spec 036）：生成候選只有一個分段。按 ← 時游標停在整段上，↓ 列出整個 buffer 的規則引擎候選；不會恢復規則引擎的分段。
 - 學習：生成候選在第一名，Spec 036 的學習規則不學它。副作用：規則引擎原本的第一名被擠到第二名，使用者用 ↓ 選它並送出時，它會被學習（verifier 2026-12-01 觀察）。

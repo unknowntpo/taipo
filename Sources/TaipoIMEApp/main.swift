@@ -184,7 +184,10 @@ final class VoiceBridge: VoiceHost {
 @objc(TaipoInputController)
 final class TaipoInputController: IMKInputController {
     private lazy var router = KeyRouter { [unowned self] in
-        let session = CompositionSession(decoder: try AppState.decoder.get())
+        let session = CompositionSession(
+            decoder: try AppState.decoder.get(),
+            wholeSentenceKey2Text: { MainActor.assumeIsolated { Key2TextState.client != nil } }
+        )
         // Spec 040 Behavior 6: the character before the cursor; nil when the client does not report text.
         session.precedingCharacter = { [weak self] in self?.client().flatMap { Self.textBeforeCursor($0).last } }
         return session
@@ -287,14 +290,46 @@ final class TaipoInputController: IMKInputController {
         guard event.type == .keyDown, let client = sender as? IMKTextInput else { return false }
         AppState.shiftTap.otherKey()
         if MainActor.assumeIsolated({ voice.handle(event.keyCode == 53 ? .escape : .otherKey) }) { return true }
+        let key = Self.key(for: event)
+        finishKey2TextBeforeCommitIfNeeded(for: key)
         let started = Date()
-        let response = router.handle(Self.key(for: event))
+        let response = router.handle(key)
         let millis = Date().timeIntervalSince(started) * 1000
         apply(response, client: client)
         Self.inspect(.decode, session: router.session, millis: millis)
         if let text = response.commit { Self.inspect(.commit, session: router.session, millis: 0, note: text) }
         scheduleDecision(client: client)
         return response.consumed
+    }
+
+    /// Spec 043 Behavior 10 (FK3 exception): only Enter and punctuation may wait up to 200 ms when
+    /// Key2Text is on and there is no model result yet for the current buffer; on timeout or
+    /// failure, commit what is already shown (fail-open). Regular typing keys never wait.
+    private func finishKey2TextBeforeCommitIfNeeded(for key: Key) {
+        guard let session = router.session,
+              let helper = MainActor.assumeIsolated({ Key2TextState.client }) else { return }
+        let outcome = Key2TextPolicy.finishBeforeCommit(
+            for: key,
+            session: session,
+            cancelPause: { pauseWork?.cancel() },
+            convertSync: { helper.convertSync($0, timeout: $1) }
+        )
+        MainActor.assumeIsolated {
+            guard Key2TextState.client === helper else { return }
+            switch outcome {
+            case .skipped:
+                break
+            case let .inserted(answer):
+                Key2TextState.lastFailure = nil
+                log.notice("key2text commit-wait inserted \(session.markedText, privacy: .private) helper \(answer.helperMs, format: .fixed(precision: 1)) ms round trip \(answer.roundTripMs, format: .fixed(precision: 1)) ms")
+            case .failed(.displayTimeout):
+                log.notice("key2text commit-wait timed out after 200 ms; failing open")
+            case .failed(.superseded):
+                break
+            case let .failed(error):
+                Key2TextState.logFailure(error)
+            }
+        }
     }
 
     /// Spec 013: a lone left-Shift tap flips English mode (shared by every client, Behavior 4).
@@ -404,6 +439,7 @@ final class TaipoInputController: IMKInputController {
                              note: changed ? "候選已更新" : "沒有變化")
                 // Spec 043 Behavior 9–11: with Key2Text on, the model's text replaces the decision rerank.
                 if let helper = Key2TextState.client {
+                    guard !session.hasGeneratedForCurrentBuffer else { return }
                     guard Key2TextPolicy.shouldConvert(session) else { return }
                     let buffer = session.buffer
                     helper.convert(buffer) { [weak self] result in

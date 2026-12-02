@@ -49,6 +49,10 @@ public final class CompositionSession {
     public static let autoCommitAbove = 24
     /// …keeping at least this many keys composing.
     public static let keepKeys = 12
+    /// Spec 043 Behavior 10: hard key cap in whole-sentence Key2Text mode (`enc_len - 2`).
+    public static let wholeSentenceMaxKeys = 158
+    /// Spec 001 / `Decoder.maxKeys`: rule engine falls back to raw keys above this length.
+    private static let decoderMaxKeys = 32
 
     /// Spec 036: one segment of the composition, with its key span in the buffer (UTF-8 offsets).
     struct Piece {
@@ -100,15 +104,37 @@ public final class CompositionSession {
     private let isLearningEnabled: () -> Bool
     /// Spec 040 Behavior 5–7: read on every punctuation key, so a change applies at once.
     private let punctuationStyle: () -> PunctuationStyle
+    /// Spec 043 Behavior 10: when true (Key2Text switch on), Space stays in buffer and 24-key
+    /// auto-commit is replaced by `wholeSentenceMaxKeys`.
+    private let wholeSentenceKey2Text: () -> Bool
+    /// Spec 043 FK6/FK7: per-key flag aligned 1:1 with `buffer` (every layout key and Space is
+    /// 1-byte ASCII), recording whether each key was typed while whole-sentence mode was enabled.
+    /// Guarantees `contains(true)` is false whenever no whole-sentence keys remain in `buffer`
+    /// after clear, Backspace, or autoCommit, regardless of arbitrary mid-composition toggles.
+    private var wholeSentenceKeyFlags: [Bool] = []
+    /// Spec 043 Behavior 10: last model result inserted for this composition, preserved when typing
+    /// past 32 keys so `Decoder.maxKeys` never overwrites model text with raw Zhuyin keys.
+    private var lastGenerated: (buffer: String, text: String)?
+    /// Spec 043 Behavior 10: cached decode of completed ≤ 32-key chunks when typing > 32 keys
+    /// without an anchor, keeping each keystroke O(1) instead of re-decoding every earlier chunk.
+    private var chunkCache: (keys: String, text: String, language: Language?)?
     /// Spec 040 Behavior 6: the character before the insertion point in the client; nil when the
     /// client does not say. Asked only when nothing is composing and the trial switch decides.
     public var precedingCharacter: () -> Character? = { nil }
 
     public init(decoder: Decoder, isLearningEnabled: @escaping () -> Bool = { LearningSettings.isEnabled() },
-                punctuationStyle: @escaping () -> PunctuationStyle = { PunctuationSettings.current() }) {
+                punctuationStyle: @escaping () -> PunctuationStyle = { PunctuationSettings.current() },
+                wholeSentenceKey2Text: @escaping () -> Bool = { false }) {
         self.decoder = decoder
         self.isLearningEnabled = isLearningEnabled
         self.punctuationStyle = punctuationStyle
+        self.wholeSentenceKey2Text = wholeSentenceKey2Text
+    }
+
+    /// Spec 043 Behavior 10: true when whole-sentence Key2Text mode is active and the current
+    /// non-empty buffer already has a model result (so Enter and punctuation commit with zero wait).
+    public var hasGeneratedForCurrentBuffer: Bool {
+        wholeSentenceKey2Text() && !buffer.isEmpty && lastGenerated?.buffer == buffer
     }
 
     /// What the composition area shows, and what every commit sends (Spec 036 F18).
@@ -152,8 +178,9 @@ public final class CompositionSession {
 
     public func handle(_ key: Key) -> Response {
         if isEnglishMode { return pass() }
+        let wholeSentence = wholeSentenceKey2Text()
         if case let .char(c) = key, let digit = c.wholeNumberValue, (1...Self.pageSize).contains(digit),
-           isSelecting || (cursor == nil && digitSelectsDirectly(c)) {
+           isSelecting || (!wholeSentence && cursor == nil && digitSelectsDirectly(c)) {
             // Spec 014 Behavior 2: a row past the last candidate swallows the key.
             let index = pageStart + digit - 1
             guard currentList.indices.contains(index) else { return Response(consumed: true, commit: nil) }
@@ -169,16 +196,36 @@ public final class CompositionSession {
         }
         switch key {
         case let .char(c) where Key.isLayoutCharacter(c):
-            buffer.append(c)
+            if wholeSentence {
+                let committed = buffer.utf8.count >= Self.wholeSentenceMaxKeys
+                    ? commitShown(learnLocked: false)
+                    : nil
+                appendToBuffer(c, wholeSentence: wholeSentence)
+                refresh()
+                return Response(consumed: true, commit: committed)
+            }
+            appendToBuffer(c, wholeSentence: wholeSentence)
             refresh()
             return Response(consumed: true, commit: autoCommit())
         case .space:
             guard !buffer.isEmpty else { return pass() }
+            if wholeSentence {
+                if isSelecting {
+                    return Response(consumed: true, commit: commitShown(learnLocked: false, learnTail: true))
+                }
+                if buffer.utf8.count >= Self.wholeSentenceMaxKeys {
+                    let text = commitShown(learnLocked: false)
+                    return Response(consumed: true, commit: text + " ")
+                }
+                appendToBuffer(" ", wholeSentence: wholeSentence)
+                refresh()
+                return Response(consumed: true, commit: nil)
+            }
             // Spec 036 Behavior 7: tone 1 or commit is decided on the tail's keys.
             let keys = tailKeys
             if !keys.isEmpty, let top = decoder.decode(keys + " ", previousLanguage: tailLanguage).candidates.first,
                top.language == .zh, top.edits.isEmpty, top.source != .literal {
-                buffer += " "
+                appendToBuffer(" ", wholeSentence: wholeSentence)
                 refresh()
                 return Response(consumed: true, commit: autoCommit())
             }
@@ -214,6 +261,7 @@ public final class CompositionSession {
         case .backspace:
             guard !buffer.isEmpty else { return pass() }
             buffer.removeLast()
+            wholeSentenceKeyFlags.removeLast()
             // Spec 036 Behavior 9: a locked segment that lost a key is no longer locked.
             let keys = buffer.utf8.count
             fixed.removeAll { $0.end > keys }
@@ -309,17 +357,22 @@ public final class CompositionSession {
 
     /// Spec 043 Behavior 10: puts the Key2Text text first when the buffer is still `expected` and the
     /// user is not selecting or editing a segment. A candidate with the same text is moved instead,
-    /// keeping its segments; an empty text or the current first text changes nothing.
+    /// keeping its segments; an empty text or the current first text changes nothing (though a
+    /// matching first text still records the buffer as having a model result for Behavior 10).
     @discardableResult
     public func insertGenerated(_ text: String, ifBuffer expected: String) -> Bool {
         guard !isSelecting, fixed.isEmpty, cursor == nil, buffer == expected, !buffer.isEmpty,
-              !text.isEmpty, candidates.first?.text != text else { return false }
+              !text.isEmpty else { return false }
+        let sameAsFirst = candidates.first?.text == text
+        lastGenerated = (buffer: expected, text: text)
+        guard !sameAsFirst else { return false }
         if let index = candidates.firstIndex(where: { $0.text == text }) {
             return promote(index, ifBuffer: expected)
         }
+        let language = Self.inferredLanguage(for: text)
         let generated = Candidate(
-            text: text, language: .zh, edits: [], score: candidates.first?.score ?? 0, source: .generated,
-            segments: [Candidate.Segment(text: text, language: .zh, isTail: false, end: buffer.utf8.count)]
+            text: text, language: language, edits: [], score: candidates.first?.score ?? 0, source: .generated,
+            segments: [Candidate.Segment(text: text, language: language, isTail: false, end: buffer.utf8.count)]
         )
         candidates.insert(generated, at: 0)
         selectedIndex = 0
@@ -333,7 +386,7 @@ public final class CompositionSession {
     @discardableResult
     public func deepen() -> Bool {
         guard !isSelecting, fixed.isEmpty, cursor == nil, !buffer.isEmpty, buffer != deepenedBuffer,
-              Decoder.canDeepen(buffer) else { return false }
+              !hasGeneratedForCurrentBuffer, Decoder.canDeepen(buffer) else { return false }
         deepenedBuffer = buffer
         let deeper = decoder.decode(buffer, previousLanguage: previousLanguage, deep: true).candidates
         guard deeper.map(\.text) != candidates.map(\.text) else { return false }
@@ -355,6 +408,11 @@ public final class CompositionSession {
     }
 
     private func pass() -> Response { Response(consumed: false, commit: nil) }
+
+    private func appendToBuffer(_ key: Character, wholeSentence: Bool) {
+        buffer.append(key)
+        wholeSentenceKeyFlags.append(wholeSentence)
+    }
 
     /// Spec 040 Behavior 2, 3, 5, 6: commit what is shown, then the punctuation, as one string.
     /// The client is asked for the character before the cursor only when the trial switch decides.
@@ -385,6 +443,7 @@ public final class CompositionSession {
             piece.end -= last.end
             return piece
         }
+        wholeSentenceKeyFlags.removeFirst(last.end)
         refresh()
         return text
     }
@@ -481,6 +540,7 @@ public final class CompositionSession {
         let count = all.lastIndex(where: \.isLocked).map { $0 + 1 } ?? 0
         guard count != fixed.count else { return }
         fixed = Array(all[..<count])
+        if !fixed.isEmpty { lastGenerated = nil }
         rebuildTail(Array(all[count...]))
     }
 
@@ -516,9 +576,162 @@ public final class CompositionSession {
         endSelecting()
         cursor = nil
         for i in fixed.indices { fixed[i].choices = nil }
+        let wholeSentence = wholeSentenceKey2Text()
+        if !wholeSentence {
+            lastGenerated = nil
+        }
+        if let anchor = lastGenerated, !buffer.hasPrefix(anchor.buffer) {
+            lastGenerated = nil
+        }
         let keys = tailKeys
-        candidates = keys.isEmpty ? [] : decoder.decode(keys, previousLanguage: tailLanguage).candidates
+        guard !keys.isEmpty else {
+            candidates = []
+            syncTail()
+            return
+        }
+        if wholeSentence, fixed.isEmpty, let anchor = lastGenerated,
+           buffer == anchor.buffer || (buffer.utf8.count > Self.decoderMaxKeys && buffer.hasPrefix(anchor.buffer)) {
+            candidates = anchoredCandidates(anchor: anchor)
+            syncTail()
+            return
+        }
+        if wholeSentence || wholeSentenceKeyFlags.contains(true), keys.utf8.count > Self.decoderMaxKeys {
+            let fallback = decodeChunked(keys, previousLanguage: tailLanguage, useCache: true)
+            let language = Self.inferredLanguage(for: fallback)
+            candidates = [Candidate(
+                text: fallback, language: language, edits: [], score: 0, source: .partial,
+                segments: [Candidate.Segment(text: fallback, language: language, isTail: false, end: keys.utf8.count)]
+            )]
+            syncTail()
+            return
+        }
+        candidates = decoder.decode(keys, previousLanguage: tailLanguage).candidates
         syncTail()
+    }
+
+    private static func inferredLanguage(for text: String) -> Language {
+        let isAllASCII = text.unicodeScalars.allSatisfy(\.isASCII)
+        let hasASCIIAlnum = text.unicodeScalars.contains { $0.isASCII && (Character($0).isLetter || Character($0).isNumber) }
+        return (isAllASCII && hasASCIIAlnum) ? .en : .zh
+    }
+
+    private func anchoredCandidates(anchor: (buffer: String, text: String)) -> [Candidate] {
+        let remainder = String(buffer.dropFirst(anchor.buffer.count))
+        let text: String
+        let source: Candidate.Source
+        if remainder.isEmpty {
+            text = anchor.text
+            source = .generated
+        } else {
+            let leadingSpaces = remainder.prefix { $0 == " " }
+            let rest = String(remainder.dropFirst(leadingSpaces.count))
+            let prefixLang = Self.inferredLanguage(for: anchor.text)
+            let restText = rest.isEmpty ? "" : decodeChunked(rest, previousLanguage: prefixLang)
+            let hadSpace = anchor.buffer.hasSuffix(" ") || !leadingSpaces.isEmpty
+            let anchorEndsASCII = anchor.text.unicodeScalars.last?.isASCII == true
+            let restStartsASCII = restText.unicodeScalars.first?.isASCII == true
+            let separator: String
+            if restText.isEmpty {
+                separator = (!leadingSpaces.isEmpty && anchorEndsASCII) ? " " : ""
+            } else {
+                separator = (hadSpace && (anchorEndsASCII || restStartsASCII)) ? " " : ""
+            }
+            text = anchor.text + separator + restText
+            source = .partial
+        }
+        let language = Self.inferredLanguage(for: text)
+        let primary = Candidate(
+            text: text, language: language, edits: [], score: 0, source: source,
+            segments: [Candidate.Segment(text: text, language: language, isTail: false, end: buffer.utf8.count)]
+        )
+        guard buffer.utf8.count <= Self.decoderMaxKeys else { return [primary] }
+        let decoded = decoder.decode(buffer, previousLanguage: previousLanguage).candidates
+        return [primary] + decoded.filter { $0.text != text }
+    }
+
+    /// Decodes a key slice of any length in ≤ 32-key chunks at tone/space boundaries so fail-open
+    /// above `Decoder.maxKeys` avoids dumping raw Zhuyin keys into the document (Spec 043 Behavior 10).
+    private func decodeChunked(_ keys: String, previousLanguage: Language?, useCache: Bool = false) -> String {
+        let bytes = Array(keys.utf8)
+        if bytes.count <= Self.decoderMaxKeys {
+            return decodeSingleChunk(keys, previousLanguage: previousLanguage).text
+        }
+        var result = ""
+        var lang = previousLanguage
+        var offset = 0
+        if useCache, let cached = chunkCache, keys.hasPrefix(cached.keys), cached.keys.utf8.count < bytes.count {
+            result = cached.text
+            lang = cached.language
+            offset = cached.keys.utf8.count
+        }
+        while offset < bytes.count {
+            let remaining = bytes.count - offset
+            let isFinal = remaining <= Self.decoderMaxKeys
+            let step: Int
+            let literalRun: Bool
+            if isFinal {
+                step = remaining
+                literalRun = false
+            } else {
+                let limit = offset + Self.decoderMaxKeys
+                var split: Int?
+                for i in stride(from: limit - 1, through: offset, by: -1) {
+                    let b = bytes[i]
+                    if b == 0x20 || b == 0x33 || b == 0x34 || b == 0x36 || b == 0x37 {
+                        split = i - offset + 1
+                        break
+                    }
+                }
+                if let split {
+                    step = split
+                    literalRun = false
+                } else {
+                    // No space or Zhuyin tone key in the first 32 keys: keep the uninterrupted
+                    // literal token (e.g. URL/identifier) whole up to the next space or end so
+                    // fuzzy decoding never drops or corrupts its tail.
+                    var end = limit
+                    while end < bytes.count {
+                        let b = bytes[end]
+                        end += 1
+                        if b == 0x20 { break }
+                    }
+                    step = end - offset
+                    literalRun = true
+                }
+            }
+            let chunk = String(decoding: bytes[offset..<(offset + step)], as: UTF8.self)
+            let leadingSpaces = chunk.prefix { $0 == " " }
+            let trimmed = String(chunk.dropFirst(leadingSpaces.count))
+            let decoded: (text: String, language: Language)
+            if literalRun {
+                decoded = (chunk, .en)
+            } else if trimmed.isEmpty {
+                decoded = (String(leadingSpaces), lang ?? .en)
+            } else {
+                let d = decodeSingleChunk(trimmed, previousLanguage: lang)
+                decoded = (String(leadingSpaces) + d.text, d.language)
+            }
+            // Only insert a separator when language flips (.en <-> .zh), never splitting one
+            // continuous ASCII/alnum run that happened to contain a digit 3/4/6/7.
+            if !result.isEmpty, !decoded.text.isEmpty, !result.hasSuffix(" "), !decoded.text.hasPrefix(" "),
+               let prev = lang, prev != decoded.language {
+                result += " "
+            }
+            result += decoded.text
+            if !trimmed.isEmpty { lang = decoded.language }
+            offset += step
+            if useCache, !isFinal, offset < bytes.count {
+                chunkCache = (String(decoding: bytes[..<offset], as: UTF8.self), result, lang)
+            }
+        }
+        return result
+    }
+
+    private func decodeSingleChunk(_ keys: String, previousLanguage: Language?) -> (text: String, language: Language) {
+        if let first = decoder.decode(keys, previousLanguage: previousLanguage).candidates.first {
+            return (first.text, first.language)
+        }
+        return (keys, .en)
     }
 
     private func clear() {
@@ -528,6 +741,9 @@ public final class CompositionSession {
         fixed = []
         tail = []
         cursor = nil
+        wholeSentenceKeyFlags.removeAll()
+        lastGenerated = nil
+        chunkCache = nil
         endSelecting()
     }
 

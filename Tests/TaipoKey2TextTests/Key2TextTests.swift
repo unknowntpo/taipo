@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import Testing
+import TaipoCore
 import TaipoIME
 @testable import TaipoKey2Text
 
@@ -361,7 +362,7 @@ func installScriptBundlesKey2TextHelper() throws {
         == "/A.app/Contents/Helpers/TaipoKey2TextHelper")
 }
 
-@Test("KX27: the IME registers the Key2Text switch observer and its first refresh at top level, and a pause asks shouldConvert before the decision rerank")
+@Test("KX27: the IME registers the Key2Text switch observer and its first refresh at top level, wires whole-sentence mode and 200 ms commit-wait on Enter/punctuation, and a pause asks shouldConvert before the decision rerank")
 func imeWiring() throws {
     let main = try String(contentsOf: repoRoot.appendingPathComponent("Sources/TaipoIMEApp/main.swift"), encoding: .utf8)
     // Brace depth 0: not nested inside another observer's closure (the Stage 1 wiring bug had the
@@ -371,10 +372,23 @@ func imeWiring() throws {
     // Positive controls: the decision refresh exists both nested (in its observer) and at top level.
     #expect(try topLevel(main, "MainActor.assumeIsolated { DecisionState.refresh() }\n// Spec 043"))
     #expect(try !topLevel(main, "    MainActor.assumeIsolated { DecisionState.refresh() }\n}"))
+    // Whole-sentence session wiring and 200 ms commit-wait delegated to Key2TextPolicy.finishBeforeCommit.
+    #expect(main.contains("wholeSentenceKey2Text: { MainActor.assumeIsolated { Key2TextState.client != nil } }"))
+    let commitWaitCall = try #require(main.range(of: "finishKey2TextBeforeCommitIfNeeded(for: key)"))
+    let routerHandle = try #require(main.range(of: "let response = router.handle(key)"))
+    #expect(commitWaitCall.lowerBound < routerHandle.lowerBound)
+    let commitWaitFn = try #require(main.range(of: "private func finishKey2TextBeforeCommitIfNeeded(for key: Key)"))
+    let commitWaitBody = main[commitWaitFn.lowerBound ..< main.index(commitWaitFn.lowerBound, offsetBy: min(1200, main.distance(from: commitWaitFn.lowerBound, to: main.endIndex)))]
+    #expect(commitWaitBody.contains("Key2TextPolicy.finishBeforeCommit("))
+    #expect(commitWaitBody.contains("cancelPause: { pauseWork?.cancel() }"))
+    #expect(commitWaitBody.contains("helper.convertSync($0, timeout: $1)"))
+    #expect(Key2TextPolicy.commitWaitTimeout == 0.2)
+    let noResend = try #require(main.range(of: "guard !session.hasGeneratedForCurrentBuffer else { return }"))
     let policy = try #require(main.range(of: "guard Key2TextPolicy.shouldConvert(session) else { return }"))
-    let insert = try #require(main.range(of: "session.insertGenerated(answer.text, ifBuffer: buffer)"))
+    let insert = try #require(main.range(of: "session.insertGenerated(answer.text, ifBuffer: buffer)",
+                                         range: policy.upperBound ..< main.endIndex))
     let rerank = try #require(main.range(of: "guard let coordinator = DecisionState.coordinator else { return }"))
-    #expect(policy.lowerBound < insert.lowerBound && insert.lowerBound < rerank.lowerBound)
+    #expect(noResend.lowerBound < policy.lowerBound && policy.lowerBound < insert.lowerBound && insert.lowerBound < rerank.lowerBound)
     // Behavior 11: the Key2Text branch returns before the decision rerank.
     let branch = main[insert.lowerBound ..< rerank.lowerBound]
     #expect(branch.contains("\n                    return\n                }\n                DecisionState.refresh()"))
@@ -382,6 +396,84 @@ func imeWiring() throws {
     let state = try #require(main.range(of: "enum Key2TextState {"))
     let stateEnd = try #require(main.range(of: "/// Spec 012: the microphone", range: state.upperBound ..< main.endIndex))
     #expect(main[state.upperBound ..< stateEnd.lowerBound].contains("current.shutdown()"))
+
+    // Behavioral tests of Key2TextPolicy.finishBeforeCommit (FK3 exception):
+    let lexicon = try Lexicon.bundled()
+    func makeWholeSession(_ keys: [Key]) throws -> CompositionSession {
+        let decoder = try TaipoCore.Decoder(lexicon: lexicon, userDictionaryURL: FileManager.default.temporaryDirectory
+            .appendingPathComponent("taipo-kx27-\(UUID().uuidString)/user.json"))
+        let s = CompositionSession(decoder: decoder, isLearningEnabled: { false }, punctuationStyle: { .defaults },
+                                   wholeSentenceKey2Text: { true })
+        for k in keys { _ = s.handle(k) }
+        return s
+    }
+    var called = 0
+    var cancelled = 0
+    // 1. Regular typing keys never wait (FK3).
+    let typing = try makeWholeSession([.char("s"), .char("u"), .char("3")])
+    for key in [Key.char("a"), .space, .backspace, .left, .right, .up, .down, .escape, .other] {
+        let out = Key2TextPolicy.finishBeforeCommit(for: key, session: typing, cancelPause: { cancelled += 1 }) { _, _ in
+            called += 1
+            return .success(.init(text: "X", helperMs: 1, roundTripMs: 1))
+        }
+        #expect(out == .skipped)
+    }
+    #expect(called == 0 && cancelled == 0)
+
+    // 2. Empty buffer, English mode, already-generated buffer, or selecting never wait.
+    let empty = try makeWholeSession([])
+    #expect(Key2TextPolicy.finishBeforeCommit(for: .enter, session: empty, cancelPause: { cancelled += 1 }) { _, _ in
+        called += 1; return .success(.init(text: "X", helperMs: 1, roundTripMs: 1))
+    } == .skipped)
+    #expect(Key2TextPolicy.finishBeforeCommit(for: .punctuation(","), session: empty, cancelPause: { cancelled += 1 }) { _, _ in
+        called += 1; return .success(.init(text: "X", helperMs: 1, roundTripMs: 1))
+    } == .skipped)
+    let engMode = try makeWholeSession([.char("s"), .char("u"), .char("3")])
+    _ = engMode.toggleEnglishMode()
+    #expect(Key2TextPolicy.finishBeforeCommit(for: .enter, session: engMode, cancelPause: { cancelled += 1 }) { _, _ in
+        called += 1; return .success(.init(text: "X", helperMs: 1, roundTripMs: 1))
+    } == .skipped)
+    let already = try makeWholeSession([.char("s"), .char("u"), .char("3")])
+    #expect(already.insertGenerated("模型既有", ifBuffer: already.buffer))
+    #expect(Key2TextPolicy.finishBeforeCommit(for: .enter, session: already, cancelPause: { cancelled += 1 }) { _, _ in
+        called += 1; return .success(.init(text: "X", helperMs: 1, roundTripMs: 1))
+    } == .skipped)
+    let selecting = try makeWholeSession([.char("s"), .char("u"), .char("3"), .down])
+    #expect(Key2TextPolicy.finishBeforeCommit(for: .enter, session: selecting, cancelPause: { cancelled += 1 }) { _, _ in
+        called += 1; return .success(.init(text: "X", helperMs: 1, roundTripMs: 1))
+    } == .skipped)
+    #expect(called == 0 && cancelled == 0)
+
+    // 3. Enter waits up to 200 ms, cancels pause, inserts model text, and commit sends model text.
+    let enterSession = try makeWholeSession([.char("u"), .space, .char("b"), .char("0"), .char("6")])
+    var seenTimeout: TimeInterval = 0
+    let answer = Key2TextResult(text: "模型整句", helperMs: 12, roundTripMs: 15)
+    let enterOut = Key2TextPolicy.finishBeforeCommit(for: .enter, session: enterSession, cancelPause: { cancelled += 1 }) { buf, timeout in
+        called += 1
+        seenTimeout = timeout
+        #expect(buf == "u b06")
+        return .success(answer)
+    }
+    #expect(enterOut == .inserted(answer))
+    #expect(called == 1 && cancelled == 1 && seenTimeout == 0.2)
+    #expect(enterSession.handle(.enter).commit == "模型整句")
+
+    // 4. Punctuation inserts model text and commits model text + full-width punctuation (Shift+, is "<").
+    let punctSession = try makeWholeSession([.char("s"), .char("u"), .char("3")])
+    let punctOut = Key2TextPolicy.finishBeforeCommit(for: .punctuation("<"), session: punctSession, cancelPause: { cancelled += 1 }) { _, _ in
+        .success(.init(text: "模型子句", helperMs: 10, roundTripMs: 12))
+    }
+    #expect(punctOut == .inserted(.init(text: "模型子句", helperMs: 10, roundTripMs: 12)))
+    #expect(punctSession.handle(.punctuation("<")).commit == "模型子句，")
+
+    // 5. Display timeout returns .failed(.displayTimeout) and fails open with existing preview text.
+    let timeoutSession = try makeWholeSession([.char("s"), .char("u"), .char("3")])
+    let preview = timeoutSession.markedText
+    let timeoutOut = Key2TextPolicy.finishBeforeCommit(for: .enter, session: timeoutSession, cancelPause: {}) { _, _ in
+        .failure(.displayTimeout)
+    }
+    #expect(timeoutOut == .failed(.displayTimeout))
+    #expect(timeoutSession.handle(.enter).commit == preview)
 }
 
 /// True when the first occurrence of `needle` in `source` sits at brace depth 0. Braces in `//`
@@ -531,18 +623,184 @@ private func scriptClient(_ body: String, firstTimeout: TimeInterval) throws -> 
             == "/tmp/home/Library/Application Support/Taipo/models/key2text-int4")
     }
 
+    @Test("KX42: convertSync returns the helper's response within timeout and coalesces with an identical in-flight request", .timeLimit(.minutes(1)))
+    func convertSyncAndCoalesce() throws {
+        let script = """
+        exec /usr/bin/python3 -u -c '
+        import sys, struct, time
+        count = 0
+        while True:
+            hdr = sys.stdin.buffer.read(16)
+            if len(hdr) < 16:
+                break
+            magic, ver, ftype, res, req_id, length = struct.unpack("<4sBBHII", hdr)
+            payload = sys.stdin.buffer.read(length)
+            count += 1
+            time.sleep(0.12)
+            body = f"reply-{count}:{payload.decode()}".encode("utf-8")
+            out = struct.pack("<4sBBHIId", b"TK2T", 1, 0x81, 0, req_id, 8 + len(body), 1.0) + body
+            sys.stdout.buffer.write(out)
+            sys.stdout.buffer.flush()
+        '
+        """
+        let client = try scriptClient(script, firstTimeout: 10)
+        defer { client.shutdown() }
+        // 1. Coalesce onto an identical in-flight request; extra waiter must fire exactly once.
+        let asyncGroup = DispatchGroup()
+        let results = Results()
+        let extraCalls = Counter()
+        asyncGroup.enter()
+        client.convert("same-keys") {
+            results.set("async", $0)
+            asyncGroup.leave()
+        }
+        let extraGroup = DispatchGroup()
+        extraGroup.enter()
+        client.convert("same-keys") {
+            let n = extraCalls.increment()
+            results.set("extra-\(n)", $0)
+            if n == 1 { extraGroup.leave() }
+        }
+        let syncResult = client.convertSync("same-keys", timeout: 5)
+        #expect(asyncGroup.wait(timeout: .now() + 10) == .success)
+        #expect(extraGroup.wait(timeout: .now() + 10) == .success)
+        guard case let .success(syncAnswer) = syncResult,
+              case let .success(asyncAnswer) = results.get("async") else {
+            Issue.record("sync=\(syncResult) async=\(String(describing: results.get("async")))")
+            return
+        }
+        #expect(syncAnswer.text == "reply-1:same-keys")
+        #expect(asyncAnswer.text == "reply-1:same-keys")
+
+        // 2. Subsequent request does NOT re-invoke cleared inFlightExtras (extraCalls stays 1).
+        guard case let .success(nextAnswer) = client.convertSync("next-keys", timeout: 5) else {
+            Issue.record("next-keys failed")
+            return
+        }
+        #expect(nextAnswer.text == "reply-2:next-keys")
+        #expect(extraCalls.value == 1)
+
+        // 3. When pending != nil ("a" in flight, "b" queued), another "a" supersedes "b" and runs
+        //    as a fresh request rather than coalescing onto the older in-flight "a".
+        let orderGroup = DispatchGroup()
+        let orderResults = Results()
+        for label in ["a1", "b", "a2"] { orderGroup.enter(); _ = label }
+        client.convert("a") { orderResults.set("a1", $0); orderGroup.leave() }
+        client.convert("b") { orderResults.set("b", $0); orderGroup.leave() }
+        client.convert("a") { orderResults.set("a2", $0); orderGroup.leave() }
+        #expect(orderGroup.wait(timeout: .now() + 10) == .success)
+        #expect(orderResults.get("b") == .failure(.superseded))
+        guard case let .success(a1) = orderResults.get("a1"),
+              case let .success(a2) = orderResults.get("a2") else {
+            Issue.record("a1=\(String(describing: orderResults.get("a1"))) a2=\(String(describing: orderResults.get("a2")))")
+            return
+        }
+        #expect(a1.text == "reply-3:a")
+        #expect(a2.text == "reply-4:a")
+
+        // 4. Queued `next` becomes `inFlightKeys` when promoted, so a waiter arriving while `next`
+        //    runs coalesces onto it without starting an extra helper call.
+        let promotedGroup = DispatchGroup()
+        let promotedResults = Results()
+        promotedGroup.enter()
+        client.convert("lead") { promotedResults.set("lead", $0); promotedGroup.leave() }
+        let queuedDone = DispatchGroup()
+        queuedDone.enter()
+        client.convert("follow") { promotedResults.set("follow", $0); queuedDone.leave() }
+        #expect(promotedGroup.wait(timeout: .now() + 10) == .success)
+        // "lead" just finished and "follow" is now in flight; convertSync("follow") coalesces.
+        let followSync = client.convertSync("follow", timeout: 5)
+        #expect(queuedDone.wait(timeout: .now() + 10) == .success)
+        guard case let .success(f1) = promotedResults.get("follow"),
+              case let .success(f2) = followSync else {
+            Issue.record("follow failed")
+            return
+        }
+        #expect(f1.text == "reply-6:follow")
+        #expect(f2.text == "reply-6:follow")
+    }
+
+    @Test("KX45: convertSync display timeout fails open without killing the helper or closing the restart gate", .timeLimit(.minutes(1)))
+    func convertSyncDisplayTimeoutKeepsHelperAlive() throws {
+        let script = """
+        exec /usr/bin/python3 -u -c '
+        import sys, struct, time
+        while True:
+            hdr = sys.stdin.buffer.read(16)
+            if len(hdr) < 16:
+                break
+            magic, ver, ftype, res, req_id, length = struct.unpack("<4sBBHII", hdr)
+            payload = sys.stdin.buffer.read(length)
+            keys = payload.decode("utf-8")
+            if keys == "slow":
+                time.sleep(0.45)
+            body = f"ok:{keys}".encode("utf-8")
+            out = struct.pack("<4sBBHIId", b"TK2T", 1, 0x81, 0, req_id, 8 + len(body), 1.0) + body
+            sys.stdout.buffer.write(out)
+            sys.stdout.buffer.flush()
+        '
+        """
+        let client = try scriptClient(script, firstTimeout: 10)
+        defer { client.shutdown() }
+        // Warm start so helper PID is established and subsequent timeout uses helper's normal timeout.
+        guard case let .success(warm) = client.convertSync("warm", timeout: 5) else {
+            Issue.record("warm failed")
+            return
+        }
+        #expect(warm.text == "ok:warm")
+        let pid = try #require(client.helperPID)
+
+        let started = Date()
+        let timedOut = client.convertSync("slow", timeout: 0.12)
+        let elapsed = Date().timeIntervalSince(started)
+        #expect(timedOut == .failure(.displayTimeout))
+        #expect(elapsed < 0.4)
+        // Helper must remain alive and healthy after display timeout; next request succeeds on same PID.
+        guard case let .success(after) = client.convertSync("fast", timeout: 5) else {
+            Issue.record("request after displayTimeout failed")
+            return
+        }
+        #expect(after.text == "ok:fast")
+        #expect(client.helperPID == pid)
+
+        // shutdown() with a coalesced inFlightExtra completes BOTH primary and extra with .closed.
+        let shutdownGroup = DispatchGroup()
+        let shutdownResults = Results()
+        shutdownGroup.enter()
+        client.convert("slow") { shutdownResults.set("p", $0); shutdownGroup.leave() }
+        shutdownGroup.enter()
+        client.convert("slow") { shutdownResults.set("e", $0); shutdownGroup.leave() }
+        client.shutdown()
+        #expect(shutdownGroup.wait(timeout: .now() + 10) == .success)
+        #expect(shutdownResults.get("p") == .failure(.closed))
+        #expect(shutdownResults.get("e") == .failure(.closed))
+        #expect(client.convertSync("after", timeout: 5) == .failure(.closed))
+    }
+
     @Test("KX32: with the real model, an unsupported key and 159 keys are answered with error codes and the helper keeps running (skipped when absent)",
           .enabled(if: Key2TextModelFiles.missing(in: Key2TextModelFiles.defaultDirectory()).isEmpty))
     func modelErrors() async throws {
-        let client = Key2TextHelperClient(configuration: .init(executableURL: helperURL,
-                                                               modelDirectory: Key2TextModelFiles.defaultDirectory()))
+        // 158 repeated "a" keys run max decode steps on a cold helper in debug builds; under heavy
+        // parallel test load the default 2 s timeout can fire before decoding completes.
+        var config = Key2TextHelperClient.Configuration(executableURL: helperURL,
+                                                        modelDirectory: Key2TextModelFiles.defaultDirectory())
+        config.timeout = 15
+        let client = Key2TextHelperClient(configuration: config)
         defer { client.shutdown() }
         #expect(await call(client, "su\u{7F}3") == .failure(.model(.unsupportedKey)))
         let pid = try #require(client.helperPID)
         #expect(await call(client, String(repeating: "a", count: 159)) == .failure(.model(.tooManyKeys)))
-        guard case .success = await call(client, String(repeating: "a", count: 158)) else { Issue.record("158 keys failed"); return }
+        let boundary = await call(client, String(repeating: "a", count: 158))
+        guard case .success = boundary else { Issue.record("158 keys failed: \(boundary)"); return }
         #expect(client.helperPID == pid)
     }
+}
+
+private final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    var value: Int { lock.withLock { count } }
+    @discardableResult func increment() -> Int { lock.withLock { count += 1; return count } }
 }
 
 private final class Results: @unchecked Sendable {

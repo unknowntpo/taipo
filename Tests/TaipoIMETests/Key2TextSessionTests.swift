@@ -5,12 +5,35 @@ import Testing
 
 // Spec 043 Behavior 9, 10, 12: the session side of Key2Text. No model and no helper here.
 
-private func makeSession(_ keys: String) throws -> CompositionSession {
+private func makeSession(_ keys: String, wholeSentence: Bool = false) throws -> CompositionSession {
     let decoder = try Decoder(lexicon: sharedLexicon.get(), userDictionaryURL: FileManager.default.temporaryDirectory
         .appendingPathComponent("taipo-043-\(UUID().uuidString)/user.json"))
-    let session = CompositionSession(decoder: decoder, isLearningEnabled: { false }, punctuationStyle: { .defaults })
+    let session = CompositionSession(
+        decoder: decoder,
+        isLearningEnabled: { false },
+        punctuationStyle: { .defaults },
+        wholeSentenceKey2Text: { wholeSentence }
+    )
     for key in parseKeys(keys) { _ = session.handle(key) }
     return session
+}
+
+private final class ToggleFlag {
+    var value: Bool
+    init(_ value: Bool) { self.value = value }
+}
+
+private func makeToggleableSession(wholeSentence: Bool) throws -> (CompositionSession, ToggleFlag) {
+    let flag = ToggleFlag(wholeSentence)
+    let decoder = try Decoder(lexicon: sharedLexicon.get(), userDictionaryURL: FileManager.default.temporaryDirectory
+        .appendingPathComponent("taipo-043-\(UUID().uuidString)/user.json"))
+    let session = CompositionSession(
+        decoder: decoder,
+        isLearningEnabled: { false },
+        punctuationStyle: { .defaults },
+        wholeSentenceKey2Text: { flag.value }
+    )
+    return (session, flag)
 }
 
 @Suite struct Key2TextSessionTests {
@@ -29,13 +52,15 @@ private func makeSession(_ keys: String) throws -> CompositionSession {
         #expect(Key2TextSettings.isEnabled(in: defaults) == false)
     }
 
-    @Test("KX10: insertGenerated puts the text first as one generated segment over the buffer; Enter commits it")
+    @Test("KX10: insertGenerated puts the text first as one generated segment over the buffer, infers .en for pure ASCII alnum and .zh otherwise, and Enter commits it")
     func insertsFirst() throws {
-        let session = try makeSession("u{Space}b06d83y94")
+        let session = try makeSession("u{Space}b06d83y94", wholeSentence: true)
         let buffer = session.buffer
         let before = session.candidates.map(\.text)
         #expect(!before.contains("模型文字"))
+        #expect(!session.hasGeneratedForCurrentBuffer)
         #expect(session.insertGenerated("模型文字", ifBuffer: buffer))
+        #expect(session.hasGeneratedForCurrentBuffer)
         #expect(session.candidates.first?.text == "模型文字")
         #expect(session.candidates.first?.source == .generated)
         #expect(session.candidates.first?.language == .zh)
@@ -43,6 +68,17 @@ private func makeSession(_ keys: String) throws -> CompositionSession {
         #expect(session.markedText == "模型文字")
         #expect(session.segmentTexts == ["模型文字"])
         #expect(session.handle(.enter).commit == "模型文字")
+        #expect(!session.hasGeneratedForCurrentBuffer)
+
+        // Whole-sentence mode: pure ASCII alnum generated text is tagged .en; mixed text is .zh.
+        let english = try makeSession("consuemr{Space}group", wholeSentence: true)
+        #expect(english.insertGenerated("consumer group", ifBuffer: english.buffer))
+        #expect(english.candidates.first?.language == .en)
+        #expect(english.handle(.enter).commit == "consumer group")
+
+        let mixed = try makeSession("consumer{Space}u{Space}b06d83y94", wholeSentence: true)
+        #expect(mixed.insertGenerated("consumer 模型文字", ifBuffer: mixed.buffer))
+        #expect(mixed.candidates.first?.language == .zh)
     }
 
     @Test("KX11: a text equal to another candidate moves that candidate instead of adding one")
@@ -56,14 +92,16 @@ private func makeSession(_ keys: String) throws -> CompositionSession {
         #expect(!session.candidates.contains { $0.source == .generated })
     }
 
-    @Test("KX12: shouldConvert is true for a Chinese first candidate and false for an English one")
+    @Test("KX12: shouldConvert is true for Chinese, English, and mixed non-empty buffers (whole-sentence mode removes English bypass), and false when empty")
     func policy() throws {
         let chinese = try makeSession("u{Space}b06d83y94")
         #expect(chinese.candidates.first?.language == .zh)
         #expect(Key2TextPolicy.shouldConvert(chinese))
         let english = try makeSession("consumer")
         #expect(english.candidates.first?.language == .en)
-        #expect(!Key2TextPolicy.shouldConvert(english))
+        #expect(Key2TextPolicy.shouldConvert(english))
+        let mixed = try makeSession("consumer{Space}group{Space}u{Space}b06", wholeSentence: true)
+        #expect(Key2TextPolicy.shouldConvert(mixed))
         #expect(!Key2TextPolicy.shouldConvert(try makeSession("")))
     }
 
@@ -92,11 +130,512 @@ private func makeSession(_ keys: String) throws -> CompositionSession {
 
     @Test("KX15: an empty text or the current first text returns false and changes nothing")
     func noOps() throws {
-        let session = try makeSession("su3")
+        let session = try makeSession("su3", wholeSentence: true)
         let before = session.candidates
         #expect(!session.insertGenerated("", ifBuffer: session.buffer))
+        #expect(!session.hasGeneratedForCurrentBuffer)
         #expect(!session.insertGenerated(before[0].text, ifBuffer: session.buffer))
         #expect(session.candidates == before)
+        #expect(session.hasGeneratedForCurrentBuffer)
+    }
+
+    @Test("KX39: whole-sentence Space appends to buffer without committing (unless selecting), passes through when empty, and preserves rule-engine commit when off")
+    func wholeSentenceSpace() throws {
+        let empty = try makeSession("", wholeSentence: true)
+        #expect(empty.handle(.space) == Response(consumed: false, commit: nil))
+
+        let session = try makeSession("", wholeSentence: true)
+        for key in parseKeys("consumer{Space}group{Space}u{Space}") {
+            let response = session.handle(key)
+            #expect(response.consumed)
+            #expect(response.commit == nil)
+        }
+        #expect(session.buffer == "consumer group u ")
+
+        // Selecting + Space commits the selected candidate.
+        let selecting = try makeSession("su3{Down}", wholeSentence: true)
+        #expect(selecting.isSelecting)
+        let chosen = selecting.markedText
+        let selectCommit = selecting.handle(.space)
+        #expect(selectCommit == Response(consumed: true, commit: chosen))
+        #expect(selecting.buffer.isEmpty)
+
+        // Positive control: switch off preserves rule-engine Space commit after English.
+        let off = try makeSession("consumer", wholeSentence: false)
+        #expect(off.handle(.space) == Response(consumed: true, commit: "consumer "))
+    }
+
+    @Test("KX40: whole-sentence mode disables 24-key auto-commit and commits before appending the 159th key (positive control: switch off auto-commits past 24)")
+    func wholeSentenceLengthCap() throws {
+        let session = try makeSession("", wholeSentence: true)
+        let chunk = Array(repeating: "su3", count: 52).joined() + "su" // 158 keys
+        try #require(chunk.utf8.count == CompositionSession.wholeSentenceMaxKeys)
+        for c in chunk {
+            let r = session.handle(.char(c))
+            #expect(r.consumed)
+            #expect(r.commit == nil)
+        }
+        #expect(session.buffer.utf8.count == 158)
+
+        // Key 159 (.char): commits current composition first, then starts fresh buffer with key 159.
+        let overflowChar = session.handle(.char("3"))
+        #expect(overflowChar.consumed)
+        let committed = try #require(overflowChar.commit)
+        #expect(!committed.isEmpty)
+        #expect(!committed.contains("su3su3"))
+        #expect(session.buffer == "3")
+
+        // Key 159 (.space): commits current composition + space and leaves buffer empty.
+        let spaceCap = try makeSession("", wholeSentence: true)
+        for c in chunk { #expect(spaceCap.handle(.char(c)).commit == nil) }
+        let overflowSpace = spaceCap.handle(.space)
+        #expect(overflowSpace.consumed)
+        let spaceCommitted = try #require(overflowSpace.commit)
+        #expect(spaceCommitted.hasSuffix(" "))
+        #expect(!spaceCommitted.contains("su3su3"))
+        #expect(spaceCap.buffer.isEmpty)
+
+        // Positive control: switch off still auto-commits above 24 keys.
+        let off = try makeSession("", wholeSentence: false)
+        var autoCommitted = false
+        for c in Array(repeating: "su3", count: 10).joined() {
+            if off.handle(.char(c)).commit != nil { autoCommitted = true }
+        }
+        #expect(autoCommitted)
+    }
+
+    @Test("KX41: typing past 32 keys keeps lastGenerated.text as prefix plus decoded tail instead of raw Decoder literal keys")
+    func wholeSentenceLongPreviewAnchor() throws {
+        // 1. CJK anchor + >32 keys: tone-1 space between CJK does not inject ASCII space, while
+        //    CJK anchor + Space + English word preserves the ASCII space ("模型前段 group").
+        let session = try makeSession("", wholeSentence: true)
+        let prefixKeys = Array(repeating: "su3", count: 10).joined() // 30 keys
+        for c in prefixKeys { _ = session.handle(.char(c)) }
+        #expect(session.insertGenerated("這是模型前段結果", ifBuffer: session.buffer))
+        #expect(session.hasGeneratedForCurrentBuffer)
+        #expect(session.markedText == "這是模型前段結果")
+        for key in parseKeys("{Space}su3cl3") { _ = session.handle(key) } // 37 keys > 32
+        #expect(session.buffer.utf8.count == 37)
+        #expect(!session.hasGeneratedForCurrentBuffer)
+        #expect(session.markedText == "這是模型前段結果你好")
+
+        let cjkThenEn = try makeSession("", wholeSentence: true)
+        for c in prefixKeys { _ = cjkThenEn.handle(.char(c)) } // 30 keys
+        #expect(cjkThenEn.insertGenerated("模型前段", ifBuffer: cjkThenEn.buffer))
+        for key in parseKeys("{Space}group") { _ = cjkThenEn.handle(key) } // 36 keys > 32
+        #expect(cjkThenEn.markedText == "模型前段 group")
+
+        // CJK anchor > 32 keys followed by ONLY Space must NOT append a trailing ASCII space.
+        let cjkSpaceOnly = try makeSession("", wholeSentence: true)
+        for c in Array(repeating: "su3", count: 11).joined() { _ = cjkSpaceOnly.handle(.char(c)) } // 33 keys
+        #expect(cjkSpaceOnly.insertGenerated("中文前段", ifBuffer: cjkSpaceOnly.buffer))
+        _ = cjkSpaceOnly.handle(.space) // 34 keys, restText empty
+        #expect(cjkSpaceOnly.markedText == "中文前段")
+
+        // 2. Trailing-space anchor ("...consumer " -> model trimmed to "...consumer"): typing "group"
+        //    must keep the space -> "...consumer group", NOT "...consumergroup".
+        let trailingSpace = try makeSession("", wholeSentence: true)
+        for key in parseKeys(Array(repeating: "su3", count: 8).joined() + "consumer{Space}") { // 33 keys
+            _ = trailingSpace.handle(key)
+        }
+        #expect(trailingSpace.buffer.utf8.count == 33)
+        #expect(trailingSpace.insertGenerated("前段 consumer", ifBuffer: trailingSpace.buffer))
+        for c in "group" { _ = trailingSpace.handle(.char(c)) } // 38 keys
+        #expect(trailingSpace.markedText == "前段 consumer group")
+
+        // 3. Anchor without trailing space ("...consumer"):
+        //    - Space alone keeps trailing space ("...consumer ")
+        //    - Space + "group" -> "...consumer group"
+        //    - Space + Zhuyin ("su3") -> "...consumer 你" (tests anchorEndsASCII when restStartsASCII == false)
+        //    - Direct Zhuyin ("su3", no Space) -> "...consumer你" (tests hadSpace guard)
+        let spaceAfter = try makeSession("", wholeSentence: true)
+        for key in parseKeys(Array(repeating: "su3", count: 8).joined() + "consumer") { // 32 keys
+            _ = spaceAfter.handle(key)
+        }
+        #expect(spaceAfter.insertGenerated("前段 consumer", ifBuffer: spaceAfter.buffer))
+        _ = spaceAfter.handle(.space) // 33 keys: only space after anchor
+        #expect(spaceAfter.markedText == "前段 consumer ")
+        for c in "group" { _ = spaceAfter.handle(.char(c)) } // 38 keys
+        #expect(spaceAfter.markedText == "前段 consumer group")
+
+        let asciiSpaceZh = try makeSession("", wholeSentence: true)
+        for key in parseKeys(Array(repeating: "su3", count: 8).joined() + "consumer") { // 32 keys
+            _ = asciiSpaceZh.handle(key)
+        }
+        #expect(asciiSpaceZh.insertGenerated("前段 consumer", ifBuffer: asciiSpaceZh.buffer))
+        for key in parseKeys("{Space}su3") { _ = asciiSpaceZh.handle(key) } // 36 keys
+        #expect(asciiSpaceZh.markedText == "前段 consumer 你")
+
+        let asciiDirectZh = try makeSession("", wholeSentence: true)
+        for key in parseKeys(Array(repeating: "su3", count: 8).joined() + "consumer") { // 32 keys
+            _ = asciiDirectZh.handle(key)
+        }
+        #expect(asciiDirectZh.insertGenerated("前段 consumer", ifBuffer: asciiDirectZh.buffer))
+        for c in "su3" { _ = asciiDirectZh.handle(.char(c)) } // 35 keys, no Space
+        #expect(asciiDirectZh.markedText == "前段 consumer你")
+
+        // 4. At <= 32 keys, growing past an anchor falls back to the rule engine so mid-syllable
+        //    pauses ("su" -> "你", then "3") compose cleanly instead of producing "你3".
+        let midSyllable = try makeSession("su", wholeSentence: true)
+        #expect(midSyllable.insertGenerated("你", ifBuffer: "su"))
+        _ = midSyllable.handle(.char("3"))
+        #expect(midSyllable.markedText == "你")
+
+        // 5. Boundary at 32 vs 33 keys: at 32 keys rule engine provides candidates (>1 for "su3"*10+"cl"),
+        //    whereas at 33 keys anchor takes over cleanly.
+        let exact32 = try makeSession("", wholeSentence: true)
+        for c in Array(repeating: "su3", count: 10).joined() { _ = exact32.handle(.char(c)) } // 30
+        #expect(exact32.insertGenerated("錨點", ifBuffer: exact32.buffer))
+        for c in "cl" { _ = exact32.handle(.char(c)) } // 32 keys (<= 32): rule engine decodes
+        #expect(!exact32.markedText.hasPrefix("錨點"))
+        _ = exact32.handle(.char("3")) // 33 keys (> 32): anchor activates
+        #expect(exact32.markedText == "錨點好")
+
+        // 6. deepen() positive control: a messy buffer that deepens without model result must NOT deepen
+        //    once insertGenerated marks hasGeneratedForCurrentBuffer == true.
+        let deepControl = try makeSession("ao6vu;3q2lr3", wholeSentence: true)
+        #expect(deepControl.deepen(), "positive control: deepens without model result")
+        let deepProtected = try makeSession("ao6vu;3q2lr3", wholeSentence: true)
+        #expect(deepProtected.insertGenerated("模型保護結果", ifBuffer: deepProtected.buffer))
+        #expect(!deepProtected.deepen())
+        #expect(deepProtected.markedText == "模型保護結果")
+    }
+
+    @Test("KX43: fail-open above 32 keys without lastGenerated decodes in <=32-key chunks instead of dumping raw Zhuyin keys")
+    func wholeSentenceFailOpenAbove32() throws {
+        // 0. Exact 32-key boundary uses normal decoder (multiple candidates), while 33 keys enters
+        //    the single-candidate chunked fallback (kills `>` -> `>=`).
+        let exact32 = try makeSession("", wholeSentence: true)
+        for c in Array(repeating: "su3", count: 10).joined() + "su" { _ = exact32.handle(.char(c)) }
+        #expect(exact32.buffer.utf8.count == 32)
+        #expect(exact32.candidates.count > 1)
+        _ = exact32.handle(.char("3"))
+        #expect(exact32.buffer.utf8.count == 33)
+        #expect(exact32.candidates.count == 1)
+        #expect(exact32.markedText == String(repeating: "你", count: 11))
+
+        // 1. Pure Zhuyin > 32 keys across ALL FIVE boundary splitters (Space tone 1, 3, 4, 6, 7),
+        //    all using 3-key syllables so byte 32 lands mid-syllable and removing ANY boundary fails.
+        let session = try makeSession("", wholeSentence: true)
+        for c in Array(repeating: "su3", count: 12).joined() { _ = session.handle(.char(c)) } // 36 keys (tone 3)
+        #expect(session.buffer.utf8.count == 36)
+        #expect(session.markedText == String(repeating: "你", count: 12))
+        for c in "cl3" { _ = session.handle(.char(c)) } // 39 keys (tests chunkCache never caches final chunk)
+        #expect(session.markedText == String(repeating: "你", count: 12) + "好")
+        #expect(session.handle(.enter).commit == String(repeating: "你", count: 12) + "好")
+
+        let tone1 = try makeSession("", wholeSentence: true)
+        for key in parseKeys(Array(repeating: "ej{Space}", count: 12).joined()) { _ = tone1.handle(key) } // 36 keys (tone 1 space)
+        #expect(tone1.markedText == String(repeating: "家", count: 12))
+
+        let tone4 = try makeSession("", wholeSentence: true)
+        for c in Array(repeating: "ji4", count: 12).joined() { _ = tone4.handle(.char(c)) } // 36 keys (tone 4, 3 keys/syllable)
+        #expect(tone4.markedText == String(repeating: "喔", count: 12))
+
+        let tone6 = try makeSession("", wholeSentence: true)
+        for c in Array(repeating: "x96", count: 12).joined() { _ = tone6.handle(.char(c)) } // 36 keys (tone 6)
+        #expect(tone6.markedText == String(repeating: "來", count: 12))
+
+        let tone7 = try makeSession("", wholeSentence: true)
+        for c in Array(repeating: "2k7", count: 12).joined() { _ = tone7.handle(.char(c)) } // 36 keys (tone 7)
+        #expect(tone7.markedText == String(repeating: "的", count: 12))
+
+        // Backspace across cached chunk boundary and retype different syllables (kills stale chunkCache).
+        let backspaced = try makeSession("", wholeSentence: true)
+        for c in Array(repeating: "su3", count: 24).joined() { _ = backspaced.handle(.char(c)) } // 72 keys
+        for _ in 0..<51 { _ = backspaced.handle(.backspace) } // 21 keys ("su3" * 7)
+        for c in Array(repeating: "cl3", count: 14).joined() { _ = backspaced.handle(.char(c)) } // 63 keys
+        #expect(backspaced.markedText == String(repeating: "你", count: 7) + String(repeating: "好", count: 14))
+
+        // 2. Mixed English + Zhuyin > 32 keys failing open on punctuation AND zh->en boundary
+        //    without typed space (inserts single space only on language flip).
+        let mixed = try makeSession("", wholeSentence: true)
+        for key in parseKeys("consumer{Space}group{Space}" + Array(repeating: "su3", count: 8).joined()) {
+            _ = mixed.handle(key)
+        }
+        #expect(mixed.buffer.utf8.count == 39)
+        let punctCommit = try #require(mixed.handle(.punctuation(",")).commit)
+        #expect(punctCommit == "consumer group " + String(repeating: "你", count: 8) + ",")
+
+        let zhThenEn = try makeSession("", wholeSentence: true)
+        for c in Array(repeating: "su3", count: 10).joined() + "consumer" { _ = zhThenEn.handle(.char(c)) } // 38 keys
+        #expect(zhThenEn.markedText == String(repeating: "你", count: 10) + " consumer")
+
+        // 3. Uninterrupted > 32-key literal runs (no space or Zhuyin tone key in first 32 keys)
+        //    stay verbatim up to the next space or end, and ASCII with digit '3' stays unsplit
+        //    because language does not flip (.en -> .en).
+        for raw in [
+            String(repeating: "a", count: 40),
+            String(repeating: "a", count: 20) + "3" + String(repeating: "a", count: 19),
+            "//github.com/unknowntpo/taipo-private",
+            "abcdefghijklmnopqrstuvwxyzabcdefghsu3cl3",
+            String(repeating: "a", count: 36) + "j3",
+        ] {
+            let s = try makeSession("", wholeSentence: true)
+            for c in raw { _ = s.handle(.char(c)) }
+            #expect(s.buffer == raw)
+            #expect(s.handle(.enter).commit == raw)
+        }
+        // Long URL followed by Space + Zhuyin keeps URL verbatim and still decodes Zhuyin after Space.
+        let urlThenZh = try makeSession("", wholeSentence: true)
+        let url = "//github.com/unknowntpo/taipo-private"
+        for c in url { _ = urlThenZh.handle(.char(c)) }
+        _ = urlThenZh.handle(.space)
+        for c in "su3cl3" { _ = urlThenZh.handle(.char(c)) }
+        #expect(urlThenZh.handle(.enter).commit == url + " 你好")
+
+        // 4. All-spaces chunk between English and Zhuyin does not drop spaces or crash.
+        let spaced = try makeSession("", wholeSentence: true)
+        for key in parseKeys("consumer" + String(repeating: "{Space}", count: 28) + "su3") {
+            _ = spaced.handle(key)
+        }
+        #expect(spaced.buffer.utf8.count == 39)
+        let spacedCommit = try #require(spaced.handle(.enter).commit)
+        #expect(spacedCommit.contains("consumer "))
+        #expect(spacedCommit.hasSuffix("你"))
+    }
+
+    @Test("KX44: Backspace past lastGenerated.buffer or turning the switch off clears lastGenerated")
+    func clearAnchorOnBackspaceAndSwitchOff() throws {
+        let (session, enabled) = try makeToggleableSession(wholeSentence: true)
+        for c in "su3cl3" { _ = session.handle(.char(c)) }
+        #expect(session.insertGenerated("模型結果", ifBuffer: "su3cl3"))
+        #expect(session.hasGeneratedForCurrentBuffer)
+
+        for c in "su3" { _ = session.handle(.char(c)) }
+        #expect(!session.hasGeneratedForCurrentBuffer)
+
+        // Backspace back to exact anchor buffer restores anchor.
+        for _ in 0..<3 { _ = session.handle(.backspace) }
+        #expect(session.buffer == "su3cl3")
+        #expect(session.hasGeneratedForCurrentBuffer)
+        #expect(session.markedText == "模型結果")
+
+        // One more Backspace goes shorter than anchor -> clears lastGenerated.
+        _ = session.handle(.backspace)
+        #expect(session.buffer == "su3cl")
+        #expect(!session.hasGeneratedForCurrentBuffer)
+        #expect(!session.markedText.contains("模型結果"))
+
+        // Switch off (FK6): hasGeneratedForCurrentBuffer is false IMMEDIATELY (before next key),
+        // and refresh clears lastGenerated so backspacing back & re-enabling never resurrects it.
+        _ = session.handle(.char("3"))
+        #expect(session.insertGenerated("模型結果", ifBuffer: "su3cl3"))
+        #expect(session.hasGeneratedForCurrentBuffer)
+        enabled.value = false
+        #expect(!session.hasGeneratedForCurrentBuffer)
+        _ = session.handle(.char("s"))
+        #expect(!session.hasGeneratedForCurrentBuffer)
+        #expect(!session.markedText.contains("模型結果"))
+        _ = session.handle(.backspace)
+        #expect(session.buffer == "su3cl3")
+        #expect(!session.hasGeneratedForCurrentBuffer)
+        enabled.value = true
+        #expect(!session.hasGeneratedForCurrentBuffer)
+        #expect(!session.markedText.contains("模型結果"))
+
+        // Locking a segment also clears lastGenerated.
+        let locked = try makeSession("w8{Space}y94ej/{Space}m06n041j4", wholeSentence: true)
+        let first = locked.candidates[0].text
+        #expect(!locked.insertGenerated(first, ifBuffer: locked.buffer))
+        #expect(locked.hasGeneratedForCurrentBuffer)
+        for key in parseKeys("{Left}{Left}{Left}{Left}{Down}2{Right}{Right}{Right}{Right}") {
+            _ = locked.handle(key)
+        }
+        try #require(!locked.lockedSegments.isEmpty)
+        #expect(!locked.hasGeneratedForCurrentBuffer)
+
+        // FK6 with > 32-key buffer: turning switch off mid-composition and typing another key must
+        // NOT dump raw Zhuyin keys into the marked text or Space commit.
+        let (longOff, longFlag) = try makeToggleableSession(wholeSentence: true)
+        for key in parseKeys("consumer{Space}group{Space}" + Array(repeating: "su3", count: 8).joined()) {
+            _ = longOff.handle(key)
+        }
+        #expect(longOff.buffer.utf8.count == 39)
+        longFlag.value = false
+        _ = longOff.handle(.char("s"))
+        #expect(!longOff.markedText.contains("su3su3"))
+        #expect(longOff.markedText.contains("你"))
+        let spaceCommit = try #require(longOff.handle(.space).commit)
+        #expect(!spaceCommit.contains("su3su3"))
+        #expect(spaceCommit.contains("你"))
+
+        // FK6/FK7 controls:
+        // 1. When Key2Text was NEVER enabled, > 32-key rule-engine input stays 100% identical to
+        //    origin/main (including when a tone key '3' sits inside the first 32 keys).
+        let toneInsideLiteral = "internationalizationsu3andlocalizationabcdefg"
+        for literalCase in [
+            "//github.com/unknowntpo/taipo-private",
+            "internationalizationandlocalizationsu3",
+            toneInsideLiteral,
+        ] {
+            let neverOn = try makeSession("", wholeSentence: false)
+            for c in literalCase { _ = neverOn.handle(.char(c)) }
+            #expect(neverOn.markedText == literalCase)
+            #expect(neverOn.handle(.enter).commit == literalCase)
+        }
+
+        // 2. Enabled -> commit OR Backspace to empty (clears wholeSentenceKeyFlags) ->
+        //    disabled -> next composition must run 100% pure rule engine (not stale decodeChunked).
+        let (reused, reusedFlag) = try makeToggleableSession(wholeSentence: true)
+        for c in "su3" { _ = reused.handle(.char(c)) }
+        _ = reused.handle(.enter)
+        reusedFlag.value = false
+        for c in toneInsideLiteral { _ = reused.handle(.char(c)) }
+        #expect(reused.markedText == toneInsideLiteral)
+        #expect(reused.handle(.enter).commit == toneInsideLiteral)
+
+        let (bsEmpty, bsFlag) = try makeToggleableSession(wholeSentence: true)
+        for c in "su3" { _ = bsEmpty.handle(.char(c)) }
+        for _ in 0..<3 { _ = bsEmpty.handle(.backspace) }
+        #expect(bsEmpty.buffer.isEmpty)
+        bsFlag.value = false
+        for c in toneInsideLiteral { _ = bsEmpty.handle(.char(c)) }
+        #expect(bsEmpty.markedText == toneInsideLiteral)
+        #expect(bsEmpty.handle(.enter).commit == toneInsideLiteral)
+
+        // Partial Backspace pops the deleted keys' flags (6 -> 3), so later autoCommit of "你" (3)
+        // removes all remaining true flags instead of leaving stale whole-sentence state.
+        let (bsPartial, bsPartialFlag) = try makeToggleableSession(wholeSentence: true)
+        for c in "su3cl3" { _ = bsPartial.handle(.char(c)) }
+        for _ in 0..<3 { _ = bsPartial.handle(.backspace) }
+        bsPartialFlag.value = false
+        var bsPartialCommits = ""
+        for c in toneInsideLiteral { bsPartialCommits += bsPartial.handle(.char(c)).commit ?? "" }
+        #expect(bsPartialCommits == "你")
+        #expect(bsPartial.markedText == toneInsideLiteral)
+        #expect(bsPartial.handle(.enter).commit == toneInsideLiteral)
+
+        // Never-enabled Backspace keeps wholeSentenceKeyFlags all false.
+        let neverOnBs = try makeSession("", wholeSentence: false)
+        _ = neverOnBs.handle(.char("i"))
+        _ = neverOnBs.handle(.char("x"))
+        _ = neverOnBs.handle(.backspace)
+        for c in toneInsideLiteral.dropFirst() { _ = neverOnBs.handle(.char(c)) }
+        #expect(neverOnBs.markedText == toneInsideLiteral)
+        #expect(neverOnBs.handle(.enter).commit == toneInsideLiteral)
+
+        // Off -> On -> Backspace -> Off: removing the sole whole-sentence key leaves only
+        // keys typed while off, so the remaining > 32-key literal must stay verbatim.
+        let (offOnBsOff, offOnBsOffFlag) = try makeToggleableSession(wholeSentence: false)
+        _ = offOnBsOff.handle(.char("i"))
+        offOnBsOffFlag.value = true
+        _ = offOnBsOff.handle(.char("n"))
+        _ = offOnBsOff.handle(.backspace)
+        offOnBsOffFlag.value = false
+        for c in toneInsideLiteral.dropFirst() { _ = offOnBsOff.handle(.char(c)) }
+        #expect(offOnBsOff.markedText == toneInsideLiteral)
+        #expect(offOnBsOff.handle(.enter).commit == toneInsideLiteral)
+
+        // Off (> 32 keys, all flags false) -> On -> Backspace (no key typed while on):
+        // refresh() still honors live `wholeSentence == true` (kills removing `wholeSentence ||`).
+        let (offThenOnBs, offThenOnBsFlag) = try makeToggleableSession(wholeSentence: false)
+        for c in toneInsideLiteral + "x" { _ = offThenOnBs.handle(.char(c)) }
+        #expect(offThenOnBs.markedText == toneInsideLiteral + "x")
+        offThenOnBsFlag.value = true
+        _ = offThenOnBs.handle(.backspace)
+        #expect(offThenOnBs.buffer == toneInsideLiteral)
+        #expect(offThenOnBs.markedText != toneInsideLiteral)
+
+        // On (36 keys) -> Off -> Backspace (35 keys left, still > 32): Backspace removes only the
+        // deleted key's flag and does NOT wipe remaining whole-sentence protection.
+        let (onOffBs, onOffBsFlag) = try makeToggleableSession(wholeSentence: true)
+        for c in Array(repeating: "su3", count: 12).joined() { _ = onOffBs.handle(.char(c)) } // 36 keys
+        onOffBsFlag.value = false
+        _ = onOffBs.handle(.backspace) // 35 keys
+        #expect(onOffBs.buffer.utf8.count == 35)
+        #expect(onOffBs.markedText == String(repeating: "你", count: 11) + "su")
+        #expect(onOffBs.handle(.enter).commit == String(repeating: "你", count: 11) + "su")
+
+        // Enabled -> "su3" -> disabled -> long literal triggers 24-key autoCommit of "你", which
+        // drops all 3 true flags so the remaining > 32-key literal stays verbatim.
+        let (autoReset, autoFlag) = try makeToggleableSession(wholeSentence: true)
+        for c in "su3" { _ = autoReset.handle(.char(c)) }
+        autoFlag.value = false
+        var autoCommits = ""
+        for c in toneInsideLiteral { autoCommits += autoReset.handle(.char(c)).commit ?? "" }
+        #expect(autoCommits == "你")
+        #expect(autoReset.markedText == toneInsideLiteral)
+        #expect(autoReset.handle(.enter).commit == toneInsideLiteral)
+
+        // Partial autoCommit: locked segment + 42-key whole-sentence tail -> disabled -> next key
+        // auto-commits ONLY the locked segment (6 keys), leaving 42 whole-sentence keys that must
+        // STILL decode in chunks instead of dumping raw Zhuyin keys.
+        let (partialAuto, partialFlag) = try makeToggleableSession(wholeSentence: true)
+        for key in parseKeys("su3cl3{Left}{Down}2{Right}" + Array(repeating: "su3cl3", count: 7).joined()) {
+            _ = partialAuto.handle(key)
+        }
+        try #require(!partialAuto.lockedSegments.isEmpty)
+        try #require(partialAuto.buffer.utf8.count == 48)
+        partialFlag.value = false
+        let partialCommit = partialAuto.handle(.char("s")).commit
+        #expect(partialCommit != nil)
+        #expect(partialAuto.markedText == String(repeating: "你好", count: 7) + "s")
+        #expect(partialAuto.handle(.enter).commit == String(repeating: "你好", count: 7) + "s")
+
+        // 3. Only .char keys (NO Space) handled while whole-sentence mode was enabled ->
+        //    wholeSentenceKeyFlags records true so turning switch off mid-buffer does not dump raw keys.
+        let (charOnly, charFlag) = try makeToggleableSession(wholeSentence: true)
+        for c in Array(repeating: "su3", count: 12).joined() { _ = charOnly.handle(.char(c)) } // 36 keys, no Space
+        charFlag.value = false
+        _ = charOnly.handle(.char("s"))
+        #expect(charOnly.markedText == String(repeating: "你", count: 12) + "s")
+        #expect(charOnly.handle(.enter).commit == String(repeating: "你", count: 12) + "s")
+
+        // 4. Only Space was handled while whole-sentence mode was enabled -> wholeSentenceKeyFlags
+        //    records true at index 6, so even after autoCommit of the 6-key locked segment
+        //    the remaining whole-sentence space keeps contains(true) and decodes > 32 keys.
+        let (spaceOnly, spaceFlag) = try makeToggleableSession(wholeSentence: false)
+        for key in parseKeys("su3cl3{Left}{Down}2{Right}") { _ = spaceOnly.handle(key) }
+        try #require(!spaceOnly.lockedSegments.isEmpty)
+        spaceFlag.value = true
+        _ = spaceOnly.handle(.space)
+        spaceFlag.value = false
+        var spaceCommits = ""
+        for c in String(repeating: "a", count: 20) + Array(repeating: "su3", count: 5).joined() {
+            spaceCommits += spaceOnly.handle(.char(c)).commit ?? ""
+        }
+        #expect(!spaceCommits.isEmpty)
+        #expect(spaceOnly.buffer.utf8.count == 36)
+        #expect(spaceOnly.markedText != spaceOnly.buffer)
+        #expect(spaceOnly.markedText.hasSuffix("你你"))
+
+        // 5. Never-enabled tone-1 Space records false (not true), so > 32-key rule-engine input
+        //    starting with a tone-1 Space stays verbatim (kills line 228 wholeSentence -> true).
+        let offTone1 = try makeSession("", wholeSentence: false)
+        for key in parseKeys("w8{Space}" + String(repeating: "q", count: 30)) {
+            _ = offTone1.handle(key)
+        }
+        #expect(offTone1.buffer.utf8.count == 33)
+        #expect(offTone1.markedText == offTone1.buffer)
+
+        // 6. First flag false, later flags true: off 'x' -> on "su3"*12 -> off 's' still uses
+        //    chunked decode (kills `wholeSentenceKeyFlags.contains(true)` -> `.first == true`).
+        let (laterTrue, laterTrueFlag) = try makeToggleableSession(wholeSentence: false)
+        _ = laterTrue.handle(.char("x"))
+        laterTrueFlag.value = true
+        for c in Array(repeating: "su3", count: 12).joined() { _ = laterTrue.handle(.char(c)) }
+        laterTrueFlag.value = false
+        _ = laterTrue.handle(.char("s"))
+        #expect(laterTrue.candidates.first?.source == .partial)
+        #expect(!laterTrue.markedText.contains("su3su3"))
+    }
+
+    @Test("KX46: whole-sentence mode disables direct digit selection after English unless selecting (positive controls: selecting or switch off)")
+    func wholeSentenceDigitGuard() throws {
+        let on = try makeSession("consumer", wholeSentence: true)
+        let digitResponse = on.handle(.char("1"))
+        #expect(digitResponse == Response(consumed: true, commit: nil))
+        #expect(on.buffer == "consumer1")
+
+        // Positive control 1: with isSelecting == true, digit selects even in whole-sentence mode.
+        let selecting = try makeSession("consumer{Down}", wholeSentence: true)
+        #expect(selecting.isSelecting)
+        #expect(selecting.handle(.char("1")).commit != nil)
+
+        // Positive control 2: switch off preserves Spec 017 direct digit selection after English.
+        let off = try makeSession("consumer", wholeSentence: false)
+        #expect(off.handle(.char("1")).commit != nil)
     }
 }
 
