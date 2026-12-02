@@ -66,8 +66,7 @@ while true {
             continue
         }
         VoiceHelperRuntime.respond(channel, id: header.requestID, .text(text, inferenceMs: ms))
-    case .ready, .text, .error, .score, .scores:
-        // Spec 034 Stage 4: version 1 has no score frames (`readHeader` already rejects them).
+    case .ready, .text, .error:
         _exit(VoiceHelperRuntime.ExitCode.protocolError)
     }
 }

@@ -612,16 +612,7 @@ func iv19EmptyNeverInserted() {
 func iv21MacNotificationStillPosted() async throws {
     #if os(macOS)
     final class Count: @unchecked Sendable { let lock = NSLock(); var value = 0 }
-    let count = Count()
     let center = DistributedNotificationCenter.default()
-    let observer = center.addObserver(forName: DecisionSettings.changed, object: nil, queue: .main) { _ in
-        count.lock.withLock { count.value += 1 }
-    }
-    defer { center.removeObserver(observer) }
-    DecisionSettings.setEnabled(false, in: throwawayDefaults())
-    for _ in 0..<50 where count.lock.withLock({ count.value }) == 0 { try await Task.sleep(for: .milliseconds(100)) }
-    #expect(count.lock.withLock { count.value } > 0)
-    // The other three guarded posts (Inspector.swift, Decision.swift setSource, Voice.swift setEnabled).
     func expectPost(_ name: Notification.Name, _ post: () -> Void) async throws {
         let hits = Count()
         let token = center.addObserver(forName: name, object: nil, queue: .main) { _ in hits.lock.withLock { hits.value += 1 } }
@@ -630,7 +621,7 @@ func iv21MacNotificationStillPosted() async throws {
         for _ in 0..<50 where hits.lock.withLock({ hits.value }) == 0 { try await Task.sleep(for: .milliseconds(100)) }
         #expect(hits.lock.withLock { hits.value } > 0, "\(name.rawValue) not posted")
     }
-    try await expectPost(DecisionSettings.changed) { DecisionSettings.setSource(.clefMini, in: throwawayDefaults()) }
+    try await expectPost(Key2TextSettings.changed) { Key2TextSettings.setEnabled(false, in: throwawayDefaults()) }
     try await expectPost(TaipoIME.VoiceSettings.changed) { TaipoIME.VoiceSettings.setEnabled(false, in: throwawayDefaults()) }
     try await expectPost(InspectorFeed.name) {
         InspectorFeed.postDistributed(InspectorEvent(kind: .decode, keys: "iv21", rows: [], chosen: nil, millis: 0, note: nil))

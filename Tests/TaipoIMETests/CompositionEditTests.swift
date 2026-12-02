@@ -147,19 +147,13 @@ func learningSwitchOff() throws {
     #expect(on.learned.count == 1, "positive control")
 }
 
-@Test("CE15: the decision model never replaces a locked segment")
-@MainActor
-func decisionKeepsLock() async throws {
+@Test("CE15: promote never replaces a locked segment (positive control: without a lock, promote applies)")
+func decisionKeepsLock() throws {
     let control = try Recorded(sceneA)
-    #expect(DecisionPolicy.isAmbiguous(control.session.candidates), "positive control: 他在公園三不 vs 他在公園散步")
-    let applied = await decide(control.session, FakeDecider(answer: 1))
-    #expect(applied == ["他在公園散步"], "positive control: without a lock, promote applies")
+    #expect(control.session.promote(1, ifBuffer: control.session.buffer), "positive control: without a lock, promote applies")
+    #expect(control.session.markedText == "他在公園散步")
 
     let r = try Recorded(lock + "{Right}{Right}{Right}{Right}")
-    let decider = FakeDecider(answer: 1)
-    let none = await decide(r.session, decider)
-    #expect(decider.calls.count <= 1, "F10: at most one call per pause, as without a lock; the answer is discarded")
-    #expect(none.isEmpty)
     #expect(!r.session.promote(1, ifBuffer: r.session.buffer))
     #expect(r.session.markedText == "她在公園三不")
 }

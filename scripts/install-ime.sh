@@ -1,7 +1,8 @@
 #!/bin/bash
-# Build Taipo.app (input method) and the Taipo desktop app (switches), then install them
-# (Spec 002 Behavior 13, Spec 004 D6). xcodebuild is required so MLX's Metal shaders
-# are compiled (`xcodebuild -downloadComponent MetalToolchain` once per machine).
+# Build Taipo.app (input method) and the Taipo desktop app (settings), then install them
+# (Spec 002 Behavior 13, Spec 034 Behavior 15, Spec 043 Behavior 13). xcodebuild is required so
+# TaipoQwenHelper's MLX Metal shaders are compiled (`xcodebuild -downloadComponent MetalToolchain`
+# once per machine).
 #   scripts/install-ime.sh            build + install
 #   scripts/install-ime.sh --build    build only (output: .build/Taipo.app, .build/app/Taipo.app)
 set -euo pipefail
@@ -26,8 +27,8 @@ HELPER="$APP/Contents/Helpers/TaipoVoiceHelper"
 swift build -c release --product taipo-key2text-helper
 KEY2TEXT_HELPER_BIN="$(swift build -c release --show-bin-path)/taipo-key2text-helper"
 KEY2TEXT_HELPER="$APP/Contents/Helpers/TaipoKey2TextHelper"
-# Spec 034 Behavior 15: Qwen3-ASR runs in TaipoQwenHelper, its own SwiftPM package (OD6 option A:
-# mlx-swift 0.33.0 next to the root package's 0.32.3). xcodebuild compiles its Metal shaders; the
+# Spec 034 Behavior 15: Qwen3-ASR runs in TaipoQwenHelper, its own SwiftPM package (isolated from
+# the root package, which links no MLX). xcodebuild compiles its Metal shaders; the
 # helper loads them from Contents/Resources/TaipoQwenHelper.metallib by an explicit path.
 # Models are never downloaded here: the helper reads ~/Library/Application Support/Taipo/models/.
 (cd Packages/TaipoQwenHelper && xcodebuild -scheme TaipoQwenHelper -configuration Release \

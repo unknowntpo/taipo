@@ -10,12 +10,11 @@ func inspectorRoundTrip() throws {
                   segments: [.init(text: "你好", language: .zh, isTail: false, end: 6)]),
         Candidate(text: "suecl3", language: .en, edits: [], score: -.infinity, source: .literal),
     ]
-    let event = InspectorEvent(kind: .decision, keys: "suecl3", rows: InspectorEvent.rows(from: candidates, lm: [-8.5, -40]),
+    let event = InspectorEvent(kind: .deepen, keys: "suecl3", rows: InspectorEvent.rows(from: candidates),
                                chosen: 0, millis: 262, note: nil)
     let decoded = try #require(InspectorEvent(userInfo: event.userInfo))
     #expect(decoded == event)
     #expect(decoded.rows[0].edits == ["substitute e→3 at 2"])
-    #expect(decoded.rows[0].lm == -8.5)
     #expect(decoded.rows[1].score == nil, "-inf (literal) is sent as no score")
 }
 
@@ -36,29 +35,6 @@ func inspectorSwitch() throws {
     #expect(!InspectorFeed.isEnabled(in: defaults))
     InspectorFeed.setEnabled(true, in: defaults)
     #expect(InspectorFeed.isEnabled(in: defaults))
-}
-
-/// Answers with scores so the coordinator can report them (V4).
-final class ScoringDecider: CandidateDecider, @unchecked Sendable {
-    func choose(context: String, keys: String, candidates: [Candidate]) async throws -> Int? { 1 }
-    func decide(context: String, keys: String, candidates: [Candidate]) async throws -> Decision {
-        Decision(index: 1, scores: candidates.indices.map { -Double($0) })
-    }
-}
-
-@Test("V4: the coordinator reports the decider's scores, choice and timing")
-@MainActor
-func coordinatorReportsDecision() async throws {
-    let session = try typed("u4")
-    let coordinator = DecisionCoordinator(decider: ScoringDecider(), delay: .milliseconds(1), isEnabled: { true })
-    var reported: [(String, Decision)] = []
-    coordinator.onDecision = { buffer, decision, _ in reported.append((buffer, decision)) }
-    coordinator.schedule(session: session, context: "") { _, _ in }
-    await coordinator.settle()
-    #expect(reported.count == 1)
-    #expect(reported.first?.0 == "u4")
-    #expect(reported.first?.1.index == 1)
-    #expect(reported.first?.1.scores?.count == min(5, session.candidates.count))
 }
 
 @Test("V5: every Dachen key has its Zhuyin label for the keycap view")

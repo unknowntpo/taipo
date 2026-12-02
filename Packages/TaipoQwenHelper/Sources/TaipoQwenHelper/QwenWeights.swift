@@ -16,29 +16,17 @@ enum QwenWeightsError: Error {
     case keysDiffer
 }
 
-/// A loaded model whose audio encoder may still be pending (decision-only start, D4).
+/// A loaded Qwen3-ASR model (always includes the audio encoder after OD11).
 final class QwenWeights {
     let model: Qwen3ASRModel
-    /// The encoder's lazy arrays (the file is not read yet) until the first voice request.
-    private var pendingEncoder: [String: MLXArray]?
-    /// Tensor bytes of the weights loaded so far; the base of `memoryLimit`.
-    private(set) var residentBytes: Int
-    private let encoderBytes: Int
 
-    var hasAudioEncoder: Bool { pendingEncoder == nil }
-
-    private init(model: Qwen3ASRModel, pendingEncoder: [String: MLXArray]?, residentBytes: Int, encoderBytes: Int) {
+    private init(model: Qwen3ASRModel) {
         self.model = model
-        self.pendingEncoder = pendingEncoder
-        self.residentBytes = residentBytes
-        self.encoderBytes = encoderBytes
     }
 
-    /// Before any weight is evaluated, `memoryLimit` is set from the tensor bytes that will be resident:
-    /// everything for a voice start, the encoder excluded for a decision-only start.
-    static func load(directory: URL, files: [URL], bytes: QwenModelFiles.WeightBytes,
-                     audioEncoder: Bool) async throws -> QwenWeights {
-        let resident = bytes.other + (audioEncoder ? bytes.audioEncoder : 0)
+    /// Before any weight is evaluated, `memoryLimit` is set from the full resident tensor bytes.
+    static func load(directory: URL, files: [URL], bytes: QwenModelFiles.WeightBytes) async throws -> QwenWeights {
+        let resident = bytes.other + bytes.audioEncoder
         Memory.memoryLimit = QwenModelFiles.memoryLimitBytes(residentWeightBytes: resident)
 
         let config = try JSONDecoder().decode(Qwen3ASRConfig.self,
@@ -59,41 +47,20 @@ final class QwenWeights {
                 return perLayer.quantization(layer: path)?.asTuple
             }
         }
-        func isEncoder(_ key: String) -> Bool { key.hasPrefix("audio_tower.") }
-        // `verify: .all` would demand the encoder too; check the key sets per part instead, and the
-        // shapes and unused keys on each update.
         let expected = Set(model.parameters().flattened().map(\.0))
         guard expected == Set(sanitized.keys) else { throw QwenWeightsError.keysDiffer }
-        let other = sanitized.filter { !isEncoder($0.key) }
-        let encoder = sanitized.filter { isEncoder($0.key) }
-        try model.update(parameters: ModuleParameters.unflattened(other), verify: [.noUnusedKeys, .shapeMismatch])
-        // Never `eval(model)`: that would also evaluate the random initial encoder.
-        eval(Array(other.values))
-        let loaded = QwenWeights(model: model, pendingEncoder: encoder, residentBytes: bytes.other,
-                                 encoderBytes: bytes.audioEncoder)
-        if audioEncoder { try loaded.loadAudioEncoder() }
-        return loaded
+        try model.update(parameters: ModuleParameters.unflattened(sanitized), verify: [.noUnusedKeys, .shapeMismatch])
+        eval(Array(sanitized.values))
+        Memory.clearCache()
+        return QwenWeights(model: model)
     }
 
     /// The library's loader, for a directory without `tokenizer.json`: only it writes that file
-    /// (`generateTokenizerJSONIfMissing` is internal). It loads the encoder too, also for a decision.
+    /// (`generateTokenizerJSONIfMissing` is internal).
     static func libraryLoad(directory: URL, bytes: QwenModelFiles.WeightBytes) async throws -> QwenWeights {
         let all = bytes.other + bytes.audioEncoder
         Memory.memoryLimit = QwenModelFiles.memoryLimitBytes(residentWeightBytes: all)
         let model = try await Qwen3ASRModel.fromModelDirectory(directory)
-        return QwenWeights(model: model, pendingEncoder: nil, residentBytes: all, encoderBytes: bytes.audioEncoder)
-    }
-
-    /// D4: the first voice request after a decision-only start. Raise `memoryLimit` first, evaluate
-    /// the encoder, then return the freed buffers, so the request starts from the same cache as a
-    /// voice-started helper.
-    func loadAudioEncoder() throws {
-        guard let pending = pendingEncoder else { return }
-        try model.update(parameters: ModuleParameters.unflattened(pending), verify: [.noUnusedKeys, .shapeMismatch])
-        residentBytes += encoderBytes
-        Memory.memoryLimit = QwenModelFiles.memoryLimitBytes(residentWeightBytes: residentBytes)
-        eval(Array(pending.values))
-        Memory.clearCache()
-        pendingEncoder = nil
+        return QwenWeights(model: model)
     }
 }

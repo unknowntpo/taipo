@@ -343,7 +343,7 @@ final class VoiceHelperBackend: OfflineSenseVoiceBackend, @unchecked Sendable {
         case let .error(code):
             // C11: the helper's error code becomes the Spec 030 failure; the helper is reaped.
             throw end(.launchFailed, failure(for: code, load: load))
-        case .text, .scores:
+        case .text:
             throw end(.protocolError, .loadFailed("語音子程序協定錯誤"))
         }
     }
@@ -397,46 +397,7 @@ final class VoiceHelperBackend: OfflineSenseVoiceBackend, @unchecked Sendable {
         case let .error(code):
             // Not an exit: the helper answered, so it stays loaded.
             throw Self.failure(for: code, load: load)
-        case .ready, .scores:
-            throw endLocked(.protocolError, .transcriptionFailed("語音子程序協定錯誤"))
-        }
-    }
-
-    /// Spec 034 Stage 4: one `score` request (protocol version 2). An over-limit request fails before
-    /// a byte is written and the helper stays; a timeout, crash or protocol error reaps it.
-    func score(prefix: String, texts: [String], timeout: TimeInterval) throws -> [Double] {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let process else { throw SenseVoiceFailure.loadFailed("SenseVoice 尚未載入") }
-        guard case .qwen = load else { throw SenseVoiceFailure.transcriptionFailed("此引擎不支援選字") }
-        let frame: [UInt8]
-        do {
-            frame = try VoiceHelperFrame.encodeScore(id: nextID, VoiceHelperFrame.ScoreRequest(prefix: prefix, texts: texts))
-        } catch {
-            throw SenseVoiceFailure.transcriptionFailed("選字請求超過上限")
-        }
-        let id = nextID
-        nextID &+= 1
-        if nextID == 0 { nextID = 1 }
-        let deadline = VoiceHelperDeadline(seconds: timeout, now: configuration.now)
-        let response: VoiceHelperFrame.Response
-        do {
-            try frame.withUnsafeBytes { (buffer) throws in try process.write(buffer, deadline: deadline) }
-            response = try process.readResponse(id: id, deadline: deadline)
-        } catch let error as VoiceHelperIOError {
-            throw Self.termination(for: error, end: endLocked, launching: false)
-        } catch {
-            throw endLocked(.protocolError, .transcriptionFailed("語音子程序協定錯誤"))
-        }
-        switch response {
-        case let .scores(scores, _):
-            guard (try? VoiceHelperFrame.checkScoreCount(scores, expected: texts.count)) != nil else {
-                throw endLocked(.protocolError, .transcriptionFailed("語音子程序協定錯誤"))
-            }
-            return scores
-        case let .error(code):
-            throw Self.failure(for: code, load: load)
-        case .ready, .text:
+        case .ready:
             throw endLocked(.protocolError, .transcriptionFailed("語音子程序協定錯誤"))
         }
     }

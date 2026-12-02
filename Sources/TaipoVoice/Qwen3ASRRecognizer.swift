@@ -62,11 +62,6 @@ public final class Qwen3ASRRecognizer: ManagedSpeechRecognizer, @unchecked Senda
     /// Behavior 8 (Owner decision 2026-11-25): each chunk after the first adds this to the final's
     /// budget T, so 1 chunk = 10 s and 6 chunks = 35 s. Each request still ends at T.
     public static let defaultExtraChunkBudget: TimeInterval = 5
-    /// Spec 034 Stage 4 (2026-11-25): the limit of the one warm-up `score` request that follows a
-    /// decision's launch. Longer than the 2 s decision limit, so a slow first decode is not reaped.
-    public static let defaultDecisionWarmUpTimeout: TimeInterval = 5
-    /// Illustrative warm-up candidates (never typed text); the result is discarded.
-    static let decisionWarmUpTexts = ["今天天氣很好", "金天天氣很好"]
 
     /// Behavior 8: the final's budget for `chunks` chunks: T + extra × (chunks − 1); T for 0 or 1.
     public static func finalBudget(chunks: Int, requestTimeout: TimeInterval,
@@ -80,7 +75,6 @@ public final class Qwen3ASRRecognizer: ManagedSpeechRecognizer, @unchecked Senda
     private let converterProvider: @Sendable () throws -> OpenCCConverter
     private let onLog: (@Sendable (String) -> Void)?
     private let extraChunkBudget: TimeInterval
-    private let decisionWarmUp: SenseVoiceRecognizer.DecisionWarmUp
     /// Tests only: runs on the recognizer's task after chunk `n` (1-based) returns, before the next.
     var afterChunk: (@Sendable (Int) -> Void)?
 
@@ -97,8 +91,6 @@ public final class Qwen3ASRRecognizer: ManagedSpeechRecognizer, @unchecked Senda
         outputScriptProvider: @escaping @Sendable () -> VoiceOutputScript = { VoiceSettings.outputScript() },
         converterProvider: @escaping @Sendable () throws -> OpenCCConverter = { try OpenCCConverter.bundled() },
         scheduleIdle: @escaping SenseVoiceRecognizer.IdleScheduler = SenseVoiceRecognizer.defaultIdleScheduler,
-        decisionWarmUpTimeout: TimeInterval = Qwen3ASRRecognizer.defaultDecisionWarmUpTimeout,
-        decisionClock: @escaping @Sendable () -> UInt64 = { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) },
         onLog: (@Sendable (String) -> Void)? = nil
     ) {
         self.helper = helper
@@ -109,13 +101,11 @@ public final class Qwen3ASRRecognizer: ManagedSpeechRecognizer, @unchecked Senda
         let directory: @Sendable () -> URL = {
             modelDirectory ?? VoiceSettings.qwenActiveModelDirectory(modelsRoot: modelsRoot)
         }
-        // Stage 5 (D4): a voice launch loads the audio encoder; a decision's launch does not, and the
-        // helper loads it on the first voice request.
-        let launch: @Sendable (Bool) throws -> any OfflineSenseVoiceBackend = { audioEncoder in
+        let launch: @Sendable () throws -> any OfflineSenseVoiceBackend = {
             let resolved = directory()
             try Self.checkModel(resolved)
             let load = VoiceHelperFrame.QwenLoadRequest(modelDirectory: resolved.path, language: Self.language,
-                                                        cacheLimitBytes: cacheLimitBytes, audioEncoder: audioEncoder)
+                                                        cacheLimitBytes: cacheLimitBytes)
             return try VoiceHelperBackend.launch(helper, load: .qwen(load), onLog: onLog)
         }
         let unresolved = modelDirectory ?? VoiceSettings.qwenModelDirectory(modelsRoot: modelsRoot)
@@ -125,14 +115,10 @@ public final class Qwen3ASRRecognizer: ManagedSpeechRecognizer, @unchecked Senda
             idleTimeout: idleTimeout,
             outputScriptProvider: outputScriptProvider,
             converterProvider: converterProvider,
-            makeBackend: { _, _, _ in try launch(true) },
-            makeDecisionBackend: { _, _, _ in try launch(false) },
+            makeBackend: { _, _, _ in try launch() },
             scheduleIdle: scheduleIdle,
-            decisionClock: decisionClock,
             onLog: onLog
         )
-        decisionWarmUp = .init(prefix: DecisionPolicy.languagePrompt, texts: Self.decisionWarmUpTexts,
-                               timeout: decisionWarmUpTimeout)
     }
 
     /// Behavior 15: a missing or incomplete model directory fails before any launch (QW10).
@@ -153,29 +139,6 @@ public final class Qwen3ASRRecognizer: ManagedSpeechRecognizer, @unchecked Senda
 
     /// QW32: helper launches begun so far (counted at launch, before `ready`). Never waits for the serial queue.
     public var helperLaunches: Int { core.backendLaunches }
-
-    /// Spec 034 Stage 4: the helper state a decision sees. Never waits for the serial queue.
-    public var decisionHelperState: SharedLLMDecisionAdmission.HelperState { core.decisionHelperState }
-
-    /// QW35 test seam (`SenseVoiceRecognizer.beforeCallerResumes`); nil outside tests.
-    var beforeCallerResumes: (@Sendable () -> Void)? {
-        get { core.beforeCallerResumes }
-        set { core.beforeCallerResumes = newValue }
-    }
-
-    /// Spec 034 Stage 4: a decision's background launch (no audio encoder, Stage 5 D4), then one
-    /// warm-up `score`. After a helper failure of any cause it launches only once the failure is 120 s
-    /// old (Stage 5, D2).
-    public func loadForDecision() async throws {
-        do { try await core.loadForDecision(warmUp: decisionWarmUp) } catch { throw Qwen3ASRFailure.from(error) }
-    }
-
-    /// Spec 034 Stage 4: candidate scores, or nil when the helper is not ready or the queue is busy.
-    public func scoreIfReady(prefix: String, texts: [String], timeout: TimeInterval) async throws -> [Double]? {
-        do { return try await core.scoreIfReady(prefix: prefix, texts: texts, timeout: timeout) } catch {
-            throw Qwen3ASRFailure.from(error)
-        }
-    }
 
     public func load() async throws {
         do { try await core.load() } catch { throw Qwen3ASRFailure.from(error) }
@@ -269,35 +232,6 @@ public final class Qwen3ASRRecognizer: ManagedSpeechRecognizer, @unchecked Senda
         } catch {
             onLog?(VoicePrivacyLog.lifecycleEvent(backend: .qwen3ASR, action: "opencc_unavailable"))
             throw Qwen3ASRFailure.conversionUnavailable
-        }
-    }
-}
-
-/// Spec 034 Behavior 16 (OD11 plan C): may a candidate decision use the shared helper now? A
-/// decision never waits for a launch or a load; it keeps the original candidate order until the
-/// helper is ready, and only an absent helper is launched (in the background).
-public enum SharedLLMDecisionAdmission {
-    public enum HelperState: Sendable, Equatable {
-        case absent
-        /// Launched, `ready` not yet received.
-        case starting
-        case ready
-        /// Spec 034 Stage 4: ready (or about to launch) but the serial queue has a request running or
-        /// waiting; voice goes first.
-        case busy
-    }
-
-    public enum Action: Sendable, Equatable {
-        case originalOrder(launchInBackground: Bool)
-        case askHelper
-    }
-
-    public static func admit(_ state: HelperState) -> Action {
-        switch state {
-        case .absent: return .originalOrder(launchInBackground: true)
-        case .starting: return .originalOrder(launchInBackground: false)
-        case .ready: return .askHelper
-        case .busy: return .originalOrder(launchInBackground: false)
         }
     }
 }

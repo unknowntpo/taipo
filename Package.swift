@@ -17,30 +17,18 @@ let package = Package(
         .executable(name: "taipo-asr-preview", targets: ["taipo-asr-preview"]),
         .executable(name: "taipo-voice-helper", targets: ["taipo-voice-helper"]),
     ],
-    dependencies: [
-        // On-device decision model runtime (Spec 004). FoundationModels integration is off by request.
-        .package(url: "https://github.com/ml-explore/mlx-swift-lm", exact: "3.32.3", traits: []),
-        .package(url: "https://github.com/huggingface/swift-transformers", from: "1.3.0"),
-    ],
     targets: [
         .target(name: "TaipoCore", resources: [.copy("Resources/zh.tsv"), .copy("Resources/en.tsv")]),
         .executableTarget(name: "taipo", dependencies: ["TaipoCore"]),
         .target(name: "TaipoIME", dependencies: ["TaipoCore", "TaipoVoiceHelperProtocol", "TaipoKey2Text"]),
-        .target(name: "TaipoDecision", dependencies: [
-            "TaipoCore",
-            "TaipoIME",
-            .product(name: "Tokenizers", package: "swift-transformers"),
-            .product(name: "MLXLLM", package: "mlx-swift-lm"),
-            .product(name: "MLXLMCommon", package: "mlx-swift-lm"),
-        ]),
-        .executableTarget(name: "TaipoSettingsApp", dependencies: ["TaipoCore", "TaipoIME", "TaipoDecision", "TaipoKey2Text"]),
+        .executableTarget(name: "TaipoSettingsApp", dependencies: ["TaipoCore", "TaipoIME", "TaipoKey2Text"]),
         .executableTarget(
             name: "TaipoIMEApp",
-            dependencies: ["TaipoCore", "TaipoIME", "TaipoDecision", "TaipoVoice", "TaipoKey2Text"],
+            dependencies: ["TaipoCore", "TaipoIME", "TaipoVoice", "TaipoKey2Text"],
             swiftSettings: [.swiftLanguageMode(.v5)],
             linkerSettings: [.linkedFramework("InputMethodKit")]
         ),
-        .executableTarget(name: "taipo-bench", dependencies: ["TaipoCore", "TaipoIME", "TaipoDecision", "TaipoVoice", "TaipoSherpa"]),
+        .executableTarget(name: "taipo-bench", dependencies: ["TaipoCore", "TaipoIME", "TaipoSherpa"]),
         .executableTarget(name: "taipo-dev"),
         .target(name: "TaipoSherpa"),
         .target(name: "TaipoSpeech", dependencies: ["TaipoIME"]),
@@ -86,7 +74,6 @@ let package = Package(
         ),
         // Spec 043: Key2Text units, the IME client against the real helper, and the IME boundary.
         .testTarget(name: "TaipoKey2TextTests", dependencies: ["TaipoKey2Text", "TaipoIME", "TaipoCore", "taipo-key2text-helper"]),
-        .testTarget(name: "TaipoDecisionTests", dependencies: ["TaipoCore", "TaipoIME", "TaipoDecision"]),
         // Spec 019: drives scripts/public-sync.sh and scripts/public_leak_gate.py against fixture git repos.
         .testTarget(name: "TaipoDevTests", dependencies: ["taipo-dev"]),
         .testTarget(name: "TaipoPromptEvalTests", dependencies: ["TaipoPromptEval"]),

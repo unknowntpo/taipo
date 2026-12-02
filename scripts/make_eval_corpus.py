@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Labeled corpus for Spec 004 D7: keys<TAB>intended<TAB>class.
 
-Usage: python3 -I scripts/make_eval_corpus.py Sources/TaipoCore/Resources Tests/TaipoDecisionTests/Cases/eval-corpus.tsv
+Usage: python3 -I scripts/make_eval_corpus.py Sources/TaipoCore/Resources Tests/TaipoIMETests/Cases/eval-corpus.tsv
 Classes: zh-typo (one adjacent-key slip in a common phrase), zh-en (Chinese + short English
 word), mixed (Spec 003 sentences).
 """

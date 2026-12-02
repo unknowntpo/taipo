@@ -1,10 +1,9 @@
 import SwiftUI
 import TaipoCore
-import TaipoDecision
 import TaipoIME
 import TaipoKey2Text
 
-/// "Taipo" (~/Applications): the desktop switch for the on-device decision model (Spec 004 D6).
+/// "Taipo" (~/Applications): desktop settings and live inspector.
 @main
 struct TaipoSettingsApp: App {
     /// Owned by the app so the live inspector receives events even before its tab is opened.
@@ -24,18 +23,10 @@ struct TaipoSettingsApp: App {
 
 @MainActor
 final class SettingsModel: ObservableObject {
-    @Published var enabled = DecisionSettings.isEnabled() {
-        didSet { DecisionSettings.setEnabled(enabled) }
-    }
-    /// Spec 034 Stage 4: Clef-mini (Spec 004) or the shared Qwen3-ASR helper.
-    @Published var source = DecisionSettings.source() {
-        didSet { DecisionSettings.setSource(source) }
-    }
-    /// Spec 043 Behavior 12.
+    /// Spec 043 Behavior 12: CoreML Key2Text whole-sentence mode vs rule-engine fallback.
     @Published var key2text = Key2TextSettings.isEnabled() {
         didSet { Key2TextSettings.setEnabled(key2text) }
     }
-    /// Spec 043 Behavior 12: the model files missing from the model folder.
     var key2textMissing: [String] { Key2TextModelFiles.missing(in: Key2TextModelFiles.defaultDirectory()) }
     @Published var learning = LearningSettings.isEnabled() {
         didSet { LearningSettings.setEnabled(learning) }
@@ -49,24 +40,13 @@ final class SettingsModel: ObservableObject {
     }
     @Published var learnedCount = UserDictionaryStore.entryCount()
     @Published var clearMessage = ""
-    @Published var status = "尚未載入"
-    @Published var keys = "5k4ek7is"
-    @Published var rows: [Row] = []
-    @Published var verdict = ""
 
-    struct Row: Identifiable {
-        let id: Int
-        let text: String
-        let engine: Double
-        let lm: Double?
-        let chosen: Bool
+    var key2textStatus: String {
+        key2textMissing.isEmpty ? "已就緒" : "缺少 \(key2textMissing.joined(separator: "、"))"
     }
 
-    private var decoder: Decoder?
-    private var clef: ClefMini?
-
-    var modelInstalled: Bool {
-        FileManager.default.fileExists(atPath: ClefMini.defaultDirectory.appendingPathComponent("config.json").path)
+    var activeTypingSummary: String {
+        Key2TextSettings.activeTypingSummary(enabled: key2text, missing: key2textMissing)
     }
 
     /// Spec 010: move user.json to the Trash and tell the input method to forget it.
@@ -79,70 +59,34 @@ final class SettingsModel: ObservableObject {
         }
         learnedCount = UserDictionaryStore.entryCount()
     }
-
-    func loadModel() async {
-        guard clef == nil else { return }
-        status = "載入中…"
-        let start = Date()
-        do {
-            clef = try await ClefMini.load()
-            status = String(format: "已載入（%.1f 秒）", Date().timeIntervalSince(start))
-        } catch {
-            status = "無法載入：\(error)"
-        }
-    }
-
-    func run() async {
-        do {
-            if decoder == nil {
-                let dir = FileManager.default.temporaryDirectory.appendingPathComponent("taipo-settings-playground.json")
-                decoder = try Decoder(lexicon: Lexicon.bundled(), userDictionaryURL: dir)
-            }
-            let candidates = Array(decoder!.candidates(for: keys, previousLanguage: nil).prefix(DecisionPolicy.maxCandidates))
-            let ambiguous = DecisionPolicy.isAmbiguous(candidates)
-            var lm: [Double]? = nil
-            var choice: Int? = nil
-            let start = Date()
-            if let clef, ambiguous {
-                lm = try await clef.languageScores(context: "", texts: candidates.map(\.text))
-                choice = try await clef.choose(context: "", keys: keys, candidates: candidates)
-            }
-            let ms = Int(Date().timeIntervalSince(start) * 1000)
-            rows = candidates.enumerated().map { i, c in
-                Row(id: i, text: c.text, engine: c.score, lm: lm?[i], chosen: i == (choice ?? 0))
-            }
-            verdict = !ambiguous ? "引擎很確定，不會詢問模型"
-                : clef == nil ? "有歧義；載入模型後才會詢問"
-                : "模型選：\(candidates[choice ?? 0].text)（\(ms) ms）"
-        } catch {
-            verdict = "錯誤：\(error)"
-        }
-    }
 }
 
 struct SettingsView: View {
     @StateObject private var model = SettingsModel()
+    @StateObject private var voice = VoiceModel()
     @State private var confirmingClear = false
 
     var body: some View {
         Form {
-            Section("Decision model（完全在本機執行）") {
-                Toggle("引擎不確定時，用 Clef-mini 重新挑第一名", isOn: $model.enabled)
-                LabeledContent("模型", value: model.modelInstalled ? "Qwen3-0.6B（已安裝）" : "未安裝")
-                LabeledContent("狀態", value: model.status)
-                Picker("選字模型", selection: $model.source) {
-                    Text("Clef-mini（Qwen3-0.6B，在輸入法內）").tag(DecisionSource.clefMini)
-                    Text("實驗：共用 Qwen3-ASR 子程序").tag(DecisionSource.sharedQwenHelper)
+            Section("目前生效引擎") {
+                LabeledContent("打字", value: model.activeTypingSummary)
+                LabeledContent("語音", value: voice.activeSummary)
+            }
+            Section("打字輸入（本機執行）") {
+                Picker("打字引擎", selection: $model.key2text) {
+                    Text("Key2Text 整句模式（CoreML）").tag(true)
+                    Text("規則引擎（詞庫解碼）").tag(false)
                 }
-                Text("切換立即生效，不需重新啟動輸入法。共用 Qwen3-ASR 子程序只在實驗語音引擎選 Qwen3-ASR 時使用；子程序未就緒時保留引擎的順序。從 Clef-mini 改成共用後，要比較記憶體請重新啟動輸入法。")
-                    .font(.caption).foregroundStyle(.secondary)
+                if model.key2text {
+                    LabeledContent("模型狀態", value: model.key2textStatus)
+                    Text("模型路徑：~/Library/Application Support/Taipo/models/key2text-int4/。空白保留在組字區內，停頓 150 ms 或按 Enter／標點時由獨立子程序整句轉換；失敗或逾時自動退回規則引擎。換權重後切回規則引擎再切回即生效。")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("使用本機詞庫與大千注音規則解碼，不啟動 Key2Text 模型子程序。切換立即生效。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
-            Section("Key2Text（實驗，完全在本機執行）") {
-                Toggle("停頓時用 Key2Text 模型轉出第一個候選", isOn: $model.key2text)
-                LabeledContent("模型", value: model.key2textMissing.isEmpty ? "已安裝" : "缺少 \(model.key2textMissing.joined(separator: "、"))")
-                Text("模型放在 ~/Library/Application Support/Taipo/models/key2text-int4/。開啟時選字重排不執行。模型失敗或太慢時保留引擎的候選。換模型檔後，關閉再打開這個開關即生效。")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
+            VoiceSection(model: voice)
             Section("學習") {
                 Toggle("記住我的選擇", isOn: $model.learning)
                 Text("開啟時，選了不是第一名的字，下次同樣的按鍵會優先排它，並存到 ~/Library/Application Support/Taipo/user.json。關閉後完全不記錄、不寫檔。切換立即生效。")
@@ -158,29 +102,10 @@ struct SettingsView: View {
             }
             Section("標點") {
                 Toggle("中文模式標點用半形", isOn: $model.punctuationHalfWidth)
-                Toggle("實驗：英文或數字後的標點用半形", isOn: $model.punctuationHalfWidthAfterASCII)
+                Toggle("英文或數字後的標點用半形", isOn: $model.punctuationHalfWidthAfterASCII)
                     .disabled(model.punctuationHalfWidth)
-                Text("中文模式下 Shift+, 打出「，」、Shift+. 打出「。」，[ ] 打出「」。實驗開關開啟時，緊接在英文字母或數字後面的標點用半形（例：all,）；App 不提供游標前的文字時用全形。英文模式不受影響。切換立即生效。")
+                Text("中文模式下 Shift+, 打出「，」、Shift+. 打出「。」，[ ] 打出「」。開啟英數後半形時，緊接在英文字母或數字後面的標點用半形（例：all,）；App 不提供游標前的文字時用全形。英文模式不受影響。切換立即生效。")
                     .font(.caption).foregroundStyle(.secondary)
-            }
-            VoiceSection()
-            Section("試打") {
-                HStack {
-                    TextField("大千注音或英文按鍵", text: $model.keys)
-                        .font(.body.monospaced())
-                        .onSubmit { Task { await model.run() } }
-                    Button("載入模型") { Task { await model.loadModel(); await model.run() } }
-                        .disabled(!model.modelInstalled)
-                    Button("解碼") { Task { await model.run() } }
-                        .keyboardShortcut(.defaultAction)
-                }
-                Table(model.rows) {
-                    TableColumn("候選") { row in Text(row.chosen ? "▶ \(row.text)" : row.text).bold(row.chosen) }
-                    TableColumn("引擎分數") { row in Text(String(format: "%.1f", row.engine)) }
-                    TableColumn("LM 分數") { row in Text(row.lm.map { String(format: "%.1f", $0) } ?? "—") }
-                }
-                .frame(minHeight: 160)
-                Text(model.verdict).foregroundStyle(.secondary)
             }
         }
         .confirmationDialog("清除 \(model.learnedCount) 筆學習紀錄？", isPresented: $confirmingClear) {
@@ -188,9 +113,11 @@ struct SettingsView: View {
         } message: {
             Text("user.json 會移到垃圾桶，需要時可以從垃圾桶復原。輸入法立即回到沒學過的排序。")
         }
-        .onAppear { model.learnedCount = UserDictionaryStore.entryCount() }
+        .onAppear {
+            model.learnedCount = UserDictionaryStore.entryCount()
+            voice.refreshAvailability()
+        }
         .formStyle(.grouped)
         .padding()
-        .task { await model.run() }
     }
 }

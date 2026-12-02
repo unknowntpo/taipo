@@ -3,8 +3,9 @@
 //
 // Frame = 16-byte header + payload. Every number is little-endian.
 //   u32 magic "TVH1" | u8 version | u8 type | u16 reserved (0) | u32 request id | u32 payload length
-// Requests:  load (1), transcribe (2), score (3). Responses: ready (0x81), text (0x82), error (0x83),
-// scores (0x84). Spec 034 Stage 4: score and scores exist only in version 2 (shared-LLM decisions).
+// Requests: load (1), transcribe (2). Responses: ready (0x81), text (0x82), error (0x83).
+// Legacy decision-model frames (0x03 score, 0x84 scores) were removed with OD11 and are rejected
+// as `unknownType` protocol errors.
 //
 // Spec 034 Behavior 4: version 1 is the SenseVoice helper (TaipoVoiceHelper); version 2 is the Qwen
 // helper (TaipoQwenHelper). Only the `load` payload differs; transcribe, ready, text and error frames
@@ -14,13 +15,9 @@
 public enum VoiceHelperFrameType: UInt8, Sendable, CaseIterable {
     case load = 0x01
     case transcribe = 0x02
-    /// Spec 034 Stage 4 (version 2 only): score candidate texts after a prefix, text only.
-    case score = 0x03
     case ready = 0x81
     case text = 0x82
     case error = 0x83
-    /// Spec 034 Stage 4 (version 2 only): one log-probability sum per candidate.
-    case scores = 0x84
 
     public var isRequest: Bool { rawValue < 0x80 }
 }
@@ -63,11 +60,6 @@ public enum VoiceHelperFrame {
     /// The load request carries four paths or names and three numbers.
     public static let maxLoadPayload = 16_384
     static let textPrefix = 8  // f64 inference ms
-    /// Spec 034 Stage 4: at most this many candidates per `score` (the IME sends at most 5).
-    public static let maxScoreTexts = 8
-    /// Spec 034 Stage 4: the `score` payload limit (prefix, candidates and their lengths).
-    public static let maxScorePayload = 16_384
-    static let scoresPrefix = 12  // f64 inference ms + u32 count
 
     public struct Header: Equatable, Sendable {
         public let type: VoiceHelperFrameType
@@ -88,16 +80,6 @@ public enum VoiceHelperFrame {
         case .ready: return 8
         case .text: return UInt32(textPrefix + maxTextBytes)
         case .error: return 1
-        case .score: return UInt32(maxScorePayload)
-        case .scores: return UInt32(scoresPrefix + 8 * maxScoreTexts)
-        }
-    }
-
-    /// Spec 034 Stage 4: the frame types a reader of `version` accepts. Version 1 has no score frames.
-    public static func speaks(_ type: VoiceHelperFrameType, version: UInt8) -> Bool {
-        switch type {
-        case .score, .scores: return version == qwenVersion
-        case .load, .transcribe, .ready, .text, .error: return true
         }
     }
 
@@ -121,7 +103,7 @@ public enum VoiceHelperFrame {
         precondition(bytes.count == headerSize)
         guard readU32(bytes, 0) == magic else { throw VoiceHelperProtocolError.badMagic }
         guard bytes[4] == version else { throw VoiceHelperProtocolError.badVersion(bytes[4]) }
-        guard let type = VoiceHelperFrameType(rawValue: bytes[5]), speaks(type, version: version) else {
+        guard let type = VoiceHelperFrameType(rawValue: bytes[5]) else {
             throw VoiceHelperProtocolError.unknownType(bytes[5])
         }
         let id = readU32(bytes, 8)
@@ -133,67 +115,6 @@ public enum VoiceHelperFrame {
     }
 
     // MARK: Requests
-
-    /// Spec 034 Stage 4: a text-only decision request. `prefix` is the prompt plus the text before the
-    /// cursor; each candidate is scored as the sum of its token log-probabilities after it.
-    public struct ScoreRequest: Equatable, Sendable {
-        public let prefix: String
-        public let texts: [String]
-
-        public init(prefix: String, texts: [String]) {
-            self.prefix = prefix
-            self.texts = texts
-        }
-    }
-
-    /// Payload: u32 count n (1–8), then u32 length + UTF-8 for the prefix and each candidate.
-    /// Throws before anything is written when n or the size is over its limit. Version 2 only.
-    public static func encodeScore(id: UInt32, _ request: ScoreRequest) throws -> [UInt8] {
-        guard (1 ... maxScoreTexts).contains(request.texts.count) else {
-            throw VoiceHelperProtocolError.malformedPayload(.score)
-        }
-        var payload: [UInt8] = []
-        append(UInt32(request.texts.count), to: &payload)
-        for text in [request.prefix] + request.texts {
-            let bytes = Array(text.utf8)
-            append(UInt32(bytes.count), to: &payload)
-            payload += bytes
-            // Checked as it grows, so an oversized prefix is never copied in full.
-            guard payload.count <= maxScorePayload else { break }
-        }
-        guard payload.count <= maxScorePayload else {
-            throw VoiceHelperProtocolError.payloadTooLarge(type: .score, length: UInt32(clamping: scoreSize(request)))
-        }
-        return encodeHeader(Header(type: .score, requestID: id, length: UInt32(payload.count)), version: qwenVersion) + payload
-    }
-
-    static func scoreSize(_ request: ScoreRequest) -> Int {
-        4 + ([request.prefix] + request.texts).reduce(0) { $0 + 4 + $1.utf8.count }
-    }
-
-    public static func decodeScore(_ payload: [UInt8]) throws -> ScoreRequest {
-        var at = 0
-        func take(_ n: Int) throws -> [UInt8] {
-            guard n >= 0, at + n <= payload.count else { throw VoiceHelperProtocolError.malformedPayload(.score) }
-            defer { at += n }
-            return Array(payload[at ..< at + n])
-        }
-        let count = Int(readU32(try take(4), 0))
-        guard (1 ... maxScoreTexts).contains(count) else { throw VoiceHelperProtocolError.malformedPayload(.score) }
-        var texts: [String] = []
-        for _ in 0 ... count {
-            let length = Int(readU32(try take(4), 0))
-            guard let text = validUTF8(try take(length)) else { throw VoiceHelperProtocolError.invalidUTF8 }
-            texts.append(text)
-        }
-        guard at == payload.count else { throw VoiceHelperProtocolError.malformedPayload(.score) }
-        return ScoreRequest(prefix: texts[0], texts: Array(texts.dropFirst()))
-    }
-
-    /// Spec 034 Stage 4: a `scores` answer must carry one score per requested candidate.
-    public static func checkScoreCount(_ scores: [Double], expected: Int) throws {
-        guard scores.count == expected else { throw VoiceHelperProtocolError.malformedPayload(.scores) }
-    }
 
     public struct LoadRequest: Equatable, Sendable {
         public let libraryPath: String
@@ -252,26 +173,23 @@ public enum VoiceHelperFrame {
     }
 
     /// Spec 034 Behavior 4: the version 2 `load` for TaipoQwenHelper. No dylib path.
+    /// OD11 removed decision-only starts; the audio encoder is always loaded (wire byte is always 1).
     public struct QwenLoadRequest: Equatable, Sendable {
         public let modelDirectory: String
         /// Always `Chinese` from the IME (Behavior 9).
         public let language: String
         /// MLX buffer cache limit in bytes (Behavior 3).
         public let cacheLimitBytes: UInt64
-        /// Spec 034 Stage 5 (D4): false when the helper starts for a decision only; it then loads the
-        /// audio encoder on the first voice request.
-        public let audioEncoder: Bool
 
-        public init(modelDirectory: String, language: String, cacheLimitBytes: UInt64, audioEncoder: Bool = true) {
+        public init(modelDirectory: String, language: String, cacheLimitBytes: UInt64) {
             self.modelDirectory = modelDirectory
             self.language = language
             self.cacheLimitBytes = cacheLimitBytes
-            self.audioEncoder = audioEncoder
         }
     }
 
     /// Payload: u64 cache limit, then u32 length + UTF-8 for the model directory and the language,
-    /// then u8 audio encoder (1 = load it now, 0 = decision only; Stage 5, D4).
+    /// then u8 audio encoder (always 1; 0 is a protocol error after OD11).
     public static func encodeQwenLoad(id: UInt32, _ request: QwenLoadRequest) throws -> [UInt8] {
         var payload: [UInt8] = []
         append(request.cacheLimitBytes, to: &payload)
@@ -280,7 +198,7 @@ public enum VoiceHelperFrame {
             append(UInt32(bytes.count), to: &payload)
             payload += bytes
         }
-        payload.append(request.audioEncoder ? 1 : 0)
+        payload.append(1)
         guard payload.count <= maxLoadPayload else {
             throw VoiceHelperProtocolError.payloadTooLarge(type: .load, length: UInt32(payload.count))
         }
@@ -302,10 +220,9 @@ public enum VoiceHelperFrame {
             texts.append(text)
         }
         let encoder = try take(1)[0]
-        guard encoder <= 1 else { throw VoiceHelperProtocolError.malformedPayload(.load) }
+        guard encoder == 1 else { throw VoiceHelperProtocolError.malformedPayload(.load) }
         guard at == payload.count else { throw VoiceHelperProtocolError.malformedPayload(.load) }
-        return QwenLoadRequest(modelDirectory: texts[0], language: texts[1], cacheLimitBytes: cache,
-                               audioEncoder: encoder == 1)
+        return QwenLoadRequest(modelDirectory: texts[0], language: texts[1], cacheLimitBytes: cache)
     }
 
     /// Throws `tooManySamples` before building anything (C6 samples-over-cap).
@@ -353,8 +270,6 @@ public enum VoiceHelperFrame {
         case ready(loadMs: Double)
         case text(String, inferenceMs: Double)
         case error(VoiceHelperErrorCode)
-        /// Spec 034 Stage 4: −∞ travels as its raw f64 bit pattern.
-        case scores([Double], inferenceMs: Double)
     }
 
     /// Throws on a text over `maxTextBytes`; the helper must never send one.
@@ -377,14 +292,6 @@ public enum VoiceHelperFrame {
         case let .error(code):
             type = .error
             payload.append(code.rawValue)
-        case let .scores(scores, ms):
-            type = .scores
-            guard scores.count <= maxScoreTexts else {
-                throw VoiceHelperProtocolError.payloadTooLarge(type: .scores, length: UInt32(scoresPrefix + 8 * scores.count))
-            }
-            append(ms.bitPattern, to: &payload)
-            append(UInt32(scores.count), to: &payload)
-            for score in scores { append(score.bitPattern, to: &payload) }
         }
         return encodeHeader(Header(type: type, requestID: id, length: UInt32(payload.count)), version: version) + payload
     }
@@ -410,15 +317,7 @@ public enum VoiceHelperFrame {
                 throw VoiceHelperProtocolError.unknownErrorCode(payload[0])
             }
             return .error(code)
-        case .scores:
-            guard payload.count >= scoresPrefix else { throw VoiceHelperProtocolError.malformedPayload(.scores) }
-            let count = Int(readU32(payload, 8))
-            guard count <= maxScoreTexts, payload.count == scoresPrefix + 8 * count else {
-                throw VoiceHelperProtocolError.malformedPayload(.scores)
-            }
-            let scores = (0 ..< count).map { Double(bitPattern: readU64(payload, scoresPrefix + 8 * $0)) }
-            return .scores(scores, inferenceMs: Double(bitPattern: readU64(payload, 0)))
-        case .load, .transcribe, .score:
+        case .load, .transcribe:
             throw VoiceHelperProtocolError.unexpectedType(header.type)
         }
     }

@@ -136,7 +136,7 @@ Builds on: Spec 002（`CompositionSession`）、Spec 004（停頓後選字）、
 - KX11: `insertGenerated` 的文字與另一個候選相同時，移動該候選而不新增。
 - KX12: 整句模式移除英文排除後，中文、英文與中英混打的非空 buffer 的 `Key2TextPolicy.shouldConvert` 皆為真；空 buffer 為假（正向對照）。
 - KX26: `install-ime.sh` 依序建置 `taipo-key2text-helper`、複製到 `Contents/Helpers/TaipoKey2TextHelper`、ad-hoc 簽章、整包簽章、`check-helper-signature.sh`，之後才安裝；IME 用同一路徑找 helper。
-- KX27: `TaipoIMEApp` 在最外層註冊 Key2Text 開關的 observer 並在啟動時 refresh；接線整句模式（`wholeSentenceKey2Text`）與 Enter／標點 200 ms `convertSync` 檢查；停頓時先問 `shouldConvert`，Key2Text 開啟時不進入選字重排。
+- KX27: `TaipoIMEApp` 在最外層註冊 Key2Text 開關的 observer 並在啟動時 refresh；接線整句模式（`wholeSentenceKey2Text`）與 Enter／標點 200 ms `convertSync` 檢查；停頓時問 `shouldConvert`，且 `TaipoIMEApp` 與 `TaipoSettingsApp` 不連結／不含已刪除的 Decision model。
 - KX39: 整句模式 Space：空 buffer 透傳；組字中併入 `" "` 不送出（含英文詞後與注音一聲）；`isSelecting` 時送出選中候選；開關關閉時維持規則引擎送出行為（正向對照）。
 - KX40: 整句模式停用 24 鍵自動送出，於第 159 鍵（`> 158`）到來前先送出目前整句再開啟新 buffer（正向對照：開關關閉時超過 24 鍵照常自動送出）。
 - KX41: 超過 32 鍵時保留 `lastGenerated.text` 作為前綴並解碼尾段，不被 `Decoder.maxKeys` 覆寫成原始鍵碼。

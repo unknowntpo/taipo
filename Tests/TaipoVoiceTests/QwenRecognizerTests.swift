@@ -801,13 +801,6 @@ struct QwenRecognizerTests {
         }
     }
 
-    @Test("QW30: shared-LLM admission: an absent helper gives the original candidate order and one background launch; a starting helper gives the original order and no second launch; only a ready helper is asked")
-    func qw30DecisionAdmission() {
-        #expect(SharedLLMDecisionAdmission.admit(.absent) == .originalOrder(launchInBackground: true))
-        #expect(SharedLLMDecisionAdmission.admit(.starting) == .originalOrder(launchInBackground: false))
-        #expect(SharedLLMDecisionAdmission.admit(.ready) == .askHelper)
-    }
-
     @Test("Spec 034 Behavior 2: Qwen selected on a router without a Qwen recognizer fails closed: the final throws, the preview is inactive, Breeze is never used")
     func unwiredQwenFailsClosed() async throws {
         let events = QLines()
@@ -845,8 +838,8 @@ struct QwenRecognizerTests {
         // Nothing MLX runs before the channel is prepared.
         #expect(!main[..<prepare.lowerBound].contains("Memory.") && !main[..<prepare.lowerBound].contains("GPU."))
         #expect(!all.contains("800_000_000"), "Stage 5: no fixed memoryLimit")
-        #expect(all.components(separatedBy: "Memory.memoryLimit = QwenModelFiles.memoryLimitBytes(").count == 4,
-                "QwenWeights.load, libraryLoad and loadAudioEncoder")
+        #expect(all.components(separatedBy: "Memory.memoryLimit = QwenModelFiles.memoryLimitBytes(").count == 3,
+                "QwenWeights.load and libraryLoad (loadAudioEncoder removed in OD11)")
         let cache = try #require(main.range(of: "Memory.cacheLimit = Int(clamping: request.cacheLimitBytes)"))
         let load = try #require(main.range(of: "weights = try await QwenWeights.load("))
         #expect(cache.lowerBound < load.lowerBound)

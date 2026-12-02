@@ -25,7 +25,7 @@ Builds on: Spec 002–006
 
 ### Behavior
 - V1：具名測試：事件經 userInfo 往返不失真，−∞（原文）以「無分數」傳送。
-- V4：具名測試：DecisionCoordinator 把 decider 的分數、選擇、耗時交給 `onDecision`。
+- ~~V4~~：已刪除（2026-12-02，OD11 完整移除 Decision model 與 `.decision` 事件，ID 不重用；保留 `.deepen`）。
 - V5：具名測試：每個大千鍵都有注音標籤。
 - V6：[manual] 打開開關，在 TextEdit 用 Taipo 打 `suecl3`，即時檢視出現鍵帽、候選長條與時間軸。
 

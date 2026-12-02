@@ -5,7 +5,7 @@ import TaipoCore
 /// (Spec 007). Only sent while inspection is switched on.
 public struct InspectorEvent: Codable, Sendable, Equatable {
     /// `voice`: one voice input (Spec 012 W10); `note` holds audio length, recognition time and result.
-    public enum Kind: String, Codable, Sendable { case decode, deepen, decision, commit, voice }
+    public enum Kind: String, Codable, Sendable { case decode, deepen, commit, voice }
 
     public struct Row: Codable, Sendable, Equatable {
         public let text: String
@@ -15,8 +15,6 @@ public struct InspectorEvent: Codable, Sendable, Equatable {
         public let score: Double?
         public let edits: [String]
         public let segments: [String]
-        /// Decision-model language score, when the model scored this row.
-        public let lm: Double?
     }
 
     public let kind: Kind
@@ -41,13 +39,12 @@ public struct InspectorEvent: Codable, Sendable, Equatable {
                        note: note.map(VoicePrivacyLog.redactHomePath))
     }
 
-    public static func rows(from candidates: [Candidate], lm: [Double]? = nil, limit: Int = 8) -> [Row] {
-        candidates.prefix(limit).enumerated().map { i, c in
+    public static func rows(from candidates: [Candidate], limit: Int = 8) -> [Row] {
+        candidates.prefix(limit).map { c in
             Row(text: c.text, language: c.language.rawValue, source: c.source.rawValue,
                 score: c.score.isFinite ? c.score : nil,
                 edits: c.edits.map(\.description),
-                segments: c.segments.map { $0.isTail ? "\($0.text)[tail]" : "\($0.text)[\($0.language.rawValue)]" },
-                lm: lm.flatMap { $0.indices.contains(i) && $0[i].isFinite ? $0[i] : nil })
+                segments: c.segments.map { $0.isTail ? "\($0.text)[tail]" : "\($0.text)[\($0.language.rawValue)]" })
         }
     }
 

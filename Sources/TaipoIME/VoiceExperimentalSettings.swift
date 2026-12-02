@@ -286,6 +286,47 @@ public extension VoiceSettings {
         notify()
     }
 
+    /// Unified Settings picker helper: selects `.breeze`, `.senseVoice`, or `.qwen3ASR`
+    /// while preserving the underlying `experimentalSenseVoiceKey` + `experimentalEngineKey`
+    /// defaults and posting one `VoiceSettings.changed` notification.
+    static func selectEngine(
+        _ engine: VoiceEngine,
+        in defaults: UserDefaults? = DecisionSettings.sharedDefaults,
+        notify: () -> Void = postVoiceSettingsChanged
+    ) {
+        switch engine {
+        case .breeze:
+            defaults?.set(false, forKey: experimentalSenseVoiceKey)
+        case .senseVoice, .qwen3ASR:
+            defaults?.set(engine.rawValue, forKey: experimentalEngineKey)
+            defaults?.set(true, forKey: experimentalSenseVoiceKey)
+        }
+        notify()
+    }
+
+    /// Concise one-line summary for the Settings "目前生效引擎" overview.
+    static func activeEngineSummary(
+        enabled: Bool,
+        engine: VoiceEngine,
+        breezeInstalled: Bool,
+        senseVoiceMissing: [String],
+        qwenReadiness: QwenModelReadiness
+    ) -> String {
+        guard enabled else { return "已關閉" }
+        switch engine {
+        case .qwen3ASR:
+            return qwenReadiness == .ready
+                ? "Qwen3-ASR-0.6B（MLX 4-bit，按需啟動）"
+                : "Qwen3-ASR-0.6B（\(qwenStatusText(qwenReadiness))）"
+        case .senseVoice:
+            return senseVoiceMissing.isEmpty
+                ? "SenseVoice-Small int8（按需啟動）"
+                : "SenseVoice-Small int8（缺少元件）"
+        case .breeze:
+            return breezeInstalled ? "Breeze-ASR-25 q5_0" : "Breeze-ASR-25（未安裝）"
+        }
+    }
+
     static func outputScript(in defaults: UserDefaults? = DecisionSettings.sharedDefaults) -> VoiceOutputScript {
         guard let raw = defaults?.string(forKey: outputScriptKey),
               let parsed = VoiceOutputScript(rawValue: raw) else {

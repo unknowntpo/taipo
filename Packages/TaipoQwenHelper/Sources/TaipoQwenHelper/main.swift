@@ -16,41 +16,13 @@ let channel = VoiceHelperRuntime.prepareChannel(version: VoiceHelperFrame.qwenVe
 VoiceHelperRuntime.startParentWatch(channel)
 
 // The model file list, the shader path and the stale `tokenizer.json` rule live in
-// `QwenModelFiles` (shared with the IME and the settings app). The shaders are the helper's own
-// (mlx-swift 0.33.0), loaded by an explicit path, so MLX never picks up the IME's mlx-swift 0.32.3
-// bundle from `Contents/Resources/mlx-swift_Cmlx.bundle` (one of MLX's automatic search locations).
+// `QwenModelFiles` (shared with the IME and the settings app). The shaders are loaded from
+// `Contents/Resources/TaipoQwenHelper.metallib` by an explicit path.
 func exists(_ path: String) -> Bool { access(path, F_OK) == 0 }
 
-/// Spec 034 Stage 5 (D4): the model, and whether its audio encoder is loaded yet.
+/// Loaded Qwen3-ASR model (always includes the audio encoder after OD11).
 var weights: QwenWeights?
 var language = "Chinese"
-
-/// Spec 034 Stage 4: text-only decision scores from the ASR text decoder (no audio features): for
-/// each candidate, the sum of its token log-probabilities after `prefix` (float32 before the
-/// log-softmax, as in the Stage 0 probe that measured 87.9%). An empty candidate, or an empty prefix,
-/// scores −∞ (as in `ClefMini.languageScores`).
-func decisionScores(_ model: Qwen3ASRModel, prefix: String, texts: [String]) -> [Double]? {
-    guard let tokenizer = model.tokenizer else { return nil }
-    let prefixIds = tokenizer.encode(text: prefix, addSpecialTokens: false)
-    guard !prefixIds.isEmpty else { return texts.map { _ in -.infinity } }
-    var sums: [MLXArray?] = []
-    for text in texts {
-        let textIds = tokenizer.encode(text: text, addSpecialTokens: false)
-        guard !textIds.isEmpty else {
-            sums.append(nil)
-            continue
-        }
-        let ids = prefixIds + textIds
-        let logits = model(inputIds: MLXArray(ids.map(Int32.init)).expandedDimensions(axis: 0))
-        // Position i predicts token i + 1; score the candidate's tokens only.
-        let predicted = logits[0, (prefixIds.count - 1) ..< (ids.count - 1)].asType(.float32)
-        let logp = predicted - logSumExp(predicted, axis: -1, keepDims: true)
-        let picked = takeAlong(logp, MLXArray(textIds.map(Int32.init)).expandedDimensions(axis: 1), axis: -1)
-        sums.append(picked.sum())
-    }
-    eval(sums.compactMap { $0 })
-    return sums.map { $0.map { Double($0.item(Float.self)) } ?? -.infinity }
-}
 
 while true {
     let header = VoiceHelperRuntime.readHeader(channel)
@@ -94,8 +66,7 @@ while true {
         language = request.language
         do {
             if QwenModelFiles.hasTokenizerCache(in: directory) {
-                weights = try await QwenWeights.load(directory: directory, files: files, bytes: bytes,
-                                                     audioEncoder: request.audioEncoder)
+                weights = try await QwenWeights.load(directory: directory, files: files, bytes: bytes)
             } else {
                 // Writes `tokenizer.json` into the model directory (mlx-audio-swift 0.2.1).
                 weights = try await QwenWeights.libraryLoad(directory: directory, bytes: bytes)
@@ -114,11 +85,6 @@ while true {
             continue
         }
         let start = VoiceHelperRuntime.monotonicMs()
-        // D4: the first voice request after a decision-only start loads the encoder (inside T).
-        guard (try? weights.loadAudioEncoder()) != nil else {
-            VoiceHelperRuntime.respond(channel, id: header.requestID, .error(.loadFailed))
-            continue
-        }
         let model = weights.model
         let text = samples.isEmpty ? "" : model.generate(audio: MLXArray(samples), language: language).text
         let ms = VoiceHelperRuntime.monotonicMs() - start
@@ -127,22 +93,7 @@ while true {
             continue
         }
         VoiceHelperRuntime.respond(channel, id: header.requestID, .text(text, inferenceMs: ms))
-    case .score:
-        guard let request = try? VoiceHelperFrame.decodeScore(payload) else {
-            _exit(VoiceHelperRuntime.ExitCode.protocolError)
-        }
-        guard let model = weights?.model else {
-            VoiceHelperRuntime.respond(channel, id: header.requestID, .error(.loadFailed))
-            continue
-        }
-        let start = VoiceHelperRuntime.monotonicMs()
-        guard let scores = decisionScores(model, prefix: request.prefix, texts: request.texts) else {
-            VoiceHelperRuntime.respond(channel, id: header.requestID, .error(.transcriptionFailed))
-            continue
-        }
-        VoiceHelperRuntime.respond(channel, id: header.requestID,
-                                   .scores(scores, inferenceMs: VoiceHelperRuntime.monotonicMs() - start))
-    case .ready, .text, .error, .scores:
+    case .ready, .text, .error:
         _exit(VoiceHelperRuntime.ExitCode.protocolError)
     }
 }

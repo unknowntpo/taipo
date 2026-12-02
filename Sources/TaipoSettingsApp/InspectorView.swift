@@ -12,7 +12,6 @@ final class InspectorModel: ObservableObject {
         }
     }
     @Published var current: InspectorEvent?
-    @Published var lastDecision: InspectorEvent?
     @Published var timeline: [Entry] = []
 
     struct Entry: Identifiable {
@@ -34,7 +33,6 @@ final class InspectorModel: ObservableObject {
         guard enabled else { return }
         switch event.kind {
         case .decode, .deepen: current = event
-        case .decision: lastDecision = event; current = event
         case .commit, .voice: break
         }
         timeline.insert(Entry(event: event), at: 0)
@@ -86,13 +84,12 @@ struct KeycapRow: View {
     }
 }
 
-/// Candidates with engine score bars (blue) and, after a decision, language-model bars (green).
+/// Candidates with engine score bars (blue).
 struct CandidateBars: View {
     let event: InspectorEvent
 
     var body: some View {
         let scored = event.rows.compactMap(\.score)
-        let lms = event.rows.compactMap(\.lm)
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(title).font(.headline)
@@ -104,11 +101,8 @@ struct CandidateBars: View {
                 HStack(alignment: .center, spacing: 10) {
                     Text(index == event.chosen ? "▶" : "\(index + 1)").frame(width: 18).foregroundStyle(index == event.chosen ? .green : .secondary)
                     Text(row.text).font(.body.weight(index == event.chosen ? .bold : .regular)).frame(width: 150, alignment: .leading).lineLimit(1)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Bar(value: row.score, range: scored, color: .blue, label: row.score.map { String(format: "引擎 %.1f", $0) } ?? "原文")
-                        if !lms.isEmpty { Bar(value: row.lm, range: lms, color: .green, label: row.lm.map { String(format: "LM %.1f", $0) } ?? "—") }
-                    }
-                    .frame(width: 220)
+                    Bar(value: row.score, range: scored, color: .blue, label: row.score.map { String(format: "引擎 %.1f", $0) } ?? "原文")
+                        .frame(width: 220)
                     Text(detail(row)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
             }
@@ -121,7 +115,6 @@ struct CandidateBars: View {
         switch event.kind {
         case .decode: "每鍵解碼"
         case .deepen: "停頓後深度搜尋"
-        case .decision: "Decision model（Clef-mini）"
         case .commit: "送出"
         case .voice: "語音輸入"
         }
@@ -183,7 +176,6 @@ struct Timeline: View {
         switch kind {
         case .decode: "解碼"
         case .deepen: "深度搜尋"
-        case .decision: "模型"
         case .commit: "送出"
         case .voice: "語音"
         }

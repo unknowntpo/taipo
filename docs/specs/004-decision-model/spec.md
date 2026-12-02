@@ -1,8 +1,8 @@
 # Spec 004: 裝置上 decision model（開關控制）
 
-Status: Draft（2026-10-19，依使用者要求實作；待 human 審查）
-Date: 2026-10-19
-Traceability: enforced
+Status: Superseded（2026-12-02，Owner 拍板 OD11 完整移除 Decision model，選字改由 Spec 043 Key2Text 接手；僅保留 `DecisionSettings.suiteName`／`sharedDefaults` 共用 preferences domain）
+Date: 2026-10-19（移除 2026-12-02）
+Traceability: retired（2026-12-02，OD11 完整移除 Decision model，D1–D17 不重用）
 Builds on: Spec 001–003
 
 ## Intent

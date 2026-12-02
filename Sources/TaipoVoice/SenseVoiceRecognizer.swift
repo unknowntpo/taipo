@@ -15,9 +15,6 @@ public protocol OfflineSenseVoiceBackend: AnyObject, Sendable {
     /// request ends at `deadlineNs` (monotonic, the helper configuration's clock) if that is earlier
     /// than its own T.
     func transcribe(samples: [Float], deadlineNs: UInt64?) throws -> String
-    /// Spec 034 Stage 4: text-only candidate scores (protocol version 2 helpers only); the request
-    /// ends after `timeout` seconds.
-    func score(prefix: String, texts: [String], timeout: TimeInterval) throws -> [Double]
 }
 
 public enum SenseVoiceUnloadReason: Sendable {
@@ -31,9 +28,6 @@ public extension OfflineSenseVoiceBackend {
     func unload(reason: SenseVoiceUnloadReason) { unload() }
     func endColdStartRequest() {}
     func transcribe(samples: [Float], deadlineNs: UInt64?) throws -> String { try transcribe(samples: samples) }
-    func score(prefix: String, texts: [String], timeout: TimeInterval) throws -> [Double] {
-        throw SenseVoiceFailure.transcriptionFailed("此引擎不支援選字")
-    }
 }
 
 /// Recognizer settings evaluated in Exp 2 (Spec 030 Evidence 1); the Z10 and Z11 targets assume them.
@@ -121,16 +115,6 @@ public final class SenseVoiceRecognizer: ManagedSpeechRecognizer, @unchecked Sen
     public typealias BackendFactory = @Sendable (URL, URL, URL) throws -> any OfflineSenseVoiceBackend
 
     public static let defaultIdleTimeout: TimeInterval = 120.0
-    /// Spec 034 Stage 4 (2026-11-25) and Stage 5 (Owner decision D2): after any helper failure, decisions
-    /// may launch the helper again at most once per this interval (the idle-timer constant).
-    static let decisionRelaunchInterval: TimeInterval = defaultIdleTimeout
-
-    /// Spec 034 Stage 4: the one `score` request that follows a decision's launch. Its result is discarded.
-    struct DecisionWarmUp: Sendable {
-        let prefix: String
-        let texts: [String]
-        let timeout: TimeInterval
-    }
 
     public static let defaultIdleScheduler: IdleScheduler = { delay, work in
         let task = Task {
@@ -182,8 +166,6 @@ public final class SenseVoiceRecognizer: ManagedSpeechRecognizer, @unchecked Sen
     private let outputScriptProvider: @Sendable () -> VoiceOutputScript
     private let converterProvider: @Sendable () throws -> OpenCCConverter
     private let makeBackend: BackendFactory
-    /// Spec 034 Stage 5 (D4): a decision's launch (Qwen: no audio encoder); nil = `makeBackend`.
-    private let makeDecisionBackend: BackendFactory?
     private let scheduleIdle: IdleScheduler
     private let onLog: (@Sendable (String) -> Void)?
     /// The log label. Spec 034 Behavior 2: `Qwen3ASRRecognizer` reuses this helper lifecycle (queue,
@@ -201,121 +183,15 @@ public final class SenseVoiceRecognizer: ManagedSpeechRecognizer, @unchecked Sen
     /// launch failure, load `error`), previews do not launch a new one; only a final does.
     /// Cleared by a successful load and by any normal unload.
     private var previewRestartBlocked = false
-    /// Spec 034 Stage 5 (D2): monotonic ns of the last helper failure, decision- or voice-caused (a launch,
-    /// a `transcribe`, a `score` or the warm-up). nil after a successful load or the normal end of a
-    /// live helper; an unload with no helper (the router's reap) keeps it.
-    private var helperFailureNs: UInt64?
-    private let decisionClock: @Sendable () -> UInt64
     /// Spec 034 QW32: true while `makeBackend` runs (launch until `ready`). Its own lock, not `queue`:
     /// the main actor reads it while the queue is busy with that launch.
     private let launchLock = NSLock()
     private var launching = false
     private var launches = 0
-    /// Spec 034 Stage 4: mirrors `backend != nil` (written on `queue`, read by decisions).
-    private var hasBackend = false
-    /// Spec 034 Stage 4: requests submitted by `onQueue` (and decisions) that have not finished.
-    private var queuedWork = 0
-    /// Spec 034 QW35 test seam: runs on `queue` after a request is counted as finished, just before its
-    /// caller resumes. nil (nothing runs) outside tests.
-    private var resumeProbe: (@Sendable () -> Void)?
-    var beforeCallerResumes: (@Sendable () -> Void)? {
-        get { launchLock.withLock { resumeProbe } }
-        set { launchLock.withLock { resumeProbe = newValue } }
-    }
     /// Read by `Qwen3ASRRecognizer.isStartingHelper` only; SenseVoice never shows a warm-up hint.
     var isLaunchingBackend: Bool { launchLock.withLock { launching } }
     /// Launches begun so far, counted when `makeBackend` starts. Read by `Qwen3ASRRecognizer.helperLaunches` only.
     var backendLaunches: Int { launchLock.withLock { launches } }
-
-    /// Spec 034 Stage 4 (Behavior 16): the helper state a decision sees, from lock-protected flags only,
-    /// so a decision never waits for the serial queue.
-    var decisionHelperState: SharedLLMDecisionAdmission.HelperState {
-        launchLock.withLock { stateLocked }
-    }
-
-    /// Under `launchLock`. Starting wins; any queued or running request makes the helper busy.
-    private var stateLocked: SharedLLMDecisionAdmission.HelperState {
-        if launching { return .starting }
-        if queuedWork > 0 { return .busy }
-        return hasBackend ? .ready : .absent
-    }
-
-    private func setBackendLocked(_ value: (any OfflineSenseVoiceBackend)?) {
-        backend = value
-        launchLock.withLock { hasBackend = value != nil }
-    }
-
-    /// Spec 034 Stage 4: a decision's background launch, through the `load()` path (so no later
-    /// request inherits the cold-start deadline). After a helper failure a decision relaunches only
-    /// once `decisionRelaunchInterval` has passed since the last failure, whatever caused it (Stage 5,
-    /// D2); previews stay blocked and a final may relaunch (Spec 033 Behavior 6). A launch made here
-    /// uses `makeDecisionBackend` and is followed by `warmUp` on the queue, so the first real decision
-    /// is not the slow first one.
-    func loadForDecision(warmUp: DecisionWarmUp? = nil) async throws {
-        try await onQueue {
-            let launches = self.backend == nil
-            if launches, self.helperFailureNs != nil, !self.decisionRelaunchDueLocked() {
-                throw SenseVoiceFailure.loadFailed("語音子程序異常結束，下一次定稿時重新啟動")
-            }
-            let loaded = try self.ensureLoadedLocked(forDecision: true)
-            loaded.endColdStartRequest()
-            if launches, let warmUp {
-                // `scoreLocked` arms the idle timer and records a failure.
-                _ = try? self.scoreLocked(prefix: warmUp.prefix, texts: warmUp.texts, timeout: warmUp.timeout)
-            } else {
-                self.armIdleTimerLocked()
-            }
-        }
-    }
-
-    /// On `queue`: the last helper failure is at least `decisionRelaunchInterval` old.
-    private func decisionRelaunchDueLocked() -> Bool {
-        guard let failed = helperFailureNs else { return false }
-        return decisionClock() >= failed + UInt64(Self.decisionRelaunchInterval * 1e9)
-    }
-
-    /// Spec 034 Stage 4 priority rule: scores only when the helper is ready and the queue is idle;
-    /// nil (nothing sent) otherwise. Never launches. Resets the idle timer like any request.
-    func scoreIfReady(prefix: String, texts: [String], timeout: TimeInterval) async throws -> [Double]? {
-        // Check and claim the queue under one lock, so two decisions or a decision and a voice request
-        // that arrive together never both see an idle helper.
-        let admitted = launchLock.withLock { () -> Bool in
-            guard stateLocked == .ready else { return false }
-            queuedWork += 1
-            return true
-        }
-        guard admitted else { return nil }
-        return try await withCheckedThrowingContinuation { continuation in
-            queue.async {
-                let result = Result { try self.scoreLocked(prefix: prefix, texts: texts, timeout: timeout) }
-                // Release the queue before the caller resumes (see `onQueue`).
-                self.launchLock.withLock { self.queuedWork -= 1 }
-                self.beforeCallerResumes?()
-                continuation.resume(with: result)
-            }
-        }
-    }
-
-    private func scoreLocked(prefix: String, texts: [String], timeout: TimeInterval) throws -> [Double]? {
-        cancelIdleTimer?()
-        cancelIdleTimer = nil
-        idleGeneration &+= 1
-        // Never launches: the helper may have ended between admission and now.
-        guard let loaded = backend else { return nil }
-        do {
-            let scores = try loaded.score(prefix: prefix, texts: texts, timeout: timeout)
-            armIdleTimerLocked()
-            return scores
-        } catch let termination as SenseVoiceHelperTermination {
-            setBackendLocked(nil)
-            previewRestartBlocked = true
-            helperFailureNs = decisionClock()
-            throw termination.failure
-        } catch {
-            armIdleTimerLocked()
-            throw error
-        }
-    }
 
     public convenience init(
         libraryURL: URL = VoiceSettings.sherpaLibraryURL,
@@ -343,13 +219,9 @@ public final class SenseVoiceRecognizer: ManagedSpeechRecognizer, @unchecked Sen
         outputScriptProvider: @escaping @Sendable () -> VoiceOutputScript = { VoiceSettings.outputScript() },
         converterProvider: @escaping @Sendable () throws -> OpenCCConverter = { try OpenCCConverter.bundled() },
         makeBackend: @escaping BackendFactory = SenseVoiceRecognizer.defaultMakeBackend,
-        makeDecisionBackend: BackendFactory? = nil,
         scheduleIdle: @escaping IdleScheduler = SenseVoiceRecognizer.defaultIdleScheduler,
-        decisionClock: @escaping @Sendable () -> UInt64 = { DispatchTime.now().uptimeNanoseconds },
         onLog: (@Sendable (String) -> Void)? = nil
     ) {
-        self.decisionClock = decisionClock
-        self.makeDecisionBackend = makeDecisionBackend
         self.libraryURL = libraryURL
         self.modelURL = modelURL
         self.tokensURL = tokensURL
@@ -416,15 +288,9 @@ public final class SenseVoiceRecognizer: ManagedSpeechRecognizer, @unchecked Sen
     }
 
     private func onQueue<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
-        // Spec 034 Stage 4: counted from submission, so a decision sees a waiting request as busy.
-        launchLock.withLock { queuedWork += 1 }
-        return try await withCheckedThrowingContinuation { continuation in
+        try await withCheckedThrowingContinuation { continuation in
             queue.async {
                 let result = Result { try work() }
-                // Stage 5 fix: count the request as finished before the caller resumes, so a decision
-                // made right after a voice request returns does not see the helper as busy.
-                self.launchLock.withLock { self.queuedWork -= 1 }
-                self.beforeCallerResumes?()
                 continuation.resume(with: result)
             }
         }
@@ -437,7 +303,7 @@ public final class SenseVoiceRecognizer: ManagedSpeechRecognizer, @unchecked Sen
         return try queue.sync(execute: work)
     }
 
-    private func ensureLoadedLocked(forDecision: Bool = false) throws -> any OfflineSenseVoiceBackend {
+    private func ensureLoadedLocked() throws -> any OfflineSenseVoiceBackend {
         if let existing = backend {
             return existing
         }
@@ -446,16 +312,14 @@ public final class SenseVoiceRecognizer: ManagedSpeechRecognizer, @unchecked Sen
         do {
             launchLock.withLock { launching = true; launches += 1 }
             defer { launchLock.withLock { launching = false } }
-            created = try (forDecision ? makeDecisionBackend ?? makeBackend : makeBackend)(libraryURL, modelURL, tokensURL)
+            created = try makeBackend(libraryURL, modelURL, tokensURL)
         } catch let termination as SenseVoiceHelperTermination {
             previewRestartBlocked = true
-            helperFailureNs = decisionClock()
             throw termination.failure
         }
         let loadMs = Double(DispatchTime.now().uptimeNanoseconds - startNs) / 1e6
-        setBackendLocked(created)
+        backend = created
         previewRestartBlocked = false
-        helperFailureNs = nil
         onLog?(VoicePrivacyLog.lifecycleEvent(backend: engine, action: "load", loadMs: loadMs))
         return created
     }
@@ -523,9 +387,8 @@ public final class SenseVoiceRecognizer: ManagedSpeechRecognizer, @unchecked Sen
             return raw
         } catch let termination as SenseVoiceHelperTermination {
             // Behavior 5: the helper is already reaped; drop it so the next request relaunches.
-            setBackendLocked(nil)
+            backend = nil
             previewRestartBlocked = true
-            helperFailureNs = decisionClock()
             throw termination.failure
         } catch let failure as SenseVoiceFailure {
             armIdleTimerLocked()
@@ -561,12 +424,8 @@ public final class SenseVoiceRecognizer: ManagedSpeechRecognizer, @unchecked Sen
         // A normal end (idle, switch, master switch) lifts the Behavior 6 rule.
         previewRestartBlocked = false
         if let existing = backend {
-            // Stage 5 (D2): only a live helper's normal end clears the decision clock. The router also
-            // unloads Qwen when there is no helper (before every Breeze or SenseVoice request); that
-            // must not let a failed helper relaunch at once.
-            helperFailureNs = nil
             existing.unload(reason: action == "unload_idle" ? .idle : .unload)
-            setBackendLocked(nil)
+            backend = nil
             onLog?(VoicePrivacyLog.lifecycleEvent(backend: engine, action: action))
         }
     }

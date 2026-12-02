@@ -1,6 +1,6 @@
 # Spec 037 iOS project. Generate: scripts/ios/prepare-assets.sh, then: cd iOS && xcodegen generate
 # The frameworks compile the repository's SwiftPM sources directly, so Xcode never resolves the root
-# package (mlx, swift-transformers, whisper). Taipo is the shipping app; TaipoUITestApp adds the
+# package (whisper). Taipo is the shipping app; TaipoUITestApp adds the
 # test-only corpus recorder (TestSupport, TAIPO_UITEST) and is only used by the simulator UI tests.
 name: TaipoiOS
 options:

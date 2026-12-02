@@ -210,27 +210,25 @@ struct QwenModelFilesTests {
         let stale = try at("guard QwenModelFiles.discardStaleTokenizer(in: directory) else {")
         let sizes = try at("guard let bytes = QwenModelFiles.weightBytes(files: files) else {")
         let metallib = try at("GPU.metallib = shaders")
-        let load = try at("weights = try await QwenWeights.load(directory: directory, files: files, bytes: bytes,")
+        let load = try at("weights = try await QwenWeights.load(directory: directory, files: files, bytes: bytes)")
         #expect(shaders < shaderGuard && shaderGuard < files && files < stale && stale < sizes
             && sizes < metallib && metallib < load)
-        #expect(code.contains("audioEncoder: request.audioEncoder"))
         #expect(code[sizes...].prefix(160).contains(".error(.loadFailed)"))
         #expect(code[files...].prefix(160).contains(".error(.missingModelFiles)"))
         #expect(code[shaderGuard...].prefix(160).contains(".error(.missingRuntime)"))
-        // Stage 5 (D4): no fixed limit in main.swift; QwenWeights sets it before evaluating.
+        // OD11: no decision scoring or fixed limit in main.swift; QwenWeights sets memoryLimit before evaluating.
+        #expect(!code.contains("decisionScores") && !code.contains("case .score"))
         #expect(!code.contains("memoryLimit") && !code.contains("800_000_000"))
         #expect(!code.contains("fromModelDirectory"))
-        // A voice request first makes sure the encoder is loaded.
-        let encoder = try at("guard (try? weights.loadAudioEncoder()) != nil else {")
         let generate = try at("model.generate(audio: MLXArray(samples), language: language)")
-        #expect(encoder < generate)
+        #expect(load < generate)
         // Behavior 9: the language comes from `load` (the IME sends Chinese), never a literal.
         #expect(code.contains("language = request.language"))
         #expect(code.components(separatedBy: "language:").count == 2, "one generate call")
         #expect(!code.contains(#"language: ""#))
     }
 
-    @Test("QW42 (static): QwenWeights sets memoryLimit from the weight sizes before it evaluates anything, evaluates only the loaded weights (never the whole model), keeps the encoder pending for a decision-only start, and raises the limit before it evaluates the encoder; the library fallback runs only without tokenizer.json")
+    @Test("QW42 (static): QwenWeights sets memoryLimit from the full weight sizes before it evaluates anything, always loads the audio encoder, and runs the library fallback only without tokenizer.json")
     func qwenWeightsOrder() throws {
         let code = codeOnly(try source("Packages/TaipoQwenHelper/Sources/TaipoQwenHelper/QwenWeights.swift"))
         func at(_ needle: String, from: String.Index? = nil) throws -> String.Index {
@@ -238,16 +236,12 @@ struct QwenModelFilesTests {
         }
         let load = try at("static func load(")
         let limit = try at("Memory.memoryLimit = QwenModelFiles.memoryLimitBytes(residentWeightBytes: resident)", from: load)
-        let firstEval = try at("eval(", from: load)
-        #expect(load < limit && limit < firstEval)
+        let update = try at("try model.update(parameters: ModuleParameters.unflattened(sanitized), verify: [.noUnusedKeys, .shapeMismatch])", from: load)
+        let firstEval = try at("eval(Array(sanitized.values))", from: load)
+        let clear = try at("Memory.clearCache()", from: load)
+        #expect(load < limit && limit < update && update < firstEval && firstEval < clear)
         #expect(!code.contains("eval(model)"))
-        #expect(code.contains("verify: [.noUnusedKeys, .shapeMismatch]"))
-        let encoder = try at("func loadAudioEncoder() throws {")
-        let update = try at("try model.update(parameters: ModuleParameters.unflattened(pending)", from: encoder)
-        let raise = try at("Memory.memoryLimit = QwenModelFiles.memoryLimitBytes(residentWeightBytes: residentBytes)", from: encoder)
-        let evalEncoder = try at("eval(Array(pending.values))", from: encoder)
-        let clear = try at("Memory.clearCache()", from: encoder)
-        #expect(update < raise && raise < evalEncoder && evalEncoder < clear)
+        #expect(!code.contains("pendingEncoder"))
         #expect(code.components(separatedBy: "fromModelDirectory(").count == 2, "only the library fallback")
         let main = codeOnly(try source("Packages/TaipoQwenHelper/Sources/TaipoQwenHelper/main.swift"))
         let cache = try #require(main.range(of: "if QwenModelFiles.hasTokenizerCache(in: directory) {")).lowerBound

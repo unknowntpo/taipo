@@ -25,6 +25,16 @@ public enum Key2TextSettings {
     public static func bundledExecutableURL(appBundle: URL) -> URL {
         appBundle.appendingPathComponent("Contents/Helpers", isDirectory: true).appendingPathComponent(bundledHelperName)
     }
+
+    /// One-line summary for Settings: reflects actual IME behavior. When Key2Text is enabled but
+    /// model files are missing, whole-sentence key handling is still active while candidates fall
+    /// back to the rule engine.
+    public static func activeTypingSummary(enabled: Bool, missing: [String]) -> String {
+        guard enabled else { return "規則引擎（詞庫解碼）" }
+        return missing.isEmpty
+            ? "Key2Text 整句模式（本機 CoreML）"
+            : "Key2Text 整句模式（缺少模型檔，候選退回規則引擎）"
+    }
 }
 
 /// Outcome of `Key2TextPolicy.finishBeforeCommit` (Spec 043 Behavior 10, FK3 exception).

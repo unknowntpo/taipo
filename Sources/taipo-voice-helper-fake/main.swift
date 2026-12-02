@@ -9,10 +9,8 @@
 //   TAIPO_FAKE_HELPER_PLAN    JSON file: an array with one step list per launch, chosen by the
 //                             number of "launch" lines already recorded. Steps apply to requests in
 //                             order; after the list ends: load → ready, transcribe → "samples=<n>".
-//                             A version 2 `load` also appends "qwenload language=<l> cache=<bytes>".
-//                             and "qwenmodel audio=<0|1> dir=<last path component>" (Stage 5).
-//                             A version 2 `score` (Spec 034 Stage 4) appends "score n=<count>" (never
-//                             the texts) and, by default, answers minus each text's Unicode scalar count.
+//                             A version 2 `load` also appends "qwenload language=<l> cache=<bytes>"
+//                             and "qwenmodel audio=1 dir=<last path component>" (Stage 5).
 //
 //   TAIPO_FAKE_HELPER_SIGNAL_PROBE=1  install a no-op SIGUSR1 handler that only the parent-watch
 //                             thread can take, so a SIGUSR1 makes its `kevent` return EINTR.
@@ -22,7 +20,7 @@
 //                             (TaipoQwenHelper, Spec 034 Behavior 4). A request of another version
 //                             ends it as a protocol error, like the real helpers.
 //
-// Step ops: ready, text(text), echo, scores(values: optional; default as above), textBytes(bytes), textSplit(text), fdinfo, error(code), exit(code), sigkill,
+// Step ops: ready, text(text), echo, textBytes(bytes), textSplit(text), fdinfo, error(code), exit(code), sigkill,
 // hang (read the request, never answer), stall (never read the payload), badMagic, badVersion,
 // overLength, wrongID, badUTF8, otherVersion (a text frame of the version this fake does not speak).
 // Every step may carry "ms": a delay before acting.
@@ -39,13 +37,6 @@ struct Step: Decodable {
     var ms: Int?
     var code: Int?
     var bytes: Int?
-    var values: [Double]?
-}
-
-/// Spec 034 Stage 4: the fake's default decision scores (no model): minus each text's scalar count.
-func defaultScores(_ payload: [UInt8]) -> [Double]? {
-    guard let request = try? VoiceHelperFrame.decodeScore(payload) else { return nil }
-    return request.texts.map { -Double($0.unicodeScalars.count) }
 }
 
 func env(_ key: String) -> String? { ProcessInfo.processInfo.environment[key] }
@@ -203,12 +194,8 @@ while true {
        let load = try? VoiceHelperFrame.decodeQwenLoad(payload) {
         // Spec 034 Behavior 3, 9: what the IME asked for (numbers and the language only, no path).
         record("qwenload language=\(load.language) cache=\(load.cacheLimitBytes)")
-        // Spec 034 Stage 5 (D3, D4): the audio-encoder flag and the directory's last component only.
-        record("qwenmodel audio=\(load.audioEncoder ? 1 : 0) dir=\(URL(fileURLWithPath: load.modelDirectory).lastPathComponent)")
-    }
-    if header.type == .score {
-        guard let request = try? VoiceHelperFrame.decodeScore(payload) else { _exit(VoiceHelperRuntime.ExitCode.protocolError) }
-        record("score n=\(request.texts.count)")
+        // Spec 034 Stage 5 (D3): the audio-encoder flag (always 1 after OD11) and the directory's last component only.
+        record("qwenmodel audio=1 dir=\(URL(fileURLWithPath: load.modelDirectory).lastPathComponent)")
     }
     sleepMs(step?.ms)
     if pendingInput(channel) { record("overlap") }
@@ -216,8 +203,6 @@ while true {
     guard let step else {
         if header.type == .load {
             VoiceHelperRuntime.respond(channel, id: id, .ready(loadMs: 1))
-        } else if header.type == .score {
-            VoiceHelperRuntime.respond(channel, id: id, .scores(defaultScores(payload) ?? [], inferenceMs: 1))
         } else {
             VoiceHelperRuntime.respond(channel, id: id, .text("samples=\(payload.count / 4)", inferenceMs: 1))
         }
@@ -228,8 +213,6 @@ while true {
         VoiceHelperRuntime.respond(channel, id: id, .ready(loadMs: 1))
     case "text":
         VoiceHelperRuntime.respond(channel, id: id, .text(step.text ?? "", inferenceMs: 1))
-    case "scores":
-        VoiceHelperRuntime.respond(channel, id: id, .scores(step.values ?? defaultScores(payload) ?? [], inferenceMs: 1))
     case "fdinfo":
         VoiceHelperRuntime.respond(channel, id: id, .text(fdInfo(channel), inferenceMs: 1))
     case "textSplit":

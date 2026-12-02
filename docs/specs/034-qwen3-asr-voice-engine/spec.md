@@ -658,13 +658,13 @@ Owner 決定（2026-11-25）：
 - QW5：具名測試（case file）：接合（示意字串）：英數字｜英數字加一個空格；中文｜英文、英文｜中文、中文｜中文不加；標點兩側不加；空段不產生多餘空格。
 - QW6：具名測試：後處理：`traditionalTW` 經 `s2twp`；英文大小寫原樣保留（示意 `"API"` 仍為 `"API"`）；`simplifiedCN` 不轉換；`FillerFilter.clean` 照舊；正向對照：同一路由器選 SenseVoice 時 Z14 仍轉小寫。
 - QW7：具名測試：Qwen 預覽：每 I_Q 一個時點；忙時回報 `.skipped` 且子程序沒收到請求；尾段視窗無人聲時不送請求、浮動條保留上一個暫定文字；過期結果丟棄；定稿只等一個在途預覽。
-- QW8：具名測試（case file）：協定版本 2：`load` 帶模型目錄、語言 `Chinese` 與 cache 上限，往返後相同；`load` 不含 dylib 路徑；`transcribe` 與 `text` 框除了標頭的版本欄位，內容與版本 1 位元組相同；版本 1 的既有 C6 列仍通過。 Stage 5 加：`load` 最後的 audio encoder 位元組（0、1）往返後相同；值 2 或缺少這個位元組是協定錯誤（測試在 QW41）。
+- QW8：具名測試（case file）：協定版本 2：`load` 帶模型目錄、語言 `Chinese` 與 cache 上限，往返後相同；`load` 不含 dylib 路徑；`transcribe` 與 `text` 框除了標頭的版本欄位，內容與版本 1 位元組相同；版本 1 的既有 C6 列仍通過。OD11 修訂：`load` 最後的 audio encoder 位元組一律送 `1`，`0`、`2` 或缺少／多餘位元組為協定錯誤（測試在 QW41）。
 - QW9：具名測試（case file）：裁切：開頭與結尾的非人聲部分裁掉，兩端各保留 200 ms；人聲從第 0 個樣本開始或到最後一個樣本結束時不越界。
 - QW32：具名測試（2026-11-25 Owner 決定，Behavior 11 載入提示；同日主 session 決定提示延到第一個暫定文字）：假子程序延遲 `ready`。延遲期間（假子程序已收到 `load`）：浮動條文字是「Qwen 載入中…」，沒有送字。假子程序很快回 `ready`、第一次解碼延遲：解碼期間浮動條仍是提示，沒有送字；第一個暫定文字取代提示。正向對照：同一個 session 的第二次錄音，錄音開始前子程序已 `ready`，解碼延遲期間浮動條文字是空字串；子程序卸載後同一個 session 再錄音，提示再次出現。第一個預覽結果清理後為空時，提示繼續顯示；有暫定文字後再回空結果，提示不再出現。延遲期間放開：浮動條是「辨識中」，送出的只有定稿文字；延遲期間按 Esc：浮動條隱藏。假子程序延遲後回 `error`：提示消失。選用 SenseVoice（版本 1 假子程序，同樣延遲 `ready`）：延遲期間浮動條文字是空字串；選用 Breeze：不顯示提示。同一次錄音已有暫定文字後，子程序重新啟動時，浮動條保留該文字，不顯示提示。選用 Qwen 的提示期間改選 SenseVoice：提示消失。
 
-- QW38：具名測試（假子程序）：Stage 5 D1。`DecisionSourceSwitch`：選 `shared-qwen-helper` 時立即有 coordinator，不載入 `ClefMini`；換來源時丟掉舊的 coordinator（S2）；`ClefMini` 載入期間改成共用：載入完成後不用 `ClefMini`，改用共用（S4）；開關關閉時不改變；正向對照：來源一直是 `ClefMini` 時，載入完成後用它。`SharedHelperDecider`：旁邊的路由器選 Breeze 且語音總開關關閉時，選字仍啟動 Qwen 子程序 1 次並送出 `score`；路由器 `refresh()` 回收子程序後，下一個選字再啟動 1 次（不是失敗，所以不等 120 秒）。
-- QW41：具名測試（假子程序）：Stage 5 D4 協定。版本 2 `load` 的 audio encoder 位元組 0 與 1 往返後相同；值 2、缺少這個位元組都是協定錯誤。`loadForDecision` 的啟動送 0；`load()`、定稿、預覽的啟動送 1（假子程序紀錄 `qwenmodel audio=`）。選字啟動之後的定稿不重新啟動（同一個子程序）。
-- QW42：具名測試：Stage 5 D4 的 `memoryLimit`。`weightBytes` 由手寫的 safetensors 標頭分出 encoder 與其他（含 `thinker.` 前綴；`__metadata__` 不計；兩個檔相加）；壞的標頭（長度 0、超過 16 MiB、不是 JSON、offset 反向、檔案不存在）回 nil；`memoryLimitBytes` = 張量位元組 ＋ 92,000,000。子程序原始碼（靜態）：`memoryLimit` 在任何 `eval` 之前設定；沒有 `eval(model)`；encoder 載入時依序是放入、提高 `memoryLimit`、計算、清 cache。真實子程序（有 `xcodebuild` 建置與模型時才跑）：只為選字啟動時，`ready` 後的 `phys_footprint` 比語音啟動時少 ≥ 100 MB；之後的第一個 `transcribe` 回傳 `text`。 Stage 5 驗證補測：標頭剛好 16 MiB 時接受。真實子程序（另需 macOS 語音 Tingting）：一句合成語音（Tingting 念的固定 13 字中文）在只為選字啟動後與語音啟動後都辨識到 3 個字元編輯以內，且兩者文字相同。只為選字啟動後，40 個 3 候選的 `score` 期間，生命週期峰值比 `ready` 時多不到 92,000,000 B ＋ encoder 張量位元組的一半。
+- ~~QW38~~：已刪除（2026-12-02，OD11 完整移除 Decision model 與 `DecisionSourceSwitch`／`SharedHelperDecider`，ID 不重用）。
+- QW41（OD11 修訂）：具名測試：版本 2 `load` 的 audio encoder 位元組一律送 `1` 並往返相同；`0`、`2`、缺少或多餘位元組皆回 `malformedPayload(.load)`；已移除的 `0x03`（`score`）／`0x84`（`scores`）框標頭回 `unknownType` 協定錯誤。
+- QW42（OD11 修訂）：具名測試：`weightBytes` 由手寫的 safetensors 標頭分出 encoder 與其他（含 `thinker.` 前綴；`__metadata__` 不計；兩個檔相加）；壞的標頭（長度 0、超過 16 MiB、不是 JSON、offset 反向、檔案不存在）回 nil，剛好 16 MiB 時接受；`memoryLimitBytes` = 全模型張量位元組 ＋ 92,000,000。子程序原始碼（靜態）：`memoryLimit` 在任何 `eval` 之前設定；沒有 `eval(model)`；不再延遲載入 encoder（`pendingEncoder` 已移除）。真實子程序（有 `xcodebuild` 建置、4-bit 模型與 macOS 語音 Tingting 時才跑）：語音啟動後將合成中文句辨識到 3 個字元編輯以內。
 
 ### Failure and retry
 - QW10：具名測試：模型目錄不存在或檔案不全：請求拋出可讀錯誤（不含家目錄絕對路徑），不改用 Breeze 或 SenseVoice；之後的預覽不啟動子程序（Spec 033 Behavior 6）；補齊後下一個定稿成功。檔案缺少時，預覽不啟動子程序；補齊檔案後，下一個預覽可以啟動子程序，因為沒有發生子程序失敗，Spec 033 Behavior 6 不適用（2026-11-24 主 session 決定）。
@@ -676,13 +676,13 @@ Owner 決定（2026-11-25）：
 - QW16：具名測試：子程序在兩段之間被外部 `kill -9`：下一段寫入得到 `EPIPE`，測試程序沒有因 SIGPIPE 結束，整句失敗；之後的定稿重啟並成功。
 - QW17：具名測試：所有段都回傳空文字：結果為空、不送字、不顯示錯誤；只有部分段為空：其他段照接合規則串接。
 - QW18：具名測試（case file）：錄音 ≥ 15 個框格時，人聲 7 個框格（140 ms）擋掉、8 個框格（160 ms）送出。v2 的其他邊界兩側各一個 case：錄音 49 與 50 個框格（短錄音規則與一般規則）；短錄音「最大框格能量 − 雜訊底」5 dB 擋掉、7 dB 送出；短錄音人聲框格數在 ⌈框格數 ÷ 2⌉ 兩側。錄音不到一個框格（< 320 樣本）時不送請求、不崩潰。
-- QW30：具名測試：選字准入（Behavior 16，純邏輯）：子程序「不存在」時，立即用原本的候選順序，並要求背景啟動 1 次；「啟動中」時立即用原本順序，不再要求啟動；只有「ready」時才交給子程序。不含：選字協定、輸入法接線、按鍵不阻擋的端對端測試（Stage 2 另訂 ID）。2026-11-25 加「忙碌」：用原本順序，不要求啟動。
-- QW33：具名測試（case file `qwen-decision-frame-cases.json`）：Stage 4 的 `score`／`scores` 框：1 個與 8 個候選、含中文與空字串的候選、−∞ 分數往返後相同；9 個候選、內容超過 16,384 位元組在送出前拋錯；分數數與請求不符、版本 1 讀取端收到 `score` 或 `scores` 都是協定錯誤。
-- QW34：具名測試（假子程序）：選字的設定與路由（Stage 4 第 2 項），以及 2026-11-25 的決定規則、恢復與暖機：決定規則用假子程序回傳的指定分數（λ、懲罰正負號、同分取前、只送前 5 個、1 個候選不送、前綴是 prompt 加 context）；選字造成的失敗後 119 秒不啟動、120 秒啟動 1 次（兩個選字也只 1 次）、啟動或暖機再失敗再等 120 秒、預覽仍被擋；語音造成的失敗後 600 秒仍不啟動、定稿可以；暖機在 `ready` 後、第一個真正選字前送 1 個 `score`，期間選字用原本順序，不寫紀錄，`load()` 不暖機；`loadForDecision` 之後超過 T 的定稿有完整期限。原有內容：選 `shared-qwen-helper`、語音引擎 Qwen、子程序不存在：選字立即回傳原本順序（假子程序延遲 `ready` 1,500 ms，選字在 200 ms 內回傳），子程序只啟動 1 次；啟動中再選字：原本順序，不再啟動；`ready` 後：子程序收到 1 個 `score`，依分數選出的候選被套用。語音引擎不是 Qwen 時：0 次啟動、原本順序（正向對照：同一測試改選 Qwen 後啟動 1 次）。選字遇到子程序異常結束：原本順序，之後的選字不重新啟動，定稿可以重新啟動並成功。 Stage 5 修訂：「語音引擎不是 Qwen 時：0 次啟動」由 QW38 取代（D1）；「語音造成的失敗後 600 秒仍不啟動」由 QW39 取代（D2）。
-- QW35：具名測試（假子程序）：優先規則（Stage 4 第 3 項）。2026-11-25 加：選字期限用 decider 的值（注入 0.3 秒、子程序 T 10 秒，逾時回收）；預設 2 秒（卡住的請求在 1.9–10 秒間失敗）；兩個同時的選字只送一個；`error` 回應保留子程序。原有內容：定稿在途（假子程序延遲 `text` 800 ms）時選字：立即回傳原本順序，子程序沒收到 `score`；選字在途（延遲 `scores` 500 ms）時定稿：定稿只等這一個選字，成功送字；選字會重設閒置計時器：選字前設定的計時器觸發時不結束子程序，選字後設定的計時器觸發時結束子程序（`helper_exit reason=idle`）。 Stage 5 驗證補測：競態測試改為確定性。測試用的 hook（`beforeCallerResumes`，在 queue 上，請求算完成之後、呼叫者繼續之前；正式版是 nil）讀選字看到的狀態：20 個定稿與 20 個 `score` 都是 `ready`。正向對照：定稿在途時是 `busy`。
+- ~~QW30~~：已刪除（2026-12-02，OD11 完整移除 Decision model，ID 不重用）。
+- ~~QW33~~：已刪除（2026-12-02，OD11 移除 `score` 0x03／`scores` 0x84 框；收到回 `unknownType` 協定錯誤，ID 不重用）。
+- ~~QW34~~：已刪除（2026-12-02，OD11 移除共用子程序選字，ID 不重用）。
+- ~~QW35~~：已刪除（2026-12-02，OD11 移除共用子程序選字優先規則，ID 不重用）。
 
-- QW39：具名測試（假子程序）：Stage 5 D2。定稿的請求崩潰後：選字 119 秒不啟動、120 秒啟動 1 次；定稿的啟動失敗後同樣；選字造成的失敗後再有定稿的啟動失敗：從定稿的失敗重新計時（119 秒不啟動、120 秒啟動）。選字被拒絕的啟動不重新計時（60 秒被拒，120 秒啟動）。預覽仍被擋；定稿仍可以重新啟動。 Stage 5 驗證補測：定稿的請求崩潰後，下一個定稿重新啟動並成功，子程序正常結束；崩潰後 10 秒的選字立即啟動（成功載入與正常結束清除計時）。
-- QW40：具名測試：Stage 5 D3 檔案檢查。合格：必要檔、`tokenizer.json`、manifest 的 variant 正確、大小相等。不合格各一個：沒有 `tokenizer.json`、沒有 manifest、variant 不同、manifest 不是 JSON、大小多 1 B、大小少 1 B、缺必要檔、沒有 `.safetensors`。`preferredDirectory` 只在合格時選新目錄。輸入法每次啟動重新判斷（假子程序紀錄目錄名）：沒有新目錄時是 4-bit；放好新目錄後的下一次啟動是新目錄；新目錄的大小不符時回到 4-bit。 Stage 5 驗證補測：設定畫面的「已就緒」（`qwenModelReadiness(modelsRoot:)`）看選中的目錄：只有合格的 8-bit 目錄時是已就緒；合格但唯讀的 8-bit 目錄、旁邊有可寫的 4-bit 目錄時是不可寫；8-bit 目錄不合格時看 4-bit 目錄。真實子程序與 `TAIPO_QWEN_AUDIO8_DIR` 指定的 8-bit 目錄（兩者都有才跑；另需 macOS 語音 Tingting）：語音啟動與只為選字啟動都能載入，並把 QW42 的合成語音辨識到 3 個字元編輯以內；語音啟動 `ready` 時的 `phys_footprint` 比 4-bit 目錄少 ≥ 100 MB。
+- ~~QW39~~：已刪除（2026-12-02，OD11 移除選字失敗後重啟節流，ID 不重用）。
+- QW40：具名測試：Stage 5 D3 檔案檢查。合格：必要檔、`tokenizer.json`、manifest 的 variant 正確、大小相等。不合格各一個：沒有 `tokenizer.json`、沒有 manifest、variant 不同、manifest 不是 JSON、大小多 1 B、大小少 1 B、缺必要檔、沒有 `.safetensors`。`preferredDirectory` 只在合格時選新目錄。輸入法每次啟動重新判斷（假子程序紀錄目錄名）：沒有新目錄時是 4-bit；放好新目錄後的下一次啟動是新目錄；新目錄的大小不符時回到 4-bit。 Stage 5 驗證補測：設定畫面的「已就緒」（`qwenModelReadiness(modelsRoot:)`）看選中的目錄：只有合格的 8-bit 目錄時是已就緒；合格但唯讀的 8-bit 目錄、旁邊有可寫的 4-bit 目錄時是不可寫；8-bit 目錄不合格時看 4-bit 目錄。真實子程序與 `TAIPO_QWEN_AUDIO8_DIR` 指定的 8-bit 目錄（兩者都有才跑；另需 macOS 語音 Tingting）：語音啟動能載入，並把合成語音辨識到 3 個字元編輯以內；語音啟動 `ready` 時的 `phys_footprint` 比 4-bit 目錄少 ≥ 100 MB。
 
 ### Budget
 - QW19：[measure] 準確度：Swift 子程序強制中文，Tier 1 三個資料集照 Stage 0 條件 1、2 判定。指令：`taipo-asr score --tier public_tier1 --compare sensevoice-int8-zh:<Qwen 引擎名>`。
@@ -694,17 +694,17 @@ Owner 決定（2026-11-25）：
 - QW25：[measure] 擋門不誤擋：Tier 1 三個資料集，擋門開啟相對關閉，整句被擋掉的句數為 0，ΔMER 95% CI 含 0 或為正。
 - QW26：[measure] `s2twp` 不誤改：`common_voice_zh_tw` 上「Qwen ＋ `s2twp`」的 MER ≤「Qwen 不轉換、只對參考文字計分」的 MER ＋ 0.2 pp。
 
-- QW43：[measure] Stage 5 D4 記憶體與延遲（資訊，不設新門檻；QW20 的 1,300 MB 仍適用）：`taipo-bench decision-shared`，真實 `TaipoQwenHelper`，encoder 8-bit 目錄。(a) 只為選字啟動、跑選字語料時，子程序的生命週期峰值；(b) 之後第一個語音請求（公開語料 `ascmix_0011`，4.86 秒）後的生命週期峰值與延遲。對照：語音啟動後跑同一工作量。兩種啟動交替至少 5 輪。另報選字延遲（QW36 的量法）在較低的 `memoryLimit` 下是否變慢。
+- ~~QW43~~：已刪除（2026-12-02，OD11 移除延遲載入 encoder 與 `decision-shared`，ID 不重用）。
 - QW44：[measure] Stage 5 D3 準確度：正式子程序，Tier 1 三個資料集，encoder 8-bit 對 4-bit 的 ΔMER 95% CI（paired bootstrap 10,000 次、seed 2026）。判定：三個 CI 的下界都 > −1.0 pp（推論建議值，與 Stage 0 parity 門檻相同）。對照：4-bit 目錄經新載入程式的文字，與 Stage 2 的 `qwen3-asr-0.6b-mlx4` 結果逐句相同。
 - QW45：[measure] Stage 5 D3 腳本可重現：同一來源跑兩次，`model.safetensors` 的 sha256 相同；所有張量與記憶體研究的 E8 逐一相同；未量化的張量與來源逐一相同。
 
 ### Observability
 - QW27：具名測試：Qwen 的紀錄只含 Behavior 13 所列欄位，不含辨識文字、音訊、家目錄絕對路徑；`TaipoQwenHelper` 原始碼不含 `Logger`、`print`、`NSLog`、`FileHandle`、`fputs`、`fwrite`、`fprintf`、`stderr`、`stdout`、`.write(`、`createFile`、`fopen`、`FileManager` 呼叫（靜態檢查；2026-11-25 擴大）；正向對照：`VoiceReport.text` 仍為定稿文字。
 - QW28：[manual] Owner 真機：說一句中英混說，送出繁體與原本大小寫的英文；按住右 Shift 3 秒不說話，不送字；閒置 120 秒後 log 有 `helper_exit reason=idle`，且 `pgrep -x TaipoQwenHelper` 沒有輸出；log 中沒有辨識文字。
-- QW29：[measure] decision model 不退化：Spec 033 與本 spec 的套件變更前後，以 `taipo batch`（`TAIPO_TOP=5`）跑 `Tests/TaipoDecisionTests/Cases/eval-corpus.tsv`，前 5 名逐筆相同。
-- QW31：[measure] 方案 C 閒置（OD11 (c)）：只打字、不說話，使子程序因選字啟動；閒置 120 秒後子程序不存在，輸入法程序 `phys_footprint` ≤ 第一次使用前的基準 ＋ 20 MB（同 QW21 的量法）。量法（Stage 4，安裝後）：(1) 設 `decisionModelEnabled = 1`、`decisionModelSource = shared-qwen-helper`、實驗引擎 Qwen，然後重新啟動輸入法程序（程序內卸載 `ClefMini` 會殘留記憶體，所以不能在同一個程序內切換後量）。(2) 打字前以 `footprint -p` 記錄輸入法程序的基準。(3) 只打字（不按右 Shift），打出會觸發選字的拼音，直到 `pgrep -x TaipoQwenHelper` 有輸出；每 2 秒記錄兩個程序的 `phys_footprint`。(4) 停止打字，等 `pgrep` 沒有輸出（約 120 秒）。(5) 判定：子程序不存在，輸入法程序 ≤ 基準 ＋ 20 MB。只記錄數字。
-- QW36：[measure] 共用選字的準確度與延遲（OD11 (a)）：`taipo-bench decision-shared`（Stage 4 第 5 項）跑 Spec 004 公開語料 `Tests/TaipoDecisionTests/Cases/eval-corpus.tsv`：真實 `TaipoQwenHelper`（設定 G）的正確率減 `ClefMini`（Qwen3-0.6B）的正確率，配對 bootstrap（10,000 次、seed 2026）95% CI 下界 ≥ −1.0 pp；輸入法端量的一次選字來回 p95 ≤ 300 ms（Spec 004 D13）。延遲只在區塊起訖的 1 分鐘 load ≤ 6 時判定，否則標 PENDING。
-- QW37：[measure] 只打字時的記憶體（資訊，不設門檻，供 Owner 決定是否移除 `ClefMini`）：同一個 `taipo-bench decision-shared` 執行中，子程序 `ready` 後、第一次選字前的 `phys_footprint`（常駐），與整個語料期間的最大值；對照 `ClefMini` 在同一工具中的輸入法程序增量。另報 audio encoder 權重占子程序常駐的比例。MB = 10^6 B。
+- ~~QW29~~：已刪除（2026-12-02，OD11 移除 Decision model；`eval-corpus.tsv` 已移至 `Tests/TaipoIMETests/Cases/eval-corpus.tsv`，ID 不重用）。
+- ~~QW31~~：已刪除（2026-12-02，OD11 移除共用選字，ID 不重用）。
+- ~~QW36~~：已刪除（2026-12-02，OD11 移除 `decision-shared`，ID 不重用）。
+- ~~QW37~~：已刪除（2026-12-02，OD11 移除 `ClefMini` 與 `decision-shared`，ID 不重用）。
 
 
 ### Test plan
@@ -770,29 +770,7 @@ QW5 的列（示意字串，不是轉錄結果）：
 | QW5 | all-empty | 空｜空 | 空字串 |
 <!-- test-plan:end -->
 
-QW33 的列（Stage 4 選字協定框；候選是示意字串）：
-
-<!-- test-plan:start Tests/TaipoVoiceTests/Cases/qwen-decision-frame-cases.json -->
-| ID | Case | Given | Expect |
-| --- | --- | --- | --- |
-| QW33 | score-one-candidate | 版本 2 `score`：前綴與 1 個候選（示意） | 往返後相同；標頭版本 2、型別 0x03 |
-| QW33 | score-eight-candidates | 8 個候選：中文、英文、4 位元組 UTF-8 字元與空字串（示意） | 往返後相同，順序不變 |
-| QW33 | score-empty-prefix | 前綴是空字串、2 個候選 | 往返後相同 |
-| QW33 | score-zero-candidates | 0 個候選 | 送出前拋錯 |
-| QW33 | score-nine-candidates | 9 個候選（上限 8） | 送出前拋錯 |
-| QW33 | score-payload-at-cap | 內容剛好 16,384 位元組（ASCII 前綴補滿） | 接受，往返後相同 |
-| QW33 | score-payload-over-cap | 內容 16,385 位元組 | 送出前拋錯；讀取端看到這個長度也拒絕 |
-| QW33 | scores-roundtrip | 版本 2 `scores`：−1.5、−∞、0、−123.456，推論 12.5 ms | 往返後位元相同（−∞ 原樣） |
-| QW33 | scores-count-mismatch | 請求 4 個候選，回應 3 個分數 | 協定錯誤 |
-| QW33 | scores-malformed-length | `scores` 內容長度不是 12 ＋ 8 × 分數數 | 協定錯誤 |
-| QW33 | v1-reader-score | 標頭版本 1、型別 0x03（`score`） | 版本 1 讀取端：未知型別（協定錯誤） |
-| QW33 | v1-reader-scores | 標頭版本 1、型別 0x84（`scores`） | 版本 1 讀取端：未知型別（協定錯誤） |
-| QW33 | score-reader-valid | 讀取端：手寫的 `score` 內容，宣告 2 個候選，長度剛好（正向對照） | 接受 |
-| QW33 | score-reader-zero-count | 讀取端：手寫的 `score` 內容宣告 0 個候選 | 協定錯誤 |
-| QW33 | score-reader-nine-count | 讀取端：手寫的 `score` 內容宣告並帶 9 個候選（上限 8） | 協定錯誤 |
-| QW33 | score-reader-trailing-byte | 讀取端：手寫的 `score` 內容在最後一個候選後多 1 個位元組 | 協定錯誤 |
-| QW33 | scores-body-too-long | 讀取端：`scores` 宣告 1 個分數，但帶 2 個 f64 | 協定錯誤 |
-<!-- test-plan:end -->
+QW33 的 case file `qwen-decision-frame-cases.json` 已隨 OD11（2026-12-02）移除。
 
 ## Open Decisions（2026-11-24 定案，見各項）
 

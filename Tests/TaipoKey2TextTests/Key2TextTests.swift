@@ -362,16 +362,21 @@ func installScriptBundlesKey2TextHelper() throws {
         == "/A.app/Contents/Helpers/TaipoKey2TextHelper")
 }
 
-@Test("KX27: the IME registers the Key2Text switch observer and its first refresh at top level, wires whole-sentence mode and 200 ms commit-wait on Enter/punctuation, and a pause asks shouldConvert before the decision rerank")
+@Test("KX27: the IME registers the Key2Text switch observer and its first refresh at top level, wires whole-sentence mode and 200 ms commit-wait on Enter/punctuation, and links no Decision model")
 func imeWiring() throws {
     let main = try String(contentsOf: repoRoot.appendingPathComponent("Sources/TaipoIMEApp/main.swift"), encoding: .utf8)
-    // Brace depth 0: not nested inside another observer's closure (the Stage 1 wiring bug had the
-    // lines at column 0 but inside the DecisionSettings closure).
+    // Brace depth 0: not nested inside another observer's closure.
     #expect(try topLevel(main, "DistributedNotificationCenter.default().addObserver(forName: Key2TextSettings.changed"))
     #expect(try topLevel(main, "\nMainActor.assumeIsolated { Key2TextState.refresh() }\n"))
-    // Positive controls: the decision refresh exists both nested (in its observer) and at top level.
-    #expect(try topLevel(main, "MainActor.assumeIsolated { DecisionState.refresh() }\n// Spec 043"))
-    #expect(try !topLevel(main, "    MainActor.assumeIsolated { DecisionState.refresh() }\n}"))
+    // Positive controls: VoiceState.refresh exists both nested (in its observer) and at top level.
+    #expect(try topLevel(main, "\nMainActor.assumeIsolated { VoiceState.refresh() }\n"))
+    #expect(try !topLevel(main, "    MainActor.assumeIsolated { VoiceState.refresh() }\n}"))
+    // OD11: Decision model is completely removed from IME and Settings App.
+    #expect(!main.contains("import TaipoDecision"))
+    #expect(!main.contains("DecisionState"))
+    let settings = try String(contentsOf: repoRoot.appendingPathComponent("Sources/TaipoSettingsApp/TaipoSettingsApp.swift"), encoding: .utf8)
+    #expect(!settings.contains("import TaipoDecision"))
+    #expect(!settings.contains("ClefMini"))
     // Whole-sentence session wiring and 200 ms commit-wait delegated to Key2TextPolicy.finishBeforeCommit.
     #expect(main.contains("wholeSentenceKey2Text: { MainActor.assumeIsolated { Key2TextState.client != nil } }"))
     let commitWaitCall = try #require(main.range(of: "finishKey2TextBeforeCommitIfNeeded(for: key)"))
@@ -387,11 +392,7 @@ func imeWiring() throws {
     let policy = try #require(main.range(of: "guard Key2TextPolicy.shouldConvert(session) else { return }"))
     let insert = try #require(main.range(of: "session.insertGenerated(answer.text, ifBuffer: buffer)",
                                          range: policy.upperBound ..< main.endIndex))
-    let rerank = try #require(main.range(of: "guard let coordinator = DecisionState.coordinator else { return }"))
-    #expect(noResend.lowerBound < policy.lowerBound && policy.lowerBound < insert.lowerBound && insert.lowerBound < rerank.lowerBound)
-    // Behavior 11: the Key2Text branch returns before the decision rerank.
-    let branch = main[insert.lowerBound ..< rerank.lowerBound]
-    #expect(branch.contains("\n                    return\n                }\n                DecisionState.refresh()"))
+    #expect(noResend.lowerBound < policy.lowerBound && policy.lowerBound < insert.lowerBound)
     // Behavior 8: turning the switch off ends the helper.
     let state = try #require(main.range(of: "enum Key2TextState {"))
     let stateEnd = try #require(main.range(of: "/// Spec 012: the microphone", range: state.upperBound ..< main.endIndex))

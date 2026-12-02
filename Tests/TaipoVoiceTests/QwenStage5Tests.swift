@@ -116,23 +116,23 @@ struct QwenStage5Tests {
         #expect(VoiceSettings.qwenModelReadiness(modelsRoot: root) == .ready, "positive control: the 4-bit one when the 8-bit one is invalid")
     }
 
-    // MARK: QW41 (D4) load byte
+    // MARK: QW41 (OD11) load byte & removed score frames
 
-    @Test("QW41: the version 2 load frame ends with the audio-encoder byte: 1 and 0 round-trip; 2, a missing byte and an extra byte are malformed")
+    @Test("QW41 (OD11): version 2 load always sends audio-encoder byte 1; 0, 2, missing and extra bytes are malformed; removed score (0x03) and scores (0x84) headers are rejected as unknownType")
     func qw41LoadByte() throws {
-        for encoder in [true, false] {
-            let load = VoiceHelperFrame.QwenLoadRequest(modelDirectory: "/m", language: "Chinese",
-                                                        cacheLimitBytes: 7, audioEncoder: encoder)
-            let payload = Array(try VoiceHelperFrame.encodeQwenLoad(id: 1, load)[VoiceHelperFrame.headerSize...])
-            #expect(payload.last == (encoder ? 1 : 0))
-            #expect(try VoiceHelperFrame.decodeQwenLoad(payload) == load)
-        }
-        #expect(VoiceHelperFrame.QwenLoadRequest(modelDirectory: "/m", language: "Chinese", cacheLimitBytes: 7).audioEncoder,
-                "the default loads the encoder")
-        let good = Array(try VoiceHelperFrame.encodeQwenLoad(
-            id: 1, .init(modelDirectory: "/m", language: "Chinese", cacheLimitBytes: 7))[VoiceHelperFrame.headerSize...])
-        for bad in [Array(good.dropLast()) + [2], Array(good.dropLast()), good + [0]] {
+        let load = VoiceHelperFrame.QwenLoadRequest(modelDirectory: "/m", language: "Chinese", cacheLimitBytes: 7)
+        let payload = Array(try VoiceHelperFrame.encodeQwenLoad(id: 1, load)[VoiceHelperFrame.headerSize...])
+        #expect(payload.last == 1)
+        #expect(try VoiceHelperFrame.decodeQwenLoad(payload) == load)
+        for bad in [Array(payload.dropLast()) + [0], Array(payload.dropLast()) + [2], Array(payload.dropLast()), payload + [1]] {
             #expect(throws: VoiceHelperProtocolError.malformedPayload(.load)) { _ = try VoiceHelperFrame.decodeQwenLoad(bad) }
+        }
+        for removedType: UInt8 in [0x03, 0x84] {
+            var header = VoiceHelperFrame.encodeHeader(.init(type: .load, requestID: 1, length: 0), version: VoiceHelperFrame.qwenVersion)
+            header[5] = removedType
+            #expect(throws: VoiceHelperProtocolError.unknownType(removedType)) {
+                _ = try VoiceHelperFrame.decodeHeader(header, version: VoiceHelperFrame.qwenVersion)
+            }
         }
     }
 
@@ -179,7 +179,7 @@ struct QwenStage5Tests {
         }
     }
 
-    @Test("QW42: memoryLimit = resident tensor bytes + 92,000,000 B: the full 4-bit model (708,124,672 B) gives 800,124,672 B (setting G); a decision-only start counts only the non-encoder bytes")
+    @Test("QW42: memoryLimit = resident tensor bytes + 92,000,000 B: the full 4-bit model (708,124,672 B) gives 800,124,672 B (setting G); smaller weights scale linearly and negative sizes clamp to the margin")
     func qw42MemoryLimit() {
         #expect(QwenModelFiles.memoryLimitMarginBytes == 92_000_000)
         #expect(QwenModelFiles.memoryLimitBytes(residentWeightBytes: 708_124_672) == 800_124_672)
@@ -336,49 +336,11 @@ private let ttsMaxDistance = 3
 /// compete for the GPU.
 @Suite("Spec 034 Stage 5: the built helper", .serialized)
 struct QwenStage5RealHelperTests {
-    @Test("QW42 (built TaipoQwenHelper, installed 4-bit model): a decision-only start is at least 100 MB (10^6 B) smaller in phys_footprint than a full start, still scores, and its first voice request loads the encoder and transcribes a generated tone",
-          .enabled(if: stage5RealHelperReady, "build Packages/TaipoQwenHelper with xcodebuild and install the Qwen3-ASR model first"),
-          .timeLimit(.minutes(3)))
-    func qw42DecisionOnlyStartIsSmaller() async throws {
-        let dir = try tempDir("real")
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let helper = try helperApp(in: dir)
-
-        func start(decisionOnly: Bool) async throws -> (Qwen3ASRRecognizer, Int32, UInt64) {
-            let pids = PidLog()
-            let qwen = Qwen3ASRRecognizer(modelDirectory: VoiceSettings.qwenModelDirectory,
-                                          helper: VoiceHelperConfiguration(executableURL: helper),
-                                          scheduleIdle: { _, _ in {} }, onLog: { pids.take($0) })
-            if decisionOnly { try await qwen.loadForDecision() } else { try await qwen.load() }
-            let pid = try #require(pids.current)
-            return (qwen, pid, try #require(footprint(pid)))
-        }
-
-        let (full, _, fullBytes) = try await start(decisionOnly: false)
-        await full.unloadAndWait()
-        let (decision, pid, decisionBytes) = try await start(decisionOnly: true)
-        #expect(decisionBytes + 100_000_000 <= fullBytes, "decision-only \(decisionBytes) B, full \(fullBytes) B")
-        let scores = try #require(try await decision.scoreIfReady(prefix: DecisionPolicy.languagePrompt,
-                                                                  texts: ["今天天氣很好", "金天天氣很好"], timeout: 10))
-        #expect(scores.count == 2 && scores.allSatisfy(\.isFinite))
-        // 1.8 s of a −30 dB square wave, then 0.2 s at −80 dB: loud enough for the Qwen speech gate, so
-        // the request reaches the helper (generated, not speech).
-        var tone: [Float] = []
-        for (frames, db) in [(90, -30.0), (10, -80.0)] {
-            let a = Float(pow(10, db / 20))
-            for i in 0 ..< frames * 320 { tone.append(i % 2 == 0 ? a : -a) }
-        }
-        _ = try await decision.transcribe(tone)
-        let after = try #require(footprint(pid))
-        #expect(after > decisionBytes + 100_000_000, "the encoder is loaded: \(after) B")
-        await decision.unloadAndWait()
-    }
-
-    @Test("QW42 (built TaipoQwenHelper, installed 4-bit model, macOS voice Tingting): the first voice request after a decision-only start uses the real encoder: a synthetic Chinese phrase is transcribed within 3 character edits, and as the voice-started helper transcribes it",
+    @Test("QW42 (built TaipoQwenHelper, installed 4-bit model, macOS voice Tingting): a voice start loads the full model including audio_tower and transcribes a synthetic Chinese phrase within 3 character edits",
           .enabled(if: stage5RealHelperReady && FileManager.default.isExecutableFile(atPath: sayURL.path),
                    "build Packages/TaipoQwenHelper with xcodebuild and install the Qwen3-ASR model first"),
           .timeLimit(.minutes(3)))
-    func qw42DecisionStartTranscribesLikeVoiceStart() async throws {
+    func qw42VoiceStartTranscribesSyntheticPhrase() async throws {
         let dir = try tempDir("tts")
         defer { try? FileManager.default.removeItem(at: dir) }
         let helper = try helperApp(in: dir)
@@ -389,54 +351,12 @@ struct QwenStage5RealHelperTests {
         let voiceText = try await voice.transcribe(samples)
         await voice.unloadAndWait()
 
-        let decision = realQwen(helper, model: VoiceSettings.qwenModelDirectory)
-        try await decision.loadForDecision()
-        #expect(try await decision.scoreIfReady(prefix: DecisionPolicy.languagePrompt, texts: ["今天天氣很好", "金天天氣很好"],
-                                                timeout: 10)?.count == 2)
-        let decisionText = try await decision.transcribe(samples)
-        #expect(decision.helperLaunches == 1, "the decision's helper served the voice request")
-        await decision.unloadAndWait()
-
-        let voiceDistance = ttsDistance(voiceText), decisionDistance = ttsDistance(decisionText)
-        // Counts and a Bool only: never the recognized text.
-        let same = decisionText == voiceText
-        print("QW42 tts edits voice=\(voiceDistance) decision=\(decisionDistance) of \(ttsPhrase.count); same=\(same)")
+        let voiceDistance = ttsDistance(voiceText)
+        print("QW42 tts edits voice=\(voiceDistance) of \(ttsPhrase.count)")
         #expect(voiceDistance <= ttsMaxDistance, "voice start: \(voiceDistance) edits, \(voiceText.count) characters")
-        #expect(decisionDistance <= ttsMaxDistance, "decision-only start: \(decisionDistance) edits, \(decisionText.count) characters")
-        #expect(same, "the same text from both starts")
     }
 
-    @Test("QW42 (built TaipoQwenHelper, installed 4-bit model): a decision-only start applies the decision-only memoryLimit (non-encoder tensor bytes + 92,000,000 B): across 40 score requests of 3 short candidates, the lifetime peak phys_footprint grows less than the 92,000,000 B margin plus half the encoder's tensor bytes over the footprint at ready (a limit that counts the encoder lets the cache grow by the encoder's bytes more)",
-          .enabled(if: stage5RealHelperReady, "build Packages/TaipoQwenHelper with xcodebuild and install the Qwen3-ASR model first"),
-          .timeLimit(.minutes(3)))
-    func qw42DecisionOnlyMemoryLimit() async throws {
-        let bytes = try #require(QwenModelFiles.weightBytes(files: QwenModelFiles.weightFiles(in: VoiceSettings.qwenModelDirectory)))
-        let bound = Int64(QwenModelFiles.memoryLimitMarginBytes + bytes.audioEncoder / 2)
-        let dir = try tempDir("limit")
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let helper = try helperApp(in: dir)
-        let pids = PidLog()
-        let qwen = realQwen(helper, model: VoiceSettings.qwenModelDirectory, pids: pids)
-        try await qwen.loadForDecision()
-        let pid = try #require(pids.current)
-        let atReady = try #require(usage(pid))
-        let ready = atReady.now
-        // Illustrative candidates; the prefix and the lengths vary so the cache sees several shapes.
-        let unit = ["今天天氣很好", "金天天氣很好", "今天天汽很好"]
-        for round in 0 ..< 40 {
-            let texts = unit.map { String(repeating: $0, count: 1 + round % 2) }
-            let prefix = DecisionPolicy.languagePrompt + String(repeating: "上下文", count: round % 5)
-            let scores = try #require(try await qwen.scoreIfReady(prefix: prefix, texts: texts, timeout: 10))
-            #expect(scores.count == 3)
-        }
-        let peak = try #require(usage(pid)).peak
-        await qwen.unloadAndWait()
-        let growth = Int64(peak) - Int64(ready)
-        print("QW42 decision-only ready=\(ready) B peak_at_ready=\(atReady.peak) B peak=\(peak) B growth=\(growth) B bound=\(bound) B")
-        #expect(growth < bound, "ready \(ready) B, lifetime peak \(peak) B, growth \(growth) B, bound \(bound) B")
-    }
-
-    @Test("QW40 (built TaipoQwenHelper, an 8-bit directory in TAIPO_QWEN_AUDIO8_DIR): the helper quantizes audio_tower as the file says: a voice start and a decision-only start both load the 8-bit directory and transcribe a synthetic Chinese phrase within 3 character edits; the voice start's footprint at ready is at least 100 MB (10^6 B) below the 4-bit one's",
+    @Test("QW40 (built TaipoQwenHelper, an 8-bit directory in TAIPO_QWEN_AUDIO8_DIR): the helper quantizes audio_tower as the file says: a voice start loads the 8-bit directory and transcribes a synthetic Chinese phrase within 3 character edits; its footprint at ready is at least 100 MB (10^6 B) below the 4-bit one's",
           .enabled(if: stage5Audio8Ready && FileManager.default.isExecutableFile(atPath: sayURL.path),
                    "build Packages/TaipoQwenHelper with xcodebuild and set TAIPO_QWEN_AUDIO8_DIR to a directory made by scripts/qwen/make-audio8-model.py"),
           .timeLimit(.minutes(3)))
@@ -454,14 +374,9 @@ struct QwenStage5RealHelperTests {
         let readyBytes = try #require(footprint(voicePid))
         let voiceText = try await voice.transcribe(samples)
         await voice.unloadAndWait()
-        let decision = realQwen(helper, model: model)
-        try await decision.loadForDecision()
-        let decisionText = try await decision.transcribe(samples)
-        await decision.unloadAndWait()
-        let voiceEdits = ttsDistance(voiceText), decisionEdits = ttsDistance(decisionText)
-        print("QW40 audio8 tts edits voice=\(voiceEdits) decision=\(decisionEdits) ready=\(readyBytes) B")
+        let voiceEdits = ttsDistance(voiceText)
+        print("QW40 audio8 tts edits voice=\(voiceEdits) ready=\(readyBytes) B")
         #expect(voiceEdits <= ttsMaxDistance, "voice start: \(voiceEdits) edits")
-        #expect(decisionEdits <= ttsMaxDistance, "decision-only start: \(decisionEdits) edits")
 
         if stage5RealHelperReady {
             let fourBitPids = PidLog()

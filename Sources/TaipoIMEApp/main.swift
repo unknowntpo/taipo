@@ -2,7 +2,6 @@ import AppKit
 import InputMethodKit
 import os
 import TaipoCore
-import TaipoDecision
 import TaipoIME
 import TaipoKey2Text
 import TaipoVoice
@@ -36,25 +35,6 @@ enum AppState {
         }
         return result
     }()
-}
-
-/// Spec 004: the Clef-mini decider, loaded in the background the first time the switch is on.
-/// Spec 034 Stage 4: with `decisionModelSource` = shared Qwen helper, ClefMini is never loaded; the
-/// decider shares `VoiceState.qwen` (its helper, serial queue and idle timer). Stage 5 (Owner
-/// decision D1): it acts whatever the voice master switch and the voice engine are. The rules live in
-/// `DecisionSourceSwitch` (behaviour tests); this is only the wiring.
-@MainActor
-enum DecisionState {
-    static let sources = DecisionSourceSwitch(
-        isEnabled: { DecisionSettings.isEnabled() },
-        source: { DecisionSettings.source() },
-        makeShared: { SharedHelperDecider(recognizer: VoiceState.qwen) },
-        loadClef: { try await ClefMini.load() },
-        onLog: { message in log.notice("\(message, privacy: .public)") })
-
-    static var coordinator: DecisionCoordinator? { sources.coordinator }
-
-    static func refresh() { sources.refresh() }
 }
 
 /// Spec 043 Behavior 8, 12: the Key2Text helper client exists while the switch is on; turning the
@@ -298,7 +278,7 @@ final class TaipoInputController: IMKInputController {
         apply(response, client: client)
         Self.inspect(.decode, session: router.session, millis: millis)
         if let text = response.commit { Self.inspect(.commit, session: router.session, millis: 0, note: text) }
-        scheduleDecision(client: client)
+        schedulePause(client: client)
         return response.consumed
     }
 
@@ -421,12 +401,12 @@ final class TaipoInputController: IMKInputController {
         AppState.candidates.selectCandidate(withIdentifier: AppState.candidates.candidateIdentifier(atLineNumber: line))
     }
 
-    /// Spec 004 Behavior 4: after a pause, let the decision model re-pick the first candidate.
-    /// Spec 006 / Spec 004: after a 150 ms pause, first deepen the search (adaptive retry), then
-    /// let the decision model re-pick. A new key cancels both; neither blocks a keystroke.
+    /// Spec 006 / Spec 043: after a 150 ms pause, run adaptive deepen search (rule engine) and,
+    /// when Key2Text is on, ask the out-of-process CoreML helper for the whole sentence.
+    /// A new key cancels the pending work; neither blocks a keystroke.
     private var pauseWork: DispatchWorkItem?
 
-    private func scheduleDecision(client: IMKTextInput) {
+    private func schedulePause(client: IMKTextInput) {
         pauseWork?.cancel()
         guard let session = router.session, !session.buffer.isEmpty else { return }
         let work = DispatchWorkItem { [weak self] in
@@ -437,7 +417,7 @@ final class TaipoInputController: IMKInputController {
                 if changed { self.apply(Response(consumed: true, commit: nil), client: client) }
                 Self.inspect(.deepen, session: session, millis: Date().timeIntervalSince(started) * 1000,
                              note: changed ? "候選已更新" : "沒有變化")
-                // Spec 043 Behavior 9–11: with Key2Text on, the model's text replaces the decision rerank.
+                // Spec 043 Behavior 9–11: with Key2Text on, ask the out-of-process CoreML helper.
                 if let helper = Key2TextState.client {
                     guard !session.hasGeneratedForCurrentBuffer else { return }
                     guard Key2TextPolicy.shouldConvert(session) else { return }
@@ -463,21 +443,6 @@ final class TaipoInputController: IMKInputController {
                     }
                     return
                 }
-                DecisionState.refresh()
-                guard let coordinator = DecisionState.coordinator else { return }
-                coordinator.onDecision = { buffer, decision, millis in
-                    // Rows are the candidates the model saw (the decision applies before promotion).
-                    guard session.buffer == buffer else { return }
-                    Self.inspect(.decision, session: session, millis: millis,
-                                 note: decision.index.map { $0 == 0 ? "保留引擎第一名" : "改選第 \($0 + 1) 名" } ?? "不改",
-                                 lm: decision.scores, chosen: decision.index)
-                }
-                coordinator.schedule(session: session, context: Self.textBeforeCursor(client)) { [weak self] buffer, index in
-                    guard let self, session.promote(index, ifBuffer: buffer) else { return }
-                    log.info("decision model promoted \(session.markedText, privacy: .private) for \(buffer, privacy: .private)")
-                    self.apply(Response(consumed: true, commit: nil), client: client)
-                }
-                for line in coordinator.takeLog() { log.info("\(line, privacy: .private)") }
             }
         }
         pauseWork = work
@@ -486,10 +451,10 @@ final class TaipoInputController: IMKInputController {
 
     /// Spec 007: send one step to the Taipo app's live inspector (no-op while it is off).
     static func inspect(_ kind: InspectorEvent.Kind, session: CompositionSession?, millis: Double,
-                        note: String? = nil, lm: [Double]? = nil, chosen: Int? = nil) {
+                        note: String? = nil, chosen: Int? = nil) {
         guard InspectorFeed.isEnabled(), let session else { return }
         InspectorFeed.publish(InspectorEvent(kind: kind, keys: session.buffer,
-                                             rows: InspectorEvent.rows(from: session.candidates, lm: lm),
+                                             rows: InspectorEvent.rows(from: session.candidates),
                                              chosen: chosen ?? (session.candidates.isEmpty ? nil : session.selectedIndex),
                                              millis: millis, note: note))
     }
@@ -945,10 +910,6 @@ enum ModeHUD {
 let server = IMKServer(name: "com.unknowntpo.inputmethod.Taipo_Connection", bundleIdentifier: Bundle.main.bundleIdentifier)
 AppState.candidates = IMKCandidates(server: server, panelType: kIMKSingleColumnScrollingCandidatePanel)
 _ = AppState.decoder
-DistributedNotificationCenter.default().addObserver(forName: DecisionSettings.changed, object: nil, queue: .main) { _ in
-    MainActor.assumeIsolated { DecisionState.refresh() }
-}
-MainActor.assumeIsolated { DecisionState.refresh() }
 // Spec 043 Behavior 12: start or end the Key2Text helper client when the switch changes.
 DistributedNotificationCenter.default().addObserver(forName: Key2TextSettings.changed, object: nil, queue: .main) { _ in
     MainActor.assumeIsolated { Key2TextState.refresh() }

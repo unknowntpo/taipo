@@ -1,7 +1,7 @@
 // swift-tools-version:6.0
-// Spec 034 Behavior 3, 15 (OD6 option A): TaipoQwenHelper is its own SwiftPM package, so the root
-// package keeps mlx-swift 0.32.3 / mlx-swift-lm 3.32.3 / swift-transformers 1.3.5 for ClefMini
-// (Spec 004) while this helper uses mlx-audio-swift 0.2.1 (mlx-swift 0.33.0, swift-transformers 1.4.0).
+// Spec 034 Behavior 3, 15 (OD6 option A): TaipoQwenHelper is its own SwiftPM package so the root
+// package stays free of MLX and swift-transformers while this helper uses mlx-audio-swift 0.2.1
+// (mlx-swift 0.33.0, swift-transformers 1.4.0).
 // `Sources/TaipoVoiceHelperProtocol` is a symlink to the root package's protocol target: one source
 // of the frame protocol and helper runtime (Spec 033 Behavior 7, 8), no copy.
 // Built by scripts/install-ime.sh with xcodebuild (the Metal shaders need it).
