@@ -76,7 +76,7 @@ private final class QFixture: @unchecked Sendable {
                                   scheduleIdle: QIdle().scheduler, onLog: { logs.append($0) })
     }
 
-    func senseVoice(script: VoiceOutputScript = .simplifiedCN,
+    func senseVoice(timeout: TimeInterval = 10, script: VoiceOutputScript = .simplifiedCN,
                     converter: @escaping @Sendable () throws -> OpenCCConverter = { .empty }) -> SenseVoiceRecognizer {
         let logs = self.logs
         return SenseVoiceRecognizer(
@@ -84,13 +84,21 @@ private final class QFixture: @unchecked Sendable {
             modelURL: model.appendingPathComponent("model.int8.onnx"),
             tokensURL: model.appendingPathComponent("tokens.txt"),
             outputScriptProvider: { script }, converterProvider: converter,
-            makeBackend: SenseVoiceRecognizer.helperBackendFactory(configuration(), onLog: { logs.append($0) }),
+            makeBackend: SenseVoiceRecognizer.helperBackendFactory(configuration(timeout: timeout), onLog: { logs.append($0) }),
             scheduleIdle: QIdle().scheduler, onLog: { logs.append($0) }
         )
     }
 
     var recordLines: [String] {
         ((try? String(contentsOf: record, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+    }
+
+    /// The fake helper is waiting inside a step that has `"hold": name`.
+    func held(_ name: String) -> Bool { recordLines.contains("held \(name)") }
+
+    /// Lets the held step answer.
+    func release(_ name: String) {
+        FileManager.default.createFile(atPath: dir.appendingPathComponent("release-\(name)").path, contents: Data())
     }
 
     var launchedPids: [pid_t] { recordLines.compactMap { $0.hasPrefix("launch ") ? pid_t($0.dropFirst(7)) : nil } }
@@ -928,6 +936,9 @@ struct QwenRecognizerTests {
 /// The literal text (Owner decision 2026-11-25); one U+2026 at the end.
 private let qw32Hint = "Qwen 載入中…"
 
+/// The helper request budget in the QW32 tests: longer than any hold a delayed test task can cause.
+private let qw32HelperTimeout: TimeInterval = 600
+
 /// Redraws the bar (as microphone levels do) until `done` holds for its text or `seconds` pass;
 /// returns every text seen, in order.
 @MainActor
@@ -946,39 +957,50 @@ private func barTexts(_ s: VoiceSession, _ host: QHost, for seconds: Double,
 
 @Suite("Spec 034 QW32 Qwen warm-up hint", .serialized, .timeLimit(.minutes(3)))
 struct QwenWarmingUpHintTests {
-    /// Recording with Qwen until the fake helper has the `load` request and is holding `ready`.
+    /// Recording with Qwen until the fake helper has the `load` request. With `holdReady`, `ready`
+    /// waits for `q.release("ready")`; otherwise it comes after 50 ms.
     @MainActor
-    private func startLoading(_ q: QFixture, readyMs: Int, then steps: [[String: Any]],
+    private func startLoading(_ q: QFixture, holdReady: Bool = false, then steps: [[String: Any]],
                               engine: QBox<VoiceEngine> = QBox(.qwen3ASR))
         async throws -> (VoiceSession, QTime, QHost) {
-        try q.setPlan([[["op": "ready", "ms": readyMs]] + steps])
-        let r = router(qwen: q.qwen(), engine: engine)
+        let ready: [String: Any] = holdReady ? ["op": "ready", "hold": "ready"] : ["op": "ready", "ms": 50]
+        try q.setPlan([[ready] + steps])
+        let r = router(qwen: q.qwen(timeout: qw32HelperTimeout), engine: engine)
         let (s, time, host, _) = session(r, shortSpeech)
         s.handle(.triggerDown)
         time.advance(0.3)  // recording starts at 0.3
         s.updateLevels([0.5])
         #expect(host.previewText == "")
         time.advance(0.8)  // 1.1: the first I_Q tick launches TaipoQwenHelper
-        let loading = await waitFor(5) { q.recordLines.contains { $0.hasPrefix("req load ") } }
+        let loading = await waitFor(120) { q.recordLines.contains { $0.hasPrefix("req load ") } }
         #expect(loading)
         return (s, time, host)
     }
 
+    // In a full `swift test` run a test task can be delayed by 25–60 s. So a step whose timing an
+    // assertion depends on is held until the test releases it (`"hold"`), never a fixed `"ms"` delay;
+    // waits get 120 s (they return as soon as the condition holds); and the helper's own request
+    // budget is `qw32HelperTimeout`, so a held step is not cut off by the 10 s default.
+
     @Test("QW32: a cold start in this recording keeps 「Qwen 載入中…」 after ready, through a slow first decode, until the first preview text replaces it; nothing is inserted")
     @MainActor func qw32HintUntilFirstPreview() async throws {
         let q = try QFixture()
-        // ready comes fast; the first decode is held 1,500 ms (the 4,548.1 ms first run on a new path).
-        let (s, _, host) = try await startLoading(q, readyMs: 50, then: [
-            ["op": "text", "text": "暫定一", "ms": 1500], ["op": "text", "text": "定稿"],
+        // ready comes fast; the first decode is slow (the 4,548.1 ms first run on a new path): held
+        // until the test releases it.
+        let (s, _, host) = try await startLoading(q, then: [
+            ["op": "text", "text": "暫定一", "hold": "first"], ["op": "text", "text": "定稿"],
         ])
-        let sent = await waitFor(5) { q.transcribeRequests.count == 1 }
+        defer { q.release("first") }
+        let sent = await waitFor(120) { q.held("first") }
         #expect(sent)  // ready came back; the first decode is in flight
-        // The bar shows the hint, then only the first preview text: never an empty bar. Under heavy load
-        // the main actor samples late, so the 1,500 ms decode can end inside the 0.8 s window (seen in the
-        // Stage 5 gate at load1 30–125 and again at load1 180–379).
+        // While the decode runs, the bar shows the hint.
         let decoding = await barTexts(s, host, for: 0.8)
-        let hints = decoding.prefix { $0 == qw32Hint }.count
-        #expect(hints >= 1 && decoding.dropFirst(hints).allSatisfy { $0 == "暫定一" }, "\(decoding)")
+        #expect(decoding.allSatisfy { $0 == qw32Hint }, "\(decoding)")
+        #expect(host.inserted.isEmpty)
+        // Then only the first preview text: never an empty bar.
+        q.release("first")
+        let replaced = await barTexts(s, host, for: 120) { $0 == "暫定一" }
+        #expect(replaced.last == "暫定一" && replaced.allSatisfy { $0 == qw32Hint || $0 == "暫定一" }, "\(replaced)")
         #expect(host.inserted.isEmpty)
         await s.settlePreview()
         s.updateLevels([0.5])
@@ -993,17 +1015,19 @@ struct QwenWarmingUpHintTests {
     @Test("QW32: on the same session, a recording after the helper is ready never shows the hint, even with a slow preview")
     @MainActor func qw32NoHintWithWarmHelper() async throws {
         let q = try QFixture()
-        try q.setPlan([[["op": "ready"], ["op": "text", "text": "暫定一", "ms": 500],
-                        ["op": "text", "text": "暫定二", "ms": 1500]]])
-        let rec = q.qwen()
+        try q.setPlan([[["op": "ready"], ["op": "text", "text": "暫定一", "hold": "p1"],
+                        ["op": "text", "text": "暫定二", "hold": "p2"]]])
+        defer { q.release("p1"); q.release("p2") }
+        let rec = q.qwen(timeout: qw32HelperTimeout)
         let (s, time, host, _) = session(router(qwen: rec), shortSpeech)
         s.handle(.triggerDown)
         time.advance(0.3)
         s.updateLevels([0.5])
         time.advance(0.8)
-        #expect(await waitFor(5) { q.transcribeRequests.count == 1 })
+        #expect(await waitFor(120) { q.held("p1") })
         // positive control: the first recording cold-started the helper and showed the hint
         #expect(await barTexts(s, host, for: 0.2).allSatisfy { $0 == qw32Hint })
+        q.release("p1")
         await s.settlePreview()
         s.updateLevels([0.5])
         #expect(host.previewText == "暫定一")
@@ -1015,10 +1039,11 @@ struct QwenWarmingUpHintTests {
         s.updateLevels([0.5])
         #expect(host.previewText == "")
         time.advance(0.8)
-        let sent = await waitFor(5) { q.transcribeRequests.count == 2 }
+        let sent = await waitFor(120) { q.held("p2") }
         #expect(sent)
         let decoding = await barTexts(s, host, for: 0.8)
         #expect(decoding.allSatisfy { $0 == "" }, "\(decoding)")
+        q.release("p2")
         await s.settlePreview()
         s.updateLevels([0.5])
         #expect(host.previewText == "暫定二")
@@ -1030,8 +1055,9 @@ struct QwenWarmingUpHintTests {
     @MainActor func qw32ColdStartAgainOnSameSession() async throws {
         let q = try QFixture()
         try q.setPlan([[["op": "ready"], ["op": "text", "text": "暫定一"]],
-                       [["op": "ready", "ms": 50], ["op": "text", "text": "暫定二", "ms": 1500]]])
-        let rec = q.qwen()
+                       [["op": "ready", "ms": 50], ["op": "text", "text": "暫定二", "hold": "p2"]]])
+        defer { q.release("p2") }
+        let rec = q.qwen(timeout: qw32HelperTimeout)
         let (s, time, host, _) = session(router(qwen: rec), shortSpeech)
         s.handle(.triggerDown)
         time.advance(0.3)
@@ -1047,10 +1073,11 @@ struct QwenWarmingUpHintTests {
         time.advance(0.3)
         s.updateLevels([0.5])
         time.advance(0.8)
-        let sent = await waitFor(5) { q.transcribeRequests.count == 2 }
+        let sent = await waitFor(120) { q.held("p2") }
         #expect(sent)
         let decoding = await barTexts(s, host, for: 0.8)
         #expect(decoding.allSatisfy { $0 == qw32Hint }, "\(decoding)")
+        q.release("p2")
         await s.settlePreview()
         s.updateLevels([0.5])
         #expect(host.previewText == "暫定二")
@@ -1061,7 +1088,7 @@ struct QwenWarmingUpHintTests {
     @Test("QW32: a first preview that cleans to empty keeps the hint; after the first preview text, a later empty result leaves the bar empty")
     @MainActor func qw32EmptyResultKeepsHint() async throws {
         let q = try QFixture()
-        let (s, time, host) = try await startLoading(q, readyMs: 50, then: [
+        let (s, time, host) = try await startLoading(q, then: [
             ["op": "text", "text": "嗯"], ["op": "text", "text": "暫定一"], ["op": "text", "text": "嗯"],
         ])
         await s.settlePreview()
@@ -1084,12 +1111,15 @@ struct QwenWarmingUpHintTests {
     @Test("QW32: release while the helper holds ready shows recognizing and inserts only the final text; Esc hides the bar")
     @MainActor func qw32HintEndsWithTheRecording() async throws {
         let q = try QFixture()
-        let (s, _, host) = try await startLoading(q, readyMs: 1000, then: [
+        let (s, _, host) = try await startLoading(q, holdReady: true, then: [
             ["op": "text", "text": "暫定一"], ["op": "text", "text": "定稿"],
         ])
-        #expect(await barTexts(s, host, for: 3) { $0 == qw32Hint }.last == qw32Hint)
+        defer { q.release("ready") }
+        #expect(await waitFor(120) { q.held("ready") })
+        #expect(await barTexts(s, host, for: 120) { $0 == qw32Hint }.last == qw32Hint)
         s.handle(.triggerUp)
         #expect(host.bar == .recognizing)
+        q.release("ready")
         await s.settlePreview()
         await s.settle()
         #expect(host.inserted == ["定稿"])
@@ -1097,9 +1127,11 @@ struct QwenWarmingUpHintTests {
 
         let q2 = try QFixture()
         let engine = QBox(VoiceEngine.qwen3ASR)
-        let (s2, _, host2) = try await startLoading(q2, readyMs: 1500, then: [["op": "text", "text": "暫定一"]],
+        let (s2, _, host2) = try await startLoading(q2, holdReady: true, then: [["op": "text", "text": "暫定一"]],
                                                     engine: engine)
-        #expect(await barTexts(s2, host2, for: 3) { $0 == qw32Hint }.last == qw32Hint)
+        defer { q2.release("ready") }
+        #expect(await waitFor(120) { q2.held("ready") })
+        #expect(await barTexts(s2, host2, for: 120) { $0 == qw32Hint }.last == qw32Hint)
         // The router answers for the selected engine only: with SenseVoice selected, no hint.
         engine.set(.senseVoice)
         s2.updateLevels([0.5])
@@ -1109,6 +1141,7 @@ struct QwenWarmingUpHintTests {
         #expect(host2.previewText == qw32Hint)
         s2.handle(.escape)
         #expect(host2.bar == .hidden)
+        q2.release("ready")
         await s2.settlePreview()
         s2.updateLevels([0.5])  // not recording: ignored
         #expect(host2.bar == .hidden)
@@ -1118,15 +1151,17 @@ struct QwenWarmingUpHintTests {
     @Test("QW32: a helper that answers load with an error after a delay clears the hint")
     @MainActor func qw32HintClearsOnLaunchFailure() async throws {
         let q = try QFixture()
-        try q.setPlan([[["op": "error", "code": Int(VoiceHelperErrorCode.loadFailed.rawValue), "ms": 1500]]])
-        let r = router(qwen: q.qwen())
+        try q.setPlan([[["op": "error", "code": Int(VoiceHelperErrorCode.loadFailed.rawValue), "hold": "load"]]])
+        defer { q.release("load") }
+        let r = router(qwen: q.qwen(timeout: qw32HelperTimeout))
         let (s, time, host, _) = session(r, shortSpeech)
         s.handle(.triggerDown)
         time.advance(0.3)
         s.updateLevels([0.5])
         time.advance(0.8)
-        #expect(await waitFor(5) { q.recordLines.contains { $0.hasPrefix("req load ") } })
-        #expect(await barTexts(s, host, for: 3) { $0 == qw32Hint }.last == qw32Hint)
+        #expect(await waitFor(120) { q.held("load") })
+        #expect(await barTexts(s, host, for: 120) { $0 == qw32Hint }.last == qw32Hint)
+        q.release("load")
         await s.settlePreview()
         s.updateLevels([0.5])
         #expect(host.previewText == "")
@@ -1138,8 +1173,9 @@ struct QwenWarmingUpHintTests {
     @MainActor func qw32TextBeatsHint() async throws {
         let q = try QFixture()
         try q.setPlan([[["op": "ready"], ["op": "text", "text": "暫定一"]],
-                       [["op": "ready", "ms": 1500], ["op": "text", "text": "暫定二"]]])
-        let rec = q.qwen()
+                       [["op": "ready", "hold": "ready2"], ["op": "text", "text": "暫定二"]]])
+        defer { q.release("ready2") }
+        let rec = q.qwen(timeout: qw32HelperTimeout)
         let (s, time, host, _) = session(router(qwen: rec), shortSpeech)
         s.handle(.triggerDown)
         time.advance(0.3)
@@ -1150,10 +1186,11 @@ struct QwenWarmingUpHintTests {
         #expect(host.previewText == "暫定一")
         await rec.unloadAndWait()  // the next preview launches the second plan: a delayed ready
         time.advance(0.8)
-        let relaunching = await waitFor(5) { q.recordLines.filter { $0.hasPrefix("req load ") }.count == 2 }
+        let relaunching = await waitFor(120) { q.held("ready2") }
         #expect(relaunching)
         #expect(rec.isStartingHelper)  // positive control: the helper really is starting now
         #expect(await barTexts(s, host, for: 0.3).allSatisfy { $0 == "暫定一" })
+        q.release("ready2")
         await s.settlePreview()
         s.updateLevels([0.5])
         #expect(host.previewText == "暫定二")
@@ -1163,17 +1200,19 @@ struct QwenWarmingUpHintTests {
     @Test("QW32: SenseVoice with the same delayed ready never shows the hint (and still previews); Breeze never shows it")
     @MainActor func qw32NotForSenseVoiceOrBreeze() async throws {
         let q = try QFixture(version: 1)
-        try q.setPlan([[["op": "ready", "ms": 1500], ["op": "text", "text": "暫定一"]]])
-        let r = router(qwen: nil, senseVoice: q.senseVoice(), engine: QBox(.senseVoice))
+        try q.setPlan([[["op": "ready", "hold": "ready"], ["op": "text", "text": "暫定一"]]])
+        defer { q.release("ready") }
+        let r = router(qwen: nil, senseVoice: q.senseVoice(timeout: qw32HelperTimeout), engine: QBox(.senseVoice))
         let (s, time, host, _) = session(r, shortSpeech)
         s.handle(.triggerDown)
         time.advance(0.3)
         s.updateLevels([0.5])
         time.advance(0.4)  // 0.7: the first SenseVoice tick (I = 0.4 s) launches TaipoVoiceHelper
-        #expect(await waitFor(5) { q.recordLines.contains { $0.hasPrefix("req load ") } })
+        #expect(await waitFor(120) { q.held("ready") })
         let during = await barTexts(s, host, for: 0.5)
         #expect(q.transcribeRequests.isEmpty)  // the samples above were all inside the launch window
         #expect(during.allSatisfy { $0 == "" })
+        q.release("ready")
         await s.settlePreview()
         s.updateLevels([0.5])
         #expect(host.previewText == "暫定一")  // positive control: SenseVoice previews still show

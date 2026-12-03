@@ -385,6 +385,7 @@ func z2ReentrantToggleDuringTranscription() async throws {
     let svEntered = LockedBox(0)
     let breezeHolder = LockedBox<SpyBreezeRecognizer?>(nil)
     let runGate = DispatchSemaphore(value: 0)
+    defer { runGate.signal() }  // a failed #require must not leave the backend blocked
 
     let breeze = SpyBreezeRecognizer(events: events, otherLoaded: { svLoaded.withLock { $0 } })
     breezeHolder.withLock { $0 = breeze }
@@ -414,18 +415,18 @@ func z2ReentrantToggleDuringTranscription() async throws {
 
     await router.refresh()
     let first = Task { try await router.transcribe([0.1]) }
-    try #require(try await waitUntil(timeout: .seconds(10)) { events.withLock { $0 }.contains("sv.run(1)") })
+    try #require(try await waitUntil(timeout: .seconds(120)) { events.withLock { $0 }.contains("sv.run(1)") })
 
     // The user turns the experimental flag off and on again while the first transcription runs,
     // then triggers voice once more.
     engineBox.withLock { $0 = .breeze }
     let off = Task { await router.refresh() }
-    try #require(try await waitUntilAsync(timeout: .seconds(10)) { await router.gateWaiterCount() == 1 })
+    try #require(try await waitUntilAsync(timeout: .seconds(120)) { await router.gateWaiterCount() == 1 })
     engineBox.withLock { $0 = .senseVoice }
     let on = Task { await router.refresh() }
-    try #require(try await waitUntilAsync(timeout: .seconds(10)) { await router.gateWaiterCount() == 2 })
+    try #require(try await waitUntilAsync(timeout: .seconds(120)) { await router.gateWaiterCount() == 2 })
     let second = Task { try await router.transcribe([0.1]) }
-    try #require(try await waitUntilAsync(timeout: .seconds(10)) { await router.gateWaiterCount() == 3 })
+    try #require(try await waitUntilAsync(timeout: .seconds(120)) { await router.gateWaiterCount() == 3 })
     runGate.signal()
 
     #expect(try await first.value == "sv")
@@ -1107,7 +1108,9 @@ func z6DefaultIdleTimeoutAndScheduler() async throws {
     let cancel = SenseVoiceRecognizer.defaultIdleScheduler(0.05) { cancelledFired.withLock { $0 += 1 } }
     cancel()
     _ = SenseVoiceRecognizer.defaultIdleScheduler(0.1) { controlFired.withLock { $0 += 1 } }
-    #expect(try await waitUntil(timeout: .seconds(30)) { controlFired.withLock { $0 } == 1 })
+    // The scheduler is a Swift Task, and a full `swift test` run can delay a Task by 25–60 s; the wait
+    // returns as soon as the control timer fires.
+    #expect(try await waitUntil(timeout: .seconds(120)) { controlFired.withLock { $0 } == 1 })
     #expect(cancelledFired.withLock { $0 } == 0)
 }
 
@@ -1143,6 +1146,7 @@ func z6StaleIdleTimerIsIgnored() async throws {
 func z8CancelledTranscriptionDropsLateResult() async throws {
     let events = LockedBox<[String]>([])
     let runGate = DispatchSemaphore(value: 0)
+    defer { runGate.signal() }  // a failed #require must not leave the backend blocked
     let sv = SenseVoiceRecognizer(
         outputScriptProvider: { .simplifiedCN },
         converterProvider: { .empty },
@@ -1150,7 +1154,7 @@ func z8CancelledTranscriptionDropsLateResult() async throws {
         scheduleIdle: RecordingIdleScheduler().scheduler
     )
     let task = Task { try await sv.transcribe([0.1]) }
-    try #require(try await waitUntil(timeout: .seconds(10)) { events.withLock { $0 }.contains("sv.run(1)") })
+    try #require(try await waitUntil(timeout: .seconds(120)) { events.withLock { $0 }.contains("sv.run(1)") })
     // The backend stays inside `transcribe` until after the cancel, however slow the machine is.
     task.cancel()
     runGate.signal()
@@ -1409,12 +1413,15 @@ private final class GatedSenseVoiceBackend: OfflineSenseVoiceBackend, @unchecked
         return "sv"
     }
 
-    /// Blocks at most 10 s of real time. A mutant that never opens the gate (or a deinit unload the
-    /// test never reaches) then fails the test instead of hanging the whole run.
+    /// Blocks at most 600 s of real time. A mutant that never opens the gate (or a deinit unload the
+    /// test never reaches) then fails the run instead of hanging it; the issue runs on the recognizer's
+    /// queue, so the log shows it outside any test. The limit is longer than all the waits a test makes
+    /// while its gate is closed (at most 3 × 120 s): in a full `swift test` run a test task can be
+    /// frozen for 25–60 s, and a shorter limit opened the gate early and broke the event order (Z2, Z8).
     private static func wait(_ gate: DispatchSemaphore?, _ what: String) {
         guard let gate else { return }
-        if gate.wait(timeout: .now() + 10) == .timedOut {
-            Issue.record("GatedSenseVoiceBackend: \(what) was never released within 10 s")
+        if gate.wait(timeout: .now() + 600) == .timedOut {
+            Issue.record("GatedSenseVoiceBackend: \(what) was never released within 600 s")
         }
     }
 
@@ -1433,6 +1440,7 @@ func z2TriggerDuringSlowUnloadNeverCoLoads() async throws {
     let svLoaded = LockedBox(false)
     let breezeHolder = LockedBox<SpyBreezeRecognizer?>(nil)
     let unloadGate = DispatchSemaphore(value: 0)
+    defer { unloadGate.signal() }  // a failed #require must not leave the unload blocked
     let backends = LockedBox(0)
     let breeze = SpyBreezeRecognizer(events: events, otherLoaded: { svLoaded.withLock { $0 } })
     breezeHolder.withLock { $0 = breeze }
@@ -1462,12 +1470,12 @@ func z2TriggerDuringSlowUnloadNeverCoLoads() async throws {
     // Flag off: refresh(.breeze) holds the gate and blocks inside the SenseVoice unload.
     engine.withLock { $0 = .breeze }
     let off = Task { await router.refresh() }
-    try #require(try await waitUntil(timeout: .seconds(10)) { events.withLock { $0 }.contains("sv.unload.begin") })
+    try #require(try await waitUntil(timeout: .seconds(120)) { events.withLock { $0 }.contains("sv.unload.begin") })
 
     // Flag on again and a trigger while that refresh is in flight: the trigger must queue.
     engine.withLock { $0 = .senseVoice }
     let trigger = Task { try await router.transcribe([0.1]) }
-    let queued = try await waitUntilAsync(timeout: .seconds(2)) { await router.gateWaiterCount() == 1 }
+    let queued = try await waitUntilAsync(timeout: .seconds(120)) { await router.gateWaiterCount() == 1 }
     unloadGate.signal()
     #expect(try await trigger.value == "sv")
     await off.value
@@ -1486,6 +1494,7 @@ func z2TriggerDuringSlowUnloadNeverCoLoads() async throws {
 func z2GateHandsOffToOldestWaiter() async throws {
     let events = LockedBox<[String]>([])
     let runGate = DispatchSemaphore(value: 0)
+    defer { runGate.signal() }  // a failed #require must not leave the backend blocked
     let sv = SenseVoiceRecognizer(
         outputScriptProvider: { .simplifiedCN },
         converterProvider: { .empty },
@@ -1501,11 +1510,11 @@ func z2GateHandsOffToOldestWaiter() async throws {
     )
 
     let first = Task { try await router.transcribe([Float](repeating: 0.1, count: 1)) }
-    try #require(try await waitUntil(timeout: .seconds(10)) { events.withLock { $0 }.contains("sv.run(1)") })
+    try #require(try await waitUntil(timeout: .seconds(120)) { events.withLock { $0 }.contains("sv.run(1)") })
     let second = Task { try await router.transcribe([Float](repeating: 0.1, count: 2)) }
-    try #require(try await waitUntilAsync(timeout: .seconds(10)) { await router.gateWaiterCount() == 1 })
+    try #require(try await waitUntilAsync(timeout: .seconds(120)) { await router.gateWaiterCount() == 1 })
     let third = Task { try await router.transcribe([Float](repeating: 0.1, count: 3)) }
-    try #require(try await waitUntilAsync(timeout: .seconds(10)) { await router.gateWaiterCount() == 2 })
+    try #require(try await waitUntilAsync(timeout: .seconds(120)) { await router.gateWaiterCount() == 2 })
 
     runGate.signal()
     _ = try await (first.value, second.value, third.value)

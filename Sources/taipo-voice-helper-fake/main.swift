@@ -23,7 +23,9 @@
 // Step ops: ready, text(text), echo, textBytes(bytes), textSplit(text), fdinfo, error(code), exit(code), sigkill,
 // hang (read the request, never answer), stall (never read the payload), badMagic, badVersion,
 // overLength, wrongID, badUTF8, otherVersion (a text frame of the version this fake does not speak).
-// Every step may carry "ms": a delay before acting.
+// Every step may carry "ms": a delay before acting, and "hold": a name. A held step records
+// "held <name>" and waits (at most 600 s) until the file `release-<name>` exists next to the record
+// file, so the test, not a real-time delay, decides when the step answers.
 //
 // `--intermediate idle|decoding [2]`: act as a parent for C14 (and QW15 with version 2). Spawn this binary as a helper, load it,
 // optionally send one transcribe, print the helper pid, then wait to be killed.
@@ -37,6 +39,7 @@ struct Step: Decodable {
     var ms: Int?
     var code: Int?
     var bytes: Int?
+    var hold: String?
 }
 
 func env(_ key: String) -> String? { ProcessInfo.processInfo.environment[key] }
@@ -66,6 +69,16 @@ func loadSteps(index: Int) -> [Step] {
 
 func sleepMs(_ ms: Int?) {
     if let ms, ms > 0 { usleep(useconds_t(ms) * 1000) }
+}
+
+/// Waits until the test creates `release-<name>` next to the record file (at most 600 s).
+func holdUntilReleased(_ name: String) {
+    record("held \(name)")
+    guard let path = env("TAIPO_FAKE_HELPER_RECORD") else { return }
+    let release = URL(fileURLWithPath: path).deletingLastPathComponent()
+        .appendingPathComponent("release-\(name)").path
+    let deadline = Date().addingTimeInterval(600)
+    while !FileManager.default.fileExists(atPath: release), Date() < deadline { usleep(2_000) }
 }
 
 func sleepForever() -> Never {
@@ -197,6 +210,7 @@ while true {
         // Spec 034 Stage 5 (D3): the audio-encoder flag (always 1 after OD11) and the directory's last component only.
         record("qwenmodel audio=1 dir=\(URL(fileURLWithPath: load.modelDirectory).lastPathComponent)")
     }
+    if let name = step?.hold { holdUntilReleased(name) }
     sleepMs(step?.ms)
     if pendingInput(channel) { record("overlap") }
     let id = header.requestID
