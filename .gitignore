@@ -26,3 +26,4 @@ iOS/Vendor/
 iOS/*.xcodeproj/
 *.xcframework/
 *.onnx
+typing-*.jsonl

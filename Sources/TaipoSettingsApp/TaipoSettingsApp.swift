@@ -27,6 +27,11 @@ final class SettingsModel: ObservableObject {
     @Published var key2text = Key2TextSettings.isEnabled() {
         didSet { Key2TextSettings.setEnabled(key2text) }
     }
+    /// Spec 044 Behavior 1.
+    @Published var typingTrace = TypingTraceSettings.isEnabled() {
+        didSet { TypingTraceSettings.setEnabled(typingTrace) }
+    }
+    /// Spec 043 Behavior 12: the model files missing from the model folder.
     var key2textMissing: [String] { Key2TextModelFiles.missing(in: Key2TextModelFiles.defaultDirectory()) }
     @Published var learning = LearningSettings.isEnabled() {
         didSet { LearningSettings.setEnabled(learning) }
@@ -87,6 +92,11 @@ struct SettingsView: View {
                 }
             }
             VoiceSection(model: voice)
+            Section("打字紀錄（實驗，只存在這台電腦）") {
+                Toggle("記錄按鍵位置、時間、候選與送出的文字", isOn: $model.typingTrace)
+                Text("紀錄可以還原你打的每一個字，所以預設關閉。檔案在 ~/Library/Application Support/Taipo/traces/，不會上傳。密碼欄位不記錄，語音不記錄。打到有問題的句子時按 Control+Option+F 標記它。要刪除紀錄，請刪除這個資料夾。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("學習") {
                 Toggle("記住我的選擇", isOn: $model.learning)
                 Text("開啟時，選了不是第一名的字，下次同樣的按鍵會優先排它，並存到 ~/Library/Application Support/Taipo/user.json。關閉後完全不記錄、不寫檔。切換立即生效。")

@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import InputMethodKit
 import os
 import TaipoCore
@@ -69,6 +70,31 @@ enum Key2TextState {
             client = nil
             log.notice("key2text off")
         }
+    }
+}
+
+/// Spec 044 Behavior 1, 6: the recorder exists only while the typing trace switch is on. It never
+/// records while secure input (a password field) is on.
+@MainActor
+enum TypingTraceState {
+    static var recorder: TypingTraceRecorder?
+
+    static func refresh() {
+        if TypingTraceSettings.isEnabled() {
+            guard recorder == nil else { return }
+            recorder = TypingTraceRecorder(directory: TypingTraceSettings.defaultDirectory(),
+                                           isSecureInput: { IsSecureEventInputEnabled() })
+            log.notice("typing trace on")
+        } else if let current = recorder {
+            current.close()
+            recorder = nil
+            log.notice("typing trace off")
+        }
+    }
+
+    nonisolated static func modifiers(_ flags: NSEvent.ModifierFlags) -> Int {
+        (flags.contains(.shift) ? TypingTraceModifiers.shift : 0) | (flags.contains(.control) ? TypingTraceModifiers.control : 0)
+            | (flags.contains(.option) ? TypingTraceModifiers.option : 0) | (flags.contains(.command) ? TypingTraceModifiers.command : 0)
     }
 }
 
@@ -270,11 +296,33 @@ final class TaipoInputController: IMKInputController {
         guard event.type == .keyDown, let client = sender as? IMKTextInput else { return false }
         AppState.shiftTap.otherKey()
         if MainActor.assumeIsolated({ voice.handle(event.keyCode == 53 ? .escape : .otherKey) }) { return true }
+        // Spec 044 Behavior 2–5: the trace sees the key and the state before it; the router decides after.
+        let trace = MainActor.assumeIsolated { TypingTraceState.recorder }
+        let traceKeys = router.session?.buffer ?? ""
+        var traceRows = trace == nil ? [] : TypingTraceRecord.rows(router.session?.candidates ?? [])
+        if let trace {
+            let mods = TypingTraceState.modifiers(event.modifierFlags)
+            if TypingTraceHotkey.isFlag(code: Int(event.keyCode), mods: mods) {
+                // Behavior 5: the key is taken, and 「記」 shown, only when the flag was written.
+                if trace.record(.flag(keys: traceKeys, marked: router.session?.markedText ?? "", rows: traceRows)) {
+                    MainActor.assumeIsolated { ModeHUD.show("記", near: client) }
+                    return true
+                }
+            }
+            trace.record(.key(code: Int(event.keyCode), mods: mods, composing: !traceKeys.isEmpty))
+        }
         let key = Self.key(for: event)
-        finishKey2TextBeforeCommitIfNeeded(for: key)
+        if finishKey2TextBeforeCommitIfNeeded(for: key), trace != nil {
+            // Spec 043 Behavior 10 + Spec 044 Behavior 3: refresh candidate rows after commit-wait
+            // inserts a Key2Text answer so `rows` and `chosen` reflect what was actually committed.
+            traceRows = TypingTraceRecord.rows(router.session?.candidates ?? [])
+        }
         let started = Date()
         let response = router.handle(key)
         let millis = Date().timeIntervalSince(started) * 1000
+        if let trace, let text = response.commit {
+            trace.record(.commit(keys: traceKeys, text: text, rows: traceRows, how: "key", rest: router.session?.buffer ?? ""))
+        }
         apply(response, client: client)
         Self.inspect(.decode, session: router.session, millis: millis)
         if let text = response.commit { Self.inspect(.commit, session: router.session, millis: 0, note: text) }
@@ -285,29 +333,42 @@ final class TaipoInputController: IMKInputController {
     /// Spec 043 Behavior 10 (FK3 exception): only Enter and punctuation may wait up to 200 ms when
     /// Key2Text is on and there is no model result yet for the current buffer; on timeout or
     /// failure, commit what is already shown (fail-open). Regular typing keys never wait.
-    private func finishKey2TextBeforeCommitIfNeeded(for key: Key) {
+    @discardableResult
+    private func finishKey2TextBeforeCommitIfNeeded(for key: Key) -> Bool {
         guard let session = router.session,
-              let helper = MainActor.assumeIsolated({ Key2TextState.client }) else { return }
+              let helper = MainActor.assumeIsolated({ Key2TextState.client }) else { return false }
+        let buffer = session.buffer
+        let prevFirst = session.candidates.first?.text
+        // Spec 044 Behavior 6: decided now, when the keys are sent, not when the answer arrives.
+        let traceClean = MainActor.assumeIsolated { TypingTraceState.recorder?.bufferIsClean ?? false }
         let outcome = Key2TextPolicy.finishBeforeCommit(
             for: key,
             session: session,
             cancelPause: { pauseWork?.cancel() },
             convertSync: { helper.convertSync($0, timeout: $1) }
         )
-        MainActor.assumeIsolated {
-            guard Key2TextState.client === helper else { return }
+        return MainActor.assumeIsolated {
+            guard Key2TextState.client === helper else { return false }
             switch outcome {
             case .skipped:
-                break
+                return false
             case let .inserted(answer):
                 Key2TextState.lastFailure = nil
+                let inserted = !answer.text.isEmpty && prevFirst != answer.text && session.candidates.first?.text == answer.text
+                if traceClean {
+                    TypingTraceState.recorder?.record(.key2text(keys: buffer, text: answer.text,
+                                                                helperMs: answer.helperMs, inserted: inserted))
+                }
                 log.notice("key2text commit-wait inserted \(session.markedText, privacy: .private) helper \(answer.helperMs, format: .fixed(precision: 1)) ms round trip \(answer.roundTripMs, format: .fixed(precision: 1)) ms")
+                return true
             case .failed(.displayTimeout):
                 log.notice("key2text commit-wait timed out after 200 ms; failing open")
+                return false
             case .failed(.superseded):
-                break
+                return false
             case let .failed(error):
                 Key2TextState.logFailure(error)
+                return false
             }
         }
     }
@@ -321,7 +382,13 @@ final class TaipoInputController: IMKInputController {
         }
         guard let session = router.session else { return }
         guard AppState.shiftTap.shift(down: edge.down, at: event.timestamp, otherModifiers: edge.otherModifiers) else { return }
+        let trace = MainActor.assumeIsolated { TypingTraceState.recorder }
+        let traceKeys = session.buffer
+        let traceRows = trace == nil ? [] : TypingTraceRecord.rows(session.candidates)
         let text = session.toggleEnglishMode()
+        if let text {
+            trace?.record(.commit(keys: traceKeys, text: text, rows: traceRows, how: "shift", rest: session.buffer))
+        }
         AppState.englishMode = session.isEnglishMode
         apply(Response(consumed: true, commit: text), client: client)
         let label = session.isEnglishMode ? "A" : "注"
@@ -358,7 +425,14 @@ final class TaipoInputController: IMKInputController {
     override func candidateSelected(_ candidateString: NSAttributedString!) {
         guard let session = router.session, let client = self.client(),
               let index = selectedLine(matching: candidateString) else { return }
-        apply(Response(consumed: true, commit: session.select(index)), client: client)
+        let traceKeys = session.buffer
+        let trace = MainActor.assumeIsolated { TypingTraceState.recorder }
+        let traceRows = trace == nil ? [] : TypingTraceRecord.rows(session.candidates)
+        let commit = session.select(index)
+        if let text = commit {
+            trace?.record(.commit(keys: traceKeys, text: text, rows: traceRows, how: "mouse", rest: session.buffer))
+        }
+        apply(Response(consumed: true, commit: commit), client: client)
     }
 
     override func candidateSelectionChanged(_ candidateString: NSAttributedString!) {
@@ -422,6 +496,8 @@ final class TaipoInputController: IMKInputController {
                     guard !session.hasGeneratedForCurrentBuffer else { return }
                     guard Key2TextPolicy.shouldConvert(session) else { return }
                     let buffer = session.buffer
+                    // Spec 044 Behavior 6: decided now, when the keys are sent, not when the answer arrives.
+                    let traceClean = TypingTraceState.recorder?.bufferIsClean ?? false
                     helper.convert(buffer) { [weak self] result in
                         DispatchQueue.main.async {
                             MainActor.assumeIsolated {
@@ -430,7 +506,12 @@ final class TaipoInputController: IMKInputController {
                                 switch result {
                                 case let .success(answer):
                                     Key2TextState.lastFailure = nil
-                                    guard session.insertGenerated(answer.text, ifBuffer: buffer) else { return }
+                                    let inserted = session.insertGenerated(answer.text, ifBuffer: buffer)
+                                    if traceClean {
+                                        TypingTraceState.recorder?.record(.key2text(keys: buffer, text: answer.text,
+                                                                                    helperMs: answer.helperMs, inserted: inserted))
+                                    }
+                                    guard inserted else { return }
                                     log.notice("key2text inserted \(session.markedText, privacy: .private) helper \(answer.helperMs, format: .fixed(precision: 1)) ms round trip \(answer.roundTripMs, format: .fixed(precision: 1)) ms")
                                     self.apply(Response(consumed: true, commit: nil), client: client)
                                 case .failure(.superseded):
@@ -915,6 +996,11 @@ DistributedNotificationCenter.default().addObserver(forName: Key2TextSettings.ch
     MainActor.assumeIsolated { Key2TextState.refresh() }
 }
 MainActor.assumeIsolated { Key2TextState.refresh() }
+// Spec 044 Behavior 1: start or end the typing trace recorder when the switch changes.
+DistributedNotificationCenter.default().addObserver(forName: TypingTraceSettings.changed, object: nil, queue: .main) { _ in
+    MainActor.assumeIsolated { TypingTraceState.refresh() }
+}
+MainActor.assumeIsolated { TypingTraceState.refresh() }
 // Spec 012: load or free the voice model when the switch changes or the model is downloaded.
 DistributedNotificationCenter.default().addObserver(forName: VoiceSettings.changed, object: nil, queue: .main) { _ in
     MainActor.assumeIsolated { VoiceState.refresh() }
