@@ -74,8 +74,10 @@ let package = Package(
                            "taipo-voice-helper", "taipo-voice-helper-fake"],
             resources: [.copy("Cases")]
         ),
-        // Spec 043: Key2Text units, the IME client against the real helper, and the IME boundary.
-        .testTarget(name: "TaipoKey2TextTests", dependencies: ["TaipoKey2Text", "TaipoIME", "TaipoCore", "taipo-key2text-helper"]),
+        // Spec 043 & Spec 046: Key2Text units, Beam=4, the IME client against the real helper, and the IME boundary.
+        .testTarget(name: "TaipoKey2TextTests", dependencies: ["TaipoKey2Text", "TaipoIME", "TaipoCore", "taipo-key2text-helper"], resources: [.copy("Cases")]),
+        // Spec 046: CoreML-specific unit & real-model tests (default .cpuOnly, gatherLanes, topKBatch, B4).
+        .testTarget(name: "TaipoKey2TextCoreMLTests", dependencies: ["TaipoKey2Text", "TaipoKey2TextCoreML"]),
         // Spec 019: drives scripts/public-sync.sh and scripts/public_leak_gate.py against fixture git repos.
         .testTarget(name: "TaipoDevTests", dependencies: ["taipo-dev"]),
         .testTarget(name: "TaipoPromptEvalTests", dependencies: ["TaipoPromptEval"]),

@@ -112,9 +112,9 @@ public final class CompositionSession {
     /// Guarantees `contains(true)` is false whenever no whole-sentence keys remain in `buffer`
     /// after clear, Backspace, or autoCommit, regardless of arbitrary mid-composition toggles.
     private var wholeSentenceKeyFlags: [Bool] = []
-    /// Spec 043 Behavior 10: last model result inserted for this composition, preserved when typing
-    /// past 32 keys so `Decoder.maxKeys` never overwrites model text with raw Zhuyin keys.
-    private var lastGenerated: (buffer: String, text: String)?
+    /// Spec 043 Behavior 10 & Spec 046 Behavior 8: last model result(s) inserted for this composition,
+    /// preserved when typing past 32 keys (using `texts[0]` as prefix) or when backspacing back to `buffer`.
+    private var lastGenerated: (buffer: String, texts: [String])?
     /// Spec 043 Behavior 10: cached decode of completed ≤ 32-key chunks when typing > 32 keys
     /// without an anchor, keeping each keystroke O(1) instead of re-decoding every earlier chunk.
     private var chunkCache: (keys: String, text: String, language: Language?)?
@@ -355,29 +355,39 @@ public final class CompositionSession {
         return true
     }
 
-    /// Spec 043 Behavior 10: puts the Key2Text text first when the buffer is still `expected` and the
-    /// user is not selecting or editing a segment. A candidate with the same text is moved instead,
-    /// keeping its segments; an empty text or the current first text changes nothing (though a
-    /// matching first text still records the buffer as having a model result for Behavior 10).
+    /// Spec 043 Behavior 10 & Spec 046 Behavior 8: puts up to 4 deduplicated Key2Text texts at
+    /// `#1–#K` when the buffer is still `expected` and the user is not selecting or editing a segment.
+    /// Any text matching an existing rule-engine candidate reuses/promotes that candidate (preserving
+    /// its segments and Spec 036 learning rules); remaining rule-engine candidates follow deduplicated.
     @discardableResult
-    public func insertGenerated(_ text: String, ifBuffer expected: String) -> Bool {
-        guard !isSelecting, fixed.isEmpty, cursor == nil, buffer == expected, !buffer.isEmpty,
-              !text.isEmpty else { return false }
-        let sameAsFirst = candidates.first?.text == text
-        lastGenerated = (buffer: expected, text: text)
-        guard !sameAsFirst else { return false }
-        if let index = candidates.firstIndex(where: { $0.text == text }) {
-            return promote(index, ifBuffer: expected)
+    public func insertGenerated(_ texts: [String], ifBuffer expected: String) -> Bool {
+        guard !isSelecting, fixed.isEmpty, cursor == nil, buffer == expected, !buffer.isEmpty else { return false }
+        var unique: [String] = []
+        var seen: Set<String> = []
+        unique.reserveCapacity(min(texts.count, 4))
+        for text in texts where !text.isEmpty {
+            if seen.insert(text).inserted {
+                unique.append(text)
+                if unique.count >= 4 { break }
+            }
         }
-        let language = Self.inferredLanguage(for: text)
-        let generated = Candidate(
-            text: text, language: language, edits: [], score: candidates.first?.score ?? 0, source: .generated,
-            segments: [Candidate.Segment(text: text, language: language, isTail: false, end: buffer.utf8.count)]
-        )
-        candidates.insert(generated, at: 0)
+        guard !unique.isEmpty else { return false }
+
+        lastGenerated = (buffer: expected, texts: unique)
+        let merged = mergeGeneratedCandidates(unique, with: candidates)
+        let unchanged = merged.count == candidates.count
+            && zip(merged, candidates).allSatisfy { $0.text == $1.text && $0.source == $1.source }
+        guard !unchanged else { return false }
+        candidates = merged
         selectedIndex = 0
         syncTail()
         return true
+    }
+
+    /// Spec 043 Behavior 10: single-candidate convenience wrapper around `insertGenerated(_:ifBuffer:)`.
+    @discardableResult
+    public func insertGenerated(_ text: String, ifBuffer expected: String) -> Bool {
+        insertGenerated([text], ifBuffer: expected)
     }
 
     /// Spec 006: after a pause, decode the buffer again with the adaptive retry. Returns true when
@@ -615,33 +625,61 @@ public final class CompositionSession {
         return (isAllASCII && hasASCIIAlnum) ? .en : .zh
     }
 
-    private func anchoredCandidates(anchor: (buffer: String, text: String)) -> [Candidate] {
-        let remainder = String(buffer.dropFirst(anchor.buffer.count))
-        let text: String
-        let source: Candidate.Source
-        if remainder.isEmpty {
-            text = anchor.text
-            source = .generated
-        } else {
-            let leadingSpaces = remainder.prefix { $0 == " " }
-            let rest = String(remainder.dropFirst(leadingSpaces.count))
-            let prefixLang = Self.inferredLanguage(for: anchor.text)
-            let restText = rest.isEmpty ? "" : decodeChunked(rest, previousLanguage: prefixLang)
-            let hadSpace = anchor.buffer.hasSuffix(" ") || !leadingSpaces.isEmpty
-            let anchorEndsASCII = anchor.text.unicodeScalars.last?.isASCII == true
-            let restStartsASCII = restText.unicodeScalars.first?.isASCII == true
-            let separator: String
-            if restText.isEmpty {
-                separator = (!leadingSpaces.isEmpty && anchorEndsASCII) ? " " : ""
-            } else {
-                separator = (hadSpace && (anchorEndsASCII || restStartsASCII)) ? " " : ""
-            }
-            text = anchor.text + separator + restText
-            source = .partial
+    private func mergeGeneratedCandidates(_ unique: [String], with existing: [Candidate]) -> [Candidate] {
+        let baseScore = existing.first?.score ?? 0
+        var existingByText: [String: Candidate] = [:]
+        existingByText.reserveCapacity(existing.count)
+        for candidate in existing where existingByText[candidate.text] == nil {
+            existingByText[candidate.text] = candidate
         }
+        var merged: [Candidate] = []
+        merged.reserveCapacity(unique.count + existing.count)
+        var included: Set<String> = []
+        included.reserveCapacity(unique.count)
+        for text in unique {
+            included.insert(text)
+            if let reused = existingByText[text] {
+                merged.append(reused)
+            } else {
+                let language = Self.inferredLanguage(for: text)
+                merged.append(Candidate(
+                    text: text, language: language, edits: [], score: baseScore, source: .generated,
+                    segments: [Candidate.Segment(text: text, language: language, isTail: false, end: buffer.utf8.count)]
+                ))
+            }
+        }
+        for candidate in existing where !included.contains(candidate.text) {
+            merged.append(candidate)
+        }
+        return merged
+    }
+
+    private func anchoredCandidates(anchor: (buffer: String, texts: [String])) -> [Candidate] {
+        let primaryText = anchor.texts[0]
+        let remainder = String(buffer.dropFirst(anchor.buffer.count))
+        if remainder.isEmpty {
+            let base = buffer.utf8.count <= Self.decoderMaxKeys
+                ? decoder.decode(buffer, previousLanguage: previousLanguage).candidates
+                : []
+            return mergeGeneratedCandidates(anchor.texts, with: base)
+        }
+        let leadingSpaces = remainder.prefix { $0 == " " }
+        let rest = String(remainder.dropFirst(leadingSpaces.count))
+        let prefixLang = Self.inferredLanguage(for: primaryText)
+        let restText = rest.isEmpty ? "" : decodeChunked(rest, previousLanguage: prefixLang)
+        let hadSpace = anchor.buffer.hasSuffix(" ") || !leadingSpaces.isEmpty
+        let anchorEndsASCII = primaryText.unicodeScalars.last?.isASCII == true
+        let restStartsASCII = restText.unicodeScalars.first?.isASCII == true
+        let separator: String
+        if restText.isEmpty {
+            separator = (!leadingSpaces.isEmpty && anchorEndsASCII) ? " " : ""
+        } else {
+            separator = (hadSpace && (anchorEndsASCII || restStartsASCII)) ? " " : ""
+        }
+        let text = primaryText + separator + restText
         let language = Self.inferredLanguage(for: text)
         let primary = Candidate(
-            text: text, language: language, edits: [], score: 0, source: source,
+            text: text, language: language, edits: [], score: 0, source: .partial,
             segments: [Candidate.Segment(text: text, language: language, isTail: false, end: buffer.utf8.count)]
         )
         guard buffer.utf8.count <= Self.decoderMaxKeys else { return [primary] }
@@ -758,7 +796,8 @@ public final class CompositionSession {
                     learn(String(decoding: buffer.utf8.dropFirst(piece.start).prefix(piece.end - piece.start), as: UTF8.self), piece.text)
                 }
             }
-            if learnTail, selectedIndex != 0, candidates.indices.contains(selectedIndex) {
+            if learnTail, selectedIndex != 0, candidates.indices.contains(selectedIndex),
+               candidates[selectedIndex].source != .generated {
                 learn(tailKeys, candidates[selectedIndex].text)
             }
         }

@@ -1,19 +1,111 @@
 import Foundation
 
+/// One candidate next-token choice returned by a beam-capable decoder step (Spec 046 Behavior 3).
+public struct Key2TextTokenScore: Equatable, Sendable {
+    public let id: Int
+    public let logProb: Double
+
+    public init(id: Int, logProb: Double) {
+        self.id = id
+        self.logProb = logProb
+    }
+}
+
+/// One decoded sentence candidate with its length-normalized beam score (Spec 046 Behavior 4).
+public struct Key2TextCandidate: Equatable, Sendable {
+    public let text: String
+    public let score: Float
+
+    public init(text: String, score: Float) {
+        self.text = text
+        self.score = score
+    }
+}
+
+/// Pure-Swift decoding configuration for `Key2TextConverter.convertTopK` (Spec 046 Behavior 4).
+public struct Key2TextBeamOptions: Equatable, Sendable {
+    /// Wu et al. GNMT length-penalty exponent: `score / ((5 + len) / 6)^alpha`.
+    /// Tuned to `1.2` for short mixed-language clauses (avg ~13.5 BPE tokens) so English-preserving
+    /// hypotheses are not under-compensated relative to shorter truncated beams.
+    public static let defaultLengthPenaltyAlpha: Double = 1.2
+    /// Spec 046: gentle log-prob bonus per preserved non-Zhuyin ASCII word typed in `keys`.
+    /// Pure Chinese outputs always receive 0; prevents truncated/English-dropping beams from beating
+    /// faithful mixed-language hypotheses.
+    public static let defaultKeystrokeWordBonus: Double = 0.8
+
+    public var beamSize: Int
+    public var maxCandidates: Int
+    public var lengthPenaltyAlpha: Double
+    public var restoreASCIISpaces: Bool
+    public var keystrokeWordBonus: Double
+
+    public init(
+        beamSize: Int = 4,
+        maxCandidates: Int? = nil,
+        lengthPenaltyAlpha: Double = Key2TextBeamOptions.defaultLengthPenaltyAlpha,
+        restoreASCIISpaces: Bool = true,
+        keystrokeWordBonus: Double = Key2TextBeamOptions.defaultKeystrokeWordBonus
+    ) {
+        let clampedBeam = min(max(beamSize, 1), Int(Key2TextFrame.maxCandidates))
+        self.beamSize = clampedBeam
+        self.maxCandidates = min(max(maxCandidates ?? clampedBeam, 1), clampedBeam)
+        self.lengthPenaltyAlpha = lengthPenaltyAlpha
+        self.restoreASCIISpaces = restoreASCIISpaces
+        self.keystrokeWordBonus = keystrokeWordBonus
+    }
+}
+
 /// One decoder pass over one encoded key sequence. The CoreML implementation lives in
 /// `TaipoKey2TextCoreML`, so this target (and the IME) never links CoreML (Spec 043 Behavior 1).
+///
+/// Conforming types used with Beam search (`beamSize > 1`) must have value-copy semantics on their
+/// KV-cache handle (e.g. a `struct` holding immutable per-step output tensors) so branching one
+/// parent beam into multiple children never aliases mutable state across beams.
 public protocol Key2TextDecoding {
     /// Feeds `token` at `position` and returns the best next id, never one of `Key2TextTokens.banned`.
     mutating func next(token: Int, position: Int) throws -> Int
+    /// Spec 046 Behavior 3–4: feeds `token` at `position`, advances this decoder state, and returns
+    /// the top `topK` non-banned `(id, logProb)` pairs sorted by descending `logProb` (ties keep lowest id).
+    mutating func nextTopK(token: Int, position: Int, topK: Int) throws -> [Key2TextTokenScore]
+}
+
+public extension Key2TextDecoding {
+    mutating func nextTopK(token: Int, position: Int, topK: Int) throws -> [Key2TextTokenScore] {
+        guard topK > 0 else { return [] }
+        let id = try next(token: token, position: position)
+        return [Key2TextTokenScore(id: id, logProb: 0)]
+    }
+}
+
+/// Spec 046: optional batched decoder pass (`batchSize == 4`) that advances up to `batchSize`
+/// active beams in a single CoreML prediction call. When unavailable, `Key2TextConverter` falls
+/// back seamlessly to sequential `Key2TextDecoding` steps.
+public protocol Key2TextBatchedDecoding {
+    var batchSize: Int { get }
+    /// Advances `tokens.count` active lanes (`1 ... batchSize`) at `position`.
+    /// `parentIndices[i]` selects which previous-step lane provides the KV cache for lane `i`
+    /// (ignored at `position == 0`, where the KV cache starts empty).
+    mutating func stepBatch(
+        tokens: [Int],
+        parentIndices: [Int],
+        position: Int,
+        topK: Int
+    ) throws -> [[Key2TextTokenScore]]
 }
 
 public protocol Key2TextNetwork {
     var config: Key2TextConfig { get }
     /// Runs the encoder once for `keyIDs` (`<bos>` … `<eos>`, at most `config.encLen` ids).
     func start(keyIDs: [Int32]) throws -> any Key2TextDecoding
+    /// Optional batched beam pass (e.g. `SharedDecoderStepB4.mlmodelc`). Returns `nil` when absent.
+    func startBatched(keyIDs: [Int32]) throws -> (any Key2TextBatchedDecoding)?
 }
 
-/// Spec 043 Behavior 2, 3, 4: keys in, one sentence out, greedy decoding.
+public extension Key2TextNetwork {
+    func startBatched(keyIDs: [Int32]) throws -> (any Key2TextBatchedDecoding)? { nil }
+}
+
+/// Spec 043 Behavior 2–4 & Spec 046 Behavior 3–5: keys in, greedy sentence or Beam=4 Top-K out.
 public struct Key2TextConverter {
     public let network: any Key2TextNetwork
     public let tokenizer: KeyTokenizer
@@ -25,7 +117,8 @@ public struct Key2TextConverter {
         self.decoder = decoder
     }
 
-    /// The raw model output for `keys`, before `Key2TextOutputFilter`.
+    /// The raw greedy model output for `keys`, before `Key2TextOutputFilter` (Spec 043 Behavior 2).
+    /// Always calls `next(token:position:)` directly with zero log-softmax/beam overhead (Spec 046 KB3).
     public func decodeIDs(_ keys: String) throws -> [Int] {
         let config = network.config
         let keyIDs = try tokenizer.encode(keys, encLen: config.encLen)
@@ -42,36 +135,641 @@ public struct Key2TextConverter {
         return output
     }
 
-    /// The whole sentence runs inside one `autoreleasepool` (Behavior 6); only a Swift string leaves it.
-    public func convert(_ keys: String) throws -> String {
-        try autoreleasepool {
-            Key2TextOutputFilter.apply(decoder.decode(try decodeIDs(keys)), keys: keys)
+    /// Spec 046 Behavior 4 & FB3: pure-Swift Beam search (`beamSize` 1...4) with length normalization,
+    /// early stopping, optional batched decoding with runtime sequential fallback, and per-step
+    /// cooperative cancellation (`shouldCancel`). `beamSize == 1` delegates directly to greedy `decodeIDs`.
+    public func decodeBeamIDs(
+        _ keys: String,
+        options: Key2TextBeamOptions = Key2TextBeamOptions(),
+        shouldCancel: () -> Bool = { false }
+    ) throws -> [(ids: [Int], score: Double)] {
+        if options.beamSize <= 1 {
+            return [(try decodeIDs(keys), 0.0)]
         }
+
+        if shouldCancel() { throw Key2TextError.cancelled }
+
+        let config = network.config
+        let keyIDs = try tokenizer.encode(keys, encLen: config.encLen)
+        let beamSize = options.beamSize
+        let alpha = options.lengthPenaltyAlpha
+
+        // Runtime fallback (Spec 046 KB18): if batched decoding fails with a non-cancellation error,
+        // fall back cleanly to sequential `batch=1` decoding instead of failing the conversion.
+        do {
+            if var batched = try network.startBatched(keyIDs: keyIDs), beamSize <= batched.batchSize {
+                return try decodeBeamIDsBatched(
+                    batched: &batched,
+                    config: config,
+                    beamSize: beamSize,
+                    alpha: alpha,
+                    shouldCancel: shouldCancel
+                )
+            }
+        } catch Key2TextError.cancelled {
+            throw Key2TextError.cancelled
+        } catch {
+            // Fall through to sequential batch=1 path.
+        }
+
+        return try decodeBeamIDsSequential(
+            keyIDs: keyIDs,
+            config: config,
+            beamSize: beamSize,
+            alpha: alpha,
+            shouldCancel: shouldCancel
+        )
+    }
+
+    private struct BeamHypothesis<State> {
+        let tokens: [Int]
+        let sumLogProb: Double
+        let state: State
+        var lastToken: Int { tokens.last ?? Key2TextTokens.bos }
+    }
+
+    private struct FinishedBeam {
+        let tokens: [Int]
+        let score: Double
+    }
+
+    private struct BeamExpansion<State> {
+        let tokens: [Int]
+        let sumLogProb: Double
+        let normScore: Double
+        let finished: Bool
+        let state: State?
+    }
+
+    private static func normalizedScore(_ sumLogProb: Double, length: Int, alpha: Double) -> Double {
+        guard alpha != 0 else { return sumLogProb }
+        let penalty = pow((5.0 + Double(max(1, length))) / 6.0, alpha)
+        return sumLogProb / penalty
+    }
+
+    /// Shared step ranking, `<eos>` admission (`rank < beamSize`), and HF-style length-normalized
+    /// early-stopping heuristic used identically by both sequential and batched Beam loops.
+    private static func advanceBeamStep<State>(
+        expansions: inout [BeamExpansion<State>],
+        completed: inout [FinishedBeam],
+        beamSize: Int,
+        position: Int,
+        alpha: Double
+    ) -> (nextActive: [BeamHypothesis<State>], shouldStop: Bool) {
+        guard !expansions.isEmpty else { return ([], true) }
+
+        // At step `position`, every expansion has summed exactly `position + 1` log-probabilities,
+        // so `sumLogProb` is directly comparable across finished and active hypotheses.
+        expansions.sort { lhs, rhs in
+            if lhs.sumLogProb != rhs.sumLogProb { return lhs.sumLogProb > rhs.sumLogProb }
+            if lhs.finished != rhs.finished { return lhs.finished && !rhs.finished }
+            return lhs.tokens.lexicographicallyPrecedes(rhs.tokens)
+        }
+
+        var nextActive: [BeamHypothesis<State>] = []
+        nextActive.reserveCapacity(beamSize)
+        for (rank, item) in expansions.prefix(beamSize * 2).enumerated() {
+            if item.finished {
+                // Only admit `<eos>` hypotheses ranking within the top `beamSize` of this step
+                // so low-probability truncations never enter `completed` or trigger early stopping.
+                if rank < beamSize {
+                    completed.append(FinishedBeam(tokens: item.tokens, score: item.normScore))
+                }
+            } else if nextActive.count < beamSize, let state = item.state {
+                nextActive.append(BeamHypothesis(tokens: item.tokens, sumLogProb: item.sumLogProb, state: state))
+            }
+        }
+
+        // Standard HF-style length-normalized early-stopping heuristic: once `beamSize` hypotheses
+        // have emitted `<eos>`, stop when the highest-probability active beam evaluated at the next
+        // step (`position + 2`) does not beat the `beamSize`-th best completed score.
+        if completed.count >= beamSize {
+            completed.sort { lhs, rhs in
+                if lhs.score != rhs.score { return lhs.score > rhs.score }
+                return lhs.tokens.lexicographicallyPrecedes(rhs.tokens)
+            }
+            if completed.count > beamSize { completed.removeLast(completed.count - beamSize) }
+            if let bestActive = nextActive.first {
+                let heuristic = normalizedScore(
+                    bestActive.sumLogProb,
+                    length: max(bestActive.tokens.count + 1, position + 2),
+                    alpha: alpha
+                )
+                if heuristic <= completed[beamSize - 1].score {
+                    return (nextActive, true)
+                }
+            } else {
+                return ([], true)
+            }
+        }
+        return (nextActive, false)
+    }
+
+    private static func finalizeBeams<State>(
+        active: [BeamHypothesis<State>],
+        completed: inout [FinishedBeam],
+        beamSize: Int,
+        alpha: Double
+    ) -> [(ids: [Int], score: Double)] {
+        if completed.count < beamSize {
+            for beam in active {
+                completed.append(FinishedBeam(
+                    tokens: beam.tokens,
+                    score: normalizedScore(beam.sumLogProb, length: beam.tokens.count, alpha: alpha)
+                ))
+            }
+        }
+        completed.sort { lhs, rhs in
+            if lhs.score != rhs.score { return lhs.score > rhs.score }
+            return lhs.tokens.lexicographicallyPrecedes(rhs.tokens)
+        }
+        return completed.map { ($0.tokens, $0.score) }
+    }
+
+    private func decodeBeamIDsSequential(
+        keyIDs: [Int32],
+        config: Key2TextConfig,
+        beamSize: Int,
+        alpha: Double,
+        shouldCancel: () -> Bool
+    ) throws -> [(ids: [Int], score: Double)] {
+        if shouldCancel() { throw Key2TextError.cancelled }
+        let initialPass = try network.start(keyIDs: keyIDs)
+        var active: [BeamHypothesis<any Key2TextDecoding>] = [
+            BeamHypothesis(tokens: [], sumLogProb: 0.0, state: initialPass)
+        ]
+        var completed: [FinishedBeam] = []
+        completed.reserveCapacity(beamSize * 2)
+
+        for position in 0 ..< config.cacheLen {
+            if shouldCancel() { throw Key2TextError.cancelled }
+            guard !active.isEmpty else { break }
+
+            let expandK = min(config.outVocabSize, beamSize * 2)
+            var expansions: [BeamExpansion<any Key2TextDecoding>] = []
+            expansions.reserveCapacity(active.count * expandK)
+
+            for beam in active {
+                if shouldCancel() { throw Key2TextError.cancelled }
+                var nextPass = beam.state
+                let topTokens = try nextPass.nextTopK(token: beam.lastToken, position: position, topK: expandK)
+                for entry in topTokens {
+                    let nextSum = beam.sumLogProb + entry.logProb
+                    if entry.id == Key2TextTokens.eos {
+                        expansions.append(BeamExpansion(
+                            tokens: beam.tokens,
+                            sumLogProb: nextSum,
+                            normScore: Self.normalizedScore(nextSum, length: beam.tokens.count + 1, alpha: alpha),
+                            finished: true,
+                            state: nil
+                        ))
+                    } else {
+                        var nextTokens = beam.tokens
+                        nextTokens.append(entry.id)
+                        expansions.append(BeamExpansion(
+                            tokens: nextTokens,
+                            sumLogProb: nextSum,
+                            normScore: Self.normalizedScore(nextSum, length: nextTokens.count, alpha: alpha),
+                            finished: false,
+                            state: nextPass
+                        ))
+                    }
+                }
+            }
+
+            let step = Self.advanceBeamStep(
+                expansions: &expansions,
+                completed: &completed,
+                beamSize: beamSize,
+                position: position,
+                alpha: alpha
+            )
+            active = step.nextActive
+            if step.shouldStop { break }
+        }
+
+        return Self.finalizeBeams(active: active, completed: &completed, beamSize: beamSize, alpha: alpha)
+    }
+
+    private func decodeBeamIDsBatched(
+        batched: inout any Key2TextBatchedDecoding,
+        config: Key2TextConfig,
+        beamSize: Int,
+        alpha: Double,
+        shouldCancel: () -> Bool
+    ) throws -> [(ids: [Int], score: Double)] {
+        var active: [BeamHypothesis<Int>] = [BeamHypothesis(tokens: [], sumLogProb: 0.0, state: 0)]
+        var completed: [FinishedBeam] = []
+        completed.reserveCapacity(beamSize * 2)
+
+        for position in 0 ..< config.cacheLen {
+            if shouldCancel() { throw Key2TextError.cancelled }
+            guard !active.isEmpty else { break }
+
+            let expandK = min(config.outVocabSize, beamSize * 2)
+            let batchTopTokens = try batched.stepBatch(
+                tokens: active.map(\.lastToken),
+                parentIndices: active.map(\.state),
+                position: position,
+                topK: expandK
+            )
+            guard batchTopTokens.count == active.count else { throw Key2TextError.inferenceFailed }
+
+            var expansions: [BeamExpansion<Int>] = []
+            expansions.reserveCapacity(active.count * expandK)
+            for (lane, beam) in active.enumerated() {
+                for entry in batchTopTokens[lane] {
+                    let nextSum = beam.sumLogProb + entry.logProb
+                    if entry.id == Key2TextTokens.eos {
+                        expansions.append(BeamExpansion(
+                            tokens: beam.tokens,
+                            sumLogProb: nextSum,
+                            normScore: Self.normalizedScore(nextSum, length: beam.tokens.count + 1, alpha: alpha),
+                            finished: true,
+                            state: nil
+                        ))
+                    } else {
+                        var nextTokens = beam.tokens
+                        nextTokens.append(entry.id)
+                        expansions.append(BeamExpansion(
+                            tokens: nextTokens,
+                            sumLogProb: nextSum,
+                            normScore: Self.normalizedScore(nextSum, length: nextTokens.count, alpha: alpha),
+                            finished: false,
+                            state: lane
+                        ))
+                    }
+                }
+            }
+
+            let step = Self.advanceBeamStep(
+                expansions: &expansions,
+                completed: &completed,
+                beamSize: beamSize,
+                position: position,
+                alpha: alpha
+            )
+            active = step.nextActive
+            if step.shouldStop { break }
+        }
+
+        return Self.finalizeBeams(active: active, completed: &completed, beamSize: beamSize, alpha: alpha)
+    }
+
+    /// The whole sentence runs inside one `autoreleasepool` (Spec 043 Behavior 6); only a Swift string leaves it.
+    public func convert(_ keys: String, restoreASCIISpaces: Bool = true) throws -> String {
+        try autoreleasepool {
+            Key2TextOutputFilter.apply(decoder.decode(try decodeIDs(keys)), keys: keys,
+                                       restoreASCIISpaces: restoreASCIISpaces)
+        }
+    }
+
+    /// Spec 046 Behavior 4 & FB3: decodes up to `options.maxCandidates` deduplicated non-empty
+    /// candidates inside one `autoreleasepool`, applying `Key2TextOutputFilter` before deduplication
+    /// and keystroke-faithful ASCII word reranking.
+    public func convertTopK(
+        _ keys: String,
+        options: Key2TextBeamOptions = Key2TextBeamOptions(),
+        shouldCancel: () -> Bool = { false }
+    ) throws -> [Key2TextCandidate] {
+        try autoreleasepool {
+            if options.beamSize <= 1 {
+                let text = Key2TextOutputFilter.apply(
+                    decoder.decode(try decodeIDs(keys)),
+                    keys: keys,
+                    restoreASCIISpaces: options.restoreASCIISpaces
+                )
+                return text.isEmpty ? [] : [Key2TextCandidate(text: text, score: 0)]
+            }
+
+            let beams = try decodeBeamIDs(keys, options: options, shouldCancel: shouldCancel)
+            var result: [Key2TextCandidate] = []
+            var seen: Set<String> = []
+            result.reserveCapacity(beams.count)
+            for beam in beams {
+                let text = Key2TextOutputFilter.apply(
+                    decoder.decode(beam.ids),
+                    keys: keys,
+                    restoreASCIISpaces: options.restoreASCIISpaces
+                )
+                guard !text.isEmpty, seen.insert(text).inserted else { continue }
+                result.append(Key2TextCandidate(text: text, score: Float(beam.score)))
+            }
+            if options.keystrokeWordBonus > 0, result.count > 1 {
+                result = Key2TextOutputFilter.rerankByKeystrokeCoverage(
+                    result,
+                    keys: keys,
+                    bonusPerWord: options.keystrokeWordBonus
+                )
+            }
+            if result.count > options.maxCandidates {
+                result.removeLast(result.count - options.maxCandidates)
+            }
+            return result
+        }
+    }
+
+    public func convertTopK(
+        _ keys: String,
+        beamSize: Int,
+        lengthPenaltyAlpha: Double = Key2TextBeamOptions.defaultLengthPenaltyAlpha,
+        restoreASCIISpaces: Bool = true,
+        shouldCancel: () -> Bool = { false }
+    ) throws -> [Key2TextCandidate] {
+        try convertTopK(
+            keys,
+            options: Key2TextBeamOptions(
+                beamSize: beamSize,
+                maxCandidates: beamSize,
+                lengthPenaltyAlpha: lengthPenaltyAlpha,
+                restoreASCIISpaces: restoreASCIISpaces
+            ),
+            shouldCancel: shouldCancel
+        )
     }
 }
 
-/// Spec 043 Behavior 4.
+/// Spec 043 Behavior 4 + Spec 046 Behavior 5.
 public enum Key2TextOutputFilter {
     /// Phase 1 weights sometimes start a sentence with a list marker `- ` learned from FineWeb2.
     /// Remove this rule when the Stage 2 (3M clean corpus) weights replace them.
     public static let phase1ListMarker = "- "
 
-    public static func apply(_ text: String, keys: String) -> String {
+    public static func apply(_ text: String, keys: String, restoreASCIISpaces: Bool = true) -> String {
         var out = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if !keys.hasPrefix("-"), out.hasPrefix(phase1ListMarker) {
             out = String(out.dropFirst(phase1ListMarker.count)).trimmingCharacters(in: .whitespacesAndNewlines)
         }
+        if restoreASCIISpaces {
+            out = Self.restoreASCIISpaces(out, keys: keys)
+        }
         return out
+    }
+
+    /// Spec 046 Behavior 5 (OD2=A): deterministic keystroke-guided ASCII space restoration.
+    /// Splits unbroken ASCII runs in `text` back into space-separated words ONLY when the user
+    /// explicitly typed those exact words separated by spaces in `keys` (length >= 4, every word
+    /// contains at least one ASCII letter, the glued form does not appear unspaced in `keys`, and
+    /// the split is unambiguous). Preserves `text`'s exact casing and never alters Chinese or
+    /// intentionally unspaced identifiers (`Key2Text`, `int4_mixed`, `camelCase`).
+    public static func restoreASCIISpaces(_ text: String, keys: String) -> String {
+        guard !text.isEmpty, keys.utf8.contains(0x20) else { return text }
+
+        let keyBytes = Array(keys.utf8)
+        var runs: [[String]] = []
+        var currentRun: [String] = []
+        var unspacedTokens: Set<String> = []
+
+        var i = 0
+        while i < keyBytes.count {
+            let b = keyBytes[i]
+            if isASCIIAlnum(b) {
+                let end = scanTokenEnd(keyBytes, from: i)
+                let token = lowercasedASCII(keyBytes, i ..< end)
+                unspacedTokens.insert(token)
+                currentRun.append(token)
+                i = end
+            } else if b == 0x20 {
+                while i < keyBytes.count, keyBytes[i] == 0x20 { i += 1 }
+            } else {
+                if currentRun.count >= 2 { runs.append(currentRun) }
+                currentRun.removeAll(keepingCapacity: true)
+                i += 1
+            }
+        }
+        if currentRun.count >= 2 { runs.append(currentRun) }
+        guard !runs.isEmpty else { return text }
+
+        // Map lowercased glued string -> split byte lengths (`nil` marks ambiguity).
+        var splits: [String: [Int]?] = [:]
+        var validCount = 0
+        let maxWordsPerSpan = 6
+
+        for run in runs {
+            let hasLetter = run.map { $0.utf8.contains(where: isASCIILetter) }
+            for start in 0 ..< run.count {
+                guard hasLetter[start] else { continue }
+                var joined = run[start]
+                var lengths = [run[start].utf8.count]
+                let limit = min(run.count, start + maxWordsPerSpan)
+                for end in (start + 1) ..< limit {
+                    guard hasLetter[end] else { break }
+                    joined += run[end]
+                    lengths.append(run[end].utf8.count)
+                    guard joined.utf8.count >= 4, !unspacedTokens.contains(joined) else { continue }
+                    if let existing = splits[joined] {
+                        if let existingLengths = existing, existingLengths != lengths {
+                            splits[joined] = .some(nil)
+                            validCount -= 1
+                        }
+                    } else {
+                        splits[joined] = .some(lengths)
+                        validCount += 1
+                    }
+                }
+            }
+        }
+        guard validCount > 0 else { return text }
+
+        let textBytes = Array(text.utf8)
+        var outBytes: [UInt8] = []
+        var changed = false
+        i = 0
+        while i < textBytes.count {
+            if isASCIIAlnum(textBytes[i]) {
+                let end = scanTokenEnd(textBytes, from: i)
+                let lower = lowercasedASCII(textBytes, i ..< end)
+                if let entry = splits[lower], let lengths = entry {
+                    if !changed {
+                        outBytes.reserveCapacity(textBytes.count + 8)
+                        outBytes.append(contentsOf: textBytes[..<i])
+                        changed = true
+                    }
+                    var cursor = i
+                    for (partIndex, len) in lengths.enumerated() {
+                        if partIndex > 0 { outBytes.append(0x20) }
+                        outBytes.append(contentsOf: textBytes[cursor ..< (cursor + len)])
+                        cursor += len
+                    }
+                } else if changed {
+                    outBytes.append(contentsOf: textBytes[i ..< end])
+                }
+                i = end
+            } else {
+                if changed { outBytes.append(textBytes[i]) }
+                i += 1
+            }
+        }
+        return changed ? String(decoding: outBytes, as: UTF8.self) : text
+    }
+
+    /// Spec 046: deterministic keystroke-faithful ASCII word reranking (0 MB, <0.05 ms).
+    /// Counts how many non-Zhuyin ASCII words from `keys` (length >= 2, containing >= 1 ASCII letter,
+    /// not a valid Daqian tone-1 Zhuyin syllable) appear verbatim (case-insensitive, multiset-capped)
+    /// as ASCII word tokens in each candidate, and adds `bonusPerWord` to its beam score.
+    /// Pure Chinese outputs have 0 matching ASCII words so their relative beam order is unchanged.
+    public static func rerankByKeystrokeCoverage(
+        _ candidates: [Key2TextCandidate],
+        keys: String,
+        bonusPerWord: Double = Key2TextBeamOptions.defaultKeystrokeWordBonus
+    ) -> [Key2TextCandidate] {
+        guard candidates.count > 1, bonusPerWord > 0 else { return candidates }
+        let keyWords = extractNonZhuyinASCIIWordCounts(keys)
+        guard !keyWords.isEmpty else { return candidates }
+
+        let ranked = candidates.enumerated().map { index, candidate -> (index: Int, candidate: Key2TextCandidate, adjusted: Double) in
+            let matched = matchedWordCount(in: candidate.text, targetCounts: keyWords)
+            let adjusted = Double(candidate.score) + bonusPerWord * Double(matched)
+            return (index, candidate, adjusted)
+        }
+        return ranked.sorted { lhs, rhs in
+            if lhs.adjusted != rhs.adjusted { return lhs.adjusted > rhs.adjusted }
+            return lhs.index < rhs.index
+        }.map { Key2TextCandidate(text: $0.candidate.text, score: Float($0.adjusted)) }
+    }
+
+    private static func extractNonZhuyinASCIIWordCounts(_ keys: String) -> [String: Int] {
+        let bytes = Array(keys.utf8)
+        var counts: [String: Int] = [:]
+        var i = 0
+        while i < bytes.count {
+            if isASCIIAlnum(bytes[i]) {
+                let end = scanTokenEnd(bytes, from: i)
+                let len = end - i
+                if len >= 2 {
+                    var hasLetter = false
+                    for idx in i ..< end where isASCIILetter(bytes[idx]) {
+                        hasLetter = true
+                        break
+                    }
+                    if hasLetter {
+                        let lower = lowercasedASCII(bytes, i ..< end)
+                        if !isValidDaqianTone1Syllable(lower) {
+                            counts[lower, default: 0] += 1
+                        }
+                    }
+                }
+                i = end
+            } else {
+                i += 1
+            }
+        }
+        return counts
+    }
+
+    private static func matchedWordCount(in text: String, targetCounts: [String: Int]) -> Int {
+        var remaining = targetCounts
+        let bytes = Array(text.utf8)
+        var matched = 0
+        var i = 0
+        while i < bytes.count {
+            if isASCIIAlnum(bytes[i]) {
+                let end = scanTokenEnd(bytes, from: i)
+                let lower = lowercasedASCII(bytes, i ..< end)
+                if let left = remaining[lower], left > 0 {
+                    remaining[lower] = left - 1
+                    matched += 1
+                }
+                i = end
+            } else {
+                i += 1
+            }
+        }
+        return matched
+    }
+
+    /// True if `lower` (all lowercase ASCII) could be a single Daqian Zhuyin tone-1 syllable
+    /// (`[initial]?[medial]?[final]?`, length 1...3). Excludes ambiguous 2-3 letter Zhuyin keys
+    /// such as `su`, `wo`, `ji`, `go`, `do`, `to`, `no`, `so`, `up`, `rul` from English word bonuses.
+    static func isValidDaqianTone1Syllable(_ lower: String) -> Bool {
+        let bytes = Array(lower.utf8)
+        guard (1 ... 3).contains(bytes.count) else { return false }
+        var idx = 0
+        // Daqian initials: 1 q a z 2 w s x e d c r f v 5 t g b y h n
+        if idx < bytes.count, isDaqianInitial(bytes[idx]) { idx += 1 }
+        // Daqian medials: u j m
+        if idx < bytes.count, isDaqianMedial(bytes[idx]) { idx += 1 }
+        // Daqian finals (alnum/joiner subset that can appear in ASCII tokens): 8 i k 9 o l 0 p -
+        if idx < bytes.count, isDaqianFinal(bytes[idx]) { idx += 1 }
+        return idx == bytes.count
+    }
+
+    private static func isDaqianInitial(_ b: UInt8) -> Bool {
+        switch b {
+        case 0x31, 0x32, 0x35, // 1, 2, 5
+             0x71, 0x61, 0x7A, 0x77, 0x73, 0x78, 0x65, 0x64, 0x63, // q a z w s x e d c
+             0x72, 0x66, 0x76, 0x74, 0x67, 0x62, 0x79, 0x68, 0x6E: // r f v t g b y h n
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func isDaqianMedial(_ b: UInt8) -> Bool {
+        b == 0x75 || b == 0x6A || b == 0x6D // u, j, m
+    }
+
+    private static func isDaqianFinal(_ b: UInt8) -> Bool {
+        switch b {
+        case 0x38, 0x39, 0x30, // 8, 9, 0
+             0x69, 0x6B, 0x6F, 0x6C, 0x70, 0x2D: // i, k, o, l, p, -
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func isASCIIAlnum(_ b: UInt8) -> Bool {
+        (0x30 ... 0x39).contains(b) || (0x41 ... 0x5A).contains(b) || (0x61 ... 0x7A).contains(b)
+    }
+
+    private static func isASCIILetter(_ b: UInt8) -> Bool {
+        (0x41 ... 0x5A).contains(b) || (0x61 ... 0x7A).contains(b)
+    }
+
+    private static func isASCIIJoiner(_ b: UInt8) -> Bool {
+        b == 0x2D || b == 0x2E || b == 0x5F  // '-', '.', '_'
+    }
+
+    private static func scanTokenEnd(_ bytes: [UInt8], from start: Int) -> Int {
+        var end = start + 1
+        while end < bytes.count {
+            if isASCIIAlnum(bytes[end]) {
+                end += 1
+            } else if isASCIIJoiner(bytes[end]), end + 1 < bytes.count, isASCIIAlnum(bytes[end + 1]) {
+                end += 2
+            } else {
+                break
+            }
+        }
+        return end
+    }
+
+    private static func lowercasedASCII(_ bytes: [UInt8], _ range: Range<Int>) -> String {
+        var lower: [UInt8] = []
+        lower.reserveCapacity(range.count)
+        for idx in range {
+            let b = bytes[idx]
+            lower.append((0x41 ... 0x5A).contains(b) ? (b &+ 32) : b)
+        }
+        return String(decoding: lower, as: UTF8.self)
     }
 }
 
-/// Spec 043 Behavior 2: the best id in `logits`, skipping banned ids. Ties keep the lowest id.
+/// Spec 043 Behavior 2 & Spec 046 Behavior 3: argmax and log-softmax top-K over logits,
+/// skipping banned ids. Ties keep the lowest id.
 public enum Key2TextArgmax {
     public static func best<T: BinaryFloatingPoint>(_ logits: UnsafeBufferPointer<T>,
                                                     banned: Set<Int> = Key2TextTokens.banned) -> Int {
+        let useDefaultBan = (banned == Key2TextTokens.banned)
         var bestID = Key2TextTokens.eos
         var bestValue = -Double.infinity
-        for i in 0 ..< logits.count where !banned.contains(i) {
+        for i in 0 ..< logits.count {
+            if useDefaultBan {
+                if i <= 4 && i != 2 { continue }
+            } else if banned.contains(i) {
+                continue
+            }
             let value = Double(logits[i])
             if value > bestValue {
                 bestValue = value
@@ -79,5 +777,54 @@ public enum Key2TextArgmax {
             }
         }
         return bestID
+    }
+
+    /// Spec 046 Behavior 3: returns the top `k` non-banned tokens with exact log-softmax
+    /// probabilities normalized over non-banned tokens. Ties keep the lowest id.
+    public static func topK<T: BinaryFloatingPoint>(
+        _ logits: UnsafeBufferPointer<T>,
+        k: Int,
+        banned: Set<Int> = Key2TextTokens.banned
+    ) -> [Key2TextTokenScore] {
+        guard k > 0, !logits.isEmpty else { return [] }
+        let useDefaultBan = (banned == Key2TextTokens.banned)
+        var top: [(id: Int, value: Double)] = []
+        top.reserveCapacity(k + 1)
+        var maxValue = -Double.infinity
+
+        for i in 0 ..< logits.count {
+            if useDefaultBan {
+                if i <= 4 && i != 2 { continue }
+            } else if banned.contains(i) {
+                continue
+            }
+            let value = Double(logits[i])
+            guard !value.isNaN else { continue }
+            if value > maxValue { maxValue = value }
+            if top.count < k || value > top[top.count - 1].value {
+                var insertAt = top.count
+                while insertAt > 0 && value > top[insertAt - 1].value {
+                    insertAt -= 1
+                }
+                top.insert((i, value), at: insertAt)
+                if top.count > k { top.removeLast() }
+            }
+        }
+        guard !top.isEmpty, maxValue.isFinite else { return [] }
+
+        let cutoff = maxValue - 20.0
+        var sumExp = 0.0
+        for i in 0 ..< logits.count {
+            if useDefaultBan {
+                if i <= 4 && i != 2 { continue }
+            } else if banned.contains(i) {
+                continue
+            }
+            let value = Double(logits[i])
+            guard value >= cutoff else { continue }
+            sumExp += exp(value - maxValue)
+        }
+        let logZ = maxValue + log(sumExp)
+        return top.map { Key2TextTokenScore(id: $0.id, logProb: $0.value - logZ) }
     }
 }

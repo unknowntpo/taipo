@@ -44,11 +44,15 @@ public enum Key2TextCommitWaitOutcome: Equatable, Sendable {
     case failed(Key2TextClientError)
 }
 
-/// Spec 043 Behavior 9–10 (whole-sentence mode).
+/// Spec 043 Behavior 9–10 & Spec 046 Behavior 7 (whole-sentence mode + asymmetric Beam=4/Greedy).
 public enum Key2TextPolicy {
     /// Spec 043 FK3 exception: Enter and punctuation may wait at most 200 ms when the current
     /// buffer has no model result yet; regular typing keys never wait.
     public static let commitWaitTimeout: TimeInterval = 0.2
+    /// Spec 046 OD1=A: 150 ms pause requests Beam=4 Top-4 candidates for the candidate bar.
+    public static let pauseMaxCandidates: UInt8 = 4
+    /// Spec 046 OD1=A: synchronous Enter/punctuation commit-wait uses Greedy (`beam=1`) for low latency.
+    public static let commitWaitMaxCandidates: UInt8 = 1
 
     /// True when a pause (or commit-wait on Enter/punctuation) should send the buffer to the
     /// helper: composing, not selecting, no locked segment, and no segment cursor. Whole-sentence
@@ -79,7 +83,7 @@ public enum Key2TextPolicy {
         let buffer = session.buffer
         switch convertSync(buffer, commitWaitTimeout) {
         case let .success(answer):
-            _ = session.insertGenerated(answer.text, ifBuffer: buffer)
+            _ = session.insertGenerated(answer.candidateTexts, ifBuffer: buffer)
             return .inserted(answer)
         case let .failure(error):
             return .failed(error)
@@ -88,14 +92,25 @@ public enum Key2TextPolicy {
 }
 
 public struct Key2TextResult: Equatable, Sendable {
-    public let text: String
+    /// Deduplicated Key2Text candidates in ranked order (up to 4 for Beam=4, 0–1 for Greedy).
+    public let candidates: [Key2TextCandidate]
+    /// Top-1 candidate text (empty when `candidates` is empty); preserved for Spec 043/044 callers.
+    public var text: String { candidates.first?.text ?? "" }
+    /// Candidate texts in ranked order.
+    public var candidateTexts: [String] { candidates.map(\.text) }
     /// The helper's own inference time.
     public let helperMs: Double
     /// Request write to response read, in the IME.
     public let roundTripMs: Double
 
+    public init(candidates: [Key2TextCandidate], helperMs: Double, roundTripMs: Double) {
+        self.candidates = candidates
+        self.helperMs = helperMs
+        self.roundTripMs = roundTripMs
+    }
+
     public init(text: String, helperMs: Double, roundTripMs: Double) {
-        self.text = text
+        self.candidates = text.isEmpty ? [] : [Key2TextCandidate(text: text, score: 0)]
         self.helperMs = helperMs
         self.roundTripMs = roundTripMs
     }
@@ -117,8 +132,8 @@ public enum Key2TextClientError: Error, Equatable, Sendable {
     case closed
 }
 
-/// Spec 043 Behavior 8: the IME side of `TaipoKey2TextHelper`. Requests run on a private queue;
-/// one is in flight and only the newest waiting one is kept. Completions run on that queue.
+/// Spec 043 Behavior 8 & Spec 046 Behavior 6–7: the IME side of `TaipoKey2TextHelper`. Requests run
+/// on a private queue; one is in flight and only the newest waiting one is kept. Completions run on that queue.
 public final class Key2TextHelperClient: @unchecked Sendable {
     public struct Configuration: Sendable {
         public var executableURL: URL
@@ -143,10 +158,18 @@ public final class Key2TextHelperClient: @unchecked Sendable {
     // Guarded by `lock`.
     private var busy = false
     private var inFlightKeys: String?
+    private var inFlightMaxCandidates: UInt8 = 0
+    private var inFlightRequestID: UInt32?
+    private var inFlightCancelSent = false
+    private var inFlightPipe: HelperPipe?
     private var inFlightExtras: [Completion] = []
-    private var pending: (keys: String, completion: Completion)?
+    private var pending: (keys: String, maxCandidates: UInt8, completion: Completion)?
     private var closed = false
     private var runningPID: pid_t?
+    // Test hook (Spec 046 KB19): invoked on `worker` after `process.write` and before
+    // `inFlightRequestID` is registered under `lock` so tests can deterministically cover the
+    // post-write `cancelImmediately` race window. Always `nil` in production.
+    internal var onAfterWriteBeforeRegister: (@Sendable (UInt32, String, UInt8) -> Void)?
     // Used only on `worker`.
     private var process: HelperPipe?
     private var answeredSinceStart = 0
@@ -164,38 +187,57 @@ public final class Key2TextHelperClient: @unchecked Sendable {
     /// The helper's pid while one runs (tests).
     public var helperPID: pid_t? { lock.withLock { runningPID } }
 
-    public func convert(_ keys: String, completion: @escaping Completion) {
-        enum Decision { case run, queued, closed }
+    public func convert(_ keys: String, maxCandidates: UInt8 = 1, completion: @escaping Completion) {
+        let clamped = min(max(maxCandidates, 1), Key2TextFrame.maxCandidates)
+        enum Decision { case run, queued(cancel: (pipe: HelperPipe, id: UInt32)?), closed }
         let decision: Decision = lock.withLock {
             if closed { return .closed }
             if busy {
-                if pending == nil, inFlightKeys == keys {
+                // Spec 046 Behavior 7: coalesce onto an identical in-flight request only when the
+                // in-flight request will return at least as many candidates (e.g. commit-wait=1
+                // coalescing onto pause=4, never pause=4 onto commit-wait=1).
+                if pending == nil, inFlightKeys == keys, inFlightMaxCandidates >= clamped {
                     inFlightExtras.append(completion)
-                    return .queued
+                    return .queued(cancel: nil)
                 }
                 let replaced = pending
-                pending = (keys, completion)
+                pending = (keys, clamped, completion)
                 if let replaced { worker.async { replaced.completion(.failure(.superseded)) } }
-                return .queued
+                // Spec 046 FB3: cooperatively cancel any stale running Beam=4 decode so a newer
+                // request (especially Enter/punctuation commit-wait) does not queue behind it.
+                var cancelTarget: (pipe: HelperPipe, id: UInt32)?
+                if inFlightMaxCandidates > 1, !inFlightCancelSent,
+                   let pipe = inFlightPipe, let id = inFlightRequestID {
+                    inFlightCancelSent = true
+                    cancelTarget = (pipe, id)
+                }
+                return .queued(cancel: cancelTarget)
             }
             busy = true
             inFlightKeys = keys
+            inFlightMaxCandidates = clamped
             return .run
         }
         switch decision {
-        case .run: worker.async { self.run(keys, completion) }
-        case .queued: break
+        case .run: worker.async { self.run(keys, clamped, completion) }
+        case let .queued(cancel):
+            if let cancel { cancel.pipe.sendCancel(id: cancel.id) }
         case .closed: completion(.failure(.closed))
         }
     }
 
-    /// Spec 043 Behavior 10 (FK3 exception): wait up to `timeout` (default 200 ms) for a model result on
-    /// Enter or punctuation. If the display deadline expires while the helper is still computing,
-    /// returns `.failure(.displayTimeout)` without killing the helper or closing the restart gate.
-    public func convertSync(_ keys: String, timeout: TimeInterval = Key2TextPolicy.commitWaitTimeout) -> Result<Key2TextResult, Key2TextClientError> {
+    /// Spec 043 Behavior 10 (FK3 exception) & Spec 046 OD1=A: wait up to `timeout` (default 200 ms)
+    /// for a Greedy (`maxCandidates = 1`) model result on Enter or punctuation. If the display
+    /// deadline expires while the helper is still computing, returns `.failure(.displayTimeout)`
+    /// without killing the helper or closing the restart gate.
+    public func convertSync(
+        _ keys: String,
+        maxCandidates: UInt8 = Key2TextPolicy.commitWaitMaxCandidates,
+        timeout: TimeInterval = Key2TextPolicy.commitWaitTimeout
+    ) -> Result<Key2TextResult, Key2TextClientError> {
         let semaphore = DispatchSemaphore(value: 0)
         let box = SyncResultBox()
-        convert(keys) { result in
+        convert(keys, maxCandidates: maxCandidates) { result in
             box.set(result)
             semaphore.signal()
         }
@@ -218,6 +260,10 @@ public final class Key2TextHelperClient: @unchecked Sendable {
             pending = nil
             inFlightExtras = []
             inFlightKeys = nil
+            inFlightMaxCandidates = 0
+            inFlightRequestID = nil
+            inFlightCancelSent = false
+            inFlightPipe = nil
             return (waiting, extras)
         }
         worker.async {
@@ -229,9 +275,9 @@ public final class Key2TextHelperClient: @unchecked Sendable {
         }
     }
 
-    private func run(_ keys: String, _ completion: @escaping Completion) {
-        var result = perform(keys)
-        let (extras, next): ([Completion], (keys: String, completion: Completion)?) = lock.withLock {
+    private func run(_ keys: String, _ maxCandidates: UInt8, _ completion: @escaping Completion) {
+        var result = perform(keys, maxCandidates: maxCandidates)
+        let (extras, next): ([Completion], (keys: String, maxCandidates: UInt8, completion: Completion)?) = lock.withLock {
             if closed { result = .failure(.closed) }
             let extras = inFlightExtras
             inFlightExtras = []
@@ -239,14 +285,21 @@ public final class Key2TextHelperClient: @unchecked Sendable {
             pending = nil
             busy = next != nil
             inFlightKeys = next?.keys
+            inFlightMaxCandidates = next?.maxCandidates ?? 0
             return (extras, next)
         }
         completion(result)
         for extra in extras { extra(result) }
-        if let next { run(next.keys, next.completion) }
+        if let next { run(next.keys, next.maxCandidates, next.completion) }
     }
 
-    private func perform(_ keys: String) -> Result<Key2TextResult, Key2TextClientError> {
+    private func perform(_ keys: String, maxCandidates: UInt8) -> Result<Key2TextResult, Key2TextClientError> {
+        // Spec 046 FB3: if a newer request already superseded this stale Beam=4 before we even wrote
+        // it to the helper pipe, abort immediately with zero helper latency.
+        if maxCandidates > 1 {
+            let skipBeforeSend: Bool = lock.withLock { closed || pending != nil }
+            if skipBeforeSend { return .failure(.superseded) }
+        }
         // Over the frame limit: answer here. Sending would throw inside the I/O block, which would
         // end a healthy helper and close the restart gate for 120 s.
         guard keys.utf8.count <= Key2TextFrame.maxKeysBytes else { return .failure(.model(.tooManyKeys)) }
@@ -278,18 +331,40 @@ public final class Key2TextHelperClient: @unchecked Sendable {
         let seconds = answeredSinceStart == 0 ? configuration.firstTimeout : configuration.timeout
         let endNs = now() + UInt64(seconds * 1e9)
         let started = now()
+        defer {
+            lock.withLock {
+                inFlightRequestID = nil
+                inFlightCancelSent = false
+                inFlightPipe = nil
+            }
+        }
         do {
-            let request = try Key2TextFrame.encodeConvert(id: id, keys: keys)
+            let request = try Key2TextFrame.encodeConvert(id: id, keys: keys, maxCandidates: maxCandidates)
             try process.write(request, endNs: endNs, now: now)
+            let afterWriteHook = lock.withLock { onAfterWriteBeforeRegister }
+            afterWriteHook?(id, keys, maxCandidates)
+            let cancelImmediately: Bool = lock.withLock {
+                inFlightRequestID = id
+                inFlightPipe = process
+                inFlightCancelSent = false
+                if maxCandidates > 1, pending != nil {
+                    inFlightCancelSent = true
+                    return true
+                }
+                return false
+            }
+            if cancelImmediately { process.sendCancel(id: id) }
             let header = try Key2TextFrame.decodeHeader(try process.read(Key2TextFrame.headerSize, endNs: endNs, now: now))
             guard header.requestID == id, !header.type.isRequest else { throw HelperPipe.Failure.violation }
             let payload = try process.read(Int(header.length), endNs: endNs, now: now)
             let response = try Key2TextFrame.decodeResponse(header, payload)
             answeredSinceStart += 1
             switch response {
-            case let .text(text, helperMs):
-                return .success(Key2TextResult(text: text, helperMs: helperMs,
+            case let .candidates(candidates, helperMs):
+                return .success(Key2TextResult(candidates: candidates, helperMs: helperMs,
                                                roundTripMs: Double(now() - started) / 1e6))
+            case .error(.cancelled):
+                return .failure(.superseded)
             case let .error(code):
                 return .failure(.model(code))
             }
@@ -304,12 +379,14 @@ public final class Key2TextHelperClient: @unchecked Sendable {
 }
 
 /// One helper process: non-blocking writes and `poll` reads against a monotonic deadline.
-final class HelperPipe {
+final class HelperPipe: @unchecked Sendable {
     enum Failure: Error { case timeout, closed, violation, io(Int32) }
 
     let pid: pid_t
+    private let writeLock = NSLock()
     private var requestFD: Int32
     private var responseFD: Int32
+    private var writeClosed = false
     private var reaped = false
 
     init(_ spawned: VoiceHelperSpawnedProcess) {
@@ -327,19 +404,37 @@ final class HelperPipe {
     }
 
     func write(_ bytes: [UInt8], endNs: UInt64, now: () -> UInt64) throws {
-        var sent = 0
-        while sent < bytes.count {
-            guard now() < endNs else { throw Failure.timeout }
-            let n = bytes.withUnsafeBytes { Darwin.write(requestFD, $0.baseAddress! + sent, bytes.count - sent) }
-            if n > 0 { sent += n; continue }
-            let code = errno
-            if n < 0, code == EINTR { continue }
-            if n < 0, code == EAGAIN {
-                var p = pollfd(fd: requestFD, events: Int16(POLLOUT), revents: 0)
-                _ = poll(&p, 1, Self.remainingMs(endNs, now))
-                continue
+        try writeLock.withLock {
+            guard !writeClosed else { throw Failure.closed }
+            var sent = 0
+            while sent < bytes.count {
+                guard now() < endNs else { throw Failure.timeout }
+                let n = bytes.withUnsafeBytes { Darwin.write(requestFD, $0.baseAddress! + sent, bytes.count - sent) }
+                if n > 0 { sent += n; continue }
+                let code = errno
+                if n < 0, code == EINTR { continue }
+                if n < 0, code == EAGAIN {
+                    var p = pollfd(fd: requestFD, events: Int16(POLLOUT), revents: 0)
+                    _ = poll(&p, 1, Self.remainingMs(endNs, now))
+                    continue
+                }
+                throw code == EPIPE ? Failure.closed : Failure.io(code)
             }
-            throw code == EPIPE ? Failure.closed : Failure.io(code)
+        }
+    }
+
+    /// Best-effort 16-byte atomic POSIX pipe write of a cooperative `cancel` frame (Spec 046 FB3).
+    func sendCancel(id: UInt32) {
+        let frame = Key2TextFrame.encodeCancel(id: id)
+        writeLock.withLock {
+            guard !writeClosed else { return }
+            var sent = 0
+            while sent < frame.count {
+                let n = frame.withUnsafeBytes { Darwin.write(requestFD, $0.baseAddress! + sent, frame.count - sent) }
+                if n > 0 { sent += n; continue }
+                if n < 0, errno == EINTR { continue }
+                break
+            }
         }
     }
 
@@ -372,7 +467,10 @@ final class HelperPipe {
         guard !reaped else { return }
         reaped = true
         kill(pid, SIGKILL)
-        close(requestFD)
+        writeLock.withLock {
+            writeClosed = true
+            close(requestFD)
+        }
         close(responseFD)
         var status: Int32 = 0
         while waitpid(pid, &status, 0) < 0, errno == EINTR {}

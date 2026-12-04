@@ -264,7 +264,7 @@ Builds on: Spec 002（`CompositionSession`）、Spec 004（停頓後選字）、
 
 ## Non-goals
 
-- Beam 搜尋、上下文前綴（`<ctx>`）、候選多筆。
+- Beam 搜尋、上下文前綴（`<ctx>`）、候選多筆（Beam=4 與 Top-4 候選列改由 Spec 046 負責）。
 - 生成候選的逐字改選（Spec 036）：生成候選只有一個分段。按 ← 時游標停在整段上，↓ 列出整個 buffer 的規則引擎候選；不會恢復規則引擎的分段。
 - 學習：生成候選在第一名，Spec 036 的學習規則不學它。副作用：規則引擎原本的第一名被擠到第二名，使用者用 ↓ 選它並送出時，它會被學習（verifier 2026-12-01 觀察）。
 - iOS 接入（E 線）：只保證 `TaipoKey2Text` 與 `TaipoKey2TextCoreML` 不依賴 AppKit。

@@ -10,10 +10,23 @@ public struct Key2TextConfig: Equatable, Sendable, Decodable {
     public let dModel: Int
     public let outVocabSize: Int
     public let variant: String
+    /// Optional Spec 046 batch=4 decoder metadata (omitted in 5-file v1/v2 folders).
+    public let beamBatchSize: Int?
+    public let decoderB4File: String?
 
     public var headDim: Int { dModel / nHeads }
 
-    public init(encLen: Int, cacheLen: Int, decLayers: Int, nHeads: Int, dModel: Int, outVocabSize: Int, variant: String) {
+    public init(
+        encLen: Int,
+        cacheLen: Int,
+        decLayers: Int,
+        nHeads: Int,
+        dModel: Int,
+        outVocabSize: Int,
+        variant: String,
+        beamBatchSize: Int? = nil,
+        decoderB4File: String? = nil
+    ) {
         self.encLen = encLen
         self.cacheLen = cacheLen
         self.decLayers = decLayers
@@ -21,6 +34,8 @@ public struct Key2TextConfig: Equatable, Sendable, Decodable {
         self.dModel = dModel
         self.outVocabSize = outVocabSize
         self.variant = variant
+        self.beamBatchSize = beamBatchSize
+        self.decoderB4File = decoderB4File
     }
 
     enum CodingKeys: String, CodingKey {
@@ -31,6 +46,8 @@ public struct Key2TextConfig: Equatable, Sendable, Decodable {
         case dModel = "d_model"
         case outVocabSize = "out_vocab_size"
         case variant
+        case beamBatchSize = "beam_batch_size"
+        case decoderB4File = "decoder_b4_file"
     }
 
     public static func load(_ url: URL) throws -> Key2TextConfig {
@@ -65,4 +82,6 @@ public enum Key2TextError: Error, Equatable, Sendable {
     case unsupportedKey
     /// CoreML failed while loading or predicting.
     case inferenceFailed
+    /// Spec 046 FB3: a stale Beam=4 decode was cooperatively cancelled by a newer request.
+    case cancelled
 }

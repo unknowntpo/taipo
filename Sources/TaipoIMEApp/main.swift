@@ -491,14 +491,15 @@ final class TaipoInputController: IMKInputController {
                 if changed { self.apply(Response(consumed: true, commit: nil), client: client) }
                 Self.inspect(.deepen, session: session, millis: Date().timeIntervalSince(started) * 1000,
                              note: changed ? "候選已更新" : "沒有變化")
-                // Spec 043 Behavior 9–11: with Key2Text on, ask the out-of-process CoreML helper.
+                // Spec 043 Behavior 9–11 & Spec 046 Behavior 7: with Key2Text on, ask the
+                // out-of-process CoreML helper for Beam=4 Top-4 candidates on pause.
                 if let helper = Key2TextState.client {
                     guard !session.hasGeneratedForCurrentBuffer else { return }
                     guard Key2TextPolicy.shouldConvert(session) else { return }
                     let buffer = session.buffer
                     // Spec 044 Behavior 6: decided now, when the keys are sent, not when the answer arrives.
                     let traceClean = TypingTraceState.recorder?.bufferIsClean ?? false
-                    helper.convert(buffer) { [weak self] result in
+                    helper.convert(buffer, maxCandidates: Key2TextPolicy.pauseMaxCandidates) { [weak self] result in
                         DispatchQueue.main.async {
                             MainActor.assumeIsolated {
                                 // Behavior 8: the switch went off (or on again) while the request ran.
@@ -506,13 +507,13 @@ final class TaipoInputController: IMKInputController {
                                 switch result {
                                 case let .success(answer):
                                     Key2TextState.lastFailure = nil
-                                    let inserted = session.insertGenerated(answer.text, ifBuffer: buffer)
+                                    let inserted = session.insertGenerated(answer.candidateTexts, ifBuffer: buffer)
                                     if traceClean {
                                         TypingTraceState.recorder?.record(.key2text(keys: buffer, text: answer.text,
                                                                                     helperMs: answer.helperMs, inserted: inserted))
                                     }
                                     guard inserted else { return }
-                                    log.notice("key2text inserted \(session.markedText, privacy: .private) helper \(answer.helperMs, format: .fixed(precision: 1)) ms round trip \(answer.roundTripMs, format: .fixed(precision: 1)) ms")
+                                    log.notice("key2text inserted \(session.markedText, privacy: .private) (\(answer.candidates.count, privacy: .public) candidates) helper \(answer.helperMs, format: .fixed(precision: 1)) ms round trip \(answer.roundTripMs, format: .fixed(precision: 1)) ms")
                                     self.apply(Response(consumed: true, commit: nil), client: client)
                                 case .failure(.superseded):
                                     break

@@ -1,0 +1,20 @@
+[
+  {"id": "KB4", "name": "glued-two-words-mixed", "given": "按鍵 `consumer group u b06d83y94`，模型輸出 `consumergroup依然卡在`", "expect": "還原為 `consumer group依然卡在`", "keystrokes": "consumer group u b06d83y94", "input": "consumergroup依然卡在", "expected": "consumer group依然卡在"},
+  {"id": "KB4", "name": "glued-two-words-with-cjk-space", "given": "按鍵 `consumer group u b06d83y94`，模型輸出 `consumergroup 依然卡在`", "expect": "還原為 `consumer group 依然卡在`", "keystrokes": "consumer group u b06d83y94", "input": "consumergroup 依然卡在", "expected": "consumer group 依然卡在"},
+  {"id": "KB4", "name": "glued-three-words", "given": "按鍵 `dead letter queue su3`，模型輸出 `deadletterqueue你`", "expect": "還原為 `dead letter queue你`", "keystrokes": "dead letter queue su3", "input": "deadletterqueue你", "expected": "dead letter queue你"},
+  {"id": "KB4", "name": "glued-partial-of-three", "given": "按鍵 `dead letter queue su3`，模型輸出 `deadletter queue你`", "expect": "還原為 `dead letter queue你`", "keystrokes": "dead letter queue su3", "input": "deadletter queue你", "expected": "dead letter queue你"},
+  {"id": "KB4", "name": "preserve-model-casing", "given": "按鍵 `kafka streams su3`，模型輸出 `KafkaStreams你`", "expect": "保留模型大小寫，還原為 `Kafka Streams你`", "keystrokes": "kafka streams su3", "input": "KafkaStreams你", "expected": "Kafka Streams你"},
+  {"id": "KB4", "name": "hyphenated-token-plus-word", "given": "按鍵 `KIP-909 spec su3`，模型輸出 `KIP-909spec.`", "expect": "還原為 `KIP-909 spec.`，保留句點", "keystrokes": "KIP-909 spec su3", "input": "KIP-909spec.", "expected": "KIP-909 spec."},
+  {"id": "KB4", "name": "alnum-tech-tokens", "given": "按鍵 `k8s cluster v2 api`，模型輸出 `k8scluster v2api`", "expect": "還原為 `k8s cluster v2 api`", "keystrokes": "k8s cluster v2 api", "input": "k8scluster v2api", "expected": "k8s cluster v2 api"},
+  {"id": "KB4", "name": "multiple-spaces-in-keys", "given": "按鍵 `error  rate su3`（雙空白），模型輸出 `errorrate你`", "expect": "還原單一空白 `error rate你`", "keystrokes": "error  rate su3", "input": "errorrate你", "expected": "error rate你"},
+  {"id": "KB4", "name": "already-spaced-unchanged", "given": "按鍵 `consumer group su3`，模型輸出已是 `consumer group你`", "expect": "原樣不變 `consumer group你`", "keystrokes": "consumer group su3", "input": "consumer group你", "expected": "consumer group你"},
+  {"id": "KB4", "name": "neg-pure-chinese", "given": "純中文按鍵 `u b06d83y94`，模型輸出 `依然卡在`", "expect": "原樣不變 `依然卡在`", "keystrokes": "u b06d83y94", "input": "依然卡在", "expected": "依然卡在"},
+  {"id": "KB4", "name": "neg-single-english-word", "given": "單一英文詞按鍵 `consumer su3`，模型輸出 `consumer你`", "expect": "原樣不變 `consumer你`", "keystrokes": "consumer su3", "input": "consumer你", "expected": "consumer你"},
+  {"id": "KB4", "name": "neg-camelcase-no-space-typed", "given": "未按空白的駝峰識別字 `Key2Text su3`，模型輸出 `Key2Text你`", "expect": "不得切開，維持 `Key2Text你`", "keystrokes": "Key2Text su3", "input": "Key2Text你", "expected": "Key2Text你"},
+  {"id": "KB4", "name": "neg-snakecase-no-space-typed", "given": "未按空白的識別字 `int4_mixed su3`，模型輸出 `int4_mixed你`", "expect": "不得切開，維持 `int4_mixed你`", "keystrokes": "int4_mixed su3", "input": "int4_mixed你", "expected": "int4_mixed你"},
+  {"id": "KB4", "name": "neg-hyphenated-output", "given": "按鍵 `consumer group`，模型輸出連字號 `consumer-group`", "expect": "保留連字號，維持 `consumer-group`", "keystrokes": "consumer group", "input": "consumer-group", "expected": "consumer-group"},
+  {"id": "KB4", "name": "neg-unspaced-also-in-keys", "given": "按鍵同時含分段與連寫 `consumer group consumergroup`，輸出 `consumergroup`", "expect": "因連寫存在於按鍵中，維持 `consumergroup`", "keystrokes": "consumer group consumergroup", "input": "consumergroup", "expected": "consumergroup"},
+  {"id": "KB4", "name": "neg-ambiguous-split", "given": "按鍵含歧義切法 `in to int o`，輸出 `into`", "expect": "歧義不猜測，維持 `into`", "keystrokes": "in to int o", "input": "into", "expected": "into"},
+  {"id": "KB4", "name": "neg-short-below-4", "given": "合併長度 < 4 的按鍵 `a b`，輸出 `ab`", "expect": "長度不足 4 不切分，維持 `ab`", "keystrokes": "a b", "input": "ab", "expected": "ab"},
+  {"id": "KB4", "name": "neg-pure-digit-token", "given": "含純數字聲調鍵 `test 3`，輸出 `test3`", "expect": "純數字 token 不視為英文詞，維持 `test3`", "keystrokes": "test 3", "input": "test3", "expected": "test3"}
+]

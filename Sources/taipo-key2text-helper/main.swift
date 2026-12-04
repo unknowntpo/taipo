@@ -1,5 +1,7 @@
-// Spec 043: TaipoKey2TextHelper. Loads the CoreML Key2Text model and answers convert frames.
-// Usage (by the IME only): TaipoKey2TextHelper <model dir>
+// Spec 043 & Spec 046: TaipoKey2TextHelper. Loads the CoreML Key2Text model (default `.cpuOnly`)
+// and answers v2 convert frames (Greedy for maxCandidates=1, Beam=4 for maxCandidates=2...4) with
+// cooperative per-step cancellation (`cancel` frame 0x02) for stale Beam=4 decodes (FB3).
+// Usage (by the IME only): TaipoKey2TextHelper <model dir> [--compute-units cpuOnly|cpuAndNeuralEngine]
 // No logging (Spec 033 Behavior 11 rule): fd 1 and 2 point at /dev/null; error codes travel in frames.
 import Darwin
 import Foundation
@@ -11,23 +13,47 @@ import TaipoVoiceHelperProtocol
 let channel = VoiceHelperRuntime.prepareChannel()
 VoiceHelperRuntime.startParentWatch(channel)
 
-let arguments = CommandLine.arguments
-let directory = arguments.count >= 2 ? URL(fileURLWithPath: arguments[1], isDirectory: true) : nil
+let arguments = Array(CommandLine.arguments.dropFirst())
+var directory: URL?
+var computeUnits: Key2TextComputeUnits = .default
+var argError: Key2TextErrorCode?
+
+var argIndex = 0
+while argIndex < arguments.count {
+    let arg = arguments[argIndex]
+    if arg == "--compute-units" {
+        if argIndex + 1 < arguments.count,
+           let parsed = Key2TextComputeUnits(rawValue: arguments[argIndex + 1]) {
+            computeUnits = parsed
+            argIndex += 2
+        } else {
+            argError = .loadFailed
+            break
+        }
+    } else if directory == nil {
+        directory = URL(fileURLWithPath: arg, isDirectory: true)
+        argIndex += 1
+    } else {
+        argIndex += 1
+    }
+}
 
 // Load once at start; a failed load is answered on every request instead of exiting, so the IME
-// does not restart the helper in a loop (Behavior 8).
-var loadError: Key2TextErrorCode?
+// does not restart the helper in a loop (Spec 043 Behavior 8).
+var loadError: Key2TextErrorCode? = argError
 var converter: Key2TextConverter?
-if let directory {
-    do {
-        converter = try Key2TextConverter.load(directory: directory)
-    } catch let error as Key2TextError {
-        loadError = Key2TextErrorCode(error)
-    } catch {
-        loadError = .loadFailed
+if loadError == nil {
+    if let directory {
+        do {
+            converter = try Key2TextConverter.load(directory: directory, computeUnits: computeUnits)
+        } catch let error as Key2TextError {
+            loadError = Key2TextErrorCode(error)
+        } catch {
+            loadError = .loadFailed
+        }
+    } else {
+        loadError = .missingModelFiles
     }
-} else {
-    loadError = .missingModelFiles
 }
 
 func respond(_ id: UInt32, _ response: Key2TextFrame.Response) {
@@ -42,23 +68,26 @@ while true {
     guard let header = try? Key2TextFrame.decodeHeader(headerBytes), header.type.isRequest else {
         _exit(VoiceHelperRuntime.ExitCode.protocolError)
     }
+    // Late cooperative cancel arriving after the target request already responded: discard cleanly.
+    if header.type == .cancel {
+        continue
+    }
     let payload = VoiceHelperRuntime.readExactly(channel, Int(header.length))
-    guard let keys = try? Key2TextFrame.decodeConvert(payload) else {
+    guard let request = try? Key2TextFrame.decodeConvert(payload) else {
         _exit(VoiceHelperRuntime.ExitCode.protocolError)
     }
     guard let converter else {
         respond(header.requestID, .error(loadError ?? .loadFailed))
         continue
     }
-    let start = VoiceHelperRuntime.monotonicMs()
-    do {
-        var text = try converter.convert(keys)
-        // Never send more than the frame allows; the IME treats an empty text as "no candidate".
-        if text.utf8.count > Key2TextFrame.maxTextBytes { text = "" }
-        respond(header.requestID, .text(text, inferenceMs: VoiceHelperRuntime.monotonicMs() - start))
-    } catch let error as Key2TextError {
-        respond(header.requestID, .error(Key2TextErrorCode(error)))
-    } catch {
-        respond(header.requestID, .error(.inferenceFailed))
-    }
+    let response = Key2TextHelperDispatch.handleConvert(
+        request: request,
+        requestID: header.requestID,
+        converter: converter,
+        inputFD: channel.input,
+        readExactly: { VoiceHelperRuntime.readExactly(channel, $0) },
+        nowMs: VoiceHelperRuntime.monotonicMs,
+        onProtocolError: { _exit(VoiceHelperRuntime.ExitCode.protocolError) }
+    )
+    respond(header.requestID, response)
 }

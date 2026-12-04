@@ -2,11 +2,16 @@ import CoreML
 import Foundation
 import TaipoKey2Text
 
-/// Spec 043 Behavior 6: the only compute units a Key2Text model may use. `.all` is not a case:
-/// it turns on the GPU, which measured 78.96 MB peak and 2.85× slower (Colab line, M1 Pro).
+/// Spec 043 Behavior 6 & Spec 046 Behavior 2: the only compute units a Key2Text model may use.
+/// `.all` is not a case: it turns on the GPU, which measured 78.96 MB peak and 2.85× slower.
+/// Spec 046 switches the default to `.cpuOnly` (21× faster load, 3× smaller peak RAM, faster
+/// clause latency, identical accuracy on Stage 2 `coreml_v2/int4_mixed`).
 public enum Key2TextComputeUnits: String, Sendable, CaseIterable {
     case cpuAndNeuralEngine
     case cpuOnly
+
+    /// Spec 046 Behavior 2 (OD3=A): default compute unit for Key2Text CoreML loading.
+    public static let `default`: Key2TextComputeUnits = .cpuOnly
 
     var coreML: MLComputeUnits {
         switch self {
@@ -16,30 +21,61 @@ public enum Key2TextComputeUnits: String, Sendable, CaseIterable {
     }
 }
 
-/// Spec 043 Behavior 6: CoreML `KeyEncoder` + `SharedDecoderStep`. Every load and every
-/// `prediction(from:)` runs inside `autoreleasepool`; without it, CoreML's Objective-C feature
-/// providers piled up 180–498 MB (Colab line measurement).
+/// Spec 043 Behavior 6 & Spec 046 Behavior 2, 4: CoreML `KeyEncoder` + `SharedDecoderStep`
+/// (plus optional auto-detected static `batch=4` `SharedDecoderStepB4` for fast Beam=4).
+/// Every load and every `prediction(from:)` runs inside `autoreleasepool`; without it, CoreML's
+/// Objective-C feature providers piled up 180–498 MB (Colab line measurement).
 public final class CoreMLKey2TextNetwork: Key2TextNetwork {
     public let config: Key2TextConfig
+    public let computeUnits: Key2TextComputeUnits
+    /// True when an optional static batched decoder (`SharedDecoderStepB4.mlmodelc`) was detected
+    /// and validated at load time; false falls back seamlessly to sequential `batch=1` steps.
+    public var supportsBatchedBeam: Bool { decoderB4 != nil }
+    public let batchedBeamSize: Int
+
     let encoder: MLModel
     let decoder: MLModel
+    let decoderB4: MLModel?
     let writeMasks: [MLMultiArray]
     let selfBiases: [MLMultiArray]
 
-    public init(directory: URL, config: Key2TextConfig, computeUnits: Key2TextComputeUnits = .cpuAndNeuralEngine) throws {
+    public init(
+        directory: URL,
+        config: Key2TextConfig,
+        computeUnits: Key2TextComputeUnits = .default
+    ) throws {
         self.config = config
+        self.computeUnits = computeUnits
         let mlConfig = MLModelConfiguration()
         mlConfig.computeUnits = computeUnits.coreML
-        (encoder, decoder) = try autoreleasepool {
+        let (loadedEncoder, loadedDecoder, loadedB4, detectedBatch): (MLModel, MLModel, MLModel?, Int) = try autoreleasepool {
+            let enc: MLModel
+            let dec: MLModel
             do {
-                return (
-                    try MLModel(contentsOf: directory.appendingPathComponent(Key2TextModelFiles.encoder), configuration: mlConfig),
-                    try MLModel(contentsOf: directory.appendingPathComponent(Key2TextModelFiles.decoder), configuration: mlConfig)
-                )
+                enc = try MLModel(contentsOf: directory.appendingPathComponent(Key2TextModelFiles.encoder), configuration: mlConfig)
+                dec = try MLModel(contentsOf: directory.appendingPathComponent(Key2TextModelFiles.decoder), configuration: mlConfig)
             } catch {
                 throw Key2TextError.badModelFiles
             }
+
+            // Optional batch=4 decoder auto-detection: absent or incompatible falls back cleanly to b1.
+            let b4Name = config.decoderB4File ?? Key2TextModelFiles.decoderB4
+            let b4URL = directory.appendingPathComponent(b4Name)
+            var b4Model: MLModel?
+            var b4Batch = 0
+            if FileManager.default.fileExists(atPath: b4URL.path),
+               let candidate = try? MLModel(contentsOf: b4URL, configuration: mlConfig),
+               let detected = Self.validatedBatchSize(for: candidate, config: config) {
+                b4Model = candidate
+                b4Batch = detected
+            }
+            return (enc, dec, b4Model, b4Batch)
         }
+        encoder = loadedEncoder
+        decoder = loadedDecoder
+        decoderB4 = loadedB4
+        batchedBeamSize = detectedBatch
+
         var masks: [MLMultiArray] = []
         var biases: [MLMultiArray] = []
         let n = config.cacheLen
@@ -56,7 +92,7 @@ public final class CoreMLKey2TextNetwork: Key2TextNetwork {
         selfBiases = biases
     }
 
-    public func start(keyIDs: [Int32]) throws -> any Key2TextDecoding {
+    private func encode(keyIDs: [Int32]) throws -> (crossK: MLMultiArray, crossV: MLMultiArray, crossBias: MLMultiArray) {
         let n = config.encLen
         guard keyIDs.count <= n else { throw Key2TextError.tooManyKeys(keyIDs.count) }
         let ids = try Self.array([1, n], .int32, fill: 0)
@@ -81,6 +117,11 @@ public final class CoreMLKey2TextNetwork: Key2TextNetwork {
                   let v = out.featureValue(for: "cross_v")?.multiArrayValue else { throw Key2TextError.inferenceFailed }
             return (k, v)
         }
+        return (crossK, crossV, bias)
+    }
+
+    public func start(keyIDs: [Int32]) throws -> any Key2TextDecoding {
+        let (crossK, crossV, bias) = try encode(keyIDs: keyIDs)
         let kvShape = [config.decLayers, config.nHeads, config.cacheLen, config.headDim]
         return Pass(
             network: self, crossK: crossK, crossV: crossV, crossBias: bias,
@@ -89,6 +130,29 @@ public final class CoreMLKey2TextNetwork: Key2TextNetwork {
         )
     }
 
+    public func startBatched(keyIDs: [Int32]) throws -> (any Key2TextBatchedDecoding)? {
+        guard let decoderB4, batchedBeamSize >= 2 else { return nil }
+        let (crossK, crossV, bias) = try encode(keyIDs: keyIDs)
+        let kvShape = [batchedBeamSize, config.decLayers, config.nHeads, config.cacheLen, config.headDim]
+        return BatchedPass(
+            network: self,
+            decoderB4: decoderB4,
+            batchSize: batchedBeamSize,
+            crossK: crossK,
+            crossV: crossV,
+            crossBias: bias,
+            selfK: try Self.array(kvShape, .float16, fill: 0),
+            selfV: try Self.array(kvShape, .float16, fill: 0),
+            gatheredK: try Self.array(kvShape, .float16, fill: 0),
+            gatheredV: try Self.array(kvShape, .float16, fill: 0),
+            tokens: try Self.array([batchedBeamSize, 1], .int32, fill: 0),
+            position: try Self.array([1], .int32, fill: 0)
+        )
+    }
+
+    /// Value-type beam handle for sequential `batch=1` steps: `selfK`/`selfV` are replaced with
+    /// CoreML's newly allocated `self_k_out`/`self_v_out` on each step, so branching a parent beam
+    /// shares the parent's KV cache zero-copy without mutating sibling beams.
     struct Pass: Key2TextDecoding {
         let network: CoreMLKey2TextNetwork
         let crossK: MLMultiArray
@@ -125,6 +189,178 @@ public final class CoreMLKey2TextNetwork: Key2TextNetwork {
             selfV = v
             return best
         }
+
+        mutating func nextTopK(token id: Int, position pos: Int, topK: Int) throws -> [Key2TextTokenScore] {
+            guard pos >= 0, pos < network.config.cacheLen else { throw Key2TextError.inferenceFailed }
+            token.dataPointer.assumingMemoryBound(to: Int32.self)[0] = Int32(id)
+            position.dataPointer.assumingMemoryBound(to: Int32.self)[0] = Int32(pos)
+            let (scores, k, v): ([Key2TextTokenScore], MLMultiArray, MLMultiArray) = try autoreleasepool {
+                let input = try MLDictionaryFeatureProvider(dictionary: [
+                    "token_id": MLFeatureValue(multiArray: token),
+                    "pos_idx": MLFeatureValue(multiArray: position),
+                    "self_k_in": MLFeatureValue(multiArray: selfK),
+                    "self_v_in": MLFeatureValue(multiArray: selfV),
+                    "write_mask": MLFeatureValue(multiArray: network.writeMasks[pos]),
+                    "self_attn_bias": MLFeatureValue(multiArray: network.selfBiases[pos]),
+                    "cross_k": MLFeatureValue(multiArray: crossK),
+                    "cross_v": MLFeatureValue(multiArray: crossV),
+                    "cross_attn_bias": MLFeatureValue(multiArray: crossBias),
+                ])
+                let out = try CoreMLKey2TextNetwork.predict(network.decoder, input)
+                guard let logits = out.featureValue(for: "logits")?.multiArrayValue,
+                      let k = out.featureValue(for: "self_k_out")?.multiArrayValue,
+                      let v = out.featureValue(for: "self_v_out")?.multiArrayValue else { throw Key2TextError.inferenceFailed }
+                return (CoreMLKey2TextNetwork.topK(logits, vocab: network.config.outVocabSize, k: topK), k, v)
+            }
+            selfK = k
+            selfV = v
+            return scores
+        }
+    }
+
+    /// Static `batch=4` decoder pass: steps all active beams in one CoreML prediction call per step,
+    /// reordering KV-cache lanes only when `parentIndices` is not the identity mapping.
+    struct BatchedPass: Key2TextBatchedDecoding {
+        let network: CoreMLKey2TextNetwork
+        let decoderB4: MLModel
+        let batchSize: Int
+        let crossK: MLMultiArray
+        let crossV: MLMultiArray
+        let crossBias: MLMultiArray
+        var selfK: MLMultiArray
+        var selfV: MLMultiArray
+        let gatheredK: MLMultiArray
+        let gatheredV: MLMultiArray
+        let tokens: MLMultiArray
+        let position: MLMultiArray
+
+        mutating func stepBatch(
+            tokens inputTokens: [Int],
+            parentIndices: [Int],
+            position pos: Int,
+            topK: Int
+        ) throws -> [[Key2TextTokenScore]] {
+            guard pos >= 0, pos < network.config.cacheLen,
+                  !inputTokens.isEmpty, inputTokens.count <= batchSize,
+                  parentIndices.count == inputTokens.count else {
+                throw Key2TextError.inferenceFailed
+            }
+
+            let tokPtr = tokens.dataPointer.assumingMemoryBound(to: Int32.self)
+            let tokStride = tokens.strides.first?.intValue ?? 1
+            for lane in 0 ..< batchSize {
+                tokPtr[lane * tokStride] = lane < inputTokens.count ? Int32(inputTokens[lane]) : 0
+            }
+            position.dataPointer.assumingMemoryBound(to: Int32.self)[0] = Int32(pos)
+
+            let kIn: MLMultiArray
+            let vIn: MLMultiArray
+            let isIdentity = pos == 0 || parentIndices.enumerated().allSatisfy { $0.offset == $0.element }
+            if isIdentity {
+                kIn = selfK
+                vIn = selfV
+            } else {
+                try CoreMLKey2TextNetwork.gatherLanes(from: selfK, into: gatheredK, parentIndices: parentIndices)
+                try CoreMLKey2TextNetwork.gatherLanes(from: selfV, into: gatheredV, parentIndices: parentIndices)
+                kIn = gatheredK
+                vIn = gatheredV
+            }
+
+            let (scores, kOut, vOut): ([[Key2TextTokenScore]], MLMultiArray, MLMultiArray) = try autoreleasepool {
+                let input = try MLDictionaryFeatureProvider(dictionary: [
+                    "token_id": MLFeatureValue(multiArray: tokens),
+                    "pos_idx": MLFeatureValue(multiArray: position),
+                    "self_k_in": MLFeatureValue(multiArray: kIn),
+                    "self_v_in": MLFeatureValue(multiArray: vIn),
+                    "write_mask": MLFeatureValue(multiArray: network.writeMasks[pos]),
+                    "self_attn_bias": MLFeatureValue(multiArray: network.selfBiases[pos]),
+                    "cross_k": MLFeatureValue(multiArray: crossK),
+                    "cross_v": MLFeatureValue(multiArray: crossV),
+                    "cross_attn_bias": MLFeatureValue(multiArray: crossBias),
+                ])
+                let out = try CoreMLKey2TextNetwork.predict(decoderB4, input)
+                guard let logits = out.featureValue(for: "logits")?.multiArrayValue,
+                      let k = out.featureValue(for: "self_k_out")?.multiArrayValue,
+                      let v = out.featureValue(for: "self_v_out")?.multiArrayValue else {
+                    throw Key2TextError.inferenceFailed
+                }
+                let laneScores = try CoreMLKey2TextNetwork.topKBatch(
+                    logits,
+                    activeCount: inputTokens.count,
+                    vocab: network.config.outVocabSize,
+                    k: topK
+                )
+                return (laneScores, k, v)
+            }
+            selfK = kOut
+            selfV = vOut
+            return scores
+        }
+    }
+
+    static func validatedBatchSize(for model: MLModel, config: Key2TextConfig) -> Int? {
+        guard let tokShape = model.modelDescription.inputDescriptionsByName["token_id"]?.multiArrayConstraint?.shape,
+              tokShape.count == 2,
+              let batch = tokShape.first?.intValue,
+              batch >= 2, tokShape[1].intValue == 1,
+              let kShape = model.modelDescription.inputDescriptionsByName["self_k_in"]?.multiArrayConstraint?.shape,
+              kShape.map(\.intValue) == [batch, config.decLayers, config.nHeads, config.cacheLen, config.headDim],
+              let logitsShape = model.modelDescription.outputDescriptionsByName["logits"]?.multiArrayConstraint?.shape,
+              logitsShape.count >= 2,
+              logitsShape[0].intValue == batch,
+              logitsShape.last?.intValue == config.outVocabSize else {
+            return nil
+        }
+        return batch
+    }
+
+    static func gatherLanes(from src: MLMultiArray, into dst: MLMultiArray, parentIndices: [Int]) throws {
+        guard src.shape.count == 5, dst.shape == src.shape, src.dataType == .float16, dst.dataType == .float16 else {
+            throw Key2TextError.inferenceFailed
+        }
+        let batch = src.shape[0].intValue
+        let d1 = src.shape[1].intValue
+        let d2 = src.shape[2].intValue
+        let d3 = src.shape[3].intValue
+        let d4 = src.shape[4].intValue
+        let laneElements = d1 * d2 * d3 * d4
+
+        let sStrides = src.strides.map(\.intValue)
+        let dStrides = dst.strides.map(\.intValue)
+        let srcContiguous = sStrides[4] == 1 && sStrides[3] == d4 && sStrides[2] == d3 * d4 && sStrides[1] == d2 * d3 * d4
+        let dstContiguous = dStrides[4] == 1 && dStrides[3] == d4 && dStrides[2] == d3 * d4 && dStrides[1] == d2 * d3 * d4
+
+        let srcPtr = src.dataPointer.assumingMemoryBound(to: Float16.self)
+        let dstPtr = dst.dataPointer.assumingMemoryBound(to: Float16.self)
+
+        for (dstLane, srcLane) in parentIndices.enumerated() {
+            guard srcLane >= 0, srcLane < batch else { throw Key2TextError.inferenceFailed }
+            if srcContiguous && dstContiguous {
+                memcpy(
+                    dstPtr.advanced(by: dstLane * dStrides[0]),
+                    srcPtr.advanced(by: srcLane * sStrides[0]),
+                    laneElements * MemoryLayout<Float16>.stride
+                )
+            } else {
+                let sBase = srcLane * sStrides[0]
+                let dBase = dstLane * dStrides[0]
+                for i1 in 0 ..< d1 {
+                    let s1 = sBase + i1 * sStrides[1]
+                    let d1Off = dBase + i1 * dStrides[1]
+                    for i2 in 0 ..< d2 {
+                        let s2 = s1 + i2 * sStrides[2]
+                        let d2Off = d1Off + i2 * dStrides[2]
+                        for i3 in 0 ..< d3 {
+                            let s3 = s2 + i3 * sStrides[3]
+                            let d3Off = d2Off + i3 * dStrides[3]
+                            for i4 in 0 ..< d4 {
+                                dstPtr[d3Off + i4 * dStrides[4]] = srcPtr[s3 + i4 * sStrides[4]]
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     static func predict(_ model: MLModel, _ input: MLFeatureProvider) throws -> MLFeatureProvider {
@@ -148,6 +384,67 @@ public final class CoreMLKey2TextNetwork: Key2TextNetwork {
         }
     }
 
+    static func topK(_ logits: MLMultiArray, vocab: Int, k: Int) -> [Key2TextTokenScore] {
+        let count = min(vocab, logits.count)
+        switch logits.dataType {
+        case .float16:
+            let p = logits.dataPointer.assumingMemoryBound(to: Float16.self)
+            return Key2TextArgmax.topK(UnsafeBufferPointer(start: p, count: count), k: k)
+        default:
+            let p = logits.dataPointer.assumingMemoryBound(to: Float.self)
+            return Key2TextArgmax.topK(UnsafeBufferPointer(start: p, count: count), k: k)
+        }
+    }
+
+    static func topKBatch(_ logits: MLMultiArray, activeCount: Int, vocab: Int, k: Int) throws -> [[Key2TextTokenScore]] {
+        guard logits.shape.count >= 2, logits.shape[0].intValue >= activeCount else {
+            throw Key2TextError.inferenceFailed
+        }
+        let rowStride = logits.strides[0].intValue
+        let elemStride = logits.strides.last?.intValue ?? 1
+        let count = min(vocab, logits.shape.last?.intValue ?? vocab)
+        var results: [[Key2TextTokenScore]] = []
+        results.reserveCapacity(activeCount)
+
+        switch logits.dataType {
+        case .float16:
+            let base = logits.dataPointer.assumingMemoryBound(to: Float16.self)
+            if elemStride == 1 {
+                for lane in 0 ..< activeCount {
+                    results.append(Key2TextArgmax.topK(
+                        UnsafeBufferPointer(start: base.advanced(by: lane * rowStride), count: count),
+                        k: k
+                    ))
+                }
+            } else {
+                var scratch = [Float16](repeating: 0, count: count)
+                for lane in 0 ..< activeCount {
+                    let row = base.advanced(by: lane * rowStride)
+                    for i in 0 ..< count { scratch[i] = row[i * elemStride] }
+                    results.append(scratch.withUnsafeBufferPointer { Key2TextArgmax.topK($0, k: k) })
+                }
+            }
+        default:
+            let base = logits.dataPointer.assumingMemoryBound(to: Float.self)
+            if elemStride == 1 {
+                for lane in 0 ..< activeCount {
+                    results.append(Key2TextArgmax.topK(
+                        UnsafeBufferPointer(start: base.advanced(by: lane * rowStride), count: count),
+                        k: k
+                    ))
+                }
+            } else {
+                var scratch = [Float](repeating: 0, count: count)
+                for lane in 0 ..< activeCount {
+                    let row = base.advanced(by: lane * rowStride)
+                    for i in 0 ..< count { scratch[i] = row[i * elemStride] }
+                    results.append(scratch.withUnsafeBufferPointer { Key2TextArgmax.topK($0, k: k) })
+                }
+            }
+        }
+        return results
+    }
+
     static func array(_ shape: [Int], _ type: MLMultiArrayDataType, fill: Float) throws -> MLMultiArray {
         let array = try MLMultiArray(shape: shape.map { NSNumber(value: $0) }, dataType: type)
         switch type {
@@ -163,8 +460,9 @@ public final class CoreMLKey2TextNetwork: Key2TextNetwork {
 }
 
 public extension Key2TextConverter {
-    /// Loads the five files of a model folder (Spec 043 Behavior 5).
-    static func load(directory: URL, computeUnits: Key2TextComputeUnits = .cpuAndNeuralEngine) throws -> Key2TextConverter {
+    /// Loads the five required files (plus optional `SharedDecoderStepB4.mlmodelc` when present).
+    /// Spec 043 Behavior 5 & Spec 046 Behavior 2: defaults to `.cpuOnly`.
+    static func load(directory: URL, computeUnits: Key2TextComputeUnits = .default) throws -> Key2TextConverter {
         guard Key2TextModelFiles.missing(in: directory).isEmpty else { throw Key2TextError.missingModelFiles }
         let config = try Key2TextConfig.load(directory.appendingPathComponent(Key2TextModelFiles.config))
         let tokenizer = try KeyTokenizer.load(directory.appendingPathComponent(Key2TextModelFiles.keyTokenizer))

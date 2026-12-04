@@ -6,6 +6,8 @@ public enum Key2TextModelFiles {
     public static let folderName = "key2text-int4"
     public static let encoder = "KeyEncoder.mlmodelc"
     public static let decoder = "SharedDecoderStep.mlmodelc"
+    /// Optional Spec 046 static batch=4 decoder; auto-detected when present, falling back to `decoder`.
+    public static let decoderB4 = "SharedDecoderStepB4.mlmodelc"
     public static let config = "coreml_config.json"
     public static let keyTokenizer = "key_tokenizer.json"
     public static let outputTokenizer = "output_tokenizer.json"

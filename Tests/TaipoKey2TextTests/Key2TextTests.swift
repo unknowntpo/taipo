@@ -129,14 +129,18 @@ private let repoRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent
         #expect(Key2TextOutputFilter.apply("-consumer", keys: "consumer") == "-consumer")
     }
 
-    @Test("KX7: convert, text and error frames round-trip")
+    @Test("KX7: convert, candidates and error frames round-trip")
     func frames() throws {
         let request = try Key2TextFrame.encodeConvert(id: 7, keys: "u b06d83y94")
         let header = try Key2TextFrame.decodeHeader(Array(request.prefix(16)))
-        #expect(header == .init(type: .convert, requestID: 7, length: 11))
-        #expect(try Key2TextFrame.decodeConvert(Array(request.dropFirst(16))) == "u b06d83y94")
-        for response: Key2TextFrame.Response in [.text("依然卡在", inferenceMs: 12.5), .text("", inferenceMs: 0),
-                                                  .error(.missingModelFiles), .error(.inferenceFailed)] {
+        #expect(header == .init(type: .convert, requestID: 7, length: 12))
+        #expect(try Key2TextFrame.decodeConvert(Array(request.dropFirst(16))) == .init(keys: "u b06d83y94", maxCandidates: 1))
+        for response: Key2TextFrame.Response in [
+            .candidates([.init(text: "依然卡在", score: -0.25)], inferenceMs: 12.5),
+            .candidates([], inferenceMs: 0),
+            .error(.missingModelFiles),
+            .error(.inferenceFailed),
+        ] {
             let bytes = try Key2TextFrame.encodeResponse(id: 9, response)
             let h = try Key2TextFrame.decodeHeader(Array(bytes.prefix(16)))
             #expect(h.requestID == 9)
@@ -146,35 +150,36 @@ private let repoRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent
 
     @Test("KX16: bad magic, version, type or length throw; an oversized convert throws before writing")
     func frameErrors() throws {
-        let good = Key2TextFrame.encodeHeader(.init(type: .convert, requestID: 1, length: 3))
+        let good = Key2TextFrame.encodeHeader(.init(type: .convert, requestID: 1, length: 4))
         #expect(throws: Never.self) { try Key2TextFrame.decodeHeader(good) }
         var magic = good; magic[0] = 0
         #expect(throws: Key2TextFrame.ProtocolError.badMagic) { try Key2TextFrame.decodeHeader(magic) }
-        var version = good; version[4] = 2
-        #expect(throws: Key2TextFrame.ProtocolError.badVersion(2)) { try Key2TextFrame.decodeHeader(version) }
+        var version = good; version[4] = 1
+        #expect(throws: Key2TextFrame.ProtocolError.badVersion(1)) { try Key2TextFrame.decodeHeader(version) }
         var type = good; type[5] = 0x7F
         #expect(throws: Key2TextFrame.ProtocolError.unknownType(0x7F)) { try Key2TextFrame.decodeHeader(type) }
-        let long = Key2TextFrame.encodeHeader(.init(type: .convert, requestID: 1, length: 1_025))
-        #expect(throws: Key2TextFrame.ProtocolError.payloadTooLarge(1_025)) { try Key2TextFrame.decodeHeader(long) }
-        let edge = Key2TextFrame.encodeHeader(.init(type: .convert, requestID: 1, length: 1_024))
+        let long = Key2TextFrame.encodeHeader(.init(type: .convert, requestID: 1, length: 1_026))
+        #expect(throws: Key2TextFrame.ProtocolError.payloadTooLarge(1_026)) { try Key2TextFrame.decodeHeader(long) }
+        let edge = Key2TextFrame.encodeHeader(.init(type: .convert, requestID: 1, length: 1_025))
         #expect(throws: Never.self) { try Key2TextFrame.decodeHeader(edge) }
         #expect(throws: Key2TextFrame.ProtocolError.payloadTooLarge(1_025)) {
             try Key2TextFrame.encodeConvert(id: 1, keys: String(repeating: "a", count: 1_025))
         }
-        #expect(throws: Key2TextFrame.ProtocolError.invalidUTF8) { try Key2TextFrame.decodeConvert([0xFF, 0xFE]) }
+        #expect(throws: Key2TextFrame.ProtocolError.invalidUTF8) { try Key2TextFrame.decodeConvert([1, 0xFF, 0xFE]) }
     }
 
-    @Test("KX33: response frame limits reject oversized text and non-1-byte error payloads; 4096-byte text and 1-byte error pass")
+    @Test("KX33: response frame limits reject oversized candidates payloads and non-1-byte error payloads; 4096-byte payload and 1-byte error pass")
     func responseFrameLimits() throws {
-        let textEdge = Key2TextFrame.encodeHeader(.init(type: .text, requestID: 1, length: 4_104))
-        #expect(throws: Never.self) { try Key2TextFrame.decodeHeader(textEdge) }
-        let textOver = Key2TextFrame.encodeHeader(.init(type: .text, requestID: 1, length: 4_105))
-        #expect(throws: Key2TextFrame.ProtocolError.payloadTooLarge(4_105)) { try Key2TextFrame.decodeHeader(textOver) }
+        let candEdge = Key2TextFrame.encodeHeader(.init(type: .candidates, requestID: 1, length: 4_096))
+        #expect(throws: Never.self) { try Key2TextFrame.decodeHeader(candEdge) }
+        let candOver = Key2TextFrame.encodeHeader(.init(type: .candidates, requestID: 1, length: 4_097))
+        #expect(throws: Key2TextFrame.ProtocolError.payloadTooLarge(4_097)) { try Key2TextFrame.decodeHeader(candOver) }
+        // Exact 4,096 B payload = 10 B prefix + 6 B entry overhead + 4,080 B text.
         #expect(throws: Never.self) {
-            try Key2TextFrame.encodeResponse(id: 1, .text(String(repeating: "a", count: 4_096), inferenceMs: 1))
+            try Key2TextFrame.encodeResponse(id: 1, .candidates([.init(text: String(repeating: "a", count: 4_080), score: 0)], inferenceMs: 1))
         }
         #expect(throws: Key2TextFrame.ProtocolError.payloadTooLarge(4_097)) {
-            try Key2TextFrame.encodeResponse(id: 1, .text(String(repeating: "a", count: 4_097), inferenceMs: 1))
+            try Key2TextFrame.encodeResponse(id: 1, .candidates([.init(text: String(repeating: "a", count: 4_081), score: 0)], inferenceMs: 1))
         }
         let errEdge = Key2TextFrame.encodeHeader(.init(type: .error, requestID: 1, length: 1))
         #expect(throws: Never.self) { try Key2TextFrame.decodeHeader(errEdge) }
@@ -390,7 +395,7 @@ func imeWiring() throws {
     #expect(Key2TextPolicy.commitWaitTimeout == 0.2)
     let noResend = try #require(main.range(of: "guard !session.hasGeneratedForCurrentBuffer else { return }"))
     let policy = try #require(main.range(of: "guard Key2TextPolicy.shouldConvert(session) else { return }"))
-    let insert = try #require(main.range(of: "session.insertGenerated(answer.text, ifBuffer: buffer)",
+    let insert = try #require(main.range(of: "session.insertGenerated(answer.candidateTexts, ifBuffer: buffer)",
                                          range: policy.upperBound ..< main.endIndex))
     #expect(noResend.lowerBound < policy.lowerBound && policy.lowerBound < insert.lowerBound)
     // Behavior 8: turning the switch off ends the helper.
@@ -571,8 +576,8 @@ private func scriptClient(_ body: String, firstTimeout: TimeInterval) throws -> 
 
     @Test("KX31: a response for another request id ends the helper as a protocol error")
     func wrongID() async throws {
-        // A valid text frame (magic TK2T, version 1, type 0x81, 8-byte payload) for request 99.
-        let frame = #"printf 'TK2T\001\201\000\000c\000\000\000\010\000\000\000\000\000\000\000\000\000\000\000'"#
+        // A valid v2 candidates frame (magic TK2T, version 2, type 0x81, 10-byte empty-list payload) for request 99.
+        let frame = #"printf 'TK2T\002\201\000\000c\000\000\000\012\000\000\000\000\000\000\000\000\000\000\000\000\000'"#
         let client = try scriptClient(frame + "\nexec sleep 600", firstTimeout: 120)
         defer { client.shutdown() }
         guard case .failure(.helperFailed) = await call(client, "su3") else { Issue.record("expected helperFailed"); return }
@@ -636,10 +641,14 @@ private func scriptClient(_ body: String, firstTimeout: TimeInterval) throws -> 
                 break
             magic, ver, ftype, res, req_id, length = struct.unpack("<4sBBHII", hdr)
             payload = sys.stdin.buffer.read(length)
+            max_cands = payload[0]
+            keys = payload[1:].decode("utf-8")
             count += 1
             time.sleep(0.12)
-            body = f"reply-{count}:{payload.decode()}".encode("utf-8")
-            out = struct.pack("<4sBBHIId", b"TK2T", 1, 0x81, 0, req_id, 8 + len(body), 1.0) + body
+            body = f"reply-{count}:{keys}".encode("utf-8")
+            entry = struct.pack("<H", len(body)) + body + struct.pack("<f", -0.1)
+            resp_payload = struct.pack("<dH", 1.0, 1) + entry
+            out = struct.pack("<4sBBHII", b"TK2T", 2, 0x81, 0, req_id, len(resp_payload)) + resp_payload
             sys.stdout.buffer.write(out)
             sys.stdout.buffer.flush()
         '
@@ -732,11 +741,13 @@ private func scriptClient(_ body: String, firstTimeout: TimeInterval) throws -> 
                 break
             magic, ver, ftype, res, req_id, length = struct.unpack("<4sBBHII", hdr)
             payload = sys.stdin.buffer.read(length)
-            keys = payload.decode("utf-8")
+            keys = payload[1:].decode("utf-8")
             if keys == "slow":
                 time.sleep(0.45)
             body = f"ok:{keys}".encode("utf-8")
-            out = struct.pack("<4sBBHIId", b"TK2T", 1, 0x81, 0, req_id, 8 + len(body), 1.0) + body
+            entry = struct.pack("<H", len(body)) + body + struct.pack("<f", -0.1)
+            resp_payload = struct.pack("<dH", 1.0, 1) + entry
+            out = struct.pack("<4sBBHII", b"TK2T", 2, 0x81, 0, req_id, len(resp_payload)) + resp_payload
             sys.stdout.buffer.write(out)
             sys.stdout.buffer.flush()
         '

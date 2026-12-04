@@ -650,3 +650,147 @@ func key2textLockedSegment() throws {
     #expect(session.candidates == before)
     #expect(!Key2TextPolicy.shouldConvert(session))
 }
+
+@Suite struct Key2TextBeamSessionTests {
+    @Test("KB8: multi-candidate insertGenerated places up to 4 deduplicated rows at #1-#K, reuses matching rule-engine rows, and allows selecting #1-#4")
+    func multiCandidateInsertAndSelect() throws {
+        let session = try makeSession("su3", wholeSentence: true)
+        let ruleBefore = session.candidates
+        try #require(ruleBefore.count >= 2)
+        let existingSecond = ruleBefore[1]
+
+        // Incoming includes duplicate, empty string, existing rule candidate, and a 5th overflow entry.
+        let inserted = session.insertGenerated(
+            ["模型候選一", "", existingSecond.text, "模型候選一", "模型候選三", "模型候選四", "模型候選五"],
+            ifBuffer: session.buffer
+        )
+        #expect(inserted)
+        #expect(session.hasGeneratedForCurrentBuffer)
+        #expect(session.markedText == "模型候選一")
+        #expect(session.candidates.prefix(4).map(\.text) == ["模型候選一", existingSecond.text, "模型候選三", "模型候選四"])
+        // #1, #3, #4 are .generated; #2 reused existing rule-engine candidate (preserving source & segments).
+        #expect(session.candidates[0].source == .generated)
+        #expect(session.candidates[1] == existingSecond)
+        #expect(session.candidates[1].source != .generated)
+        #expect(session.candidates[2].source == .generated)
+        #expect(session.candidates[3].source == .generated)
+        // 5th generated candidate is dropped; remaining rule-engine candidates follow deduplicated.
+        #expect(!session.candidates.map(\.text).contains("模型候選五"))
+        let texts = session.candidates.map(\.text)
+        #expect(Set(texts).count == texts.count)
+        let remainingRule = ruleBefore.filter { $0.text != existingSecond.text }.map(\.text)
+        #expect(Array(texts.dropFirst(4)) == remainingRule)
+
+        // Selection UX: Down + digit 3 commits #3 ("模型候選三").
+        #expect(session.handle(.down).consumed)
+        #expect(session.isSelecting)
+        #expect(session.handle(.char("3")).commit == "模型候選三")
+
+        // Selection UX: Down + Space commits #2; click select(3) commits #4.
+        let s2 = try makeSession("su3", wholeSentence: true)
+        #expect(s2.insertGenerated(["候選甲", "候選乙", "候選丙", "候選丁"], ifBuffer: s2.buffer))
+        _ = s2.handle(.down)
+        #expect(s2.handle(.space).commit == "候選乙")
+
+        let s3 = try makeSession("su3", wholeSentence: true)
+        #expect(s3.insertGenerated(["候選甲", "候選乙", "候選丙", "候選丁"], ifBuffer: s3.buffer))
+        #expect(s3.select(3) == "候選丁")
+    }
+
+    @Test("KB9: selecting .generated rows #2-#4 never calls decoder.learn; promoted/remaining rule rows still learn; Key2TextResult.text exposes Top-1")
+    func generatedRowsDoNotLearn() throws {
+        func makeLearningSession() throws -> (CompositionSession, () -> [(String, String)]) {
+            let decoder = try Decoder(lexicon: sharedLexicon.get(), userDictionaryURL: FileManager.default.temporaryDirectory
+                .appendingPathComponent("taipo-046-learn-\(UUID().uuidString)/user.json"))
+            let session = CompositionSession(
+                decoder: decoder,
+                isLearningEnabled: { true },
+                punctuationStyle: { .defaults },
+                wholeSentenceKey2Text: { true }
+            )
+            var learned: [(String, String)] = []
+            session.onLearn = { learned.append(($0, $1)) }
+            for key in parseKeys("su3") { _ = session.handle(key) }
+            return (session, { learned })
+        }
+
+        // Selecting .generated #2 via Down+2, #3 via Down+Down+Enter, #4 via select(3) must NEVER learn.
+        let (s2, learned2) = try makeLearningSession()
+        #expect(s2.insertGenerated(["生成一", "生成二", "生成三", "生成四"], ifBuffer: s2.buffer))
+        _ = s2.handle(.down)
+        #expect(s2.handle(.char("2")).commit == "生成二")
+        #expect(learned2().isEmpty)
+
+        let (s3, learned3) = try makeLearningSession()
+        #expect(s3.insertGenerated(["生成一", "生成二", "生成三", "生成四"], ifBuffer: s3.buffer))
+        _ = s3.handle(.down)
+        _ = s3.handle(.down)
+        #expect(s3.handle(.enter).commit == "生成三")
+        #expect(learned3().isEmpty)
+
+        let (s4, learned4) = try makeLearningSession()
+        #expect(s4.insertGenerated(["生成一", "生成二", "生成三", "生成四"], ifBuffer: s4.buffer))
+        #expect(s4.select(3) == "生成四")
+        #expect(learned4().isEmpty)
+
+        // Positive control: selecting a promoted rule-engine candidate at #2 (index 1) DOES learn per Spec 036.
+        let (sRule, learnedRule) = try makeLearningSession()
+        let ruleFirst = try #require(sRule.candidates.first)
+        #expect(ruleFirst.source != .generated)
+        #expect(sRule.insertGenerated(["生成一", ruleFirst.text], ifBuffer: sRule.buffer))
+        #expect(sRule.candidates[1].source != .generated)
+        _ = sRule.handle(.down)
+        #expect(sRule.handle(.char("2")).commit == ruleFirst.text)
+        #expect(learnedRule().count == 1)
+        #expect(learnedRule()[0].1 == ruleFirst.text)
+
+        // Spec 044 compatibility: Key2TextResult.text always returns Top-1 (or "" when empty).
+        let multi = Key2TextResult(
+            candidates: [.init(text: "首選", score: -0.1), .init(text: "次選", score: -0.5)],
+            helperMs: 50, roundTripMs: 52
+        )
+        #expect(multi.text == "首選")
+        #expect(multi.candidateTexts == ["首選", "次選"])
+        #expect(Key2TextResult(candidates: [], helperMs: 1, roundTripMs: 1).text == "")
+    }
+
+    @Test("KB13: multi-candidate insertGenerated enforces Spec 036/043 guards, no-ops cleanly on identical #1-only, updates when #2-#4 add rows, and restores #1-#K on Backspace")
+    func multiCandidateGuardsAndAnchorRestore() throws {
+        // Guards: buffer changed, selecting, cursor, locked, all-empty.
+        let changed = try makeSession("su3", wholeSentence: true)
+        let old = changed.buffer
+        _ = changed.handle(.char("a"))
+        #expect(!changed.insertGenerated(["甲", "乙"], ifBuffer: old))
+
+        let selecting = try makeSession("su3{Down}", wholeSentence: true)
+        #expect(!selecting.insertGenerated(["甲", "乙"], ifBuffer: selecting.buffer))
+
+        let cursor = try makeSession("u{Space}b06d83y94{Left}", wholeSentence: true)
+        #expect(!cursor.insertGenerated(["甲", "乙"], ifBuffer: cursor.buffer))
+
+        let locked = try makeSession("w8{Space}y94ej/{Space}m06n041j4{Left}{Left}{Left}{Left}{Down}2{Right}{Right}{Right}{Right}", wholeSentence: true)
+        #expect(!locked.insertGenerated(["甲", "乙"], ifBuffer: locked.buffer))
+
+        let emptyList = try makeSession("su3", wholeSentence: true)
+        #expect(!emptyList.insertGenerated(["", ""], ifBuffer: emptyList.buffer))
+        #expect(!emptyList.hasGeneratedForCurrentBuffer)
+
+        // Single candidate equal to existing #1 returns false while marking hasGeneratedForCurrentBuffer.
+        let sameFirst = try makeSession("su3", wholeSentence: true)
+        let firstText = try #require(sameFirst.candidates.first?.text)
+        #expect(!sameFirst.insertGenerated([firstText], ifBuffer: sameFirst.buffer))
+        #expect(sameFirst.hasGeneratedForCurrentBuffer)
+
+        // Existing #1 PLUS new #2-#3 returns true so the candidate bar updates!
+        let addMore = try makeSession("su3", wholeSentence: true)
+        #expect(addMore.insertGenerated([firstText, "新候選二", "新候選三"], ifBuffer: addMore.buffer))
+        #expect(addMore.candidates.prefix(3).map(\.text) == [firstText, "新候選二", "新候選三"])
+
+        // Backspacing back to anchored buffer restores all #1-#K candidates.
+        for c in "cl3" { _ = addMore.handle(.char(c)) }
+        #expect(!addMore.hasGeneratedForCurrentBuffer)
+        for _ in 0 ..< 3 { _ = addMore.handle(.backspace) }
+        #expect(addMore.hasGeneratedForCurrentBuffer)
+        #expect(addMore.candidates.prefix(3).map(\.text) == [firstText, "新候選二", "新候選三"])
+    }
+}

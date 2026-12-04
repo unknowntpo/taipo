@@ -283,7 +283,7 @@ private let modelRows = [TypingTraceRecord.Row(text: "模型文字", source: "ge
         #expect(commitWaitClean.lowerBound < commitWaitCall.lowerBound && commitWaitCall.lowerBound < commitWaitRecord.lowerBound)
         // Behavior 6: whether the Key2Text answer may be recorded is decided when the keys are sent.
         let clean = try #require(main.range(of: "let traceClean = TypingTraceState.recorder?.bufferIsClean ?? false"))
-        let send = try #require(main.range(of: "helper.convert(buffer) {"))
+        let send = try #require(main.range(of: "helper.convert(buffer, maxCandidates: Key2TextPolicy.pauseMaxCandidates) {"))
         let guarded = try #require(main.range(of: "if traceClean {\n                                        TypingTraceState.recorder?.record(.key2text("))
         #expect(clean.lowerBound < send.lowerBound && send.lowerBound < guarded.lowerBound)
         // Behavior 5: the flag key is taken only when the flag was written, and it carries the candidates.
