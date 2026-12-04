@@ -8,8 +8,10 @@ public final class VoiceRecognizerRouter: VoicePreviewRecognizer, @unchecked Sen
     private actor Coordinator {
         private let breeze: any ManagedSpeechRecognizer
         private let senseVoice: any ManagedSpeechRecognizer
-        /// Spec 034: nil where Qwen is not wired; selecting it then fails closed.
+        /// Spec 034: nil where Qwen 0.6B is not wired; selecting it then fails closed.
         private let qwen: (any ManagedSpeechRecognizer)?
+        /// Spec 045: nil where Qwen 1.7B is not wired; selecting it then fails closed.
+        private let qwen1p7B: (any ManagedSpeechRecognizer)?
         private let selectedEngine: @Sendable () -> VoiceEngine
         private let isVoiceEnabled: @Sendable () -> Bool
         private let isBreezeInstalled: @Sendable () -> Bool
@@ -45,6 +47,7 @@ public final class VoiceRecognizerRouter: VoicePreviewRecognizer, @unchecked Sen
             breeze: any ManagedSpeechRecognizer,
             senseVoice: any ManagedSpeechRecognizer,
             qwen: (any ManagedSpeechRecognizer)?,
+            qwen1p7B: (any ManagedSpeechRecognizer)?,
             selectedEngine: @escaping @Sendable () -> VoiceEngine,
             isVoiceEnabled: @escaping @Sendable () -> Bool,
             isBreezeInstalled: @escaping @Sendable () -> Bool,
@@ -53,6 +56,7 @@ public final class VoiceRecognizerRouter: VoicePreviewRecognizer, @unchecked Sen
             self.breeze = breeze
             self.senseVoice = senseVoice
             self.qwen = qwen
+            self.qwen1p7B = qwen1p7B
             self.selectedEngine = selectedEngine
             self.isVoiceEnabled = isVoiceEnabled
             self.isBreezeInstalled = isBreezeInstalled
@@ -88,12 +92,13 @@ public final class VoiceRecognizerRouter: VoicePreviewRecognizer, @unchecked Sen
             return try await recognizer.previewOutcome(samples)
         }
 
-        /// The recognizer of a helper engine (SenseVoice or Qwen); nil for Breeze or an unwired Qwen.
+        /// The recognizer of a helper engine (SenseVoice, Qwen 0.6B, or Qwen 1.7B); nil for Breeze or an unwired Qwen.
         private func helperEngine(_ engine: VoiceEngine) -> (any ManagedSpeechRecognizer)? {
             switch engine {
             case .breeze: return nil
             case .senseVoice: return senseVoice
             case .qwen3ASR: return qwen
+            case .qwen3ASR1p7B: return qwen1p7B
             }
         }
 
@@ -113,6 +118,7 @@ public final class VoiceRecognizerRouter: VoicePreviewRecognizer, @unchecked Sen
                 await breeze.unloadAndWait()
                 await senseVoice.unloadAndWait()
                 await qwen?.unloadAndWait()
+                await qwen1p7B?.unloadAndWait()
                 if breezePrewarmed {
                     breezePrewarmed = false
                     onLog?(VoicePrivacyLog.lifecycleEvent(backend: .breeze, action: "unload"))
@@ -124,6 +130,7 @@ public final class VoiceRecognizerRouter: VoicePreviewRecognizer, @unchecked Sen
             case .breeze:
                 await senseVoice.unloadAndWait()
                 await qwen?.unloadAndWait()
+                await qwen1p7B?.unloadAndWait()
                 if isBreezeInstalled() {
                     guard !breezePrewarmed else { return }
                     breezePrewarmed = true
@@ -140,11 +147,11 @@ public final class VoiceRecognizerRouter: VoicePreviewRecognizer, @unchecked Sen
                     await breeze.unloadAndWait()
                     breezePrewarmed = false
                 }
-            case .senseVoice, .qwen3ASR:
+            case .senseVoice, .qwen3ASR, .qwen3ASR1p7B:
                 // OD2 = A: stay unloaded until first voice trigger.
                 await prepareLocked(engine)
-                if engine == .qwen3ASR {
-                    await qwen?.refreshConfiguration()
+                if engine.isQwen {
+                    await helperEngine(engine)?.refreshConfiguration()
                 }
             }
         }
@@ -157,6 +164,7 @@ public final class VoiceRecognizerRouter: VoicePreviewRecognizer, @unchecked Sen
             case .breeze:
                 await senseVoice.unloadAndWait()
                 await qwen?.unloadAndWait()
+                await qwen1p7B?.unloadAndWait()
                 let startNs = DispatchTime.now().uptimeNanoseconds
                 do {
                     let text = try await breeze.transcribe(samples)
@@ -168,7 +176,7 @@ public final class VoiceRecognizerRouter: VoicePreviewRecognizer, @unchecked Sen
                     onLog?(VoicePrivacyLog.recognitionEvent(backend: .breeze, script: nil, elapsedMs: ms, chars: 0, error: true))
                     throw error
                 }
-            case .senseVoice, .qwen3ASR:
+            case .senseVoice, .qwen3ASR, .qwen3ASR1p7B:
                 await prepareLocked(engine)
                 // Fail-closed: never fall back to another engine on missing files or errors.
                 guard let recognizer = helperEngine(engine) else { throw VoiceRouterFailure.engineUnavailable }
@@ -176,7 +184,7 @@ public final class VoiceRecognizerRouter: VoicePreviewRecognizer, @unchecked Sen
             }
         }
 
-        /// Z2, Spec 034 Behavior 2: Breeze and the other helper engine are unloaded (and their
+        /// Z2, Spec 034 Behavior 2: Breeze and every other helper engine are unloaded (and their
         /// helper reaped) before a helper engine runs (final or preview).
         private func prepareLocked(_ engine: VoiceEngine) async {
             await breeze.unloadAndWait()
@@ -186,18 +194,22 @@ public final class VoiceRecognizerRouter: VoicePreviewRecognizer, @unchecked Sen
             }
             if engine != .senseVoice { await senseVoice.unloadAndWait() }
             if engine != .qwen3ASR { await qwen?.unloadAndWait() }
+            if engine != .qwen3ASR1p7B { await qwen1p7B?.unloadAndWait() }
         }
     }
 
     private let coordinator: Coordinator
     private let selectedEngine: @Sendable () -> VoiceEngine
     private let qwen: (any ManagedSpeechRecognizer)?
+    private let qwen1p7B: (any ManagedSpeechRecognizer)?
 
-    /// `qwen` is the Spec 034 engine; without it, selecting Qwen fails closed.
+    /// `qwen` (0.6B) and `qwen1p7B` (1.7B) are the Spec 034 / Spec 045 engines; selecting an unwired
+    /// variant fails closed.
     public init(
         breeze: any ManagedSpeechRecognizer,
         senseVoice: any ManagedSpeechRecognizer,
         qwen: (any ManagedSpeechRecognizer)? = nil,
+        qwen1p7B: (any ManagedSpeechRecognizer)? = nil,
         selectedEngine: @escaping @Sendable () -> VoiceEngine = { VoiceSettings.selectedEngine() },
         isVoiceEnabled: @escaping @Sendable () -> Bool = { VoiceSettings.isEnabled() },
         isBreezeInstalled: @escaping @Sendable () -> Bool = { VoiceSettings.isModelInstalled() },
@@ -205,15 +217,25 @@ public final class VoiceRecognizerRouter: VoicePreviewRecognizer, @unchecked Sen
     ) {
         self.selectedEngine = selectedEngine
         self.qwen = qwen
+        self.qwen1p7B = qwen1p7B
         self.coordinator = Coordinator(
             breeze: breeze,
             senseVoice: senseVoice,
             qwen: qwen,
+            qwen1p7B: qwen1p7B,
             selectedEngine: selectedEngine,
             isVoiceEnabled: isVoiceEnabled,
             isBreezeInstalled: isBreezeInstalled,
             onLog: onLog
         )
+    }
+
+    private func activeQwenRecognizer() -> (any ManagedSpeechRecognizer)? {
+        switch selectedEngine() {
+        case .qwen3ASR: qwen
+        case .qwen3ASR1p7B: qwen1p7B
+        case .breeze, .senseVoice: nil
+        }
     }
 
     public func refresh() async {
@@ -232,20 +254,20 @@ public final class VoiceRecognizerRouter: VoicePreviewRecognizer, @unchecked Sen
 
     /// Spec 034 Behavior 8 (2026-11-25): the selected engine's final budget; Spec 012's 10 s otherwise.
     public func recognitionTimeout(for samples: [Float]) -> TimeInterval {
-        guard selectedEngine() == .qwen3ASR, let qwen else { return VoiceSession.recognitionTimeout }
-        return qwen.recognitionTimeout(for: samples)
+        guard let active = activeQwenRecognizer() else { return VoiceSession.recognitionTimeout }
+        return active.recognitionTimeout(for: samples)
     }
 
-    /// Spec 034 QW32: Qwen's hint and helper state, only while Qwen is selected.
+    /// Spec 034 QW32: Qwen's hint and helper state, only while a Qwen engine is selected.
     public var warmUp: VoiceWarmUp? {
-        guard selectedEngine() == .qwen3ASR, let qwen else { return nil }
-        return VoiceWarmUp(hint: Qwen3ASRRecognizer.warmingUpHint, isStarting: qwen.isStartingHelper,
-                           launches: qwen.helperLaunches)
+        guard let active = activeQwenRecognizer() else { return nil }
+        return VoiceWarmUp(hint: Qwen3ASRRecognizer.warmingUpHint, isStarting: active.isStartingHelper,
+                           launches: active.helperLaunches)
     }
 
-    /// Spec 034 Behavior 11: I_Q for Qwen, Spec 031 I otherwise.
+    /// Spec 034 Behavior 11: I_Q for Qwen (0.6B or 1.7B), Spec 031 I otherwise.
     public var previewInterval: Double {
-        selectedEngine() == .qwen3ASR ? Qwen3ASRRecognizer.previewInterval : VoiceSession.previewInterval
+        selectedEngine().isQwen ? Qwen3ASRRecognizer.previewInterval : VoiceSession.previewInterval
     }
 
     /// Requests queued behind the gate holder (tests).

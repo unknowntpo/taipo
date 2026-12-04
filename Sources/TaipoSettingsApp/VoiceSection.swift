@@ -26,6 +26,7 @@ final class VoiceModel: ObservableObject {
     @Published var installed = VoiceSettings.isModelInstalled()
     @Published var senseVoiceMissing = VoiceSettings.missingSenseVoiceComponents()
     @Published var qwenReadiness = VoiceSettings.qwenModelReadiness()
+    @Published var qwen1p7BReadiness = VoiceSettings.qwenModelReadiness(for: .qwen3ASR1p7B)
     @Published var progress: Double?
     @Published var message = ""
 
@@ -74,6 +75,10 @@ final class VoiceModel: ObservableObject {
     }
 
     var qwenStatus: String { VoiceSettings.qwenStatusText(qwenReadiness) }
+    var qwen1p7BStatus: String { VoiceSettings.qwenStatusText(qwen1p7BReadiness) }
+    var activeQwenStatus: String {
+        VoiceSettings.qwenStatusText(for: selectedEngine, readiness06B: qwenReadiness, readiness1p7B: qwen1p7BReadiness)
+    }
 
     /// Concise one-line summary shown in the Settings "目前生效引擎" overview.
     var activeSummary: String {
@@ -82,7 +87,8 @@ final class VoiceModel: ObservableObject {
             engine: selectedEngine,
             breezeInstalled: installed,
             senseVoiceMissing: senseVoiceMissing,
-            qwenReadiness: qwenReadiness
+            qwenReadiness: qwenReadiness,
+            qwen1p7BReadiness: qwen1p7BReadiness
         )
     }
 
@@ -90,6 +96,7 @@ final class VoiceModel: ObservableObject {
         installed = VoiceSettings.isModelInstalled()
         senseVoiceMissing = VoiceSettings.missingSenseVoiceComponents()
         qwenReadiness = VoiceSettings.qwenModelReadiness()
+        qwen1p7BReadiness = VoiceSettings.qwenModelReadiness(for: .qwen3ASR1p7B)
         if !hotwordsDirty {
             let reloaded = VoiceHotwordsStore.loadRaw()
             hotwordsRaw = reloaded
@@ -177,15 +184,17 @@ struct VoiceSection: View {
         Section("語音輸入（本機執行）") {
             Toggle("按住右 Shift 說話，放開後送出文字", isOn: $model.enabled)
             Picker("語音引擎", selection: $model.selectedEngine) {
-                Text("Qwen3-ASR-0.6B（MLX 4-bit）").tag(VoiceEngine.qwen3ASR)
+                Text("Qwen3-ASR-1.7B（MLX 4-bit，支援個人熱詞）").tag(VoiceEngine.qwen3ASR1p7B)
+                Text("Qwen3-ASR-0.6B（MLX 4-bit，輕量）").tag(VoiceEngine.qwen3ASR)
                 Text("SenseVoice-Small int8").tag(VoiceEngine.senseVoice)
                 Text("Breeze-ASR-25 q5_0").tag(VoiceEngine.breeze)
             }
             .disabled(!model.enabled)
 
             switch model.selectedEngine {
-            case .qwen3ASR:
-                LabeledContent("模型狀態", value: model.qwenStatus)
+            case .qwen3ASR, .qwen3ASR1p7B:
+                let is1p7B = model.selectedEngine == .qwen3ASR1p7B
+                LabeledContent("模型狀態", value: model.activeQwenStatus)
                 Picker("輸出字體", selection: $model.outputScript) {
                     ForEach(VoiceOutputScript.allCases, id: \.self) { script in
                         Text(script.displayName).tag(script)
@@ -204,14 +213,23 @@ struct VoiceSection: View {
                         .frame(minHeight: 72, maxHeight: 120)
                         .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.25)))
                         .disabled(!model.enabled)
+                    Text(is1p7B
+                        ? "熱詞提示詞：已啟用（Qwen3-ASR-1.7B 支援 context 熱詞注入）。"
+                        : "熱詞提示詞：0.6B 已停用（避免小模型回吐整串提示詞；切換至 Qwen3-ASR-1.7B 即自動生效）。")
+                        .font(.caption).foregroundStyle(is1p7B ? Color.secondary : Color.orange)
                     Text("\(model.hotwordsStatus)。每行一個詞（或逗號分隔）；僅儲存在本機 ~/Library/Application Support/Taipo/\(VoiceHotwords.fileName)，不寫入紀錄、不上傳。")
                         .font(.caption).foregroundStyle(.secondary)
                     if !model.hotwordsMessage.isEmpty {
                         Text(model.hotwordsMessage).font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                Text("模型路徑：~/Library/Application Support/Taipo/models/\(VoiceSettings.qwenModelDirName)/（約 0.7 GB，獨立子程序按需啟動、閒置 120 秒自動結束以釋放記憶體；冷啟動期間會顯示「Qwen 載入中…」）。")
-                    .font(.caption).foregroundStyle(.secondary)
+                if is1p7B {
+                    Text("模型路徑：~/Library/Application Support/Taipo/models/\(VoiceSettings.qwen1p7BModelDirName)/（約 1.3 GB，獨立子程序按需啟動、閒置 120 秒自動結束以釋放記憶體；冷啟動期間會顯示「Qwen 載入中…」）。")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("模型路徑：~/Library/Application Support/Taipo/models/\(VoiceSettings.qwenModelDirName)/（約 0.7 GB，獨立子程序按需啟動、閒置 120 秒自動結束以釋放記憶體；冷啟動期間會顯示「Qwen 載入中…」）。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
 
             case .senseVoice:
                 LabeledContent("模型狀態", value: model.senseVoiceStatus)

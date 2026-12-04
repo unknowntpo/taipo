@@ -77,6 +77,7 @@ public final class Qwen3ASRRecognizer: ManagedSpeechRecognizer, @unchecked Senda
     }
 
     private let core: SenseVoiceRecognizer
+    public let engine: VoiceEngine
     private let helper: VoiceHelperConfiguration
     private let outputScriptProvider: @Sendable () -> VoiceOutputScript
     private let converterProvider: @Sendable () throws -> OpenCCConverter
@@ -95,10 +96,20 @@ public final class Qwen3ASRRecognizer: ManagedSpeechRecognizer, @unchecked Senda
         return VoiceHotwords.format(sanitized, maxBytes: VoiceHotwords.maxContextBytes).context
     }
 
+    /// Spec 045 (2026-12-04): per-model prompt `context` capability gate.
+    /// `0.6B` (`supportsPromptContext == false`) always receives `""`; `1.7B` receives the
+    /// sanitized hotwords string.
+    static func effectiveContext(for engine: VoiceEngine, raw: String) -> String {
+        guard engine.supportsPromptContext else { return "" }
+        return normalizedContext(raw)
+    }
+
     /// `modelDirectory`: that directory, always (tools and tests). nil (the IME): at each launch,
-    /// `QwenModelFiles.preferredDirectory` under `modelsRoot`, the 8-bit encoder directory when it is
-    /// valid, else the 4-bit one (Stage 5, D3).
+    /// `VoiceSettings.qwenActiveModelDirectory(for: engine, modelsRoot: modelsRoot)` — for 0.6B the
+    /// 8-bit encoder directory when valid else the 4-bit one (Stage 5, D3); for 1.7B the 1.7B 4-bit
+    /// directory.
     public init(
+        engine: VoiceEngine = .qwen3ASR,
         modelDirectory: URL? = nil,
         modelsRoot: URL = VoiceSettings.modelDirectory,
         helper: VoiceHelperConfiguration,
@@ -111,6 +122,8 @@ public final class Qwen3ASRRecognizer: ManagedSpeechRecognizer, @unchecked Senda
         scheduleIdle: @escaping SenseVoiceRecognizer.IdleScheduler = SenseVoiceRecognizer.defaultIdleScheduler,
         onLog: (@Sendable (String) -> Void)? = nil
     ) {
+        let resolvedEngine: VoiceEngine = engine.isQwen ? engine : .qwen3ASR
+        self.engine = resolvedEngine
         self.helper = helper
         self.outputScriptProvider = outputScriptProvider
         self.converterProvider = converterProvider
@@ -119,21 +132,21 @@ public final class Qwen3ASRRecognizer: ManagedSpeechRecognizer, @unchecked Senda
         self.extraChunkBudget = extraChunkBudget
         let contextState = self.contextState
         let directory: @Sendable () -> URL = {
-            modelDirectory ?? VoiceSettings.qwenActiveModelDirectory(modelsRoot: modelsRoot)
+            modelDirectory ?? VoiceSettings.qwenActiveModelDirectory(for: resolvedEngine, modelsRoot: modelsRoot)
         }
         let launch: @Sendable () throws -> any OfflineSenseVoiceBackend = {
             let resolved = directory()
             try Self.checkModel(resolved)
-            let context = Self.normalizedContext(contextProvider())
+            let context = Self.effectiveContext(for: resolvedEngine, raw: contextProvider())
             let load = VoiceHelperFrame.QwenLoadRequest(modelDirectory: resolved.path, language: Self.language,
                                                         cacheLimitBytes: cacheLimitBytes, context: context)
-            let backend = try VoiceHelperBackend.launch(helper, load: .qwen(load), onLog: onLog)
+            let backend = try VoiceHelperBackend.launch(helper, load: .qwen(load, engine: resolvedEngine), onLog: onLog)
             contextState.set(context)
             return backend
         }
-        let unresolved = modelDirectory ?? VoiceSettings.qwenModelDirectory(modelsRoot: modelsRoot)
+        let unresolved = modelDirectory ?? VoiceSettings.qwenActiveModelDirectory(for: resolvedEngine, modelsRoot: modelsRoot)
         core = SenseVoiceRecognizer(
-            engine: .qwen3ASR,
+            engine: resolvedEngine,
             libraryURL: unresolved, modelURL: unresolved, tokensURL: unresolved,
             idleTimeout: idleTimeout,
             outputScriptProvider: outputScriptProvider,
@@ -178,12 +191,12 @@ public final class Qwen3ASRRecognizer: ManagedSpeechRecognizer, @unchecked Senda
         contextState.set(nil)
     }
 
-    /// Spec 045 (OD2=A, HW8): unloads a warm helper only when the normalized hotwords context
+    /// Spec 045 (OD2=A, HW8): unloads a warm helper only when the effective hotwords context
     /// differs from what was sent in `.load`, so the next utterance starts with the new context
-    /// while unchanged hotwords never trigger a cold restart.
+    /// while unchanged hotwords (or 0.6B where prompt context is disabled) never trigger a cold restart.
     public func refreshConfiguration() async {
         guard core.isLoaded else { return }
-        let desired = Self.normalizedContext(contextProvider())
+        let desired = Self.effectiveContext(for: engine, raw: contextProvider())
         if contextState.get() != desired {
             await unloadAndWait()
         }
@@ -198,12 +211,13 @@ public final class Qwen3ASRRecognizer: ManagedSpeechRecognizer, @unchecked Senda
         let chunks = QwenSpeechGate.chunks(samples)
         guard !chunks.isEmpty else {
             // Behavior 5: no request, no helper; Spec 012 inserts nothing for an empty result.
-            onLog?(VoicePrivacyLog.qwenRecognitionEvent(script: script, elapsedMs: elapsedMs(), chars: 0, chunks: 0, speech: false))
+            onLog?(VoicePrivacyLog.qwenRecognitionEvent(backend: engine, script: script, elapsedMs: elapsedMs(),
+                                                        chars: 0, chunks: 0, speech: false))
             return ""
         }
         func fail(_ error: Error, sent: Int) -> Error {
-            onLog?(VoicePrivacyLog.qwenRecognitionEvent(script: script, elapsedMs: elapsedMs(), chars: 0, chunks: sent,
-                                                        speech: true, error: true))
+            onLog?(VoicePrivacyLog.qwenRecognitionEvent(backend: engine, script: script, elapsedMs: elapsedMs(),
+                                                        chars: 0, chunks: sent, speech: true, error: true))
             return Qwen3ASRFailure.from(error)
         }
         let converter: OpenCCConverter?
@@ -232,8 +246,8 @@ public final class Qwen3ASRRecognizer: ManagedSpeechRecognizer, @unchecked Senda
         let joined = QwenSpeechGate.join(texts)
         // Behavior 10: s2twp once on the joined text; English keeps Qwen's casing (no Z14).
         let text = converter?.convert(joined, script: script) ?? joined
-        onLog?(VoicePrivacyLog.qwenRecognitionEvent(script: script, elapsedMs: elapsedMs(), chars: text.count,
-                                                    chunks: chunks.count, speech: true))
+        onLog?(VoicePrivacyLog.qwenRecognitionEvent(backend: engine, script: script, elapsedMs: elapsedMs(),
+                                                    chars: text.count, chunks: chunks.count, speech: true))
         return text
     }
 
@@ -261,10 +275,12 @@ public final class Qwen3ASRRecognizer: ManagedSpeechRecognizer, @unchecked Senda
         }
     }
 
-    /// Behavior 5: a tail window with no speech sends nothing.
+    /// Behavior 5 + Spec 045 (2026-12-04): a tail window with no speech sends nothing; when speech
+    /// is present, slice to the active speech `range` returned by `QwenSpeechGate` so leading and
+    /// trailing silence never reach Qwen3-ASR and trigger hotword/prompt parroting.
     public func previewOutcome(_ samples: [Float]) async throws -> VoicePreviewOutcome {
-        guard QwenSpeechGate.decide(samples).passes else { return .gated }
-        return .text(try await previewTranscribe(samples))
+        guard let range = QwenSpeechGate.decide(samples).range else { return .gated }
+        return .text(try await previewTranscribe(Array(samples[range])))
     }
 
     /// Z13: never fall back to unconverted Simplified text.
@@ -273,7 +289,7 @@ public final class Qwen3ASRRecognizer: ManagedSpeechRecognizer, @unchecked Senda
         do {
             return try converterProvider()
         } catch {
-            onLog?(VoicePrivacyLog.lifecycleEvent(backend: .qwen3ASR, action: "opencc_unavailable"))
+            onLog?(VoicePrivacyLog.lifecycleEvent(backend: engine, action: "opencc_unavailable"))
             throw Qwen3ASRFailure.conversionUnavailable
         }
     }

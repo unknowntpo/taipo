@@ -3,7 +3,8 @@
 //   taipo-asr record [--redo id]        record each sentence: Enter to start, Enter to stop
 //   taipo-asr manifest                  freeze/verify sha256 manifest for a corpus
 //   taipo-asr transcribe --engine ...   apple | taipo-asr | zipformer-int8-greedy | zipformer-int8-beam | zipformer-int8-beam-hotwords
-//                                       | qwen3-asr-0.6b-mlx4 | qwen3-asr-0.6b-mlx4-hotwords | qwen3-asr-0.6b-mlx4-nogate (--helper PATH --model-dir DIR [--hotwords PATH])
+//                                       | qwen3-asr-0.6b-mlx4 | qwen3-asr-0.6b-mlx4-hotwords | qwen3-asr-0.6b-mlx4-nogate
+//                                       | qwen3-asr-1.7b-mlx4 | qwen3-asr-1.7b-mlx4-hotwords (--helper PATH --model-dir DIR [--hotwords PATH])
 //   taipo-asr score                     MER, s2twp+filler MER, latency, RTF, bootstrap CI & public summary JSON
 import Foundation
 import TaipoSpeech

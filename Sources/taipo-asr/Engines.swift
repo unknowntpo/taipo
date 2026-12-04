@@ -21,6 +21,8 @@ func transcribe(_ sentences: [Sentence], _ options: Options) async throws {
         QwenHelperEngine.gated,
         QwenHelperEngine.gatedHotwords,
         QwenHelperEngine.ungated,
+        QwenHelperEngine.gated1p7B,
+        QwenHelperEngine.gated1p7BHotwords,
     ]
     guard supported.contains(engine) else {
         throw Failure("unsupported --engine '\(engine)'; choose one of: \(supported.joined(separator: ", "))")
@@ -30,6 +32,8 @@ func transcribe(_ sentences: [Sentence], _ options: Options) async throws {
         QwenHelperEngine.gated,
         QwenHelperEngine.gatedHotwords,
         QwenHelperEngine.ungated,
+        QwenHelperEngine.gated1p7B,
+        QwenHelperEngine.gated1p7BHotwords,
     ]
     if options.hotwordsPath != nil && !hotwordsEngines.contains(engine) {
         throw Failure("--hotwords can only be used with \(hotwordsEngines.joined(separator: ", ")) (got \(engine))")
@@ -57,12 +61,19 @@ func transcribe(_ sentences: [Sentence], _ options: Options) async throws {
     case "zipformer-int8-beam":
         records = try SherpaEngine.transcribe(wavs, decodingMethod: "modified_beam_search", engineName: engine, options: options)
     case QwenHelperEngine.gated, QwenHelperEngine.ungated:
-        records = try await QwenHelperEngine.transcribe(wavs, gated: engine == QwenHelperEngine.gated, engineName: engine, options: options)
+        records = try await QwenHelperEngine.transcribe(wavs, voiceEngine: .qwen3ASR, gated: engine == QwenHelperEngine.gated, engineName: engine, options: options)
     case QwenHelperEngine.gatedHotwords:
         guard options.hotwordsPath != nil else {
             throw Failure("--engine \(QwenHelperEngine.gatedHotwords) requires --hotwords PATH")
         }
-        records = try await QwenHelperEngine.transcribe(wavs, gated: true, engineName: engine, options: options)
+        records = try await QwenHelperEngine.transcribe(wavs, voiceEngine: .qwen3ASR, gated: true, engineName: engine, options: options)
+    case QwenHelperEngine.gated1p7B:
+        records = try await QwenHelperEngine.transcribe(wavs, voiceEngine: .qwen3ASR1p7B, gated: true, engineName: engine, options: options)
+    case QwenHelperEngine.gated1p7BHotwords:
+        guard options.hotwordsPath != nil else {
+            throw Failure("--engine \(QwenHelperEngine.gated1p7BHotwords) requires --hotwords PATH")
+        }
+        records = try await QwenHelperEngine.transcribe(wavs, voiceEngine: .qwen3ASR1p7B, gated: true, engineName: engine, options: options)
     case "zipformer-int8-beam-hotwords":
         guard options.hotwordsPath != nil else {
             throw Failure("--engine zipformer-int8-beam-hotwords requires --hotwords PATH")
@@ -277,8 +288,10 @@ enum QwenHelperEngine {
     static let gated = "qwen3-asr-0.6b-mlx4"
     static let gatedHotwords = "qwen3-asr-0.6b-mlx4-hotwords"
     static let ungated = "qwen3-asr-0.6b-mlx4-nogate"
+    static let gated1p7B = "qwen3-asr-1.7b-mlx4"
+    static let gated1p7BHotwords = "qwen3-asr-1.7b-mlx4-hotwords"
 
-    static func transcribe(_ wavs: [(String, URL)], gated: Bool, engineName: String, options: Options) async throws -> [ResultRecord] {
+    static func transcribe(_ wavs: [(String, URL)], voiceEngine: VoiceEngine, gated: Bool, engineName: String, options: Options) async throws -> [ResultRecord] {
         guard let helper = options.helperPath, let model = options.modelDir else {
             throw Failure("--engine \(engineName) needs --helper and --model-dir")
         }
@@ -290,12 +303,16 @@ enum QwenHelperEngine {
             let raw = try String(contentsOf: hotwordsPath, encoding: .utf8)
             let formatted = VoiceHotwords.format(raw)
             context = formatted.context
-            print("qwen context hotwords=\(formatted.terms.count) total=\(formatted.totalTerms) bytes=\(formatted.utf8Bytes) truncated=\(formatted.truncated)")
+            print("qwen context hotwords=\(formatted.terms.count) total=\(formatted.totalTerms) bytes=\(formatted.utf8Bytes) truncated=\(formatted.truncated) supports_prompt_context=\(voiceEngine.supportsPromptContext)")
+            if !voiceEngine.supportsPromptContext {
+                FileHandle.standardError.write(Data("warning: prompt hotwords disabled on \(voiceEngine.rawValue) (FH7); sending empty context — use \(QwenHelperEngine.gated1p7BHotwords)\n".utf8))
+            }
         } else {
             // Isolate offline eval from any local personal voice-hotwords.txt on the host.
             context = ""
         }
-        let recognizer = Qwen3ASRRecognizer(modelDirectory: model, helper: VoiceHelperConfiguration(executableURL: helper),
+        let recognizer = Qwen3ASRRecognizer(engine: voiceEngine, modelDirectory: model,
+                                            helper: VoiceHelperConfiguration(executableURL: helper),
                                             outputScriptProvider: { .simplifiedCN },
                                             contextProvider: { context })
         defer { recognizer.unload() }

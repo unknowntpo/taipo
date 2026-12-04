@@ -306,13 +306,14 @@ func parse() throws -> Options {
     guard ["budget", "c17", "c19", "c20", "long"].contains(o.block), o.block == "budget" || o.helper != nil else {
         throw BenchFailure(description: "--block budget|c17|c19|c20|long; all but budget need --helper")
     }
-    guard ["sensevoice", "qwen"].contains(o.engine), o.engine == "sensevoice" || (o.helper != nil && o.model != nil) else {
-        throw BenchFailure(description: "--engine sensevoice|qwen; qwen needs --helper and --model")
+    let isQwen = o.engine == "qwen" || o.engine == "qwen-1.7b"
+    guard ["sensevoice", "qwen", "qwen-1.7b"].contains(o.engine), !isQwen || (o.helper != nil && o.model != nil) else {
+        throw BenchFailure(description: "--engine sensevoice|qwen|qwen-1.7b; qwen needs --helper and --model")
     }
-    if o.hotwords != nil && o.engine != "qwen" {
-        throw BenchFailure(description: "--hotwords is only supported with --engine qwen")
+    if o.hotwords != nil && !isQwen {
+        throw BenchFailure(description: "--hotwords is only supported with --engine qwen|qwen-1.7b")
     }
-    if o.engine == "qwen", !o.intervalSet { o.interval = Qwen3ASRRecognizer.previewInterval }
+    if isQwen, !o.intervalSet { o.interval = Qwen3ASRRecognizer.previewInterval }
     return o
 }
 
@@ -407,14 +408,20 @@ func main() async throws {
 
     let senseVoice: any ManagedSpeechRecognizer
     var qwen: Qwen3ASRRecognizer?
+    var qwen1p7B: Qwen3ASRRecognizer?
     var sampler: FootprintSampler?
-    if options.engine == "qwen", let helper = options.helper, let model = options.model {
+    let isQwen = options.engine == "qwen" || options.engine == "qwen-1.7b"
+    if isQwen, let helper = options.helper, let model = options.model {
+        let qwenEngine: VoiceEngine = options.engine == "qwen-1.7b" ? .qwen3ASR1p7B : .qwen3ASR
         let context: String
         if let hotwordsURL = options.hotwords {
             let raw = try String(contentsOf: hotwordsURL, encoding: .utf8)
             let formatted = VoiceHotwords.format(raw)
             context = formatted.context
-            print("hotwords terms=\(formatted.terms.count) total=\(formatted.totalTerms) context_bytes=\(formatted.utf8Bytes) truncated=\(formatted.truncated)")
+            print("hotwords terms=\(formatted.terms.count) total=\(formatted.totalTerms) context_bytes=\(formatted.utf8Bytes) truncated=\(formatted.truncated) supports_prompt_context=\(qwenEngine.supportsPromptContext)")
+            if !qwenEngine.supportsPromptContext {
+                FileHandle.standardError.write(Data("warning: prompt hotwords disabled on \(qwenEngine.rawValue) (FH7); sending empty context — use --engine qwen-1.7b\n".utf8))
+            }
         } else {
             context = ""
         }
@@ -422,12 +429,17 @@ func main() async throws {
         let configuration = VoiceHelperConfiguration(executableURL: helper, onRequestTiming: { Helper.shared.record($0) })
         // The IME's defaults: zh-TW through OpenCC s2twp, the setting G cache limit.
         let q = Qwen3ASRRecognizer(
+            engine: qwenEngine,
             modelDirectory: model, helper: configuration,
             idleTimeout: options.block == "c17" ? options.idleSeconds : SenseVoiceRecognizer.defaultIdleTimeout,
             outputScriptProvider: { .traditionalTW },
             contextProvider: { context },
             onLog: log)
-        qwen = q
+        if qwenEngine == .qwen3ASR1p7B {
+            qwen1p7B = q
+        } else {
+            qwen = q
+        }
         senseVoice = q
         sampler = FootprintSampler()
     } else if let helper = options.helper {
@@ -441,8 +453,9 @@ func main() async throws {
     } else {
         senseVoice = SenseVoiceRecognizer()
     }
-    let engine: VoiceEngine = qwen == nil ? .senseVoice : .qwen3ASR
-    let router = VoiceRecognizerRouter(breeze: NoBreeze(), senseVoice: qwen == nil ? senseVoice : NoBreeze(), qwen: qwen,
+    let engine: VoiceEngine = qwen1p7B != nil ? .qwen3ASR1p7B : (qwen != nil ? .qwen3ASR : .senseVoice)
+    let router = VoiceRecognizerRouter(breeze: NoBreeze(), senseVoice: !engine.isQwen ? senseVoice : NoBreeze(),
+                                       qwen: qwen, qwen1p7B: qwen1p7B,
                                        selectedEngine: { engine }, isVoiceEnabled: { true },
                                        isBreezeInstalled: { false })
     print("config engine=\(engine.rawValue) interval_s=\(options.interval) window_s=\(options.window) clips=\(clips.count) load_start=\(loadAverage())")

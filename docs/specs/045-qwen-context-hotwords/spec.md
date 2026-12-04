@@ -1,7 +1,7 @@
 # Spec 045：Qwen3-ASR 個人熱詞（`context` 提示詞）
 
-Status: Accepted（2026-12-03，Owner 核准 OD1=A、OD2=A、OD3=A）
-Date: 2026-12-03
+Status: Accepted（2026-12-03，Owner 核准 OD1=A、OD2=A、OD3=A；2026-12-04 修訂：Owner 核准 Option 1「start bigger on macOS, shrink later」，新增 per-model `supportsPromptContext` 閘門、macOS `Qwen3-ASR-1.7B` 4-bit 選項與 `previewOutcome` 靜音裁剪）
+Date: 2026-12-04
 Traceability: enforced
 Builds on: Spec 010（本機使用者資料隱私與路徑慣例）、Spec 012（語音輸入）、Spec 030（`VoicePrivacyLog` 與實驗旗標）、Spec 033（子程序框協定與生命週期）、Spec 034（`TaipoQwenHelper`、協定版本 2、`QwenModelFiles` 與記憶體／延遲上限）、Spec 037（iOS 跨平台純 Swift 邊界）
 
@@ -11,8 +11,8 @@ Owner 在本機使用 Qwen3-ASR 語音輸入時，實機辨識錯誤主要集中
 
 可觀察結果：
 - Owner 在設定畫面的 Qwen3-ASR 區塊編輯個人熱詞並按「套用熱詞」，熱詞存到本機 `~/Library/Application Support/Taipo/voice-hotwords.txt` 並通知輸入法。
-- 下次啟動 `TaipoQwenHelper`（或在熱詞實質變更後自動卸載重啟）時，格式化後的熱詞字串經協定版本 2 `load` 框送進子程序，並帶入每次 `model.generate(audio:context:language:)`。
-- 熱詞清單為空時，送出空字串 `""`，與既有提示詞逐位元組相同。
+- 當所選模型具備熱詞提示詞能力（`supportsPromptContext == true`，即 `Qwen3-ASR-1.7B` 4-bit）時，下次啟動 `TaipoQwenHelper`（或在熱詞實質變更後自動卸載重啟）會將格式化後的熱詞字串經協定版本 2 `load` 框送進子程序，並帶入每次 `model.generate(audio:context:language:)`；當所選模型為 `0.6B`（`supportsPromptContext == false`）時，一律送出空字串 `""` 且編輯熱詞不觸發重啟（FH7、HW13）。
+- 當熱詞清單為空，或模型不支援提示詞熱詞（`0.6B`）時，送出空字串 `""`，與既有提示詞逐位元組相同。
 - 熱詞屬個人資料，絕不寫入系統紀錄、錯誤訊息、CLI 輸出或子程序輸出，亦不上傳。
 - 熱詞資料層與格式化邏輯為純 Swift（僅依賴 Foundation 與 `TaipoVoiceHelperProtocol`，不碰 `AppKit`／`InputMethodKit`／`SwiftUI`），可直接編譯進 iOS。
 
@@ -25,17 +25,23 @@ Owner 在本機使用 Qwen3-ASR 語音輸入時，實機辨識錯誤主要集中
    - `mergeAudioFeatures`（lines 1030–1038）尋找第一個 `<|audio_pad|>` token 位置並由此連續寫入音訊特徵；若 `context` 含 `<|audio_pad|>`、`<|im_end|>` 等特殊標記會破壞對話輪次或錯位音訊特徵。
 3. **協定版本 2 先例（讀程式碼，HEAD `573b28d`）**：Spec 034 Stage 5 已在維持 `qwenVersion = 2` 且不改動 `transcribe`/`text`/`error`（保留 `QW8` 與零拷貝 PCM 路徑）的前提下擴充 `QwenLoadRequest`。
 4. **跨平台邊界（讀程式碼，`iOS/project.yml`）**：iOS 專案直接以 `APPLICATION_EXTENSION_API_ONLY: YES` 編譯 `Sources/TaipoCore`、`Sources/TaipoVoiceHelperProtocol` 與 `Sources/TaipoIME`。
+5. **2026-12-04 實測與交叉驗證（`Qwen3-ASR-0.6B-4bit` vs `Qwen3-ASR-1.7B-4bit`）**：
+   - `TaipoQwenHelper`（`mlx-audio-swift` 0.2.1）與獨立 Python 參考實作 `mlx-qwen3-asr==0.4.4` 送出的提示詞與 token ID 逐一吻合官方 `chat_template.json`，兩者在 `0.6B-4bit` 上同樣重現系統提示詞前綴回吐（例如 `"Kafka, Consumer, taipo"` 在句首英文詞或靜音雜訊下輸出 `'Kafka, Consumer, taipo输入法。'` / `'Kafka, Consumer, taipo.'`，且 14 種提示詞格式均無法兼顧召回與零回吐）。
+   - 同批合成語料在 `moona3k/mlx-qwen3-asr-1.7b-4bit`（decoder 4-bit + `audio_tower` 8-bit，`quantization_config.json`）下，帶 `"Kafka, Consumer, taipo"` 時句內熱詞與一般英文 `typo` 皆正確分辨且無句首/尾段靜音回吐；僅純靜音／純雜訊未經 `QwenSpeechGate` 裁剪時仍可能回吐。註：合成 `say` 拼接片段 `my_taipo_trail1.5s` 顯示 `1.7B` 對 0.2s 前後靜音填充較敏感（零熱詞回吐，但 0.2s 填充下拼接英文 `typo` 可能漏詞，0.1s 填充則穩定輸出 `taipo`）。
+   - 同步發現 `Qwen3ASRRecognizer.previewOutcome` 先前只檢查 `QwenSpeechGate.decide(samples).passes`，未將樣本切到 `decision.range` 就把未裁剪的 8 秒尾窗送進 `previewTranscribe`。
+   - 2026-12-04 實機量測（`MacBookPro18,3`、Release `TaipoQwenHelper`、`load1 = 11.75–11.92`、`proc_pid_rusage`）：`0.6B-4bit` 穩態／峰值 `phys_footprint` 868.2 / 930.0 MB、p50 145.4 ms；`1.7B-4bit` 穩態／峰值 `phys_footprint` 1,514.0 / 1,580.0 MB（`footprint -p` 1,384 / 1,507 MiB）、p50 226.1 ms。Owner 核准 macOS「先大後小」策略：將 macOS `1.7B` 實驗上限放寬至峰值 ≤ 1,800 MB（≥ 16 GB Apple Silicon），`0.6B` 嚴格維持 Spec 034 QW20 ≤ 1,300 MB。
 
 ## Force Analysis
 
 | ID | Force | 來源 | 類型 |
 | --- | --- | --- | --- |
-| FH1 | 專有名詞與同音字熱詞須零權重開銷直接作用於 Qwen3-ASR，不增加常駐記憶體或破壞 Spec 034 峰值上限（≤ 1,300 MB）。 | Evidence 1、Spec 034 QW20 | 硬限制 |
+| FH1 | 熱詞以 `context` 注入須零額外權重開銷：`0.6B-4bit` 嚴格維持 Spec 034 QW20 峰值上限（≤ 1,300 MB）；macOS `1.7B-4bit`（2026-12-04 Owner 核准「先大後小」，≥ 16 GB Apple Silicon）峰值 `phys_footprint` 上限放寬至 ≤ 1,800 MB（實測 1,580 MB 峰值 / 1,514 MB 穩態）。 | Evidence 1、Evidence 5、Spec 034 QW20 | 硬限制 |
 | FH2 | 任何使用者輸入的字元都不得注入 Qwen 特殊標記（`<|...|>`、`<asr_text>`）而破壞 `buildPromptText` 或 `mergeAudioFeatures`。 | Evidence 2 | 硬限制 |
 | FH3 | 必須有明確位元組上限且在完整詞邊界截斷，避免誤貼長文拖慢 prefill 或超過協定 `maxLoadPayload`。 | Evidence 2、Spec 034 QW22/QW24 | 硬限制 |
 | FH4 | 熱詞與 `user.json` 同級：只留本機、不寫入任何 log／錯誤訊息／網路。 | Spec 010、Spec 030 Z12、Spec 034 QW27 | 硬限制 |
 | FH5 | 資料與格式化層須純 Swift（無 `AppKit`/`InputMethodKit`），保持 iOS 可移植性。 | Evidence 4、Spec 037 | 硬限制 |
 | FH6 | 不破壞 `QW8` 的 `transcribe`/`text`/`error` 逐位元組相容性；熱詞未變更時不無故重啟熱子程序。 | Evidence 3、Spec 034 QW8/QW23 | 品質 |
+| FH7 | `0.6B-4bit` 絕不可送入非空 `context`（防系統提示詞前綴回吐）；熱詞注入僅在具備能力之模型（`1.7B-4bit`）生效，且 `previewOutcome` 須裁剪前後靜音。 | Evidence 5（2026-12-04 實測） | 硬限制 |
 
 ## Example
 
@@ -44,10 +50,10 @@ Owner 在本機使用 Qwen3-ASR 語音輸入時，實機辨識錯誤主要集中
 | 步驟 | 輸入／狀態 | 系統行為與結果 |
 | --- | --- | --- |
 | 1. 使用者輸入 | `voice-hotwords.txt` 內容：`# 專案詞\nTaipo\nQwen3-ASR, Kubernetes，飯糰、taipo\nBad<\|audio_pad\|>Token` | `VoiceHotwords.format` 去除註解、空白、重複與特殊標記，輸出 `context = "Taipo, Qwen3-ASR, Kubernetes, 飯糰, Bad Token"`（49 UTF-8 bytes，`truncated = false`）。 |
-| 2. 啟動子程序 | `TaipoQwenHelper` 尚未啟動 | `Qwen3ASRRecognizer` 送出 v2 `.load`（含 `context`）；子程序防禦性再次執行 `VoiceHelperFrame.sanitizeQwenContext` 並存於記憶體，於每次 `.transcribe` 傳入 `model.generate(audio:context:language:)`。 |
-| 3. 送進 Qwen3-ASR 提示詞 | 10 秒音訊（~130 個 `<\|audio_pad\|>`） | `<\|im_start\|>system\nTaipo, Qwen3-ASR, Kubernetes, 飯糰, Bad Token<\|im_end\|>\n<\|im_start\|>user\n<\|audio_start\|>...` |
-| 4. 設定頁再次按儲存但正規化結果不變 | 使用者在清單尾端只加空行或 `# 註解` | `refreshConfiguration()` 比對格式化後的 `context` 未改變，保持熱子程序不重啟。 |
-| 5. 使用者新增一個熱詞並按「套用熱詞」 | 新增 `Antigravity` | `VoiceHotwordsStore.save` 原子寫檔並送 `VoiceSettings.changed`；`VoiceRecognizerRouter.refresh()` 卸載舊的熱子程序，下次語音以新熱詞啟動。 |
+| 2. 啟動子程序 | `TaipoQwenHelper` 尚未啟動 | `1.7B`（`supportsPromptContext == true`）：`Qwen3ASRRecognizer` 送出 v2 `.load`（含 `context`），子程序防禦性再次執行 `sanitizeQwenContext` 並於每次 `.transcribe` 傳入 `model.generate(audio:context:language:)`；`0.6B`（`supportsPromptContext == false`）：固定送出 `context = ""`。 |
+| 3. 送進 Qwen3-ASR 提示詞 | `1.7B` 10 秒音訊（~130 個 `<\|audio_pad\|>`） | `<\|im_start\|>system\nTaipo, Qwen3-ASR, Kubernetes, 飯糰, Bad Token<\|im_end\|>\n<\|im_start\|>user\n<\|audio_start\|>...`（`0.6B` 則為空系統段 `<\|im_start\|>system\n<\|im_end\|>\n`）。 |
+| 4. 設定頁再次按儲存但正規化結果不變 | 使用者在清單尾端只加空行或 `# 註解` | `refreshConfiguration()` 比對有效 `context` 未改變，保持熱子程序不重啟。 |
+| 5. 使用者新增一個熱詞並按「套用熱詞」 | 新增 `Antigravity` | `VoiceHotwordsStore.save` 原子寫檔並送 `VoiceSettings.changed`；若目前使用 `1.7B`，`VoiceRecognizerRouter.refresh()` 卸載舊的熱子程序、下次語音以新熱詞啟動；若使用 `0.6B`，有效 `context` 維持 `""`，不觸發重啟。 |
 
 ## Behavior
 
@@ -69,14 +75,17 @@ Owner 在本機使用 Qwen3-ASR 語音輸入時，實機辨識錯誤主要集中
 4. **子程序端防禦與傳遞（FH1、FH2、FH4）**：
    - `TaipoQwenHelper` 於 `.load` 接收 `request.context` 後，防禦性再次呼叫 `VoiceHelperFrame.sanitizeQwenContext`，於每次 `.transcribe` 呼叫 `model.generate(audio: MLXArray(samples), context: context, language: language).text`。
    - 子程序不寫任何紀錄（維持 Spec 034 QW27）。
-5. **熱子程序重載語意（FH6；OD2=A）**：
-   - `Qwen3ASRRecognizer` 接受可注入的 `contextProvider`（IME 預設讀取 `VoiceHotwordsStore.loadContext()`），並記錄已載入子程序使用的正規化 `context`。
-   - `VoiceRecognizerRouter.refresh()` 在選用 Qwen 時呼叫 `qwen.refreshConfiguration()`；`Qwen3ASRRecognizer` 在 `load()`、`transcribe()` 與 `previewTranscribe()` 前亦檢查。僅當子程序已載入且正規化 `context` 與已載入值不同時才呼叫 `unloadAndWait()`；未改變時不重啟。
-6. **設定畫面（FH4；OD1=A）**：
-   - `TaipoSettingsApp` 的 `VoiceSection` 在選用 Qwen3-ASR 時顯示多行熱詞編輯框、「套用熱詞」按鈕、詞數與位元組計數摘要（`VoiceHotwordsStore.summaryText`）以及僅儲存在本機、不寫紀錄不上傳之說明。
+5. **每模型能力閘門與熱子程序重載語意（FH6、FH7；OD2=A；2026-12-04 修訂）**：
+   - `VoiceEngine` 新增 `.qwen3ASR1p7B`（raw value `qwen3-asr-1.7b-mlx4`）與純 Swift 屬性 `supportsPromptContext: Bool`：`.qwen3ASR`（`0.6B`）為 `false`，`.qwen3ASR1p7B`（`1.7B`）為 `true`。
+   - `Qwen3ASRRecognizer` 依 `engine.supportsPromptContext` 決定有效 `context`：`0.6B` 永遠送出空字串 `""`（即使 `voice-hotwords.txt` 非空，亦不因編輯熱詞重啟 `0.6B` 子程序）；`1.7B` 送出正規化熱詞並在熱詞實質變更時卸載重啟。
+   - `VoiceRecognizerRouter` 管理獨立的 `qwen`（`0.6B`）與 `qwen1p7B`（`1.7B`）槽位；在 `0.6B`、`1.7B`、`SenseVoice`、`Breeze` 間切換或關閉語音開關時一律先 `unloadAndWait()` 回收舊子程序，絕不殘留僵屍程序或誤用舊模型。
+   - `QwenModelFiles` 與 `TaipoQwenHelper`（`QwenWeights`）同時支援 `config.json` 內嵌量化與 `moona3k/mlx-qwen3-asr-1.7b-4bit` 的獨立 `quantization_config.json`（含 `audio_tower_bits`）及純記憶體 tokenizer 載入（無須寫檔），`memoryLimit` 依所選模型實際權重位元組動態計算（`0.6B` 上限維持不變）。
+   - `Qwen3ASRRecognizer.previewOutcome` 依 `QwenSpeechGate.decide(samples).range` 裁剪前後靜音後才送入 `previewTranscribe`；純靜音或穩定低噪回傳 `.gated` 且不喚醒子程序。
+6. **設定畫面（FH4、FH7；OD1=A）**：
+   - `TaipoSettingsApp` 的 `VoiceSection` 提供 `Qwen3-ASR-1.7B（MLX 4-bit，支援個人熱詞）` 與 `Qwen3-ASR-0.6B（MLX 4-bit，輕量）` 選項，顯示各自模型就緒／缺檔狀態與目錄路徑，並於熱詞編輯區清楚標示熱詞提示詞在 `1.7B` 已啟用、在 `0.6B` 已停用（避免小模型回吐整串提示詞）。
 7. **離線評測與基準工具（FH4）**：
-   - `taipo-asr` 支援 `--engine qwen3-asr-0.6b-mlx4-hotwords`（必填 `--hotwords PATH`）以及在 `qwen3-asr-0.6b-mlx4`／`qwen3-asr-0.6b-mlx4-nogate` 上選用 `--hotwords PATH`；未傳 `--hotwords` 時強制空字串，絕不誤讀本機私人 `voice-hotwords.txt`。
-   - `taipo-asr-preview` 在 `--engine qwen` 下支援選用 `--hotwords PATH`，僅印出詞數與位元組數（絕不印出熱詞原文）。
+   - `taipo-asr` 支援 `qwen3-asr-1.7b-mlx4`、`qwen3-asr-1.7b-mlx4-hotwords` 與既有 `0.6b` 引擎；未傳 `--hotwords` 時強制空字串，絕不誤讀本機私人 `voice-hotwords.txt`。
+   - `taipo-asr-preview` 在 `--engine qwen` 與 `--engine qwen-1.7b` 下支援選用 `--hotwords PATH`，僅印出詞數、位元組數與能力旗標（絕不印出熱詞原文）。
 
 ## Acceptance
 
@@ -87,18 +96,22 @@ Owner 在本機使用 Qwen3-ASR 語音輸入時，實機辨識錯誤主要集中
 - HW4: `VoiceHotwordsStore` 缺檔回傳空字串、原子寫入建立目錄並於寫入成功後才發送通知；`summaryText` 正確反映空白、已套用與截斷狀態。
 - HW5: `Sources/TaipoIME/VoiceHotwords.swift` 不匯入 `AppKit`、`InputMethodKit` 或 `SwiftUI`（保持 iOS 可移植）。
 - HW6: 協定版本 2 `QwenLoadRequest` 往返空白、中英混合與上限邊界 `context`，拒絕超限與無效 UTF-8，且 `transcribe`/`text`/`error` 與版本 1 僅差版本位元組。
-- HW7: `Qwen3ASRRecognizer` 將格式化後的 `context` 經真實子程序管道送達 `taipo-voice-helper-fake` 並完整往返。
+- HW7: `Qwen3ASRRecognizer`（`1.7B`）將格式化後的 `context` 經真實子程序管道送達 `taipo-voice-helper-fake` 並完整往返。
+- HW13: 每模型 `supportsPromptContext` 能力閘門：`0.6B` 即使設定熱詞仍永遠送出空字串 `""` 且編輯熱詞不觸發重啟；`1.7B` 送出格式化熱詞並在變更時重載。
+- HW14: macOS `Qwen3-ASR-1.7B` 支援：`VoiceEngine.qwen3ASR1p7B` 設定持久與缺檔／就緒檢查、`VoiceRecognizerRouter` 在 `0.6B`/`1.7B`/`SenseVoice`/`Breeze` 間切換完整回收舊子程序，以及 `QwenModelFiles.memoryLimitBytes` 依 1.7B 權重動態縮放（不影響 0.6B）。
+- HW15: `Qwen3ASRRecognizer.previewOutcome` 依 `QwenSpeechGate.decide(samples).range` 裁剪前後靜音後才送進 `previewTranscribe`，純靜音／純雜訊回傳 `.gated` 且不呼叫子程序。
+- HW16: 真實模型對抗測試（僅以合成音訊執行、CI 缺模型時自動略過）：`0.6B` 帶熱詞設定時零回吐；`1.7B` 帶 `"Kafka, Consumer, taipo"` 時保留一般英文 `typo`、語音加 1.5 秒尾段靜音不回吐熱詞，純靜音由 `QwenSpeechGate` 攔截。
 
 ### Failure and retry
-- HW8: 熱詞變更時 `refresh()` 與下次 `transcribe()`/`previewTranscribe()` 卸載並以新熱詞重啟子程序；僅空白／註解變更使正規化結果相同時不重啟熱子程序。
+- HW8: 對於支援提示詞熱詞之模型（`supportsPromptContext == true`，即 `1.7B`），熱詞變更時 `refresh()` 與下次 `transcribe()`/`previewTranscribe()` 卸載並以新熱詞重啟子程序；僅空白／註解變更使正規化結果相同時不重啟熱子程序（`0.6B` 因 `supportsPromptContext == false` 永遠維持 `""`、不重啟，詳見 HW13）。
 
 ### Observability
 - HW9: 隱私與防禦檢查：熱詞原文絕不出現於 `VoicePrivacyLog`、錯誤訊息、假子程序紀錄檔或 `TaipoQwenHelper` 原始碼；`TaipoQwenHelper/main.swift` 防禦性呼叫 `sanitizeQwenContext` 並傳入 `generate(audio:context:language:)`。
-- HW10: 設定畫面 `VoiceSection` 綁定 `VoiceHotwordsStore` 顯示編輯器、狀態摘要、本機隱私提示與「套用熱詞」按鈕，且維持既有設定清理測試不退化。
+- HW10: 設定畫面 `VoiceSection` 綁定 `VoiceHotwordsStore` 顯示編輯器、狀態摘要、本機隱私提示與「套用熱詞」按鈕，且依所選引擎正確切換 `0.6B`／`1.7B` 模型就緒狀態並維持既有設定清理測試不退化。
 
 ### Budget
-- HW11: [measure] 離線 A/B 評測：以合成 TTS 專有名詞／同音字測試組與公開 Tier 1 語料確認正向對照有效且無干擾詞退化（`taipo-asr transcribe --engine qwen3-asr-0.6b-mlx4-hotwords --hotwords ...`）。
-- HW12: [measure] Spec 034 記憶體與延遲回歸檢查：帶入 100 詞熱詞表跑 `taipo-asr-preview --engine qwen --hotwords ...`，確認合計 `phys_footprint` ≤ 1,300 MB（QW20）且 QW21／QW22／QW24 不退化。
+- HW11: [measure] `1.7B` 離線 A/B 評測：以合成 TTS 專有名詞／同音字測試組與公開 Tier 1 語料確認正向對照有效且無干擾詞退化（`taipo-asr transcribe --engine qwen3-asr-1.7b-mlx4-hotwords --hotwords ...`；`0.6B` 於 FH7 停用提示詞熱詞後不適用）。
+- HW12: [measure] 記憶體與延遲回歸檢查：`1.7B` 帶入熱詞跑 `taipo-asr-preview --engine qwen-1.7b --hotwords ...` 確認峰值 `phys_footprint` ≤ 1,800 MB（FH1）；`0.6B` 維持 Spec 034 QW20（≤ 1,300 MB）且 QW21／QW22／QW24 不退化。
 
 ### Generated test plan
 

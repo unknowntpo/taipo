@@ -128,6 +128,7 @@ enum VoiceState {
         breeze: whisper,
         senseVoice: senseVoice,
         qwen: qwen,
+        qwen1p7B: qwen1p7B,
         selectedEngine: { VoiceSettings.selectedEngine() },
         isVoiceEnabled: { VoiceSettings.isEnabled() },
         isBreezeInstalled: { VoiceSettings.isModelInstalled() },
@@ -135,10 +136,17 @@ enum VoiceState {
             voiceLog.notice("\(message, privacy: .public)")
         }
     )
-    /// Spec 034 Stage 2: Qwen3-ASR runs in `Contents/Helpers/TaipoQwenHelper` (protocol version 2),
+    /// Spec 034 Stage 2: Qwen3-ASR 0.6B runs in `Contents/Helpers/TaipoQwenHelper` (protocol version 2),
     /// on the same helper lifecycle as SenseVoice. Selected only under the experimental flag with
     /// `voiceExperimentalEngine` = Qwen; the model is read from Application Support, never downloaded.
     static let qwen = Qwen3ASRRecognizer(
+        engine: .qwen3ASR,
+        helper: VoiceHelperConfiguration(executableURL: VoiceHelperConfiguration.bundledQwenExecutableURL(appBundle: Bundle.main.bundleURL)),
+        onLog: { message in voiceLog.notice("\(message, privacy: .public)") }
+    )
+    /// Spec 045 (2026-12-04): macOS Qwen3-ASR 1.7B 4-bit option with prompt hotword context enabled.
+    static let qwen1p7B = Qwen3ASRRecognizer(
+        engine: .qwen3ASR1p7B,
         helper: VoiceHelperConfiguration(executableURL: VoiceHelperConfiguration.bundledQwenExecutableURL(appBundle: Bundle.main.bundleURL)),
         onLog: { message in voiceLog.notice("\(message, privacy: .public)") }
     )

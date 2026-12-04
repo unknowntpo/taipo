@@ -12,6 +12,9 @@ public enum QwenModelFiles {
     public static let weightsPattern = "*.safetensors"
     /// Written by the library on the first load; a cache, not a model file.
     public static let tokenizerCache = "tokenizer.json"
+    /// Standalone quantization metadata file shipped by `moona3k/mlx-qwen3-asr-*-4bit` checkpoints
+    /// (e.g., `bits`, `group_size`, `audio_tower_bits`) when quantization is not embedded in `config.json`.
+    public static let quantizationConfigName = "quantization_config.json"
     /// The helper's own Metal shaders, next to the IME's resources.
     public static let metallibName = "TaipoQwenHelper.metallib"
 
@@ -56,6 +59,11 @@ public enum QwenModelFiles {
     /// True when `tokenizer.json` is there (a stale one is removed first by `discardStaleTokenizer`).
     public static func hasTokenizerCache(in directory: URL) -> Bool {
         access(directory.appendingPathComponent(tokenizerCache).path, F_OK) == 0
+    }
+
+    /// True when a standalone `quantization_config.json` exists alongside `config.json`.
+    public static func hasStandaloneQuantizationConfig(in directory: URL) -> Bool {
+        access(directory.appendingPathComponent(quantizationConfigName).path, F_OK) == 0
     }
 
     // MARK: Stage 5 (Owner decisions D3, D4, 2026-11-25)

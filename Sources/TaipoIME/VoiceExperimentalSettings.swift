@@ -2,12 +2,29 @@ import Foundation
 import TaipoVoiceHelperProtocol
 
 /// Available ASR backends (Spec 012 default Breeze, Spec 030 experimental SenseVoice, Spec 034
-/// experimental Qwen3-ASR). The raw value is also the log label.
+/// experimental Qwen3-ASR 0.6B, Spec 045 macOS Qwen3-ASR 1.7B). The raw value is also the log label.
 public enum VoiceEngine: String, Sendable, Equatable, CaseIterable {
     case breeze = "breeze-q5_0"
     case senseVoice = "sensevoice-int8"
     /// Spec 034 Behavior 1: only selectable under the Spec 030 experimental flag.
     case qwen3ASR = "qwen3-asr-0.6b-mlx4"
+    /// Spec 045 (2026-12-04): macOS Qwen3-ASR 1.7B 4-bit option supporting prompt `context` hotwords.
+    case qwen3ASR1p7B = "qwen3-asr-1.7b-mlx4"
+
+    /// True for any Qwen3-ASR variant (0.6B or 1.7B).
+    public var isQwen: Bool {
+        self == .qwen3ASR || self == .qwen3ASR1p7B
+    }
+
+    /// Spec 045 (2026-12-04): per-model prompt `context` capability switch.
+    /// Disabled on 0.6B (4-bit) to prevent system-prompt prefix parroting and wrong-hotword
+    /// substitutions; enabled on 1.7B (4-bit).
+    public var supportsPromptContext: Bool {
+        switch self {
+        case .qwen3ASR1p7B: true
+        case .breeze, .senseVoice, .qwen3ASR: false
+        }
+    }
 }
 
 /// Output Chinese script profile when using SenseVoice-Small int8 (Spec 030 OD1).
@@ -118,9 +135,10 @@ public enum VoicePrivacyLog {
 
     /// Spec 034 Behavior 13: one line per Qwen final: the Spec 030 fields plus the number of chunks
     /// sent and the gate result. Never text, audio or a path.
-    public static func qwenRecognitionEvent(script: VoiceOutputScript?, elapsedMs: Double, chars: Int,
-                                            chunks: Int, speech: Bool, error: Bool = false) -> String {
-        recognitionEvent(backend: .qwen3ASR, script: script, elapsedMs: elapsedMs, chars: chars, error: error)
+    public static func qwenRecognitionEvent(backend: VoiceEngine = .qwen3ASR, script: VoiceOutputScript?,
+                                            elapsedMs: Double, chars: Int, chunks: Int, speech: Bool,
+                                            error: Bool = false) -> String {
+        recognitionEvent(backend: backend, script: script, elapsedMs: elapsedMs, chars: chars, error: error)
             + " chunks=\(chunks) vad=\(speech ? "speech" : "rejected")"
     }
 
@@ -131,7 +149,7 @@ public enum VoicePrivacyLog {
             format: "voice backend=%@ event=preview_summary runs=%d skips=%d p50_ms=%.1f max_ms=%.1f max_window_s=%.2f errors=%d",
             backend.rawValue, summary.runs, summary.skips, summary.p50Ms, summary.maxMs,
             summary.maxWindowSeconds, summary.errors
-        ) + (backend == .qwen3ASR ? " vad_skips=\(summary.gated)" : "")
+        ) + (backend.isQwen ? " vad_skips=\(summary.gated)" : "")
     }
 
     public static func recognitionEvent(
@@ -164,8 +182,10 @@ public extension VoiceSettings {
     /// Spec 034 Behavior 1: which experimental engine the flag selects (`VoiceEngine` raw value).
     /// Absent or unknown means SenseVoice, so Spec 030 behaviour is unchanged.
     static let experimentalEngineKey = "voiceExperimentalEngine"
-    /// Spec 034 Behavior 15: `models/<this>`; the weights measured in Stage 0.
+    /// Spec 034 Behavior 15: `models/<this>`; the 0.6B weights measured in Stage 0.
     static let qwenModelDirName = "mlx-community-Qwen3-ASR-0.6B-4bit"
+    /// Spec 045 (2026-12-04): `models/<this>`; macOS Qwen3-ASR 1.7B 4-bit weights (`moona3k/mlx-qwen3-asr-1.7b-4bit`).
+    static let qwen1p7BModelDirName = "moona3k-mlx-qwen3-asr-1.7b-4bit"
 
     static var qwenModelDirectory: URL {
         qwenModelDirectory(modelsRoot: modelDirectory)
@@ -175,12 +195,30 @@ public extension VoiceSettings {
         modelsRoot.appendingPathComponent(qwenModelDirName)
     }
 
+    static var qwen1p7BModelDirectory: URL {
+        qwen1p7BModelDirectory(modelsRoot: modelDirectory)
+    }
+
+    static func qwen1p7BModelDirectory(modelsRoot: URL) -> URL {
+        modelsRoot.appendingPathComponent(qwen1p7BModelDirName)
+    }
+
     /// Spec 034 Stage 5 (D3): `models/<QwenModelFiles.audio8DirectoryName>` when it passes the file
     /// check, else the 4-bit directory. Resolved at each helper launch, so a new directory is used
     /// from the next launch on.
     static func qwenActiveModelDirectory(modelsRoot: URL = modelDirectory) -> URL {
         QwenModelFiles.preferredDirectory(fourBit: qwenModelDirectory(modelsRoot: modelsRoot),
                                           audio8: modelsRoot.appendingPathComponent(QwenModelFiles.audio8DirectoryName))
+    }
+
+    /// Active model directory for a specific Qwen engine variant (`0.6B` or `1.7B`).
+    static func qwenActiveModelDirectory(for engine: VoiceEngine, modelsRoot: URL = modelDirectory) -> URL {
+        switch engine {
+        case .qwen3ASR1p7B:
+            return qwen1p7BModelDirectory(modelsRoot: modelsRoot)
+        case .qwen3ASR, .senseVoice, .breeze:
+            return qwenActiveModelDirectory(modelsRoot: modelsRoot)
+        }
     }
 
     /// Read by `mlx-audio-swift` v0.2.1 `Qwen3ASRModel.fromModelDirectory`, plus at least one
@@ -208,9 +246,21 @@ public extension VoiceSettings {
         qwenModelReadiness(directory: qwenActiveModelDirectory(modelsRoot: modelsRoot))
     }
 
+    /// Readiness for a specific Qwen engine variant (`0.6B` or `1.7B`).
+    static func qwenModelReadiness(for engine: VoiceEngine, modelsRoot: URL = modelDirectory) -> QwenModelReadiness {
+        qwenModelReadiness(directory: qwenActiveModelDirectory(for: engine, modelsRoot: modelsRoot))
+    }
+
     static func qwenModelReadiness(directory: URL) -> QwenModelReadiness {
         let missing = missingQwenModelFiles(directory: directory)
         guard missing.isEmpty else { return .missing(missing) }
+        // Checkpoints with standalone `quantization_config.json` (e.g. `moona3k/mlx-qwen3-asr-1.7b-4bit`)
+        // load the tokenizer in memory without writing `tokenizer.json`, so read-only folders stay ready
+        // unless a stale `tokenizer.json` must be discarded.
+        if QwenModelFiles.hasStandaloneQuantizationConfig(in: directory),
+           !QwenModelFiles.isStaleTokenizer(in: directory) {
+            return .ready
+        }
         return access(directory.path, W_OK) == 0 ? .ready : .notWritable
     }
 
@@ -220,6 +270,15 @@ public extension VoiceSettings {
         case let .missing(names): return "缺少：\(names.joined(separator: "、"))"
         case .notWritable: return "模型目錄不可寫入（第一次載入要寫入 tokenizer.json）"
         }
+    }
+
+    /// Spec 045 (HW10): selects the readiness status text matching the active Qwen engine variant.
+    static func qwenStatusText(
+        for engine: VoiceEngine,
+        readiness06B: QwenModelReadiness,
+        readiness1p7B: QwenModelReadiness
+    ) -> String {
+        qwenStatusText(engine == .qwen3ASR1p7B ? readiness1p7B : readiness06B)
     }
 
     static var supportDirectory: URL {
@@ -274,10 +333,14 @@ public extension VoiceSettings {
         return experimentalEngine(in: defaults)
     }
 
-    /// Spec 034 Behavior 1: the engine the experimental flag uses (SenseVoice or Qwen3-ASR), whether
-    /// or not the flag is on. Absent or unknown means SenseVoice.
+    /// Spec 034 Behavior 1 / Spec 045: the engine the experimental flag uses (SenseVoice, Qwen3-ASR 0.6B,
+    /// or Qwen3-ASR 1.7B), whether or not the flag is on. Absent or unknown means SenseVoice.
     static func experimentalEngine(in defaults: UserDefaults? = DecisionSettings.sharedDefaults) -> VoiceEngine {
-        defaults?.string(forKey: experimentalEngineKey) == VoiceEngine.qwen3ASR.rawValue ? .qwen3ASR : .senseVoice
+        switch defaults?.string(forKey: experimentalEngineKey) {
+        case VoiceEngine.qwen3ASR.rawValue: .qwen3ASR
+        case VoiceEngine.qwen3ASR1p7B.rawValue: .qwen3ASR1p7B
+        default: .senseVoice
+        }
     }
 
     /// Settings app: pick the experimental engine. Breeze is not an experimental engine and is ignored.
@@ -291,7 +354,7 @@ public extension VoiceSettings {
         notify()
     }
 
-    /// Unified Settings picker helper: selects `.breeze`, `.senseVoice`, or `.qwen3ASR`
+    /// Unified Settings picker helper: selects `.breeze`, `.senseVoice`, `.qwen3ASR`, or `.qwen3ASR1p7B`
     /// while preserving the underlying `experimentalSenseVoiceKey` + `experimentalEngineKey`
     /// defaults and posting one `VoiceSettings.changed` notification.
     static func selectEngine(
@@ -302,7 +365,7 @@ public extension VoiceSettings {
         switch engine {
         case .breeze:
             defaults?.set(false, forKey: experimentalSenseVoiceKey)
-        case .senseVoice, .qwen3ASR:
+        case .senseVoice, .qwen3ASR, .qwen3ASR1p7B:
             defaults?.set(engine.rawValue, forKey: experimentalEngineKey)
             defaults?.set(true, forKey: experimentalSenseVoiceKey)
         }
@@ -315,7 +378,8 @@ public extension VoiceSettings {
         engine: VoiceEngine,
         breezeInstalled: Bool,
         senseVoiceMissing: [String],
-        qwenReadiness: QwenModelReadiness
+        qwenReadiness: QwenModelReadiness,
+        qwen1p7BReadiness: QwenModelReadiness? = nil
     ) -> String {
         guard enabled else { return "已關閉" }
         switch engine {
@@ -323,6 +387,11 @@ public extension VoiceSettings {
             return qwenReadiness == .ready
                 ? "Qwen3-ASR-0.6B（MLX 4-bit，按需啟動）"
                 : "Qwen3-ASR-0.6B（\(qwenStatusText(qwenReadiness))）"
+        case .qwen3ASR1p7B:
+            let readiness = qwen1p7BReadiness ?? qwenReadiness
+            return readiness == .ready
+                ? "Qwen3-ASR-1.7B（MLX 4-bit，支援個人熱詞，按需啟動）"
+                : "Qwen3-ASR-1.7B（\(qwenStatusText(readiness))）"
         case .senseVoice:
             return senseVoiceMissing.isEmpty
                 ? "SenseVoice-Small int8（按需啟動）"

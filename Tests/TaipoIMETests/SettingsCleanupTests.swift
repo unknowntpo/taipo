@@ -26,12 +26,12 @@ struct SettingsCleanupTests {
         #expect(defaults.string(forKey: "decisionModelSource") == "shared-qwen-helper")
     }
 
-    @Test("Settings UI: VoiceSettings.selectEngine maps breeze, senseVoice, and qwen3ASR cleanly with one notification per change")
+    @Test("Settings UI: VoiceSettings.selectEngine maps breeze, senseVoice, qwen3ASR, and qwen3ASR1p7B cleanly with one notification per change")
     func singleVoiceEnginePickerMapping() throws {
         let (defaults, suite) = try TestDefaults.make()
         defer { TestDefaults.remove(suite) }
         var notifications = 0
-        for (index, engine) in [VoiceEngine.qwen3ASR, .senseVoice, .breeze, .qwen3ASR].enumerated() {
+        for (index, engine) in [VoiceEngine.qwen3ASR, .qwen3ASR1p7B, .senseVoice, .breeze, .qwen3ASR1p7B].enumerated() {
             VoiceSettings.selectEngine(engine, in: defaults) { notifications += 1 }
             #expect(VoiceSettings.selectedEngine(in: defaults) == engine)
             #expect(notifications == index + 1)
@@ -49,7 +49,7 @@ struct SettingsCleanupTests {
             == "Key2Text 整句模式（缺少模型檔，候選退回規則引擎）")
 
         // Voice summary: disabled always reports "已關閉"; enabled distinguishes ready vs missing per engine.
-        for engine in [VoiceEngine.qwen3ASR, .senseVoice, .breeze] {
+        for engine in [VoiceEngine.qwen3ASR, .qwen3ASR1p7B, .senseVoice, .breeze] {
             #expect(VoiceSettings.activeEngineSummary(
                 enabled: false, engine: engine, breezeInstalled: true, senseVoiceMissing: [], qwenReadiness: .ready
             ) == "已關閉")
@@ -57,6 +57,10 @@ struct SettingsCleanupTests {
         #expect(VoiceSettings.activeEngineSummary(
             enabled: true, engine: .qwen3ASR, breezeInstalled: false, senseVoiceMissing: ["x"], qwenReadiness: .ready
         ).contains("Qwen3-ASR-0.6B（MLX 4-bit"))
+        #expect(VoiceSettings.activeEngineSummary(
+            enabled: true, engine: .qwen3ASR1p7B, breezeInstalled: false, senseVoiceMissing: ["x"],
+            qwenReadiness: .missing(["config.json"]), qwen1p7BReadiness: .ready
+        ).contains("Qwen3-ASR-1.7B（MLX 4-bit"))
         #expect(VoiceSettings.activeEngineSummary(
             enabled: true, engine: .qwen3ASR, breezeInstalled: true, senseVoiceMissing: [], qwenReadiness: .missing(["config.json"])
         ).contains("缺少"))

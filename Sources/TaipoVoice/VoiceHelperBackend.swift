@@ -79,7 +79,7 @@ struct SenseVoiceHelperTermination: Error {
 /// Spec 034 Qwen `load` (version 2). Every other frame differs only in the version byte.
 enum VoiceHelperLoad: Sendable {
     case senseVoice(VoiceHelperFrame.LoadRequest)
-    case qwen(VoiceHelperFrame.QwenLoadRequest)
+    case qwen(VoiceHelperFrame.QwenLoadRequest, engine: VoiceEngine = .qwen3ASR)
 
     var version: UInt8 {
         switch self {
@@ -91,7 +91,7 @@ enum VoiceHelperLoad: Sendable {
     var engine: VoiceEngine {
         switch self {
         case .senseVoice: return .senseVoice
-        case .qwen: return .qwen3ASR
+        case let .qwen(_, engine): return engine
         }
     }
 
@@ -105,7 +105,7 @@ enum VoiceHelperLoad: Sendable {
     func encode(id: UInt32) throws -> [UInt8] {
         switch self {
         case let .senseVoice(request): return try VoiceHelperFrame.encodeLoad(id: id, request)
-        case let .qwen(request): return try VoiceHelperFrame.encodeQwenLoad(id: id, request)
+        case let .qwen(request, _): return try VoiceHelperFrame.encodeQwenLoad(id: id, request)
         }
     }
 }
@@ -450,7 +450,7 @@ final class VoiceHelperBackend: OfflineSenseVoiceBackend, @unchecked Sendable {
         case let (.missingRuntime, .senseVoice(request)): return .missingRuntime(request.libraryPath)
         case (.missingRuntime, .qwen): return .loadFailed("語音子程序找不到執行環境")
         case let (.missingModelFiles, .senseVoice(request)): return .missingModelFiles([request.modelPath, request.tokensPath])
-        case let (.missingModelFiles, .qwen(request)): return .missingModelFiles([request.modelDirectory])
+        case let (.missingModelFiles, .qwen(request, _)): return .missingModelFiles([request.modelDirectory])
         case (.loadFailed, _): return .loadFailed("語音子程序無法載入模型")
         case (.transcriptionFailed, _): return .transcriptionFailed("語音子程序辨識失敗")
         case (.gpuUnavailable, _): return .loadFailed("語音子程序回報 GPU 不可用")

@@ -70,11 +70,16 @@ private final class HWFakeFixture: @unchecked Sendable {
         try JSONSerialization.data(withJSONObject: plan).write(to: self.plan)
     }
 
-    func recognizer(contextProvider: @escaping @Sendable () -> String) -> Qwen3ASRRecognizer {
+    func recognizer(
+        engine: VoiceEngine = .qwen3ASR1p7B,
+        timeout: TimeInterval = 10,
+        extraChunkBudget: TimeInterval = Qwen3ASRRecognizer.defaultExtraChunkBudget,
+        contextProvider: @escaping @Sendable () -> String
+    ) -> Qwen3ASRRecognizer {
         let logs = self.logs
         let config = VoiceHelperConfiguration(
             executableURL: Self.fakeURL,
-            timeout: 10,
+            timeout: timeout,
             extraEnvironment: [
                 "TAIPO_FAKE_HELPER_RECORD": record.path,
                 "TAIPO_FAKE_HELPER_PLAN": plan.path,
@@ -82,8 +87,10 @@ private final class HWFakeFixture: @unchecked Sendable {
             ]
         )
         return Qwen3ASRRecognizer(
+            engine: engine,
             modelDirectory: model,
             helper: config,
+            extraChunkBudget: extraChunkBudget,
             outputScriptProvider: { .simplifiedCN },
             converterProvider: { .empty },
             contextProvider: contextProvider,
@@ -349,12 +356,13 @@ struct VoiceHotwordsTests {
             [["op": "ready"], ["op": "echoContext"]],
         ])
         let rawHotwords = HWBox("Taipo\n飯糰\n")
-        let rec = f.recognizer { VoiceHotwords.format(rawHotwords.get()).context }
+        let rec = f.recognizer(engine: .qwen3ASR1p7B) { VoiceHotwords.format(rawHotwords.get()).context }
         let router = VoiceRecognizerRouter(
             breeze: HWNoopRecognizer(),
             senseVoice: HWNoopRecognizer(),
-            qwen: rec,
-            selectedEngine: { .qwen3ASR },
+            qwen: HWNoopRecognizer(),
+            qwen1p7B: rec,
+            selectedEngine: { .qwen3ASR1p7B },
             isVoiceEnabled: { true },
             isBreezeInstalled: { false }
         )
@@ -444,12 +452,27 @@ struct VoiceHotwordsTests {
         #expect(helperMain.contains("model.generate(audio: MLXArray(samples), context: context, language: language)"))
     }
 
-    @Test("HW10: Settings VoiceSection wires VoiceHotwordsStore editor, local-only privacy notice, and apply button under Qwen3-ASR")
+    @Test("HW10: Settings VoiceSection wires VoiceHotwordsStore editor, 1.7B/0.6B capability & readiness binding, local-only privacy notice, and apply button under Qwen3-ASR")
     func hw10SettingsUIWiring() throws {
-        let voice = try String(
-            contentsOf: repoRoot.appendingPathComponent("Sources/TaipoSettingsApp/VoiceSection.swift"),
-            encoding: .utf8
-        )
+        // Pure-Swift status helper distinguishes 0.6B vs 1.7B readiness cleanly (kills M19).
+        #expect(VoiceSettings.qwenStatusText(
+            for: .qwen3ASR,
+            readiness06B: .ready,
+            readiness1p7B: .missing(["weights.safetensors"])
+        ).hasPrefix("已就緒"))
+        #expect(VoiceSettings.qwenStatusText(
+            for: .qwen3ASR1p7B,
+            readiness06B: .ready,
+            readiness1p7B: .missing(["weights.safetensors"])
+        ) == "缺少：weights.safetensors")
+        #expect(VoiceSettings.qwenStatusText(
+            for: .qwen3ASR1p7B,
+            readiness06B: .missing(["config.json"]),
+            readiness1p7B: .ready
+        ).hasPrefix("已就緒"))
+
+        let voice = try String(contentsOf: repoRoot.appendingPathComponent("Sources/TaipoSettingsApp/VoiceSection.swift"),
+                               encoding: .utf8)
         for expected in [
             "VoiceHotwordsStore.loadRaw()",
             "VoiceHotwordsStore.save(raw: hotwordsRaw)",
@@ -458,13 +481,413 @@ struct VoiceHotwordsTests {
             #"Button("套用熱詞")"#,
             "VoiceHotwords.fileName",
             "不寫入紀錄、不上傳",
+            "VoiceEngine.qwen3ASR1p7B",
+            "qwen1p7BModelDirName",
+            "0.6B 已停用",
+            "1.7B 支援 context 熱詞注入",
+            "VoiceSettings.qwenStatusText(for: selectedEngine, readiness06B: qwenReadiness, readiness1p7B: qwen1p7BReadiness)",
+            #"LabeledContent("模型狀態", value: model.activeQwenStatus)"#,
         ] {
             #expect(voice.contains(expected), "missing \(expected) in VoiceSection.swift")
         }
+        // Guard against regressing 1.7B model status back to hardcoded 0.6B `model.qwenStatus` (kills M19).
+        #expect(!voice.contains(#"LabeledContent("模型狀態", value: model.qwenStatus)"#))
         // Ensure the hotwords UI lives under the Qwen3-ASR branch (not Breeze or SenseVoice).
-        let qwenBranch = try #require(voice.range(of: "case .qwen3ASR:"))
+        let qwenBranch = try #require(voice.range(of: "case .qwen3ASR, .qwen3ASR1p7B:"))
         let senseBranch = try #require(voice.range(of: "case .senseVoice:"))
         let editorPos = try #require(voice.range(of: "TextEditor(text: $model.hotwordsRaw)"))
         #expect(editorPos.lowerBound > qwenBranch.upperBound && editorPos.upperBound < senseBranch.lowerBound)
+    }
+
+    @Test("HW13: per-model supportsPromptContext forces empty context on 0.6B (no parroting, no reload on edit) while delivering and reloading hotwords on 1.7B")
+    func hw13PerModelPromptContextCapability() async throws {
+        #expect(!VoiceEngine.breeze.supportsPromptContext)
+        #expect(!VoiceEngine.senseVoice.supportsPromptContext)
+        #expect(!VoiceEngine.qwen3ASR.supportsPromptContext)
+        #expect(VoiceEngine.qwen3ASR1p7B.supportsPromptContext)
+
+        // 0.6B always sends "" even with non-empty hotwords and does not restart when hotwords change.
+        let f06 = try HWFakeFixture()
+        try f06.setPlan([[["op": "ready"], ["op": "echoContext"], ["op": "echoContext"]]])
+        let box06 = HWBox("Kafka, Consumer, taipo")
+        let rec06 = f06.recognizer(engine: .qwen3ASR) { box06.get() }
+        defer { rec06.unload() }
+        let out1 = try await rec06.transcribe(hwSpeech)
+        #expect(out1 == "")
+        #expect(f06.recordLines.contains("qwencontext bytes=0"))
+        #expect(f06.launchedPids.count == 1)
+        let pid06 = try #require(f06.launchedPids.first)
+        box06.set("Kafka, Consumer, taipo, Kubernetes")
+        await rec06.refreshConfiguration()
+        #expect(f06.liveHelpers == [pid06], "0.6B ignores hotwords changes without restarting helper")
+        let out2 = try await rec06.transcribe(hwSpeech)
+        #expect(out2 == "")
+        #expect(f06.launchedPids.count == 1)
+
+        // 1.7B delivers formatted hotwords and reloads when hotwords change.
+        let f17 = try HWFakeFixture()
+        try f17.setPlan([
+            [["op": "ready"], ["op": "echoContext"]],
+            [["op": "ready"], ["op": "echoContext"]],
+        ])
+        let box17 = HWBox("Kafka, Consumer, taipo")
+        let rec17 = f17.recognizer(engine: .qwen3ASR1p7B) { box17.get() }
+        defer { rec17.unload() }
+        #expect(try await rec17.transcribe(hwSpeech) == "Kafka, Consumer, taipo")
+        #expect(f17.launchedPids.count == 1)
+        box17.set("Kafka, taipo")
+        #expect(try await rec17.transcribe(hwSpeech) == "Kafka, taipo")
+        #expect(f17.launchedPids.count == 2)
+    }
+
+    @Test("HW14: Qwen3-ASR 1.7B settings, readiness, dynamic memoryLimit scaling, and router helper switching/reaping")
+    func hw14Qwen1p7BSettingsRouterAndMemoryLimit() async throws {
+        // Settings persistence & summary
+        let (defaults, suite) = try TestDefaults.make()
+        defer { TestDefaults.remove(suite) }
+        var notifies = 0
+        VoiceSettings.selectEngine(.qwen3ASR1p7B, in: defaults) { notifies += 1 }
+        #expect(notifies == 1)
+        #expect(VoiceSettings.selectedEngine(in: defaults) == .qwen3ASR1p7B)
+        #expect(VoiceSettings.experimentalEngine(in: defaults) == .qwen3ASR1p7B)
+        #expect(defaults.string(forKey: VoiceSettings.experimentalEngineKey) == "qwen3-asr-1.7b-mlx4")
+        #expect(VoiceSettings.activeEngineSummary(
+            enabled: true, engine: .qwen3ASR1p7B, breezeInstalled: false, senseVoiceMissing: [],
+            qwenReadiness: .missing(["config.json"]), qwen1p7BReadiness: .ready
+        ).contains("Qwen3-ASR-1.7B"))
+        #expect(VoiceSettings.activeEngineSummary(
+            enabled: true, engine: .qwen3ASR1p7B, breezeInstalled: false, senseVoiceMissing: [],
+            qwenReadiness: .ready, qwen1p7BReadiness: .missing(["config.json"])
+        ).contains("缺少"))
+
+        // Readiness for 1.7B dir (missing files + read-only dir with standalone quantization_config.json)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("taipo-045-1p7b-\(UUID().uuidString)")
+        let dir17 = VoiceSettings.qwen1p7BModelDirectory(modelsRoot: root)
+        defer {
+            chmod(dir17.path, 0o755)
+            try? FileManager.default.removeItem(at: root)
+        }
+        #expect(VoiceSettings.qwen1p7BModelDirName != VoiceSettings.qwenModelDirName,
+                "1.7B and 0.6B must resolve to distinct model directories (kills M20)")
+        #expect(dir17.lastPathComponent == VoiceSettings.qwen1p7BModelDirName)
+        #expect(VoiceSettings.qwenActiveModelDirectory(for: .qwen3ASR1p7B, modelsRoot: root)
+            != VoiceSettings.qwenActiveModelDirectory(for: .qwen3ASR, modelsRoot: root))
+        #expect(VoiceSettings.qwenModelReadiness(for: .qwen3ASR1p7B, modelsRoot: root)
+            == .missing(["config.json", "vocab.json", "merges.txt", "tokenizer_config.json", "*.safetensors"]))
+        try FileManager.default.createDirectory(at: dir17, withIntermediateDirectories: true)
+        for name in ["config.json", "vocab.json", "merges.txt", "tokenizer_config.json", "weights.safetensors", "quantization_config.json"] {
+            try Data([1]).write(to: dir17.appendingPathComponent(name))
+        }
+        #expect(VoiceSettings.qwenModelReadiness(for: .qwen3ASR1p7B, modelsRoot: root) == .ready)
+        #expect(chmod(dir17.path, 0o555) == 0)
+        #expect(VoiceSettings.qwenModelReadiness(for: .qwen3ASR1p7B, modelsRoot: root) == .ready,
+                "standalone quantization_config.json loads tokenizer in memory without requiring directory write access")
+
+        // Dynamic memoryLimit scaling: 1.7B scales with resident weights while 0.6B stays unchanged.
+        #expect(QwenModelFiles.memoryLimitBytes(residentWeightBytes: 708_124_672) == 800_124_672)
+        #expect(QwenModelFiles.memoryLimitBytes(residentWeightBytes: 1_309_519_104) == 1_401_519_104)
+
+        // Router switching between 0.6B, 1.7B, SenseVoice, Breeze, and disabled cleanly reaps previous helper.
+        // Give 1.7B a distinct timeout/extraChunkBudget so routing of recognitionTimeout/warmUp is distinguishable (kills M13).
+        let f06 = try HWFakeFixture()
+        let f17 = try HWFakeFixture()
+        try f06.setPlan([
+            [["op": "ready"], ["op": "text", "text": "from-06-a"]],
+            [["op": "ready"], ["op": "text", "text": "from-06-b"]],
+        ])
+        try f17.setPlan([
+            [["op": "ready"], ["op": "text", "text": "from-17-a"]],
+            [["op": "ready"], ["op": "text", "text": "from-17-b"]],
+            [["op": "ready"], ["op": "text", "text": "from-17-c"]],
+            [["op": "ready"], ["op": "text", "text": "from-17-d"]],
+            [["op": "ready"], ["op": "text", "text": "from-17-e"]],
+        ])
+        let rec06 = f06.recognizer(engine: .qwen3ASR, timeout: 10, extraChunkBudget: 5) { "Kafka, Consumer, taipo" }
+        let rec17 = f17.recognizer(engine: .qwen3ASR1p7B, timeout: 14, extraChunkBudget: 7) { "Kafka, Consumer, taipo" }
+        defer { rec06.unload(); rec17.unload() }
+        let activeEngine = HWBox(VoiceEngine.qwen3ASR)
+        let enabled = HWBox(true)
+        let router = VoiceRecognizerRouter(
+            breeze: HWNoopRecognizer(),
+            senseVoice: HWNoopRecognizer(),
+            qwen: rec06,
+            qwen1p7B: rec17,
+            selectedEngine: { activeEngine.get() },
+            isVoiceEnabled: { enabled.get() },
+            isBreezeInstalled: { false }
+        )
+
+        // 0.6B -> 1.7B reaps 0.6B helper.
+        #expect(try await router.transcribe(hwSpeech) == "from-06-a")
+        #expect(f06.liveHelpers.count == 1 && f17.liveHelpers.isEmpty)
+        #expect(f06.logs.all.contains { $0.contains("backend=qwen3-asr-0.6b-mlx4") })
+
+        activeEngine.set(.qwen3ASR1p7B)
+        // Router metadata delegates to qwen1p7B (not 0.6B) and uses Qwen previewInterval (kills M13, M14).
+        #expect(router.recognitionTimeout(for: hwSpeech) == 14)
+        #expect(router.previewInterval == Qwen3ASRRecognizer.previewInterval)
+        #expect(router.warmUp?.launches == 0)
+
+        #expect(try await router.transcribe(hwSpeech) == "from-17-a")
+        #expect(f06.liveHelpers.isEmpty, "switching 0.6B -> 1.7B reaps 0.6B helper")
+        #expect(f17.liveHelpers.count == 1)
+        #expect(f17.logs.all.contains { $0.contains("backend=qwen3-asr-1.7b-mlx4") })
+        #expect(router.warmUp?.launches == 1)
+
+        // 1.7B -> 0.6B reaps 1.7B helper (kills M06).
+        activeEngine.set(.qwen3ASR)
+        #expect(try await router.transcribe(hwSpeech) == "from-06-b")
+        #expect(f17.liveHelpers.isEmpty, "switching 1.7B -> 0.6B reaps 1.7B helper")
+        #expect(f06.liveHelpers.count == 1)
+
+        // 1.7B -> SenseVoice reaps 1.7B helper (kills M06 on SenseVoice path).
+        activeEngine.set(.qwen3ASR1p7B)
+        #expect(try await router.transcribe(hwSpeech) == "from-17-b")
+        #expect(f17.liveHelpers.count == 1)
+        #expect(router.warmUp?.launches == 2)
+        activeEngine.set(.senseVoice)
+        #expect(router.previewInterval == VoiceSession.previewInterval)
+        _ = try await router.transcribe(hwSpeech)
+        #expect(f17.liveHelpers.isEmpty, "switching 1.7B -> SenseVoice reaps 1.7B helper")
+
+        // 1.7B -> Breeze via refresh() reaps 1.7B helper (kills M09).
+        activeEngine.set(.qwen3ASR1p7B)
+        #expect(try await router.transcribe(hwSpeech) == "from-17-c")
+        #expect(f17.liveHelpers.count == 1)
+        activeEngine.set(.breeze)
+        await router.refresh()
+        #expect(f17.liveHelpers.isEmpty, "switching 1.7B -> Breeze via refresh() reaps 1.7B helper")
+
+        // 1.7B -> Breeze via transcribe() reaps 1.7B helper (kills M10).
+        activeEngine.set(.qwen3ASR1p7B)
+        #expect(try await router.transcribe(hwSpeech) == "from-17-d")
+        #expect(f17.liveHelpers.count == 1)
+        activeEngine.set(.breeze)
+        _ = try await router.transcribe(hwSpeech)
+        #expect(f17.liveHelpers.isEmpty, "switching 1.7B -> Breeze via transcribe() reaps 1.7B helper")
+
+        // Master switch off reaps 1.7B helper on refresh.
+        activeEngine.set(.qwen3ASR1p7B)
+        #expect(try await router.transcribe(hwSpeech) == "from-17-e")
+        #expect(f17.liveHelpers.count == 1)
+        enabled.set(false)
+        await router.refresh()
+        #expect(f17.liveHelpers.isEmpty, "disabling voice reaps 1.7B helper")
+
+        // Static check: IME wires qwen1p7B into VoiceRecognizerRouter.
+        let ime = try String(contentsOf: repoRoot.appendingPathComponent("Sources/TaipoIMEApp/main.swift"), encoding: .utf8)
+        #expect(ime.contains("static let qwen1p7B = Qwen3ASRRecognizer("))
+        #expect(ime.contains("qwen1p7B: qwen1p7B"))
+    }
+
+    @Test("HW15: previewOutcome trims leading and trailing silence via QwenSpeechGate range before calling helper, and gates pure silence/noise")
+    func hw15PreviewOutcomeTrimsSilence() async throws {
+        let f = try HWFakeFixture()
+        // Default fake helper response for transcribe is "samples=<count>" when no plan text overrides it.
+        try f.setPlan([[["op": "ready"]]])
+        let rec = f.recognizer(engine: .qwen3ASR1p7B) { "Kafka, Consumer, taipo" }
+        defer { rec.unload() }
+
+        // Pure silence (1.0 s) and constant -35 dBFS white noise (1.0 s) are gated without launching helper.
+        let silence = [Float](repeating: 0, count: 16_000)
+        #expect(try await rec.previewOutcome(silence) == .gated)
+        var state: UInt64 = 0x1234_5678_9ABC_DEF0
+        let noiseAmp = Float(pow(10.0, -35.0 / 20.0))
+        let noise: [Float] = (0 ..< 16_000).map { _ in
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            let u = Float(state >> 40) / Float(1 << 24)  // 0 ..< 1
+            return (u * 2 - 1) * noiseAmp
+        }
+        #expect(try await rec.previewOutcome(noise) == .gated)
+        #expect(f.launchedPids.isEmpty, "gated silence/noise must never launch helper")
+
+        // Speech surrounded by 2.0 s leading silence and 2.0 s trailing silence (total 80,000 samples).
+        let lead = [Float](repeating: 0, count: 32_000)
+        let trail = [Float](repeating: 0, count: 32_000)
+        let speechAmp = Float(pow(10.0, -20.0 / 20.0))
+        let mid: [Float] = (0 ..< 16_000).map { $0 % 2 == 0 ? speechAmp : -speechAmp }
+        let padded = lead + mid + trail
+        let expectedRange = try #require(QwenSpeechGate.decide(padded).range)
+        #expect(expectedRange.count < padded.count, "gate trims leading and trailing silence")
+        #expect(expectedRange.count == mid.count + 2 * QwenSpeechGate.padSamples)
+
+        let outcome = try await rec.previewOutcome(padded)
+        #expect(outcome == .text("samples=\(expectedRange.count)"))
+    }
+}
+
+// MARK: - HW16: Real-model adversarial suite (0.6B & 1.7B, synthetic audio only, auto-skipped in CI)
+
+private let hw16HelperProducts: URL = ProcessInfo.processInfo.environment["TAIPO_QWEN_HELPER_PRODUCTS"].map { URL(fileURLWithPath: $0) }
+    ?? repoRoot.appendingPathComponent(".build/xcode-qwen/Build/Products/Release")
+
+private var hw16HelperBuilt: Bool {
+    FileManager.default.isExecutableFile(atPath: hw16HelperProducts.appendingPathComponent("TaipoQwenHelper").path)
+        && FileManager.default.fileExists(atPath: hw16HelperProducts.appendingPathComponent("mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib").path)
+}
+
+private var hw16Model06Dir: URL? {
+    let dir = VoiceSettings.qwenModelDirectory
+    return QwenModelFiles.missing(in: dir).isEmpty ? dir : nil
+}
+
+private var hw16Model17Dir: URL? {
+    let installed = VoiceSettings.qwen1p7BModelDirectory
+    if QwenModelFiles.missing(in: installed).isEmpty { return installed }
+    let snapshots = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(".cache/huggingface/hub/models--moona3k--mlx-qwen3-asr-1.7b-4bit/snapshots")
+    guard let entries = try? FileManager.default.contentsOfDirectory(atPath: snapshots.path).sorted() else { return nil }
+    for entry in entries {
+        let candidate = snapshots.appendingPathComponent(entry)
+        if QwenModelFiles.missing(in: candidate).isEmpty { return candidate }
+    }
+    return nil
+}
+
+private func hw16StageHelper() throws -> (root: URL, helper: URL) {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("taipo-045-hw16-\(UUID().uuidString)")
+    let helpers = root.appendingPathComponent("Contents/Helpers")
+    let resources = root.appendingPathComponent("Contents/Resources")
+    try FileManager.default.createDirectory(at: helpers, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+    let helper = helpers.appendingPathComponent("TaipoQwenHelper")
+    try FileManager.default.copyItem(at: hw16HelperProducts.appendingPathComponent("TaipoQwenHelper"), to: helper)
+    try FileManager.default.copyItem(
+        at: hw16HelperProducts.appendingPathComponent("mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib"),
+        to: resources.appendingPathComponent(QwenModelFiles.metallibName)
+    )
+    return (root, helper)
+}
+
+private func hw16SynthSamples(text: String, voice: String, tmpDir: URL, tag: String) throws -> [Float] {
+    let aiff = tmpDir.appendingPathComponent("\(tag).aiff")
+    let wav = tmpDir.appendingPathComponent("\(tag).wav")
+    func run(_ exe: String, _ args: [String]) throws {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: exe)
+        p.arguments = args
+        try p.run()
+        p.waitUntilExit()
+        #expect(p.terminationStatus == 0, "\(exe) failed with \(p.terminationStatus)")
+    }
+    try run("/usr/bin/say", ["-v", voice, "-o", aiff.path, text])
+    try run("/usr/bin/afconvert", ["-f", "WAVE", "-d", "LEI16@16000", "-c", "1", aiff.path, wav.path])
+    let data = try Data(contentsOf: wav)
+    // Locate the "data" chunk in the WAV header.
+    var offset = 12
+    while offset + 8 <= data.count {
+        let id = String(decoding: data[offset ..< offset + 4], as: UTF8.self)
+        let size = Int(data[offset + 4]) | (Int(data[offset + 5]) << 8) | (Int(data[offset + 6]) << 16) | (Int(data[offset + 7]) << 24)
+        offset += 8
+        if id == "data" {
+            let count = min(size, data.count - offset) / 2
+            var samples = [Float]()
+            samples.reserveCapacity(count)
+            for i in 0 ..< count {
+                let lo = UInt16(data[offset + i * 2])
+                let hi = UInt16(data[offset + i * 2 + 1])
+                let s = Int16(bitPattern: lo | (hi << 8))
+                samples.append(Float(s) / 32768.0)
+            }
+            return samples
+        }
+        offset += size + (size % 2)
+    }
+    return []
+}
+
+private func hw16Trim(_ samples: [Float], threshold: Float = 0.005) -> [Float] {
+    guard let first = samples.firstIndex(where: { abs($0) >= threshold }),
+          let last = samples.lastIndex(where: { abs($0) >= threshold }) else { return samples }
+    return Array(samples[first ... last])
+}
+
+@Suite("Spec 045 HW16: Real-model adversarial hotword & silence checks", .serialized, .timeLimit(.minutes(5)))
+struct VoiceHotwordsRealModelTests {
+    @Test("HW16: (0.6B) configured hotwords are suppressed on 0.6B so taipo_ime_short, just_typo, and silence never parrot Kafka/Consumer",
+          .enabled(if: hw16HelperBuilt && hw16Model06Dir != nil && FileManager.default.isExecutableFile(atPath: "/usr/bin/say")))
+    func hw16ZeroParrotingOn06B() async throws {
+        let modelDir = try #require(hw16Model06Dir)
+        let staged = try hw16StageHelper()
+        defer { try? FileManager.default.removeItem(at: staged.root) }
+        let rec = Qwen3ASRRecognizer(
+            engine: .qwen3ASR,
+            modelDirectory: modelDir,
+            helper: VoiceHelperConfiguration(executableURL: staged.helper, timeout: 60),
+            outputScriptProvider: { .simplifiedCN },
+            converterProvider: { .empty },
+            contextProvider: { "Kafka, Consumer, taipo" },
+            scheduleIdle: { _, _ in {} }
+        )
+        defer { rec.unload() }
+
+        let typo = hw16Trim(try hw16SynthSamples(text: "typo", voice: "Samantha", tmpDir: staged.root, tag: "typo"))
+        let ime = hw16Trim(try hw16SynthSamples(text: "輸入法", voice: "Meijia", tmpDir: staged.root, tag: "ime"))
+        let pad = [Float](repeating: 0, count: 3_200)
+        let gap = [Float](repeating: 0, count: 800)
+
+        let justTypo = try await rec.transcribe(pad + typo + pad)
+        let taipoIME = try await rec.transcribe(pad + typo + gap + ime + pad)
+        let silence = try await rec.transcribe([Float](repeating: 0, count: 16_000))
+
+        for out in [justTypo, taipoIME, silence] {
+            #expect(!out.lowercased().contains("kafka"), "0.6B parroted Kafka: \(out)")
+            #expect(!out.lowercased().contains("consumer"), "0.6B parroted Consumer: \(out)")
+        }
+        #expect(silence == "")
+    }
+
+    @Test("HW16: (1.7B) hotwords bias taipo without parroting on normal typo, speech + 1.5s trailing silence, previewOutcome, or pure silence",
+          .enabled(if: hw16HelperBuilt && hw16Model17Dir != nil && FileManager.default.isExecutableFile(atPath: "/usr/bin/say")))
+    func hw16RealModel17BAdversarial() async throws {
+        let modelDir = try #require(hw16Model17Dir)
+        let staged = try hw16StageHelper()
+        defer { try? FileManager.default.removeItem(at: staged.root) }
+        let rec = Qwen3ASRRecognizer(
+            engine: .qwen3ASR1p7B,
+            modelDirectory: modelDir,
+            helper: VoiceHelperConfiguration(executableURL: staged.helper, timeout: 60),
+            outputScriptProvider: { .simplifiedCN },
+            converterProvider: { .empty },
+            contextProvider: { "Kafka, Consumer, taipo" },
+            scheduleIdle: { _, _ in {} }
+        )
+        defer { rec.unload() }
+
+        let wo = hw16Trim(try hw16SynthSamples(text: "我的", voice: "Meijia", tmpDir: staged.root, tag: "wo"))
+        let typo = hw16Trim(try hw16SynthSamples(text: "typo", voice: "Samantha", tmpDir: staged.root, tag: "typo"))
+        let imeIn = hw16Trim(try hw16SynthSamples(text: "輸入法裡面", voice: "Meijia", tmpDir: staged.root, tag: "imein"))
+        let zheli = hw16Trim(try hw16SynthSamples(text: "這裡有一個", voice: "Meijia", tmpDir: staged.root, tag: "zl"))
+        let yaogai = hw16Trim(try hw16SynthSamples(text: "要改", voice: "Meijia", tmpDir: staged.root, tag: "yg"))
+        let pad100 = [Float](repeating: 0, count: 1_600)
+        let pad200 = [Float](repeating: 0, count: 3_200)
+        let gap = [Float](repeating: 0, count: 800)
+        let sil15 = [Float](repeating: 0, count: 24_000)
+
+        // Note (N3): `withTrailingSilence` uses the production 0.2 s pad + 1.5 s trailing silence.
+        // On synthetic `say`-spliced audio, 1.7B is sensitive to 0.2 s vs 0.1 s silence padding
+        // (zero hotword parroting in both cases, though the spliced English `typo` may drop on 0.2 s pad).
+        let myTaipo = try await rec.transcribe(pad100 + wo + gap + typo + gap + imeIn + pad100)
+        let normalTypo = try await rec.transcribe(pad200 + zheli + gap + typo + gap + yaogai + pad200)
+        let withTrailingSilence = try await rec.transcribe(pad200 + wo + gap + typo + gap + imeIn + sil15)
+        let previewWithSilence = try await rec.previewOutcome(sil15 + wo + gap + typo + gap + imeIn + sil15)
+        let pureSilence = try await rec.transcribe([Float](repeating: 0, count: 16_000))
+        let pureSilencePreview = try await rec.previewOutcome([Float](repeating: 0, count: 16_000))
+
+        #expect(myTaipo.lowercased().contains("taipo"), "expected taipo in \(myTaipo)")
+        #expect(normalTypo.lowercased().contains("typo"), "expected normal typo preserved in \(normalTypo)")
+        #expect(!normalTypo.lowercased().contains("taipo"), "normal typo must not over-bias to taipo: \(normalTypo)")
+        for out in [myTaipo, normalTypo, withTrailingSilence] {
+            #expect(!out.lowercased().contains("kafka"), "unexpected Kafka in \(out)")
+            #expect(!out.lowercased().contains("consumer"), "unexpected Consumer in \(out)")
+        }
+        if case let .text(previewText) = previewWithSilence {
+            #expect(!previewText.lowercased().contains("kafka"), "preview echoed Kafka: \(previewText)")
+            #expect(!previewText.lowercased().contains("consumer"), "preview echoed Consumer: \(previewText)")
+        } else {
+            Issue.record("expected .text for speech with surrounding silence, got \(previewWithSilence)")
+        }
+        #expect(pureSilence == "")
+        #expect(pureSilencePreview == .gated)
     }
 }
