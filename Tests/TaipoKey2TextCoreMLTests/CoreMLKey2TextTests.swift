@@ -114,13 +114,23 @@ private let localB4ModelDir: URL = {
         let greedy = try b4Converter.convert("u b06d83y94")
         #expect(greedy == "依然卡在")
 
-        // Compare against 5-file sequential model when installed: Top-1 matches.
-        if Key2TextModelFiles.missing(in: default5FileModelDir).isEmpty {
-            let b1Converter = try Key2TextConverter.load(directory: default5FileModelDir)
-            let b1Net = try #require(b1Converter.network as? CoreMLKey2TextNetwork)
-            #expect(!b1Net.supportsBatchedBeam)
-            let b1Candidates = try b1Converter.convertTopK(keys, beamSize: 4)
-            #expect(b4Candidates.first?.text == b1Candidates.first?.text)
+        // Stage an isolated 5-file directory (symlinking only the required base files from
+        // localB4ModelDir, omitting SharedDecoderStepB4.mlmodelc) so sequential fallback is
+        // verified even when defaultDirectory() also has SharedDecoderStepB4.mlmodelc installed.
+        let fm = FileManager.default
+        let staged5FileDir = fm.temporaryDirectory
+            .appendingPathComponent("taipo-kb18-5file-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: staged5FileDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: staged5FileDir) }
+        for name in Key2TextModelFiles.all {
+            let src = localB4ModelDir.appendingPathComponent(name)
+            let dst = staged5FileDir.appendingPathComponent(name)
+            try fm.createSymbolicLink(at: dst, withDestinationURL: src)
         }
+        let b1Converter = try Key2TextConverter.load(directory: staged5FileDir)
+        let b1Net = try #require(b1Converter.network as? CoreMLKey2TextNetwork)
+        #expect(!b1Net.supportsBatchedBeam)
+        let b1Candidates = try b1Converter.convertTopK(keys, beamSize: 4)
+        #expect(b4Candidates.first?.text == b1Candidates.first?.text)
     }
 }
