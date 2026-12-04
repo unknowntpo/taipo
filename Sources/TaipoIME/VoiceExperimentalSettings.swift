@@ -40,11 +40,16 @@ public protocol ManagedSpeechRecognizer: SpeechRecognizer {
     /// Spec 034 QW32: helper launches begun so far, counted when a launch starts. Never blocks. Only
     /// Qwen counts; every other engine is 0.
     var helperLaunches: Int { get }
+    /// Spec 045 (OD2=A): reconcile live backend with updated configuration (e.g., unload warm Qwen
+    /// helper only when its formatted hotwords context changed).
+    func refreshConfiguration() async
 }
 
 public extension ManagedSpeechRecognizer {
     var isStartingHelper: Bool { false }
     var helperLaunches: Int { 0 }
+
+    func refreshConfiguration() async {}
 
     func previewOutcome(_ samples: [Float]) async throws -> VoicePreviewOutcome {
         .text(try await previewTranscribe(samples))

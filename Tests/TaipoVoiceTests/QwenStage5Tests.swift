@@ -122,9 +122,14 @@ struct QwenStage5Tests {
     func qw41LoadByte() throws {
         let load = VoiceHelperFrame.QwenLoadRequest(modelDirectory: "/m", language: "Chinese", cacheLimitBytes: 7)
         let payload = Array(try VoiceHelperFrame.encodeQwenLoad(id: 1, load)[VoiceHelperFrame.headerSize...])
-        #expect(payload.last == 1)
+        // Trailing layout: u8 audioEncoder (1) followed by Spec 045 u32 contextLen (0) + contextUTF8.
+        let encoderIndex = payload.count - 5
+        #expect(payload[encoderIndex] == 1)
+        #expect(Array(payload[(encoderIndex + 1)...]) == [0, 0, 0, 0])
         #expect(try VoiceHelperFrame.decodeQwenLoad(payload) == load)
-        for bad in [Array(payload.dropLast()) + [0], Array(payload.dropLast()) + [2], Array(payload.dropLast()), payload + [1]] {
+        var badZero = payload; badZero[encoderIndex] = 0
+        var badTwo = payload; badTwo[encoderIndex] = 2
+        for bad in [badZero, badTwo, Array(payload.prefix(encoderIndex)), Array(payload.dropLast()), payload + [1]] {
             #expect(throws: VoiceHelperProtocolError.malformedPayload(.load)) { _ = try VoiceHelperFrame.decodeQwenLoad(bad) }
         }
         for removedType: UInt8 in [0x03, 0x84] {
@@ -276,6 +281,7 @@ private func helperApp(in dir: URL) throws -> URL {
 private func realQwen(_ helper: URL, model: URL, pids: PidLog = PidLog()) -> Qwen3ASRRecognizer {
     Qwen3ASRRecognizer(modelDirectory: model, helper: VoiceHelperConfiguration(executableURL: helper),
                        outputScriptProvider: { .simplifiedCN }, converterProvider: { .empty },
+                       contextProvider: { "" },
                        scheduleIdle: { _, _ in {} }, onLog: { pids.take($0) })
 }
 

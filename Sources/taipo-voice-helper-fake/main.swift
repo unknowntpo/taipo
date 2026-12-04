@@ -20,7 +20,7 @@
 //                             (TaipoQwenHelper, Spec 034 Behavior 4). A request of another version
 //                             ends it as a protocol error, like the real helpers.
 //
-// Step ops: ready, text(text), echo, textBytes(bytes), textSplit(text), fdinfo, error(code), exit(code), sigkill,
+// Step ops: ready, text(text), echo, echoContext, textBytes(bytes), textSplit(text), fdinfo, error(code), exit(code), sigkill,
 // hang (read the request, never answer), stall (never read the payload), badMagic, badVersion,
 // overLength, wrongID, badUTF8, otherVersion (a text frame of the version this fake does not speak).
 // Every step may carry "ms": a delay before acting, and "hold": a name. A held step records
@@ -146,6 +146,7 @@ if signalProbe {
 let index = launchIndex()
 record("launch \(getpid())")
 var steps = loadSteps(index: index)[...]
+var loadedQwenContext = ""
 
 func rawResponse(type: UInt8, id: UInt32, payload: [UInt8], magic: UInt32 = VoiceHelperFrame.magic,
                  version: UInt8 = channel.version, length: UInt32? = nil) -> [UInt8] {
@@ -205,10 +206,13 @@ while true {
     record("req \(header.type) \(header.requestID) \(header.length)")
     if header.type == .load, channel.version == VoiceHelperFrame.qwenVersion,
        let load = try? VoiceHelperFrame.decodeQwenLoad(payload) {
+        loadedQwenContext = load.context
         // Spec 034 Behavior 3, 9: what the IME asked for (numbers and the language only, no path).
         record("qwenload language=\(load.language) cache=\(load.cacheLimitBytes)")
         // Spec 034 Stage 5 (D3): the audio-encoder flag (always 1 after OD11) and the directory's last component only.
         record("qwenmodel audio=1 dir=\(URL(fileURLWithPath: load.modelDirectory).lastPathComponent)")
+        // Spec 045 (HW9): byte count only, never raw hotword text.
+        record("qwencontext bytes=\(load.context.utf8.count)")
     }
     if let name = step?.hold { holdUntilReleased(name) }
     sleepMs(step?.ms)
@@ -239,6 +243,8 @@ while true {
         }
     case "echo":
         VoiceHelperRuntime.respond(channel, id: id, .text("samples=\(payload.count / 4)", inferenceMs: 1))
+    case "echoContext":
+        VoiceHelperRuntime.respond(channel, id: id, .text(loadedQwenContext, inferenceMs: 1))
     case "textBytes":
         let body = [UInt8](repeating: UInt8(ascii: "a"), count: step.bytes ?? 0)
         VoiceHelperRuntime.write(channel, rawResponse(type: VoiceHelperFrameType.text.rawValue, id: id, payload: textPayload(body)))

@@ -69,14 +69,31 @@ public final class Qwen3ASRRecognizer: ManagedSpeechRecognizer, @unchecked Senda
         max(0, requestTimeout) + max(0, extraChunkBudget) * Double(max(0, chunks - 1))
     }
 
+    private final class ContextState: @unchecked Sendable {
+        private let lock = NSLock()
+        private var loaded: String?
+        func get() -> String? { lock.withLock { loaded } }
+        func set(_ value: String?) { lock.withLock { loaded = value } }
+    }
+
     private let core: SenseVoiceRecognizer
     private let helper: VoiceHelperConfiguration
     private let outputScriptProvider: @Sendable () -> VoiceOutputScript
     private let converterProvider: @Sendable () throws -> OpenCCConverter
+    private let contextProvider: @Sendable () -> String
+    private let contextState = ContextState()
     private let onLog: (@Sendable (String) -> Void)?
     private let extraChunkBudget: TimeInterval
     /// Tests only: runs on the recognizer's task after chunk `n` (1-based) returns, before the next.
     var afterChunk: (@Sendable (Int) -> Void)?
+
+    /// Spec 045: sanitize and clamp injected context strings so raw IPC/providers never exceed caps
+    /// or leak Qwen special tokens.
+    static func normalizedContext(_ raw: String) -> String {
+        let sanitized = VoiceHelperFrame.sanitizeQwenContext(raw)
+        guard sanitized.utf8.count > VoiceHelperFrame.maxQwenContextBytes else { return sanitized }
+        return VoiceHotwords.format(sanitized, maxBytes: VoiceHotwords.maxContextBytes).context
+    }
 
     /// `modelDirectory`: that directory, always (tools and tests). nil (the IME): at each launch,
     /// `QwenModelFiles.preferredDirectory` under `modelsRoot`, the 8-bit encoder directory when it is
@@ -90,23 +107,29 @@ public final class Qwen3ASRRecognizer: ManagedSpeechRecognizer, @unchecked Senda
         extraChunkBudget: TimeInterval = Qwen3ASRRecognizer.defaultExtraChunkBudget,
         outputScriptProvider: @escaping @Sendable () -> VoiceOutputScript = { VoiceSettings.outputScript() },
         converterProvider: @escaping @Sendable () throws -> OpenCCConverter = { try OpenCCConverter.bundled() },
+        contextProvider: @escaping @Sendable () -> String = { VoiceHotwordsStore.loadContext() },
         scheduleIdle: @escaping SenseVoiceRecognizer.IdleScheduler = SenseVoiceRecognizer.defaultIdleScheduler,
         onLog: (@Sendable (String) -> Void)? = nil
     ) {
         self.helper = helper
         self.outputScriptProvider = outputScriptProvider
         self.converterProvider = converterProvider
+        self.contextProvider = contextProvider
         self.onLog = onLog
         self.extraChunkBudget = extraChunkBudget
+        let contextState = self.contextState
         let directory: @Sendable () -> URL = {
             modelDirectory ?? VoiceSettings.qwenActiveModelDirectory(modelsRoot: modelsRoot)
         }
         let launch: @Sendable () throws -> any OfflineSenseVoiceBackend = {
             let resolved = directory()
             try Self.checkModel(resolved)
+            let context = Self.normalizedContext(contextProvider())
             let load = VoiceHelperFrame.QwenLoadRequest(modelDirectory: resolved.path, language: Self.language,
-                                                        cacheLimitBytes: cacheLimitBytes)
-            return try VoiceHelperBackend.launch(helper, load: .qwen(load), onLog: onLog)
+                                                        cacheLimitBytes: cacheLimitBytes, context: context)
+            let backend = try VoiceHelperBackend.launch(helper, load: .qwen(load), onLog: onLog)
+            contextState.set(context)
+            return backend
         }
         let unresolved = modelDirectory ?? VoiceSettings.qwenModelDirectory(modelsRoot: modelsRoot)
         core = SenseVoiceRecognizer(
@@ -141,12 +164,30 @@ public final class Qwen3ASRRecognizer: ManagedSpeechRecognizer, @unchecked Senda
     public var helperLaunches: Int { core.backendLaunches }
 
     public func load() async throws {
+        await refreshConfiguration()
         do { try await core.load() } catch { throw Qwen3ASRFailure.from(error) }
     }
 
-    public func unload() { core.unload() }
+    public func unload() {
+        contextState.set(nil)
+        core.unload()
+    }
 
-    public func unloadAndWait() async { await core.unloadAndWait() }
+    public func unloadAndWait() async {
+        await core.unloadAndWait()
+        contextState.set(nil)
+    }
+
+    /// Spec 045 (OD2=A, HW8): unloads a warm helper only when the normalized hotwords context
+    /// differs from what was sent in `.load`, so the next utterance starts with the new context
+    /// while unchanged hotwords never trigger a cold restart.
+    public func refreshConfiguration() async {
+        guard core.isLoaded else { return }
+        let desired = Self.normalizedContext(contextProvider())
+        if contextState.get() != desired {
+            await unloadAndWait()
+        }
+    }
 
     /// Behavior 8: gate, then each chunk in order with one request in flight; any chunk failure fails
     /// the whole utterance with no partial text. All chunks share one budget, `finalBudget` (2026-11-25).
@@ -173,6 +214,7 @@ public final class Qwen3ASRRecognizer: ManagedSpeechRecognizer, @unchecked Senda
         }
         let budget = Self.finalBudget(chunks: chunks.count, requestTimeout: helper.timeout, extraChunkBudget: extraChunkBudget)
         let deadlineNs = helper.now() + UInt64(budget * 1e9)
+        await refreshConfiguration()
         var texts: [String] = []
         for (index, chunk) in chunks.enumerated() {
             let wasLoaded = core.isLoaded
@@ -211,6 +253,7 @@ public final class Qwen3ASRRecognizer: ManagedSpeechRecognizer, @unchecked Senda
         let script = outputScriptProvider()
         do {
             let converter = try resolveConverter(script)
+            await refreshConfiguration()
             let raw = try await core.rawTranscribe(samples, isFinal: false)
             return converter?.convert(raw, script: script) ?? raw
         } catch {

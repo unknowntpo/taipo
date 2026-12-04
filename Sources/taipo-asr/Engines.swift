@@ -19,13 +19,20 @@ func transcribe(_ sentences: [Sentence], _ options: Options) async throws {
         "zipformer-int8-beam",
         "zipformer-int8-beam-hotwords",
         QwenHelperEngine.gated,
+        QwenHelperEngine.gatedHotwords,
         QwenHelperEngine.ungated,
     ]
     guard supported.contains(engine) else {
         throw Failure("unsupported --engine '\(engine)'; choose one of: \(supported.joined(separator: ", "))")
     }
-    if options.hotwordsPath != nil && engine != "zipformer-int8-beam-hotwords" {
-        throw Failure("--hotwords can only be used with --engine zipformer-int8-beam-hotwords (got \(engine))")
+    let hotwordsEngines = [
+        "zipformer-int8-beam-hotwords",
+        QwenHelperEngine.gated,
+        QwenHelperEngine.gatedHotwords,
+        QwenHelperEngine.ungated,
+    ]
+    if options.hotwordsPath != nil && !hotwordsEngines.contains(engine) {
+        throw Failure("--hotwords can only be used with \(hotwordsEngines.joined(separator: ", ")) (got \(engine))")
     }
 
     let wavs = sentences.map { ($0.id, options.wav($0.id)) }.filter { FileManager.default.fileExists(atPath: $0.1.path) }
@@ -50,7 +57,12 @@ func transcribe(_ sentences: [Sentence], _ options: Options) async throws {
     case "zipformer-int8-beam":
         records = try SherpaEngine.transcribe(wavs, decodingMethod: "modified_beam_search", engineName: engine, options: options)
     case QwenHelperEngine.gated, QwenHelperEngine.ungated:
-        records = try await QwenHelperEngine.transcribe(wavs, gated: engine == QwenHelperEngine.gated, options: options)
+        records = try await QwenHelperEngine.transcribe(wavs, gated: engine == QwenHelperEngine.gated, engineName: engine, options: options)
+    case QwenHelperEngine.gatedHotwords:
+        guard options.hotwordsPath != nil else {
+            throw Failure("--engine \(QwenHelperEngine.gatedHotwords) requires --hotwords PATH")
+        }
+        records = try await QwenHelperEngine.transcribe(wavs, gated: true, engineName: engine, options: options)
     case "zipformer-int8-beam-hotwords":
         guard options.hotwordsPath != nil else {
             throw Failure("--engine zipformer-int8-beam-hotwords requires --hotwords PATH")
@@ -263,16 +275,30 @@ enum SherpaOfflineEngine {
 /// request with the whole clip (gate off, the Stage 0 `eval` workload).
 enum QwenHelperEngine {
     static let gated = "qwen3-asr-0.6b-mlx4"
+    static let gatedHotwords = "qwen3-asr-0.6b-mlx4-hotwords"
     static let ungated = "qwen3-asr-0.6b-mlx4-nogate"
 
-    static func transcribe(_ wavs: [(String, URL)], gated: Bool, options: Options) async throws -> [ResultRecord] {
+    static func transcribe(_ wavs: [(String, URL)], gated: Bool, engineName: String, options: Options) async throws -> [ResultRecord] {
         guard let helper = options.helperPath, let model = options.modelDir else {
-            throw Failure("--engine \(gated ? Self.gated : Self.ungated) needs --helper and --model-dir")
+            throw Failure("--engine \(engineName) needs --helper and --model-dir")
+        }
+        let context: String
+        if let hotwordsPath = options.hotwordsPath {
+            guard FileManager.default.fileExists(atPath: hotwordsPath.path) else {
+                throw Failure("missing --hotwords file at \(PrivacyScanner.redactHomePath(hotwordsPath.path))")
+            }
+            let raw = try String(contentsOf: hotwordsPath, encoding: .utf8)
+            let formatted = VoiceHotwords.format(raw)
+            context = formatted.context
+            print("qwen context hotwords=\(formatted.terms.count) total=\(formatted.totalTerms) bytes=\(formatted.utf8Bytes) truncated=\(formatted.truncated)")
+        } else {
+            // Isolate offline eval from any local personal voice-hotwords.txt on the host.
+            context = ""
         }
         let recognizer = Qwen3ASRRecognizer(modelDirectory: model, helper: VoiceHelperConfiguration(executableURL: helper),
-                                            outputScriptProvider: { .simplifiedCN })
+                                            outputScriptProvider: { .simplifiedCN },
+                                            contextProvider: { context })
         defer { recognizer.unload() }
-        let engineName = gated ? Self.gated : Self.ungated
         // Warm-up (not recorded): the first request also pays the helper launch and load.
         if let first = wavs.first { _ = try await recognizer.transcribe(try InProcessEngine.monoSamples(first.1)) }
         var records: [ResultRecord] = []

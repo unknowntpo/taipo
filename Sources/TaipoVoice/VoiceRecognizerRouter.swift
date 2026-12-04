@@ -143,6 +143,9 @@ public final class VoiceRecognizerRouter: VoicePreviewRecognizer, @unchecked Sen
             case .senseVoice, .qwen3ASR:
                 // OD2 = A: stay unloaded until first voice trigger.
                 await prepareLocked(engine)
+                if engine == .qwen3ASR {
+                    await qwen?.refreshConfiguration()
+                }
             }
         }
 

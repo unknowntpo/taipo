@@ -102,7 +102,8 @@ struct QwenModelFilesTests {
         let dir = try ModelDir(files: ["config.json", "vocab.json", "merges.txt", "model.safetensors"])
         let never = VoiceHelperConfiguration(executableURL: dir.root.appendingPathComponent("no-helper"))
         let rec = Qwen3ASRRecognizer(modelDirectory: dir.model, helper: never, outputScriptProvider: { .simplifiedCN },
-                                     converterProvider: { .empty }, scheduleIdle: { _, _ in {} })
+                                     converterProvider: { .empty }, contextProvider: { "" },
+                                     scheduleIdle: { _, _ in {} })
         do {
             // 90 speech-level frames, then 10 quiet ones, so the gate sends a chunk (QwenRecognizerTests' shortSpeech).
             var samples: [Float] = []
@@ -220,7 +221,7 @@ struct QwenModelFilesTests {
         #expect(!code.contains("decisionScores") && !code.contains("case .score"))
         #expect(!code.contains("memoryLimit") && !code.contains("800_000_000"))
         #expect(!code.contains("fromModelDirectory"))
-        let generate = try at("model.generate(audio: MLXArray(samples), language: language)")
+        let generate = try at("model.generate(audio: MLXArray(samples), context: context, language: language)")
         #expect(load < generate)
         // Behavior 9: the language comes from `load` (the IME sends Chinese), never a literal.
         #expect(code.contains("language = request.language"))

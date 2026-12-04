@@ -1,0 +1,128 @@
+# Spec 045：Qwen3-ASR 個人熱詞（`context` 提示詞）
+
+Status: Accepted（2026-12-03，Owner 核准 OD1=A、OD2=A、OD3=A）
+Date: 2026-12-03
+Traceability: enforced
+Builds on: Spec 010（本機使用者資料隱私與路徑慣例）、Spec 012（語音輸入）、Spec 030（`VoicePrivacyLog` 與實驗旗標）、Spec 033（子程序框協定與生命週期）、Spec 034（`TaipoQwenHelper`、協定版本 2、`QwenModelFiles` 與記憶體／延遲上限）、Spec 037（iOS 跨平台純 Swift 邊界）
+
+## Intent
+
+Owner 在本機使用 Qwen3-ASR 語音輸入時，實機辨識錯誤主要集中在專有名詞、產品名稱、人名與中英混說同音字，而非聲紋問題。本 spec 讓使用者在設定畫面維護一份本機個人熱詞清單，透過既有 `TaipoQwenHelper` 子程序傳入 `Qwen3ASRModel.generate(audio:context:language:)` 的系統提示詞，以零額外權重記憶體與零訓練成本立即改善專有名詞與同音字辨識。
+
+可觀察結果：
+- Owner 在設定畫面的 Qwen3-ASR 區塊編輯個人熱詞並按「套用熱詞」，熱詞存到本機 `~/Library/Application Support/Taipo/voice-hotwords.txt` 並通知輸入法。
+- 下次啟動 `TaipoQwenHelper`（或在熱詞實質變更後自動卸載重啟）時，格式化後的熱詞字串經協定版本 2 `load` 框送進子程序，並帶入每次 `model.generate(audio:context:language:)`。
+- 熱詞清單為空時，送出空字串 `""`，與既有提示詞逐位元組相同。
+- 熱詞屬個人資料，絕不寫入系統紀錄、錯誤訊息、CLI 輸出或子程序輸出，亦不上傳。
+- 熱詞資料層與格式化邏輯為純 Swift（僅依賴 Foundation 與 `TaipoVoiceHelperProtocol`，不碰 `AppKit`／`InputMethodKit`／`SwiftUI`），可直接編譯進 iOS。
+
+## Evidence
+
+1. **個人化優先順序（2026-12-03 獨立稽核結論）**：等位寬條件下，語音蒸餾（Stage 1.5）在 `ascend_mixed` 幾乎持平；實機麥克風錯誤主要是專有名詞、詞彙與同音字。將熱詞傳入 Qwen3-ASR `context` 零權重開銷、零訓練，為語音個人化第一優先。
+2. **`mlx-audio-swift` 0.2.1 原生支援（讀程式碼，commit `ff174ab2`）**：
+   - `Qwen3ASRModel.generate`（`Sources/MLXAudioSTT/Models/Qwen3ASR/Qwen3ASR.swift:1355-1365`）直接接受 `context: String = ""` 參數，`TaipoQwenHelper/main.swift:89` 已呼叫此直接多載，無須升級相依套件。
+   - `buildPromptText`（lines 1167–1187）將 `context` 原樣插入 `<|im_start|>system\n\(systemContext)<|im_end|>\n` 後再送 `tokenizer.encode(text:)`；函式庫本身不截斷長度。
+   - `mergeAudioFeatures`（lines 1030–1038）尋找第一個 `<|audio_pad|>` token 位置並由此連續寫入音訊特徵；若 `context` 含 `<|audio_pad|>`、`<|im_end|>` 等特殊標記會破壞對話輪次或錯位音訊特徵。
+3. **協定版本 2 先例（讀程式碼，HEAD `573b28d`）**：Spec 034 Stage 5 已在維持 `qwenVersion = 2` 且不改動 `transcribe`/`text`/`error`（保留 `QW8` 與零拷貝 PCM 路徑）的前提下擴充 `QwenLoadRequest`。
+4. **跨平台邊界（讀程式碼，`iOS/project.yml`）**：iOS 專案直接以 `APPLICATION_EXTENSION_API_ONLY: YES` 編譯 `Sources/TaipoCore`、`Sources/TaipoVoiceHelperProtocol` 與 `Sources/TaipoIME`。
+
+## Force Analysis
+
+| ID | Force | 來源 | 類型 |
+| --- | --- | --- | --- |
+| FH1 | 專有名詞與同音字熱詞須零權重開銷直接作用於 Qwen3-ASR，不增加常駐記憶體或破壞 Spec 034 峰值上限（≤ 1,300 MB）。 | Evidence 1、Spec 034 QW20 | 硬限制 |
+| FH2 | 任何使用者輸入的字元都不得注入 Qwen 特殊標記（`<|...|>`、`<asr_text>`）而破壞 `buildPromptText` 或 `mergeAudioFeatures`。 | Evidence 2 | 硬限制 |
+| FH3 | 必須有明確位元組上限且在完整詞邊界截斷，避免誤貼長文拖慢 prefill 或超過協定 `maxLoadPayload`。 | Evidence 2、Spec 034 QW22/QW24 | 硬限制 |
+| FH4 | 熱詞與 `user.json` 同級：只留本機、不寫入任何 log／錯誤訊息／網路。 | Spec 010、Spec 030 Z12、Spec 034 QW27 | 硬限制 |
+| FH5 | 資料與格式化層須純 Swift（無 `AppKit`/`InputMethodKit`），保持 iOS 可移植性。 | Evidence 4、Spec 037 | 硬限制 |
+| FH6 | 不破壞 `QW8` 的 `transcribe`/`text`/`error` 逐位元組相容性；熱詞未變更時不無故重啟熱子程序。 | Evidence 3、Spec 034 QW8/QW23 | 品質 |
+
+## Example
+
+以下輸入與輸出均為示意詞表，非使用者私人資料：
+
+| 步驟 | 輸入／狀態 | 系統行為與結果 |
+| --- | --- | --- |
+| 1. 使用者輸入 | `voice-hotwords.txt` 內容：`# 專案詞\nTaipo\nQwen3-ASR, Kubernetes，飯糰、taipo\nBad<\|audio_pad\|>Token` | `VoiceHotwords.format` 去除註解、空白、重複與特殊標記，輸出 `context = "Taipo, Qwen3-ASR, Kubernetes, 飯糰, Bad Token"`（49 UTF-8 bytes，`truncated = false`）。 |
+| 2. 啟動子程序 | `TaipoQwenHelper` 尚未啟動 | `Qwen3ASRRecognizer` 送出 v2 `.load`（含 `context`）；子程序防禦性再次執行 `VoiceHelperFrame.sanitizeQwenContext` 並存於記憶體，於每次 `.transcribe` 傳入 `model.generate(audio:context:language:)`。 |
+| 3. 送進 Qwen3-ASR 提示詞 | 10 秒音訊（~130 個 `<\|audio_pad\|>`） | `<\|im_start\|>system\nTaipo, Qwen3-ASR, Kubernetes, 飯糰, Bad Token<\|im_end\|>\n<\|im_start\|>user\n<\|audio_start\|>...` |
+| 4. 設定頁再次按儲存但正規化結果不變 | 使用者在清單尾端只加空行或 `# 註解` | `refreshConfiguration()` 比對格式化後的 `context` 未改變，保持熱子程序不重啟。 |
+| 5. 使用者新增一個熱詞並按「套用熱詞」 | 新增 `Antigravity` | `VoiceHotwordsStore.save` 原子寫檔並送 `VoiceSettings.changed`；`VoiceRecognizerRouter.refresh()` 卸載舊的熱子程序，下次語音以新熱詞啟動。 |
+
+## Behavior
+
+1. **純 Swift 熱詞格式化（FH2、FH3、FH5；OD3=A）**：
+   - `VoiceHotwords` 與 `VoiceHotwordsStore` 位於 `Sources/TaipoIME/VoiceHotwords.swift`，僅匯入 `Foundation` 與 `TaipoVoiceHelperProtocol`。
+   - 支援每行一個詞，亦支援單行內以 `,`、`，`、`、` 分隔；忽略空白列與 `#` 開頭的註解列。
+   - 每個詞皆經 `VoiceHelperFrame.sanitizeQwenContext` 處理：遞迴移除所有 `<|...|>` 區段、殘留 `<|` 與 `|>`、不分大小寫的 `<asr_text>`，並將 ASCII 控制字元與連續空白正規化為單一空格後去頭尾空白。
+   - 依首次出現順序以大小寫不敏感去重，保留第一次拼寫的大小寫。
+   - 以 `", "` 串接，預設上限 `VoiceHotwords.maxContextBytes = 2_048` UTF-8 bytes（協定層上限 `VoiceHelperFrame.maxQwenContextBytes = 4_096` bytes）；到達上限前在完整詞邊界停止，絕不切斷多字節字元或單一詞彙。空清單輸出 `""`。
+2. **本機檔案持久化（FH4、FH5；OD1=A）**：
+   - 預設路徑為 `~/Library/Application Support/Taipo/voice-hotwords.txt`（可由呼叫端注入 `URL`，便於測試與 iOS App Group 容器）。
+   - 檔案不存在或不可讀時回傳空字串 `""`，不報錯。
+   - `VoiceHotwordsStore.save(raw:at:notify:)` 建立父目錄並以 `.atomic` 寫入 UTF-8，成功寫入後才呼叫 `notify`（預設送出 `VoiceSettings.changed`）。
+3. **協定版本 2 `load` 擴充（FH1、FH6；OD2=A）**：
+   - `VoiceHelperFrame.QwenLoadRequest` 新增 `context: String = ""`。
+   - v2 `.load` payload 維持既有欄位並在 `u8 audioEncoder (1)` 之後附加 `u32 contextLen + contextUTF8`。
+   - 編碼與解碼皆拒絕超過 `maxQwenContextBytes`（`4_096` B）、總長超過 `maxLoadPayload`（`16_384` B）或無效 UTF-8 的內容。
+   - `transcribe`、`ready`、`text`、`error` 框維持與版本 1 逐位元組相同（僅標頭版本位元組不同）。
+4. **子程序端防禦與傳遞（FH1、FH2、FH4）**：
+   - `TaipoQwenHelper` 於 `.load` 接收 `request.context` 後，防禦性再次呼叫 `VoiceHelperFrame.sanitizeQwenContext`，於每次 `.transcribe` 呼叫 `model.generate(audio: MLXArray(samples), context: context, language: language).text`。
+   - 子程序不寫任何紀錄（維持 Spec 034 QW27）。
+5. **熱子程序重載語意（FH6；OD2=A）**：
+   - `Qwen3ASRRecognizer` 接受可注入的 `contextProvider`（IME 預設讀取 `VoiceHotwordsStore.loadContext()`），並記錄已載入子程序使用的正規化 `context`。
+   - `VoiceRecognizerRouter.refresh()` 在選用 Qwen 時呼叫 `qwen.refreshConfiguration()`；`Qwen3ASRRecognizer` 在 `load()`、`transcribe()` 與 `previewTranscribe()` 前亦檢查。僅當子程序已載入且正規化 `context` 與已載入值不同時才呼叫 `unloadAndWait()`；未改變時不重啟。
+6. **設定畫面（FH4；OD1=A）**：
+   - `TaipoSettingsApp` 的 `VoiceSection` 在選用 Qwen3-ASR 時顯示多行熱詞編輯框、「套用熱詞」按鈕、詞數與位元組計數摘要（`VoiceHotwordsStore.summaryText`）以及僅儲存在本機、不寫紀錄不上傳之說明。
+7. **離線評測與基準工具（FH4）**：
+   - `taipo-asr` 支援 `--engine qwen3-asr-0.6b-mlx4-hotwords`（必填 `--hotwords PATH`）以及在 `qwen3-asr-0.6b-mlx4`／`qwen3-asr-0.6b-mlx4-nogate` 上選用 `--hotwords PATH`；未傳 `--hotwords` 時強制空字串，絕不誤讀本機私人 `voice-hotwords.txt`。
+   - `taipo-asr-preview` 在 `--engine qwen` 下支援選用 `--hotwords PATH`，僅印出詞數與位元組數（絕不印出熱詞原文）。
+
+## Acceptance
+
+### Behavior
+- HW1: 空白、註解、多種分隔符號與重複詞彙依規則正規化並去重，保留首次拼寫順序；空清單輸出 `""`。
+- HW2: 含 Qwen 特殊標記（`<|im_start|>`、`<|im_end|>`、`<|audio_start|>`、`<|audio_pad|>`、`<|audio_end|>`、巢狀標記、未閉合 `<|`/`|>`、`<asr_text>`）與控制字元的輸入皆被安全清除。
+- HW3: 超過 UTF-8 位元組上限時於完整詞邊界截斷，絕不破壞多字節字元或單詞，並正確回報 `totalTerms` 與 `truncated`。
+- HW4: `VoiceHotwordsStore` 缺檔回傳空字串、原子寫入建立目錄並於寫入成功後才發送通知；`summaryText` 正確反映空白、已套用與截斷狀態。
+- HW5: `Sources/TaipoIME/VoiceHotwords.swift` 不匯入 `AppKit`、`InputMethodKit` 或 `SwiftUI`（保持 iOS 可移植）。
+- HW6: 協定版本 2 `QwenLoadRequest` 往返空白、中英混合與上限邊界 `context`，拒絕超限與無效 UTF-8，且 `transcribe`/`text`/`error` 與版本 1 僅差版本位元組。
+- HW7: `Qwen3ASRRecognizer` 將格式化後的 `context` 經真實子程序管道送達 `taipo-voice-helper-fake` 並完整往返。
+
+### Failure and retry
+- HW8: 熱詞變更時 `refresh()` 與下次 `transcribe()`/`previewTranscribe()` 卸載並以新熱詞重啟子程序；僅空白／註解變更使正規化結果相同時不重啟熱子程序。
+
+### Observability
+- HW9: 隱私與防禦檢查：熱詞原文絕不出現於 `VoicePrivacyLog`、錯誤訊息、假子程序紀錄檔或 `TaipoQwenHelper` 原始碼；`TaipoQwenHelper/main.swift` 防禦性呼叫 `sanitizeQwenContext` 並傳入 `generate(audio:context:language:)`。
+- HW10: 設定畫面 `VoiceSection` 綁定 `VoiceHotwordsStore` 顯示編輯器、狀態摘要、本機隱私提示與「套用熱詞」按鈕，且維持既有設定清理測試不退化。
+
+### Budget
+- HW11: [measure] 離線 A/B 評測：以合成 TTS 專有名詞／同音字測試組與公開 Tier 1 語料確認正向對照有效且無干擾詞退化（`taipo-asr transcribe --engine qwen3-asr-0.6b-mlx4-hotwords --hotwords ...`）。
+- HW12: [measure] Spec 034 記憶體與延遲回歸檢查：帶入 100 詞熱詞表跑 `taipo-asr-preview --engine qwen --hotwords ...`，確認合計 `phys_footprint` ≤ 1,300 MB（QW20）且 QW21／QW22／QW24 不退化。
+
+### Generated test plan
+
+<!-- test-plan:start Tests/TaipoVoiceTests/Cases/voice-hotwords-cases.json -->
+| ID | Case | Given | Expect |
+| --- | --- | --- | --- |
+| HW1 | empty-and-comments-only | 空白、換行與 `#` 註解列 | 輸出空字串，0 個詞 |
+| HW1 | mixed-separators-and-dedup | 換行、英文逗號、全形逗號、頓號混用與大小寫重複 | 去重保留首次大小寫與順序，以 `, ` 串接 |
+| HW2 | strip-qwen-special-tokens | 含 Qwen chat/audio 特殊標記（im_end、audio_pad、巢狀 audio_start）與 `<asr_text>` | 移除所有特殊標記且無殘留標記界線或 `<asr_text>` |
+| HW2 | strip-unclosed-markers-and-control-chars | 含未閉合特殊標記界線與 ASCII 控制字元（BEL、TAB） | 移除殘留標記與控制字元並正規化空白 |
+| HW3 | cap-whole-term-boundary-utf8 | 中英混合詞表超過 20 bytes 上限 | 只保留完整詞且位元組數 ≤ 20，絕不截斷多字節中文字或半個詞 |
+| HW3 | cap-exact-fit-no-truncation | 兩個詞串接後剛好等於上限（13 bytes） | 全部保留，truncated 為 false |
+| HW3 | cap-first-term-exceeds-limit | 第一個詞就超過上限（4 bytes） | 回傳空字串，totalTerms = 1，truncated = true |
+<!-- test-plan:end -->
+
+## Open Decisions（Owner 2026-12-03 定案）
+
+- **OD1 = A**：獨立本機 UTF-8 檔 `~/Library/Application Support/Taipo/voice-hotwords.txt`（純 Swift `VoiceHotwordsStore(url:)`）。
+- **OD2 = A**：擴充版本 2 `QwenLoadRequest` 攜帶 `context: String`，熱詞變更時卸載重啟子程序。
+- **OD3 = A**：純文字逗號分隔熱詞清單，上限 `2,048` UTF-8 bytes（完整詞邊界截斷），雙端清除 `<|...|>` 與 `<asr_text>` 特殊標記。
+
+## Non-goals
+
+- 不自動將鍵盤學習檔 `user.json` 的單字選擇匯入 Qwen `context`。
+- 不做每句動態更換 `context`（例如依使用中 App 或游標前文字即時組 prompt）；若未來需要可另行新增 `setContext` 框。
+- 不對 Breeze-ASR-25 或 SenseVoice 套用此熱詞設定。
+- 不實作雲端同步或自動從剪貼簿／其他 App 擷取詞彙。

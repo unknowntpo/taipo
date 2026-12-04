@@ -23,6 +23,7 @@ func exists(_ path: String) -> Bool { access(path, F_OK) == 0 }
 /// Loaded Qwen3-ASR model (always includes the audio encoder after OD11).
 var weights: QwenWeights?
 var language = "Chinese"
+var context = ""
 
 while true {
     let header = VoiceHelperRuntime.readHeader(channel)
@@ -64,6 +65,7 @@ while true {
         GPU.metallib = shaders
         Memory.cacheLimit = Int(clamping: request.cacheLimitBytes)
         language = request.language
+        context = VoiceHelperFrame.sanitizeQwenContext(request.context)
         do {
             if QwenModelFiles.hasTokenizerCache(in: directory) {
                 weights = try await QwenWeights.load(directory: directory, files: files, bytes: bytes)
@@ -86,7 +88,7 @@ while true {
         }
         let start = VoiceHelperRuntime.monotonicMs()
         let model = weights.model
-        let text = samples.isEmpty ? "" : model.generate(audio: MLXArray(samples), language: language).text
+        let text = samples.isEmpty ? "" : model.generate(audio: MLXArray(samples), context: context, language: language).text
         let ms = VoiceHelperRuntime.monotonicMs() - start
         guard text.utf8.count <= VoiceHelperFrame.maxTextBytes else {
             VoiceHelperRuntime.respond(channel, id: header.requestID, .error(.transcriptionFailed))

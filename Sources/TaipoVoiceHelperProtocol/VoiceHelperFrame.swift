@@ -57,8 +57,10 @@ public enum VoiceHelperFrame {
     public static let maxSamples = 1_920_000
     /// Response text limit in UTF-8 bytes (Behavior 8).
     public static let maxTextBytes = 65_536
-    /// The load request carries four paths or names and three numbers.
+    /// The load request carries paths, names, numbers, and (v2, Spec 045) optional hotwords context.
     public static let maxLoadPayload = 16_384
+    /// Spec 045 (OD2=A, OD3=A): wire ceiling in UTF-8 bytes for `QwenLoadRequest.context`.
+    public static let maxQwenContextBytes = 4_096
     static let textPrefix = 8  // f64 inference ms
 
     public struct Header: Equatable, Sendable {
@@ -174,23 +176,129 @@ public enum VoiceHelperFrame {
 
     /// Spec 034 Behavior 4: the version 2 `load` for TaipoQwenHelper. No dylib path.
     /// OD11 removed decision-only starts; the audio encoder is always loaded (wire byte is always 1).
+    /// Spec 045 (OD2=A): carries optional `context` hotwords string for `Qwen3ASRModel.generate(context:)`.
     public struct QwenLoadRequest: Equatable, Sendable {
         public let modelDirectory: String
         /// Always `Chinese` from the IME (Behavior 9).
         public let language: String
         /// MLX buffer cache limit in bytes (Behavior 3).
         public let cacheLimitBytes: UInt64
+        /// Spec 045: sanitized hotwords context string; empty when no hotwords are configured.
+        public let context: String
 
-        public init(modelDirectory: String, language: String, cacheLimitBytes: UInt64) {
+        public init(modelDirectory: String, language: String, cacheLimitBytes: UInt64, context: String = "") {
             self.modelDirectory = modelDirectory
             self.language = language
             self.cacheLimitBytes = cacheLimitBytes
+            self.context = context
         }
     }
 
-    /// Payload: u64 cache limit, then u32 length + UTF-8 for the model directory and the language,
-    /// then u8 audio encoder (always 1; 0 is a protocol error after OD11).
+    /// Spec 045 (OD3=A): strips Qwen3-ASR chat/audio special-token markers (`<|...|>`, residual `<|`/`|>`,
+    /// `<asr_text>`) and ASCII control characters on raw Unicode scalars (never Swift `Character` grapheme
+    /// clusters, so Prepend/combining scalars around `<` or `>` cannot bypass matching) so user hotwords
+    /// can never corrupt `buildPromptText` or `mergeAudioFeatures`. Pure Swift stdlib; shared by
+    /// `TaipoIME` and `TaipoQwenHelper`.
+    public static func sanitizeQwenContext(_ text: String) -> String {
+        let lt = Unicode.Scalar(0x3C)!    // '<'
+        let gt = Unicode.Scalar(0x3E)!    // '>'
+        let pipe = Unicode.Scalar(0x7C)!  // '|'
+        let space = Unicode.Scalar(0x20)! // ' '
+
+        var scalars = Array(text.unicodeScalars)
+        while true {
+            let before = scalars
+            // Strip matched `<|...|>` spans on raw Unicode scalars (handles nested markers over iterations).
+            var stripped: [Unicode.Scalar] = []
+            stripped.reserveCapacity(scalars.count)
+            var i = 0
+            while i < scalars.count {
+                if i + 1 < scalars.count, scalars[i] == lt, scalars[i + 1] == pipe {
+                    var scan = i + 2
+                    var closed: Int?
+                    while scan + 1 < scalars.count {
+                        if scalars[scan] == pipe, scalars[scan + 1] == gt {
+                            closed = scan + 2
+                            break
+                        }
+                        scan += 1
+                    }
+                    if let end = closed {
+                        stripped.append(space)
+                        i = end
+                        continue
+                    }
+                }
+                stripped.append(scalars[i])
+                i += 1
+            }
+            // Strip any residual `<|`, `|>`, and `<asr_text>` (ASCII case-insensitive) on raw scalars.
+            scalars = removeLiteralMarkers(stripped)
+            if scalars == before { break }
+        }
+        // Replace control characters and whitespace runs with a single ASCII space, trimming ends.
+        var out = String.UnicodeScalarView()
+        var pendingSpace = false
+        for scalar in scalars {
+            let isControl = scalar.value < 0x20 || scalar.value == 0x7F
+            let isSpace = isControl || scalar.properties.isWhitespace
+            if isSpace {
+                if !out.isEmpty { pendingSpace = true }
+            } else {
+                if pendingSpace {
+                    out.append(space)
+                    pendingSpace = false
+                }
+                out.append(scalar)
+            }
+        }
+        return String(out)
+    }
+
+    private static func removeLiteralMarkers(_ scalars: [Unicode.Scalar]) -> [Unicode.Scalar] {
+        let lt = Unicode.Scalar(0x3C)!
+        let gt = Unicode.Scalar(0x3E)!
+        let pipe = Unicode.Scalar(0x7C)!
+        let space = Unicode.Scalar(0x20)!
+        let target: [UInt32] = Array("<asr_text>".unicodeScalars.map(\.value))
+
+        var out: [Unicode.Scalar] = []
+        out.reserveCapacity(scalars.count)
+        var i = 0
+        while i < scalars.count {
+            if i + 1 < scalars.count,
+               (scalars[i] == lt && scalars[i + 1] == pipe) || (scalars[i] == pipe && scalars[i + 1] == gt) {
+                out.append(space)
+                i += 2
+                continue
+            }
+            if i + target.count <= scalars.count {
+                var matched = true
+                for k in 0 ..< target.count {
+                    let v = scalars[i + k].value
+                    let lower = (v >= 65 && v <= 90) ? (v + 32) : v
+                    if lower != target[k] { matched = false; break }
+                }
+                if matched {
+                    out.append(space)
+                    i += target.count
+                    continue
+                }
+            }
+            out.append(scalars[i])
+            i += 1
+        }
+        return out
+    }
+
+    /// Payload: u64 cache limit, u32 length + UTF-8 for model directory and language,
+    /// u8 audio encoder (always 1; 0 is a protocol error after OD11),
+    /// then u32 length + UTF-8 for `context` (Spec 045, capped at `maxQwenContextBytes`).
     public static func encodeQwenLoad(id: UInt32, _ request: QwenLoadRequest) throws -> [UInt8] {
+        let contextBytes = Array(request.context.utf8)
+        guard contextBytes.count <= maxQwenContextBytes else {
+            throw VoiceHelperProtocolError.payloadTooLarge(type: .load, length: UInt32(contextBytes.count))
+        }
         var payload: [UInt8] = []
         append(request.cacheLimitBytes, to: &payload)
         for text in [request.modelDirectory, request.language] {
@@ -199,6 +307,8 @@ public enum VoiceHelperFrame {
             payload += bytes
         }
         payload.append(1)
+        append(UInt32(contextBytes.count), to: &payload)
+        payload += contextBytes
         guard payload.count <= maxLoadPayload else {
             throw VoiceHelperProtocolError.payloadTooLarge(type: .load, length: UInt32(payload.count))
         }
@@ -221,8 +331,13 @@ public enum VoiceHelperFrame {
         }
         let encoder = try take(1)[0]
         guard encoder == 1 else { throw VoiceHelperProtocolError.malformedPayload(.load) }
+        let contextCount = Int(readU32(try take(4), 0))
+        guard contextCount <= maxQwenContextBytes else {
+            throw VoiceHelperProtocolError.payloadTooLarge(type: .load, length: UInt32(contextCount))
+        }
+        guard let context = validUTF8(try take(contextCount)) else { throw VoiceHelperProtocolError.invalidUTF8 }
         guard at == payload.count else { throw VoiceHelperProtocolError.malformedPayload(.load) }
-        return QwenLoadRequest(modelDirectory: texts[0], language: texts[1], cacheLimitBytes: cache)
+        return QwenLoadRequest(modelDirectory: texts[0], language: texts[1], cacheLimitBytes: cache, context: context)
     }
 
     /// Throws `tooManySamples` before building anything (C6 samples-over-cap).

@@ -122,9 +122,9 @@ func qw8ProtocolVersion2(_ row: VoiceHelperFrameCase) throws {
             #expect(header.type == .load)
             let payload = Array(frame[VoiceHelperFrame.headerSize...])
             #expect(try VoiceHelperFrame.decodeQwenLoad(payload) == load)
-            // No dylib path: the payload is exactly the cache limit, the directory and the language.
-            // Stage 5 (QW41): plus the trailing audio-encoder byte.
-            #expect(payload.count == 8 + 4 + load.modelDirectory.utf8.count + 4 + load.language.utf8.count + 1)
+            // No dylib path: the payload is exactly the cache limit, the directory, the language,
+            // Stage 5 (QW41) audio-encoder byte, and Spec 045 (HW6) trailing context length + UTF-8.
+            #expect(payload.count == 8 + 4 + load.modelDirectory.utf8.count + 4 + load.language.utf8.count + 1 + 4 + load.context.utf8.count)
             #expect(!String(decoding: payload, as: UTF8.self).contains(".dylib"))
         } else {
             #expect(throws: VoiceHelperProtocolError.badVersion(v2)) { _ = try VoiceHelperFrame.decodeHeader(headerBytes) }

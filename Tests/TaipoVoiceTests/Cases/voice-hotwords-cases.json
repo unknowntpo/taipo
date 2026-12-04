@@ -1,0 +1,82 @@
+[
+  {
+    "id": "HW1",
+    "name": "empty-and-comments-only",
+    "given": "空白、換行與 `#` 註解列",
+    "expect": "輸出空字串，0 個詞",
+    "raw": "\n  # personal terms\n   \t  \n# another comment\n",
+    "expectContext": "",
+    "expectTerms": [],
+    "expectTotalTerms": 0,
+    "expectTruncated": false
+  },
+  {
+    "id": "HW1",
+    "name": "mixed-separators-and-dedup",
+    "given": "換行、英文逗號、全形逗號、頓號混用與大小寫重複",
+    "expect": "去重保留首次大小寫與順序，以 `, ` 串接",
+    "raw": "Taipo\nqwen3-asr, Kubernetes，飯糰、taipo\n  Qwen3-ASR  \n",
+    "expectContext": "Taipo, qwen3-asr, Kubernetes, 飯糰",
+    "expectTerms": ["Taipo", "qwen3-asr", "Kubernetes", "飯糰"],
+    "expectTotalTerms": 4,
+    "expectTruncated": false
+  },
+  {
+    "id": "HW2",
+    "name": "strip-qwen-special-tokens",
+    "given": "含 Qwen chat/audio 特殊標記（im_end、audio_pad、巢狀 audio_start）與 `<asr_text>`",
+    "expect": "移除所有特殊標記且無殘留標記界線或 `<asr_text>`",
+    "raw": "Taipo<|im_end|>\n<|audio_pad|>\n<|<|audio_start|>|>\nFoo<asr_text>Bar\n<|im_start|>system\n",
+    "expectContext": "Taipo, Foo Bar, system",
+    "expectTerms": ["Taipo", "Foo Bar", "system"],
+    "expectTotalTerms": 3,
+    "expectTruncated": false
+  },
+  {
+    "id": "HW2",
+    "name": "strip-unclosed-markers-and-control-chars",
+    "given": "含未閉合特殊標記界線與 ASCII 控制字元（BEL、TAB）",
+    "expect": "移除殘留標記與控制字元並正規化空白",
+    "raw": "Alpha|>Beta<|Gamma\nDelta\u0007\tEpsilon\n",
+    "expectContext": "Alpha Beta Gamma, Delta Epsilon",
+    "expectTerms": ["Alpha Beta Gamma", "Delta Epsilon"],
+    "expectTotalTerms": 2,
+    "expectTruncated": false
+  },
+  {
+    "id": "HW3",
+    "name": "cap-whole-term-boundary-utf8",
+    "given": "中英混合詞表超過 20 bytes 上限",
+    "expect": "只保留完整詞且位元組數 ≤ 20，絕不截斷多字節中文字或半個詞",
+    "raw": "Taipo\n飯糰\nKubernetes\nSwift\n",
+    "maxBytes": 20,
+    "expectContext": "Taipo, 飯糰",
+    "expectTerms": ["Taipo", "飯糰"],
+    "expectTotalTerms": 4,
+    "expectTruncated": true
+  },
+  {
+    "id": "HW3",
+    "name": "cap-exact-fit-no-truncation",
+    "given": "兩個詞串接後剛好等於上限（13 bytes）",
+    "expect": "全部保留，truncated 為 false",
+    "raw": "Taipo\n飯糰\n",
+    "maxBytes": 13,
+    "expectContext": "Taipo, 飯糰",
+    "expectTerms": ["Taipo", "飯糰"],
+    "expectTotalTerms": 2,
+    "expectTruncated": false
+  },
+  {
+    "id": "HW3",
+    "name": "cap-first-term-exceeds-limit",
+    "given": "第一個詞就超過上限（4 bytes）",
+    "expect": "回傳空字串，totalTerms = 1，truncated = true",
+    "raw": "Kubernetes\n",
+    "maxBytes": 4,
+    "expectContext": "",
+    "expectTerms": [],
+    "expectTotalTerms": 1,
+    "expectTruncated": true
+  }
+]

@@ -68,11 +68,13 @@ private final class QFixture: @unchecked Sendable {
 
     func qwen(timeout: TimeInterval = 10, extraChunkBudget: TimeInterval = Qwen3ASRRecognizer.defaultExtraChunkBudget,
               script: VoiceOutputScript = .simplifiedCN,
-              converter: @escaping @Sendable () throws -> OpenCCConverter = { .empty }) -> Qwen3ASRRecognizer {
+              converter: @escaping @Sendable () throws -> OpenCCConverter = { .empty },
+              contextProvider: @escaping @Sendable () -> String = { "" }) -> Qwen3ASRRecognizer {
         let logs = self.logs
         return Qwen3ASRRecognizer(modelDirectory: model, helper: configuration(timeout: timeout),
                                   extraChunkBudget: extraChunkBudget,
                                   outputScriptProvider: { script }, converterProvider: converter,
+                                  contextProvider: contextProvider,
                                   scheduleIdle: QIdle().scheduler, onLog: { logs.append($0) })
     }
 
@@ -458,6 +460,7 @@ struct QwenRecognizerTests {
         #expect(!FileManager.default.fileExists(atPath: absent.path))
         let rec = Qwen3ASRRecognizer(modelDirectory: absent, helper: q.configuration(),
                                      outputScriptProvider: { .simplifiedCN }, converterProvider: { .empty },
+                                     contextProvider: { "" },
                                      scheduleIdle: QIdle().scheduler)
         do {
             _ = try await rec.transcribe(shortSpeech)

@@ -272,6 +272,7 @@ struct Options {
     var idleSeconds = 3.0
     var engine = "sensevoice"
     var model: URL?
+    var hotwords: URL?
     var longCount = 10
     var maxLoad = 6.0
     var intervalSet = false
@@ -295,6 +296,7 @@ func parse() throws -> Options {
         case "--idle-seconds": o.idleSeconds = Double(value) ?? o.idleSeconds
         case "--engine": o.engine = value
         case "--model": o.model = URL(fileURLWithPath: (value as NSString).expandingTildeInPath)
+        case "--hotwords": o.hotwords = URL(fileURLWithPath: (value as NSString).expandingTildeInPath)
         case "--long-count": o.longCount = Int(value) ?? o.longCount
         case "--max-load": o.maxLoad = Double(value) ?? o.maxLoad
         default: throw BenchFailure(description: "unknown option \(flag)")
@@ -306,6 +308,9 @@ func parse() throws -> Options {
     }
     guard ["sensevoice", "qwen"].contains(o.engine), o.engine == "sensevoice" || (o.helper != nil && o.model != nil) else {
         throw BenchFailure(description: "--engine sensevoice|qwen; qwen needs --helper and --model")
+    }
+    if o.hotwords != nil && o.engine != "qwen" {
+        throw BenchFailure(description: "--hotwords is only supported with --engine qwen")
     }
     if o.engine == "qwen", !o.intervalSet { o.interval = Qwen3ASRRecognizer.previewInterval }
     return o
@@ -404,13 +409,24 @@ func main() async throws {
     var qwen: Qwen3ASRRecognizer?
     var sampler: FootprintSampler?
     if options.engine == "qwen", let helper = options.helper, let model = options.model {
+        let context: String
+        if let hotwordsURL = options.hotwords {
+            let raw = try String(contentsOf: hotwordsURL, encoding: .utf8)
+            let formatted = VoiceHotwords.format(raw)
+            context = formatted.context
+            print("hotwords terms=\(formatted.terms.count) total=\(formatted.totalTerms) context_bytes=\(formatted.utf8Bytes) truncated=\(formatted.truncated)")
+        } else {
+            context = ""
+        }
         let log: @Sendable (String) -> Void = { Helper.shared.log($0) }
         let configuration = VoiceHelperConfiguration(executableURL: helper, onRequestTiming: { Helper.shared.record($0) })
         // The IME's defaults: zh-TW through OpenCC s2twp, the setting G cache limit.
         let q = Qwen3ASRRecognizer(
             modelDirectory: model, helper: configuration,
             idleTimeout: options.block == "c17" ? options.idleSeconds : SenseVoiceRecognizer.defaultIdleTimeout,
-            outputScriptProvider: { .traditionalTW }, onLog: log)
+            outputScriptProvider: { .traditionalTW },
+            contextProvider: { context },
+            onLog: log)
         qwen = q
         senseVoice = q
         sampler = FootprintSampler()

@@ -19,6 +19,10 @@ final class VoiceModel: ObservableObject {
     @Published var outputScript = VoiceSettings.outputScript() {
         didSet { VoiceSettings.setOutputScript(outputScript) }
     }
+    /// Spec 045 (OD1=A, OD3=A): local personal hotwords for Qwen3-ASR `context`.
+    @Published var hotwordsRaw: String
+    @Published var hotwordsMessage = ""
+    private var savedHotwordsRaw: String
     @Published var installed = VoiceSettings.isModelInstalled()
     @Published var senseVoiceMissing = VoiceSettings.missingSenseVoiceComponents()
     @Published var qwenReadiness = VoiceSettings.qwenModelReadiness()
@@ -27,6 +31,35 @@ final class VoiceModel: ObservableObject {
 
     private var task: URLSessionDownloadTask?
     private var observation: NSKeyValueObservation?
+
+    init() {
+        let initial = VoiceHotwordsStore.loadRaw()
+        self.hotwordsRaw = initial
+        self.savedHotwordsRaw = initial
+    }
+
+    var hotwordsFormatted: VoiceHotwords.Formatted {
+        VoiceHotwords.format(hotwordsRaw)
+    }
+
+    var hotwordsStatus: String {
+        VoiceHotwordsStore.summaryText(for: hotwordsFormatted)
+    }
+
+    var hotwordsDirty: Bool {
+        hotwordsRaw != savedHotwordsRaw
+    }
+
+    func saveHotwords() {
+        do {
+            try VoiceHotwordsStore.save(raw: hotwordsRaw)
+            savedHotwordsRaw = hotwordsRaw
+            let count = hotwordsFormatted.terms.count
+            hotwordsMessage = count == 0 ? "已清除熱詞" : "已套用（\(count) 個詞）"
+        } catch {
+            hotwordsMessage = "儲存失敗：\(VoicePrivacyLog.redactHomePath(error.localizedDescription))"
+        }
+    }
 
     var status: String {
         if let progress { return String(format: "下載中 %.0f%%", progress * 100) }
@@ -57,6 +90,11 @@ final class VoiceModel: ObservableObject {
         installed = VoiceSettings.isModelInstalled()
         senseVoiceMissing = VoiceSettings.missingSenseVoiceComponents()
         qwenReadiness = VoiceSettings.qwenModelReadiness()
+        if !hotwordsDirty {
+            let reloaded = VoiceHotwordsStore.loadRaw()
+            hotwordsRaw = reloaded
+            savedHotwordsRaw = reloaded
+        }
     }
 
     /// Downloads to a temporary name, checks size and SHA-256, then moves it into place.
@@ -154,6 +192,24 @@ struct VoiceSection: View {
                     }
                 }
                 .disabled(!model.enabled)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("個人熱詞（專有名詞、人名、同音字）")
+                        Spacer()
+                        Button("套用熱詞") { model.saveHotwords() }
+                            .disabled(!model.enabled || !model.hotwordsDirty)
+                    }
+                    TextEditor(text: $model.hotwordsRaw)
+                        .font(.body.monospaced())
+                        .frame(minHeight: 72, maxHeight: 120)
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.25)))
+                        .disabled(!model.enabled)
+                    Text("\(model.hotwordsStatus)。每行一個詞（或逗號分隔）；僅儲存在本機 ~/Library/Application Support/Taipo/\(VoiceHotwords.fileName)，不寫入紀錄、不上傳。")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if !model.hotwordsMessage.isEmpty {
+                        Text(model.hotwordsMessage).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 Text("模型路徑：~/Library/Application Support/Taipo/models/\(VoiceSettings.qwenModelDirName)/（約 0.7 GB，獨立子程序按需啟動、閒置 120 秒自動結束以釋放記憶體；冷啟動期間會顯示「Qwen 載入中…」）。")
                     .font(.caption).foregroundStyle(.secondary)
 
