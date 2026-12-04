@@ -21,6 +21,12 @@
 - 測試計畫表格的資料放在 case file（`Tests/**/Cases/*.json`），Swift Testing 以 `@Test(arguments:)` 迭代；由 script 渲染進 spec 的 `<!-- test-plan:start … -->` 區塊。
 - Behavior 中每個邊界兩側各一個 case。新 spec 或 spec 變更需 human 接受後才實作。
 
+## ADR（決策表）
+
+- 跨功能的架構或產品決定寫在 `docs/adr/`（從 `docs/adr/_template.md` 開始），並同步更新 `docs/adr/README.md` 的決策總表；只影響單一功能的實作細節留在該 spec 的 Open Decisions。
+- 相關的 spec 應在 `Builds on` 或內文連結對應的 ADR；若既有決定被推翻，於新舊 ADR 與決策總表雙向標註 `Superseded`。
+- 新增、修改或取代 ADR 屬於 core decision，必須先經由 human 審閱核准。
+
 ## Gates
 
 | Gate | 指令 | 何時加入 |
@@ -42,5 +48,5 @@
 
 - Verifier 只信執行結果，逐 ID 給 pass / fail / unverifiable 與證據，並自己跑 mutation。
 - 任何新 commit 都使判決失效，需在最終 commit 重驗。
-- Core decision（新意圖、資料格式、授權、公開發佈、上架、刪除）需先與 human 對齊。
+- Core decision（新意圖、ADR、資料格式、授權、公開發佈、上架、刪除）需先與 human 對齊。
 - 已接受 spec 的實作、測試、工具、重構：gates 綠＋verifier 通過即可自行 merge，事後一行回報。Markdown-only PR 只需 gates 綠。
