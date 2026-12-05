@@ -25,7 +25,7 @@
   {"id": "I9", "name": "english-context-keeps-english", "keys": "hello{Space}up{Space}", "expectCommitted": "hello up ", "expectMarked": "", "note": "前一個送出是英文，up␣ 第一名為 up"},
   {"id": "I9", "name": "chinese-context-keeps-zhuyin", "keys": "ji3{Enter}up{Space}", "expectCommitted": "我", "expectMarked": "因"},
   {"id": "I10", "name": "capitalized-english", "keys": "Hrllo{Space}", "expectCommitted": "Hello "},
-  {"id": "I10", "name": "capitalized-learned-choice", "keys": "Hello{Down}{Enter}{Esc}Hello", "expectCommitted": "Hell", "expectMarked": "Hell", "note": "學過的英文選擇也要保留大寫"},
+  {"id": "I10", "name": "capitalized-learned-choice", "keys": "Hello{Down}{Space}Hello", "expectCommitted": "Hell ", "expectMarked": "Hell", "note": "學過的英文選擇也要保留大寫（以 Space 學習，避開 Spec 047 紅線 B 單一英文 Enter 不學規則）"},
   {"id": "I15", "name": "over-max-length-literal", "keys": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa{Enter}", "expectCommitted": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
   {"id": "I16", "name": "digits-literal", "keys": "123{Space}", "expectCommitted": "123 "},
   {"id": "I20", "name": "backspace-to-empty-clears", "keys": "ji{BS}{BS}", "expectMarked": "", "expectLastConsumed": true, "note": "刪光後不留舊候選"},

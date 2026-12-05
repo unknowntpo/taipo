@@ -102,6 +102,13 @@ public final class CompositionSession {
     var onLearn: ((String, String) -> Void)?
 
     private let isLearningEnabled: () -> Bool
+    /// Spec 047 / ADR-005 Red Line A (mirroring Spec 044 KP19): pure-Swift secure-input probe
+    /// (wired to `IsSecureEventInputEnabled()` in `TaipoIMEApp/main.swift`).
+    private let isSecureInput: () -> Bool
+    /// True once any key, highlight, or selection in the current composition saw Secure Input
+    /// active; cleared only when the buffer clears so a tainted buffer never learns after Secure
+    /// Input turns off.
+    private var bufferTaintedBySecureInput = false
     /// Spec 040 Behavior 5–7: read on every punctuation key, so a change applies at once.
     private let punctuationStyle: () -> PunctuationStyle
     /// Spec 043 Behavior 10: when true (Key2Text switch on), Space stays in buffer and 24-key
@@ -113,8 +120,9 @@ public final class CompositionSession {
     /// after clear, Backspace, or autoCommit, regardless of arbitrary mid-composition toggles.
     private var wholeSentenceKeyFlags: [Bool] = []
     /// Spec 043 Behavior 10 & Spec 046 Behavior 8: last model result(s) inserted for this composition,
-    /// preserved when typing past 32 keys (using `texts[0]` as prefix) or when backspacing back to `buffer`.
-    private var lastGenerated: (buffer: String, texts: [String])?
+    /// preserved when typing past 32 keys (using `primary` as prefix, honoring any pinned `.learned`
+    /// candidate at `#1`) or when backspacing back to `buffer`.
+    private var lastGenerated: (buffer: String, texts: [String], primary: String)?
     /// Spec 043 Behavior 10: cached decode of completed ≤ 32-key chunks when typing > 32 keys
     /// without an anchor, keeping each keystroke O(1) instead of re-decoding every earlier chunk.
     private var chunkCache: (keys: String, text: String, language: Language?)?
@@ -124,11 +132,13 @@ public final class CompositionSession {
 
     public init(decoder: Decoder, isLearningEnabled: @escaping () -> Bool = { LearningSettings.isEnabled() },
                 punctuationStyle: @escaping () -> PunctuationStyle = { PunctuationSettings.current() },
-                wholeSentenceKey2Text: @escaping () -> Bool = { false }) {
+                wholeSentenceKey2Text: @escaping () -> Bool = { false },
+                isSecureInput: @escaping () -> Bool = { false }) {
         self.decoder = decoder
         self.isLearningEnabled = isLearningEnabled
         self.punctuationStyle = punctuationStyle
         self.wholeSentenceKey2Text = wholeSentenceKey2Text
+        self.isSecureInput = isSecureInput
     }
 
     /// Spec 043 Behavior 10: true when whole-sentence Key2Text mode is active and the current
@@ -178,6 +188,13 @@ public final class CompositionSession {
 
     public func handle(_ key: Key) -> Response {
         if isEnglishMode { return pass() }
+        let secureNow = isSecureInput()
+        if buffer.isEmpty {
+            bufferTaintedBySecureInput = false
+        }
+        if secureNow {
+            bufferTaintedBySecureInput = true
+        }
         let wholeSentence = wholeSentenceKey2Text()
         if case let .char(c) = key, let digit = c.wholeNumberValue, (1...Self.pageSize).contains(digit),
            isSelecting || (!wholeSentence && cursor == nil && digitSelectsDirectly(c)) {
@@ -200,11 +217,11 @@ public final class CompositionSession {
                 let committed = buffer.utf8.count >= Self.wholeSentenceMaxKeys
                     ? commitShown(learnLocked: false)
                     : nil
-                appendToBuffer(c, wholeSentence: wholeSentence)
+                appendToBuffer(c, wholeSentence: wholeSentence, secure: secureNow)
                 refresh()
                 return Response(consumed: true, commit: committed)
             }
-            appendToBuffer(c, wholeSentence: wholeSentence)
+            appendToBuffer(c, wholeSentence: wholeSentence, secure: secureNow)
             refresh()
             return Response(consumed: true, commit: autoCommit())
         case .space:
@@ -217,7 +234,7 @@ public final class CompositionSession {
                     let text = commitShown(learnLocked: false)
                     return Response(consumed: true, commit: text + " ")
                 }
-                appendToBuffer(" ", wholeSentence: wholeSentence)
+                appendToBuffer(" ", wholeSentence: wholeSentence, secure: secureNow)
                 refresh()
                 return Response(consumed: true, commit: nil)
             }
@@ -225,7 +242,7 @@ public final class CompositionSession {
             let keys = tailKeys
             if !keys.isEmpty, let top = decoder.decode(keys + " ", previousLanguage: tailLanguage).candidates.first,
                top.language == .zh, top.edits.isEmpty, top.source != .literal {
-                appendToBuffer(" ", wholeSentence: wholeSentence)
+                appendToBuffer(" ", wholeSentence: wholeSentence, secure: secureNow)
                 refresh()
                 return Response(consumed: true, commit: autoCommit())
             }
@@ -243,7 +260,7 @@ public final class CompositionSession {
             return Response(consumed: true, commit: language == .en ? text + " " : text)
         case .enter:
             guard !buffer.isEmpty else { return pass() }
-            return Response(consumed: true, commit: commitShown(learnLocked: true))
+            return Response(consumed: true, commit: commitShown(learnLocked: true, viaEnter: true))
         case .escape:
             guard !buffer.isEmpty else { return pass() }
             // Spec 036 Behavior 10 (OD2 C): on a segment, Esc steps out one level.
@@ -262,6 +279,9 @@ public final class CompositionSession {
             guard !buffer.isEmpty else { return pass() }
             buffer.removeLast()
             wholeSentenceKeyFlags.removeLast()
+            if buffer.isEmpty {
+                bufferTaintedBySecureInput = false
+            }
             // Spec 036 Behavior 9: a locked segment that lost a key is no longer locked.
             let keys = buffer.utf8.count
             fixed.removeAll { $0.end > keys }
@@ -320,6 +340,7 @@ public final class CompositionSession {
     /// (Spec 014); on a segment it changes that segment and keeps composing (Spec 036 Behavior 5).
     public func select(_ index: Int) -> String? {
         guard currentList.indices.contains(index) else { return nil }
+        if isSecureInput() { bufferTaintedBySecureInput = true }
         if let cursor {
             setPiece(cursor, to: choices(cursor)[index])
             endSelecting()
@@ -333,6 +354,7 @@ public final class CompositionSession {
     /// Moves the highlight without committing (e.g. highlight in the candidate window).
     public func highlight(_ index: Int) {
         guard currentList.indices.contains(index) else { return }
+        if isSecureInput() { bufferTaintedBySecureInput = true }
         if let cursor {
             setPiece(cursor, to: choices(cursor)[index])
         } else {
@@ -373,8 +395,8 @@ public final class CompositionSession {
         }
         guard !unique.isEmpty else { return false }
 
-        lastGenerated = (buffer: expected, texts: unique)
         let merged = mergeGeneratedCandidates(unique, with: candidates)
+        lastGenerated = (buffer: expected, texts: unique, primary: merged.first?.text ?? unique[0])
         let unchanged = merged.count == candidates.count
             && zip(merged, candidates).allSatisfy { $0.text == $1.text && $0.source == $1.source }
         guard !unchanged else { return false }
@@ -419,9 +441,10 @@ public final class CompositionSession {
 
     private func pass() -> Response { Response(consumed: false, commit: nil) }
 
-    private func appendToBuffer(_ key: Character, wholeSentence: Bool) {
+    private func appendToBuffer(_ key: Character, wholeSentence: Bool, secure: Bool) {
         buffer.append(key)
         wholeSentenceKeyFlags.append(wholeSentence)
+        if secure { bufferTaintedBySecureInput = true }
     }
 
     /// Spec 040 Behavior 2, 3, 5, 6: commit what is shown, then the punctuation, as one string.
@@ -635,9 +658,15 @@ public final class CompositionSession {
         var merged: [Candidate] = []
         merged.reserveCapacity(unique.count + existing.count)
         var included: Set<String> = []
-        included.reserveCapacity(unique.count)
+        included.reserveCapacity(unique.count + existing.count)
+        // Spec 047 / ADR-005: user-learned choices always stay pinned ahead of generated candidates.
+        for candidate in existing where candidate.source == .learned {
+            if included.insert(candidate.text).inserted {
+                merged.append(candidate)
+            }
+        }
         for text in unique {
-            included.insert(text)
+            guard included.insert(text).inserted else { continue }
             if let reused = existingByText[text] {
                 merged.append(reused)
             } else {
@@ -654,8 +683,8 @@ public final class CompositionSession {
         return merged
     }
 
-    private func anchoredCandidates(anchor: (buffer: String, texts: [String])) -> [Candidate] {
-        let primaryText = anchor.texts[0]
+    private func anchoredCandidates(anchor: (buffer: String, texts: [String], primary: String)) -> [Candidate] {
+        let primaryText = anchor.primary
         let remainder = String(buffer.dropFirst(anchor.buffer.count))
         if remainder.isEmpty {
             let base = buffer.utf8.count <= Self.decoderMaxKeys
@@ -780,17 +809,31 @@ public final class CompositionSession {
         tail = []
         cursor = nil
         wholeSentenceKeyFlags.removeAll()
+        bufferTaintedBySecureInput = false
         lastGenerated = nil
         chunkCache = nil
         endSelecting()
     }
 
+    /// Spec 047 / ADR-005 Red Line B: a pure-ASCII single token (no CJK characters, no internal
+    /// whitespace) committed via Enter is treated as a possible unmarked login/username/OTP field
+    /// and never auto-learned into `UserDictionary`.
+    static func isBareSingleTokenASCII(_ text: String) -> Bool {
+        let trimmed = text.drop(while: \.isWhitespace).reversed().drop(while: \.isWhitespace)
+        guard !trimmed.isEmpty else { return !text.isEmpty && text.allSatisfy(\.isASCII) }
+        return trimmed.allSatisfy { $0.isASCII && !$0.isWhitespace }
+    }
+
     /// Spec 036 Behavior 11, 12: every commit sends what is shown. `learnLocked` (Enter, punctuation,
     /// digits and clicks at the end) also learns each locked segment; the tail candidate is learned
     /// as before Spec 036 when it is not the first (Spec 002 Behavior 8).
-    private func commitShown(learnLocked: Bool, learnTail: Bool = true) -> String {
+    /// Spec 047 / ADR-005 Red Lines A & B: never learns when Secure Input touched the buffer or is
+    /// active at commit time, and never learns a bare single-token pure-ASCII commit submitted via Enter.
+    private func commitShown(learnLocked: Bool, learnTail: Bool = true, viaEnter: Bool = false) -> String {
         let text = markedText
-        if isLearningEnabled() {
+        let blockedBySecureInput = bufferTaintedBySecureInput || isSecureInput()
+        let blockedByBareASCIIEnter = viaEnter && Self.isBareSingleTokenASCII(text)
+        if isLearningEnabled(), !blockedBySecureInput, !blockedByBareASCIIEnter {
             if learnLocked {
                 for piece in fixed where piece.isLocked {
                     learn(String(decoding: buffer.utf8.dropFirst(piece.start).prefix(piece.end - piece.start), as: UTF8.self), piece.text)

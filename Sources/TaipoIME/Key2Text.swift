@@ -78,6 +78,7 @@ public enum Key2TextPolicy {
         }
         guard !session.isEnglishMode,
               !session.hasGeneratedForCurrentBuffer,
+              session.candidates.first?.source != .learned,
               shouldConvert(session) else { return .skipped }
         cancelPause()
         let buffer = session.buffer

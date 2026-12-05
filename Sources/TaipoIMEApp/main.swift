@@ -200,7 +200,8 @@ final class TaipoInputController: IMKInputController {
     private lazy var router = KeyRouter { [unowned self] in
         let session = CompositionSession(
             decoder: try AppState.decoder.get(),
-            wholeSentenceKey2Text: { MainActor.assumeIsolated { Key2TextState.client != nil } }
+            wholeSentenceKey2Text: { MainActor.assumeIsolated { Key2TextState.client != nil } },
+            isSecureInput: { IsSecureEventInputEnabled() }
         )
         // Spec 040 Behavior 6: the character before the cursor; nil when the client does not report text.
         session.precedingCharacter = { [weak self] in self?.client().flatMap { Self.textBeforeCursor($0).last } }

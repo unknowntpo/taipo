@@ -94,6 +94,7 @@ Builds on: Spec 043（CoreML Key2Text 整句模式與子程序）、Spec 002（`
 8. **多候選插入與學習防護**（FB6）：
    - `CompositionSession.insertGenerated(_ texts: [String], ifBuffer expected: String) -> Bool` 維持 Spec 036/043 防護（`!isSelecting && fixed.isEmpty && cursor == nil && buffer == expected && !buffer.isEmpty`）。
    - 過濾空字串並去重取至多 4 筆放入 `#1–#K`：若某筆文字已存在於規則引擎候選中，沿用並提升該既有 `Candidate`（保留其 `.source`、分段與學習資格）；否則建立 `.generated` 候選（單一分段涵蓋整個 buffer，純 ASCII 英數標記 `.en`，其餘 `.zh`）。其餘規則引擎候選去重後接續排列。
+   - Spec 047 Behavior 1（`.learned` 置頂優先權）：若既有候選含使用者已學習項（`source == .learned`），該筆永遠置頂於 `#1`，生成候選去重後緊接其後（見 Spec 047 LP1–LP2）。
    - 記錄 `lastGenerated`（含完整去重候選清單，使 Backspace 退回錨點 buffer 時保留 `#1–#K`）；若最終候選文字與來源皆無變化則回傳 `false`（但仍標記 `hasGeneratedForCurrentBuffer`）。
    - `commitShown` 學習規則：僅當 `candidates[selectedIndex].source != .generated` 時才於 `selectedIndex != 0` 呼叫 `learn`，確保選用 Beam `#2–#4` 的 `.generated` 候選絕不寫入 `user.json`。
    - `Key2TextResult.text` 回傳 Top-1（`candidates.first?.text ?? ""`），維持 Spec 044 `key2text` 與 `commit` trace 欄位 100% 相容。

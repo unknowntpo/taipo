@@ -38,7 +38,7 @@ Builds on: Spec 001
 5. **Esc**：清空 buffer、不送出；buffer 為空時交給 App。Spec 036 Behavior 10（OD2 C）：段游標在某段時，Esc 先結束選字狀態（該段回到 ↓ 之前的文字），再把段游標移回結尾；段游標在結尾時才清空。
 6. **Backspace**：刪掉 buffer 最後一鍵；buffer 為空時交給 App。Spec 036 Behavior 9（OD1 A）：段游標回到結尾；被刪的鍵屬於鎖定段時，該段不再鎖定。
 7. **↑／↓**：buffer 非空時移動選擇（不循環）；為空時交給 App。Spec 036 Behavior 4：段游標在某段時，移動的是該段的段候選；在結尾、有鎖定段時，是尾段候選。
-8. **學習**：送出的候選不是第一名時，呼叫 `Decoder.learn(input: buffer, chosen:)`；送出第一名時不學習。
+8. **學習**：送出的候選不是第一名時，呼叫 `Decoder.learn(input: buffer, chosen:)`；送出第一名時不學習。Spec 047 Behavior 2–3（紅線 A／B 例外）：安全輸入期間或曾被觸及的組字，以及透過 Enter 送出的單一純 ASCII 英文詞，皆不學習。
 9. **其他鍵**（如 `!`、`?`、Tab、任何帶 ⌘／⌃／⌥ 的鍵）：buffer 非空時先送出選中的候選，再把該鍵交給 App。
 10. **語言 hint**：每次送出後，把送出候選的語言當作下一次解碼的 `previousLanguage`。
 11. **大寫**：buffer 第一鍵為大寫、送出的候選是英文詞庫或使用者詞時，首字母轉大寫。
@@ -117,7 +117,7 @@ Builds on: Spec 001
 | I9 | english-context-keeps-english | `hello{Space}up{Space}` | 組字區 = （空）; 送出 = `hello␣up␣` |
 | I9 | chinese-context-keeps-zhuyin | `ji3{Enter}up{Space}` | 組字區 = 因; 送出 = `我` |
 | I10 | capitalized-english | `Hrllo{Space}` | 送出 = `Hello␣` |
-| I10 | capitalized-learned-choice | `Hello{Down}{Enter}{Esc}Hello` | 組字區 = Hell; 送出 = `Hell` |
+| I10 | capitalized-learned-choice | `Hello{Down}{Space}Hello` | 組字區 = Hell; 送出 = `Hell␣` |
 | I15 | over-max-length-literal | `a×33{Enter}` | 送出 = `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa` |
 | I16 | digits-literal | `123{Space}` | 送出 = `123␣` |
 | I20 | backspace-to-empty-clears | `ji{BS}{BS}` | 組字區 = （空）; 最後一鍵被吃掉 |

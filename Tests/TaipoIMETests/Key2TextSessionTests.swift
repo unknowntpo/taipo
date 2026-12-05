@@ -793,4 +793,121 @@ func key2textLockedSegment() throws {
         #expect(addMore.hasGeneratedForCurrentBuffer)
         #expect(addMore.candidates.prefix(3).map(\.text) == [firstText, "新候選二", "新候選三"])
     }
+
+    @Test("LP1: .learned candidate stays pinned at #1 ahead of Key2Text generated candidates with no duplicates and selectedIndex == 0")
+    func learnedPinnedAheadOfGenerated() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("taipo-047-lp1-\(UUID().uuidString)")
+        let url = dir.appendingPathComponent("user.json")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let decoder = try Decoder(lexicon: sharedLexicon.get(), userDictionaryURL: url)
+        let session = CompositionSession(
+            decoder: decoder,
+            isLearningEnabled: { true },
+            punctuationStyle: { .defaults },
+            wholeSentenceKey2Text: { true }
+        )
+
+        // Teach the session a non-first choice for "up ": "音" instead of default "因".
+        for key in parseKeys("up{Space}{Down}{Enter}") { _ = session.handle(key) }
+        for key in parseKeys("up{Space}") { _ = session.handle(key) }
+        try #require(session.candidates.first?.text == "音")
+        try #require(session.candidates.first?.source == .learned)
+
+        // Key2Text pause returns different candidates (including a duplicate of the .learned text).
+        let inserted = session.insertGenerated(["模型一", "音", "模型二"], ifBuffer: session.buffer)
+        #expect(inserted)
+        #expect(session.hasGeneratedForCurrentBuffer)
+        #expect(session.selectedIndex == 0)
+        #expect(session.candidates[0].text == "音")
+        #expect(session.candidates[0].source == .learned)
+        #expect(session.markedText == "音")
+        #expect(session.candidates.prefix(3).map(\.text) == ["音", "模型一", "模型二"])
+        #expect(session.candidates[1].source == .generated)
+        #expect(session.candidates[2].source == .generated)
+        let allTexts = session.candidates.map(\.text)
+        #expect(Set(allTexts).count == allTexts.count)
+
+        // Typing past and backspacing back to the anchored buffer still keeps .learned at #1.
+        for key in parseKeys("su3") { _ = session.handle(key) }
+        for _ in 0 ..< 3 { _ = session.handle(.backspace) }
+        #expect(session.buffer == "up ")
+        #expect(session.candidates[0].text == "音")
+        #expect(session.candidates[0].source == .learned)
+        #expect(session.candidates.prefix(3).map(\.text) == ["音", "模型一", "模型二"])
+
+        // Pressing Enter commits the pinned .learned candidate, not Key2Text's top generated text.
+        #expect(session.handle(.enter).commit == "音")
+
+        // When Key2Text returns ONLY the already-learned text, candidates stay unchanged and no duplicate is added.
+        for key in parseKeys("up{Space}") { _ = session.handle(key) }
+        try #require(session.candidates.first?.source == .learned)
+        #expect(!session.insertGenerated(["音"], ifBuffer: session.buffer))
+        #expect(session.hasGeneratedForCurrentBuffer)
+        #expect(session.candidates[0].text == "音")
+        #expect(session.candidates[0].source == .learned)
+        #expect(Set(session.candidates.map(\.text)).count == session.candidates.count)
+        _ = session.handle(.escape)
+
+        // >32-key anchor prefix also honors the pinned .learned candidate instead of Key2Text's top text.
+        let longPrefix = Array(repeating: "su3", count: 10).joined() // 30 keys
+        try decoder.learn(input: longPrefix, chosen: "學過的長句前段")
+        for c in longPrefix { _ = session.handle(.char(c)) }
+        try #require(session.candidates.first?.text == "學過的長句前段")
+        try #require(session.candidates.first?.source == .learned)
+        #expect(session.insertGenerated(["模型長句不同"], ifBuffer: longPrefix))
+        for c in "cl3" { _ = session.handle(.char(c)) } // 33 keys > 32
+        #expect(session.markedText == "學過的長句前段好")
+    }
+
+    @Test("LP2: Enter and punctuation commit-wait never overwrite a .learned #1 candidate with Key2Text greedy output")
+    func commitWaitPreservesLearned() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("taipo-047-lp2-\(UUID().uuidString)")
+        let url = dir.appendingPathComponent("user.json")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let decoder = try Decoder(lexicon: sharedLexicon.get(), userDictionaryURL: url)
+        let session = CompositionSession(
+            decoder: decoder,
+            isLearningEnabled: { true },
+            punctuationStyle: { .defaults },
+            wholeSentenceKey2Text: { true }
+        )
+
+        // Teach "up " -> "音".
+        for key in parseKeys("up{Space}{Down}{Enter}") { _ = session.handle(key) }
+        for key in parseKeys("up{Space}") { _ = session.handle(key) }
+        try #require(session.candidates.first?.text == "音")
+        try #require(session.candidates.first?.source == .learned)
+
+        // Enter commit-wait skips Key2Text when #1 is already .learned and commits "音".
+        var called = 0
+        let enterOutcome = Key2TextPolicy.finishBeforeCommit(for: .enter, session: session, cancelPause: {}) { _, _ in
+            called += 1
+            return .success(.init(text: "因", helperMs: 5, roundTripMs: 6))
+        }
+        #expect(enterOutcome == .skipped)
+        #expect(called == 0)
+        #expect(session.handle(.enter).commit == "音")
+
+        // Punctuation commit-wait also preserves .learned.
+        for key in parseKeys("up{Space}") { _ = session.handle(key) }
+        try #require(session.candidates.first?.source == .learned)
+        let punctOutcome = Key2TextPolicy.finishBeforeCommit(for: .punctuation("<"), session: session, cancelPause: {}) { _, _ in
+            called += 1
+            return .success(.init(text: "因", helperMs: 5, roundTripMs: 6))
+        }
+        #expect(punctOutcome == .skipped)
+        #expect(called == 0)
+        #expect(session.handle(.punctuation("<")).commit == "音，")
+
+        // Positive control: a non-.learned buffer still runs commit-wait normally.
+        for key in parseKeys("su3") { _ = session.handle(key) }
+        try #require(session.candidates.first?.source != .learned)
+        let controlOutcome = Key2TextPolicy.finishBeforeCommit(for: .enter, session: session, cancelPause: {}) { _, _ in
+            called += 1
+            return .success(.init(text: "模型控制組", helperMs: 5, roundTripMs: 6))
+        }
+        #expect(controlOutcome == .inserted(.init(text: "模型控制組", helperMs: 5, roundTripMs: 6)))
+        #expect(called == 1)
+        #expect(session.handle(.enter).commit == "模型控制組")
+    }
 }
