@@ -205,6 +205,8 @@ final class TaipoInputController: IMKInputController {
         )
         // Spec 040 Behavior 6: the character before the cursor; nil when the client does not report text.
         session.precedingCharacter = { [weak self] in self?.client().flatMap { Self.textBeforeCursor($0).last } }
+        // Spec 048 Behavior 2: preceding text for context-bound personal memory lookup; "" when unavailable.
+        session.precedingText = { [weak self] in self?.client().map { Self.textBeforeCursor($0) } ?? "" }
         return session
     }
     /// Whether the client currently shows marked text; avoids redundant empty updates.
@@ -1032,17 +1034,35 @@ MainActor.assumeIsolated {
         DispatchQueue.main.async { MainActor.assumeIsolated { VoiceBarPanel.session?.microphoneFailed(message) } }
     }
 }
-// Spec 010: the Taipo app cleared the learned choices; forget them in memory, and trash the file again
-// in case a choice learned during the clear wrote the old entries back.
-DistributedNotificationCenter.default().addObserver(forName: UserDictionaryStore.cleared, object: nil, queue: .main) { _ in
+// Spec 010 / Spec 048 SL12 & SL15: apply ID/opcode-only personal memory sync events in memory
+// and rewrite/trash user.json so stale in-memory writes cannot resurrect deleted entries.
+func applyPersonalMemoryNotification(_ event: PersonalMemorySyncEvent) {
     guard let decoder = try? AppState.decoder.get() else { return }
-    decoder.clearUserDictionary()
     do {
-        try UserDictionaryStore.clear(notify: {})
-        log.notice("user dictionary cleared")
+        switch event.opcode {
+        case .clearAuto:
+            try decoder.applySyncEvent(event, persist: true)
+            if !decoder.hasPreservedPersonalData {
+                try UserDictionaryStore.clear(notify: {})
+            }
+        case .resetAll:
+            decoder.resetAllUserDictionary()
+            try UserDictionaryStore.resetAll(notify: {})
+        case .forget, .forgetWithTombstone, .removeTombstone, .addManual:
+            try decoder.applySyncEvent(event, persist: true)
+        }
+        log.notice("personal memory synced: \(event.opcode.rawValue, privacy: .public)")
     } catch {
-        log.error("user dictionary clear failed: \(String(describing: error), privacy: .public)")
+        log.error("personal memory sync failed (\(event.opcode.rawValue, privacy: .public)): \(String(describing: error), privacy: .public)")
     }
+}
+DistributedNotificationCenter.default().addObserver(forName: UserDictionaryStore.cleared, object: nil, queue: .main) { note in
+    let event = PersonalMemorySyncEvent.from(userInfo: note.userInfo) ?? PersonalMemorySyncEvent(opcode: .clearAuto)
+    applyPersonalMemoryNotification(event)
+}
+DistributedNotificationCenter.default().addObserver(forName: UserDictionaryStore.synced, object: nil, queue: .main) { note in
+    guard let event = PersonalMemorySyncEvent.from(userInfo: note.userInfo) else { return }
+    applyPersonalMemoryNotification(event)
 }
 log.notice("Taipo input method started")
 NSApplication.shared.run()

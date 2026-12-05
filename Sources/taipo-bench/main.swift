@@ -100,6 +100,79 @@ if mode == "session" || mode == "all" {
                  editSamples[Int(Double(editSamples.count) * 0.95)], editSamples.last!, editSamples.count))
 }
 
+if mode == "personal-memory" || mode == "all" {
+    // Spec 048 SL16: overhead of Decoder.decode(..., precedingText:) with 2,000 auto entries + 500 tombstones (limit p95 <= 0.5 ms).
+    let benchDir = FileManager.default.temporaryDirectory.appendingPathComponent("taipo-bench-pm-\(getpid())")
+    try? FileManager.default.createDirectory(at: benchDir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: benchDir) }
+    let emptyURL = benchDir.appendingPathComponent("empty.json")
+    let fullURL = benchDir.appendingPathComponent("full.json")
+
+    var store = UserDictionary(url: fullURL)
+    for i in 0..<UserDictionary.maxTombstones {
+        let r = try store.record(keys: "tomb\(i)", text: "禁詞\(i)", precedingText: "", language: .zh, newWord: nil, persist: false)
+        if case let .recorded(id) = r {
+            _ = try store.forget(entryID: id, addTombstone: true, persist: false)
+        }
+    }
+    for i in 0..<UserDictionary.maxAutoEntries {
+        let key = i == 0 ? "wj06" : "pmk\(i)"
+        let text = i == 0 ? "糰" : "詞彙\(i)"
+        let ctx = i == 0 ? "買了一個飯" : "前文\(i % 17)"
+        _ = try store.record(
+            keys: key,
+            text: text,
+            precedingText: ctx,
+            language: .zh,
+            newWord: nil,
+            persist: i == UserDictionary.maxAutoEntries - 1
+        )
+    }
+    // Re-add one auto entry if tombstone loop left 2000 untouched; verify counts.
+    let loadedEmpty = try Decoder(lexicon: lexicon, userDictionaryURL: emptyURL)
+    let loadedFull = try Decoder(lexicon: lexicon, userDictionaryURL: fullURL)
+
+    let pmInputs: [(String, String)] = [
+        ("wj06", "買了一個飯"),
+        ("wj06", "吃白飯"),
+        ("wj06", "參加旅行"),
+        ("g4cl3", "今天天氣"),
+        ("su3cl3", "早上見面"),
+        ("hrllo", "say "),
+        ("w8 y94", "剛剛聽說"),
+        ("ji3", ""),
+    ]
+    // Warmup
+    for (input, ctx) in pmInputs {
+        _ = loadedEmpty.decode(input, previousLanguage: nil, precedingText: ctx)
+        _ = loadedFull.decode(input, previousLanguage: nil, precedingText: ctx)
+    }
+    var deltas: [Double] = []
+    deltas.reserveCapacity(pmInputs.count * 200)
+    for _ in 0..<200 {
+        for (input, ctx) in pmInputs {
+            let tEmpty0 = now()
+            _ = loadedEmpty.decode(input, previousLanguage: nil, precedingText: ctx)
+            let emptyMs = now() - tEmpty0
+
+            let tFull0 = now()
+            _ = loadedFull.decode(input, previousLanguage: nil, precedingText: ctx)
+            let fullMs = now() - tFull0
+
+            deltas.append(max(0, fullMs - emptyMs))
+        }
+    }
+    deltas.sort()
+    let p50 = deltas[deltas.count / 2]
+    let p95 = deltas[Int(Double(deltas.count) * 0.95)]
+    print(String(
+        format: "SL16 personal-memory decode overhead (entries=%d, tombstones=%d): p50=%.4f ms, p95=%.4f ms (limit 0.50 ms), max=%.4f ms, n=%d",
+        loadedFull.listPersonalEntries().count,
+        loadedFull.listPersonalTombstones().count,
+        p50, p95, deltas.last ?? 0, deltas.count
+    ))
+}
+
 if mode == "exp0-sherpa-abi" {
     print(SherpaOnlineRecognizer.abiReport())
 }

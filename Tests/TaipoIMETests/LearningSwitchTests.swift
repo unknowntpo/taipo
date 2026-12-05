@@ -19,9 +19,9 @@ func learningOffWritesNothing() throws {
     let decoder = try Decoder(lexicon: sharedLexicon.get(), userDictionaryURL: url)
     let session = CompositionSession(decoder: decoder, isLearningEnabled: { false })
     var committed = ""
-    for key in parseKeys("up{Space}{Down}{Enter}up{Space}") { committed += session.handle(key).commit ?? "" }
-    #expect(committed == "音")
-    #expect(session.markedText == "因", "the earlier choice was not learned")
+    for key in parseKeys("g4cl3{Down}{Enter}g4cl3") { committed += session.handle(key).commit ?? "" }
+    #expect(committed == "示好")
+    #expect(session.markedText == "是好", "the earlier choice was not learned")
     #expect(!FileManager.default.fileExists(atPath: url.path), "nothing written to disk")
 }
 
@@ -31,7 +31,7 @@ func learningOnRemembers() throws {
     let url = dir.appendingPathComponent("user.json")
     let decoder = try Decoder(lexicon: sharedLexicon.get(), userDictionaryURL: url)
     let session = CompositionSession(decoder: decoder, isLearningEnabled: { true })
-    for key in parseKeys("up{Space}{Down}{Enter}up{Space}") { _ = session.handle(key) }
-    #expect(session.markedText == "音")
+    for key in parseKeys("g4cl3{Down}{Enter}g4cl3") { _ = session.handle(key) }
+    #expect(session.markedText == "示好")
     #expect(FileManager.default.fileExists(atPath: url.path))
 }

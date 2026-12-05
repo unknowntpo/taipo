@@ -17,8 +17,8 @@
   {"id": "I6", "name": "up-clamps-at-first", "keys": "ji3{Up}", "expectMarked": "我"},
   {"id": "I6", "name": "down-clamps-at-last", "keys": "hrllo{Down}{Down}{Down}", "expectMarked": "hrllo", "note": "只有 hello、hrllo 兩個候選"},
   {"id": "I6", "name": "down-empty-passes", "keys": "{Down}", "expectLastConsumed": false},
-  {"id": "I7", "name": "commit-non-first-learns", "keys": "up{Space}{Down}{Enter}up{Space}", "expectMarked": "音", "expectCommitted": "音"},
-  {"id": "I7", "name": "commit-first-does-not-learn", "keys": "up{Space}{Enter}up{Space}{Down}", "expectMarked": "音", "expectCommitted": "因", "note": "正向對照：第二次仍是 因 第一、音 第二"},
+  {"id": "I7", "name": "commit-non-first-learns", "keys": "g4cl3{Down}{Enter}g4cl3", "expectMarked": "示好", "expectCommitted": "示好", "note": "雙字詞立即可全域回退（單音節升格門檻見 Spec 048 OD-2）"},
+  {"id": "I7", "name": "commit-first-does-not-learn", "keys": "g4cl3{Enter}g4cl3{Down}", "expectMarked": "示好", "expectCommitted": "是好", "note": "正向對照：第二次仍是 是好 第一、示好 第二"},
   {"id": "I7", "name": "commit-first-adds-no-user-word", "keys": "qqqqq{Enter}qqqqw", "expectMarked": "qqqqw", "note": "若送出第一名也學習，qqqqq 會變成使用者詞並排在 qqqqw 前"},
   {"id": "I8", "name": "other-key-commits-then-passes", "keys": "ji3{!}", "expectMarked": "", "expectCommitted": "我", "expectLastConsumed": false},
   {"id": "I8", "name": "modified-key-commits-then-passes", "keys": "hrllo{Cmd+c}", "expectMarked": "", "expectCommitted": "hello", "expectLastConsumed": false},
@@ -39,6 +39,6 @@
   {"id": "I29", "name": "up-after-clamp", "keys": "hrllo{Down}{Down}{Up}", "expectMarked": "hello"},
   {"id": "I30", "name": "left-right-keep-composition", "keys": "ji3{Left}{Right}", "expectMarked": "我", "expectCommitted": "", "expectLastConsumed": true},
   {"id": "I30", "name": "left-keeps-selection", "keys": "ji3{Down}{Left}", "expectMarked": "婐", "expectCommitted": "", "expectLastConsumed": true},
-  {"id": "I30", "name": "left-after-down-does-not-learn", "keys": "up{Space}{Down}{Left}{Esc}{Esc}up{Space}", "expectMarked": "因", "expectCommitted": "", "note": "同 I7 commit-non-first-learns 的路徑，← 取代 Enter；Spec 036 OD2 C：← 後段游標在段上，第一個 Esc 回到結尾，第二個才清空"},
+  {"id": "I30", "name": "left-after-down-does-not-learn", "keys": "g4cl3{Down}{Left}{Esc}{Esc}g4cl3", "expectMarked": "是好", "expectCommitted": "", "note": "同 I7 commit-non-first-learns 的路徑，← 取代 Enter；Spec 036 OD2 C：← 後段游標在段上，第一個 Esc 回到結尾，第二個才清空"},
   {"id": "I30", "name": "left-right-empty-pass", "keys": "{Left}{Right}", "expectCommitted": "", "expectLastConsumed": false}
 ]

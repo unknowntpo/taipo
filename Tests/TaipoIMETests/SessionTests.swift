@@ -137,10 +137,10 @@ func afterLearnFailure() throws {
     try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: dir.path)
     defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path) }
     let session = try makeSession(userDictionaryAt: dir.appendingPathComponent("user.json"))
-    for key in parseKeys("ji3{Down}{Enter}") { _ = session.handle(key) }
+    for key in parseKeys("g4cl3{Down}{Enter}") { _ = session.handle(key) }
     var committed = ""
-    for key in parseKeys("ji3{Enter}") { committed += session.handle(key).commit ?? "" }
-    #expect(committed == "婐", "Spec 001 F6: the choice still applies in memory")
+    for key in parseKeys("g4cl3{Enter}") { committed += session.handle(key).commit ?? "" }
+    #expect(committed == "示好", "Spec 001 F6: the choice still applies in memory")
 }
 
 @Test("I23: selecting an out-of-range candidate commits nothing")

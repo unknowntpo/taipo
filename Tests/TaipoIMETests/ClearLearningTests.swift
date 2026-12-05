@@ -11,16 +11,16 @@ private func tempURL() -> URL {
 func clearRestoresOrder() throws {
     let decoder = try Decoder(lexicon: sharedLexicon.get(), userDictionaryURL: tempURL())
     let session = CompositionSession(decoder: decoder, isLearningEnabled: { true })
-    for key in parseKeys("up{Space}{Down}{Enter}up{Space}") { _ = session.handle(key) }
-    #expect(session.markedText == "音", "positive control: the choice was learned")
+    for key in parseKeys("g4cl3{Down}{Enter}g4cl3") { _ = session.handle(key) }
+    #expect(session.markedText == "示好", "positive control: the choice was learned")
     _ = session.handle(.escape)
 
     decoder.clearUserDictionary()
-    for key in parseKeys("up{Space}") { _ = session.handle(key) }
-    #expect(session.markedText == "因")
+    for key in parseKeys("g4cl3") { _ = session.handle(key) }
+    #expect(session.markedText == "是好")
 
-    for key in parseKeys("{Down}{Enter}up{Space}") { _ = session.handle(key) }
-    #expect(session.markedText == "音", "learning works again after a clear")
+    for key in parseKeys("{Down}{Enter}g4cl3") { _ = session.handle(key) }
+    #expect(session.markedText == "示好", "learning works again after a clear")
 }
 
 @Test("U2: entryCount counts choices plus new words, and is 0 without a file")

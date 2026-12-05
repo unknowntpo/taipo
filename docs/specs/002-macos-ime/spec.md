@@ -26,8 +26,10 @@ Builds on: Spec 001
 | `h` `r` `l` `l` `o` | `hrllo` | hello | hello、hrllo | — |
 | `Space` | — | — | — | `hello␣` |
 | `u` `p` `Space` | `up␣` | 因 | 因、音、陰… | —（空白當一聲） |
-| `↓` `Enter` | — | — | — | 音（並學習 `up␣`→音） |
-| `u` `p` `Space` | `up␣` | 音 | 音、因… | — |
+| `Enter` | — | — | — | 因 |
+| `g` `4` `c` `l` `3` | `g4cl3` | 是好 | 是好、示好、嗜好… | — |
+| `↓` `Enter` | — | — | — | 示好（並學習 `g4cl3`→示好） |
+| `g` `4` `c` `l` `3` | `g4cl3` | 示好 | 示好、是好… | —（多音節立即可全域回退；單音節字依 Spec 048 採前文綁定或跨日升格） |
 
 ## Behavior
 
@@ -38,7 +40,7 @@ Builds on: Spec 001
 5. **Esc**：清空 buffer、不送出；buffer 為空時交給 App。Spec 036 Behavior 10（OD2 C）：段游標在某段時，Esc 先結束選字狀態（該段回到 ↓ 之前的文字），再把段游標移回結尾；段游標在結尾時才清空。
 6. **Backspace**：刪掉 buffer 最後一鍵；buffer 為空時交給 App。Spec 036 Behavior 9（OD1 A）：段游標回到結尾；被刪的鍵屬於鎖定段時，該段不再鎖定。
 7. **↑／↓**：buffer 非空時移動選擇（不循環）；為空時交給 App。Spec 036 Behavior 4：段游標在某段時，移動的是該段的段候選；在結尾、有鎖定段時，是尾段候選。
-8. **學習**：送出的候選不是第一名時，呼叫 `Decoder.learn(input: buffer, chosen:)`；送出第一名時不學習。Spec 047 Behavior 2–3（紅線 A／B 例外）：安全輸入期間或曾被觸及的組字，以及透過 Enter 送出的單一純 ASCII 英文詞，皆不學習。
+8. **學習**：送出的候選不是第一名時，呼叫 `Decoder.learn(input: buffer, chosen:)`；送出第一名時不學習。Spec 047 Behavior 2–3 與 Spec 048 Behavior 5（紅線 A／B 例外）：安全輸入期間或曾被觸及的組字，以及透過 Enter、Tab（`.other`）、非鍵位 `.char` 或失焦（`commitComposition()`）送出的單一純 ASCII 英文詞，皆不學習。
 9. **其他鍵**（如 `!`、`?`、Tab、任何帶 ⌘／⌃／⌥ 的鍵）：buffer 非空時先送出選中的候選，再把該鍵交給 App。
 10. **語言 hint**：每次送出後，把送出候選的語言當作下一次解碼的 `previousLanguage`。
 11. **大寫**：buffer 第一鍵為大寫、送出的候選是英文詞庫或使用者詞時，首字母轉大寫。
@@ -59,7 +61,7 @@ Builds on: Spec 001
 - I8：見測試計畫：其他鍵先送出再交出。
 - I9：見測試計畫：`previousLanguage` 影響 `up␣`。
 - I10：見測試計畫：大寫。
-- I11：具名測試：`commitComposition` 送出選中候選並清空。
+- I11：具名測試：`commitComposition` 送出選中候選並清空。（Spec 048 OD-1 延伸：單一純 ASCII 詞經 `Tab`/`.other` 或 `commitComposition` 送出不自動學習；單音節字全域升格規則見 Spec 048 OD-2。）
 - I12：[manual] 在 TextEdit 用Taipo打出「我」「hello␣」「音」並看到候選窗。由 human 在 MacBook 上確認。
 
 ### Failure and retry
@@ -109,8 +111,8 @@ Builds on: Spec 001
 | I6 | up-clamps-at-first | `ji3{Up}` | 組字區 = 我 |
 | I6 | down-clamps-at-last | `hrllo{Down}{Down}{Down}` | 組字區 = hrllo |
 | I6 | down-empty-passes | `{Down}` | 最後一鍵交給 App |
-| I7 | commit-non-first-learns | `up{Space}{Down}{Enter}up{Space}` | 組字區 = 音; 送出 = `音` |
-| I7 | commit-first-does-not-learn | `up{Space}{Enter}up{Space}{Down}` | 組字區 = 音; 送出 = `因` |
+| I7 | commit-non-first-learns | `g4cl3{Down}{Enter}g4cl3` | 組字區 = 示好; 送出 = `示好` |
+| I7 | commit-first-does-not-learn | `g4cl3{Enter}g4cl3{Down}` | 組字區 = 示好; 送出 = `是好` |
 | I7 | commit-first-adds-no-user-word | `qqqqq{Enter}qqqqw` | 組字區 = qqqqw |
 | I8 | other-key-commits-then-passes | `ji3{!}` | 組字區 = （空）; 送出 = `我`; 最後一鍵交給 App |
 | I8 | modified-key-commits-then-passes | `hrllo{Cmd+c}` | 組字區 = （空）; 送出 = `hello`; 最後一鍵交給 App |
@@ -131,7 +133,7 @@ Builds on: Spec 001
 | I29 | up-after-clamp | `hrllo{Down}{Down}{Up}` | 組字區 = hello |
 | I30 | left-right-keep-composition | `ji3{Left}{Right}` | 組字區 = 我; 送出 = （無）; 最後一鍵被吃掉 |
 | I30 | left-keeps-selection | `ji3{Down}{Left}` | 組字區 = 婐; 送出 = （無）; 最後一鍵被吃掉 |
-| I30 | left-after-down-does-not-learn | `up{Space}{Down}{Left}{Esc}{Esc}up{Space}` | 組字區 = 因; 送出 = （無） |
+| I30 | left-after-down-does-not-learn | `g4cl3{Down}{Left}{Esc}{Esc}g4cl3` | 組字區 = 是好; 送出 = （無） |
 | I30 | left-right-empty-pass | `{Left}{Right}` | 送出 = （無）; 最後一鍵交給 App |
 <!-- test-plan:end -->
 

@@ -60,8 +60,8 @@ func writeFailure() throws {
     try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: dir.path)
     defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path) }
     let decoder = try makeDecoder(userDictionaryAt: dir.appendingPathComponent("user.json"))
-    #expect(throws: UserDictionaryError.self) { try decoder.learn(input: "ji3", chosen: "婐") }
-    #expect(decoder.decode("ji3", previousLanguage: nil).candidates.first?.text == "婐")
+    #expect(throws: UserDictionaryError.self) { try decoder.learn(input: "g4cl3", chosen: "示好") }
+    #expect(decoder.decode("g4cl3", previousLanguage: nil).candidates.first?.text == "示好")
 }
 
 @Test("F8: missing or malformed lexicon throws LexiconError")

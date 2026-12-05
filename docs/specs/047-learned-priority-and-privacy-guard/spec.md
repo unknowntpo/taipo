@@ -33,8 +33,8 @@ Builds on: ADR-005、Spec 002（`CompositionSession`）、Spec 008（學習開�
    - `commitShown` 於 `bufferTaintedBySecureInput || isSecureInput()` 為真時，一律不學習任何鎖定段或尾段候選。
 3. **紅線 B：單一純 ASCII 英文詞按 Enter 不自動學習（FL3）**：
    - 定義 `CompositionSession.isBareSingleTokenASCII(_ text: String) -> Bool`：去除前後空白後非空、所有字元皆為 ASCII 且不含內部空白字元（純 ASCII 空白字串亦回傳 `true`）。
-   - 經由 `.enter` 觸發 `commitShown(..., viaEnter: true)` 時，若 `isBareSingleTokenASCII(markedText)` 為真，跳過鎖定段與尾段的所有 `learn` 呼叫。
-   - 中文詞、中英混排句、多詞英文片語（含內部空白），以及非 Enter 送出（如 Space、數字鍵、滑鼠點擊）不受紅線 B 阻擋，維持既有學習行為；Spec 002 `I10` 改以 `{Space}` 測試大寫已學詞。
+   - 經由 `.enter` 觸發 `commitShown(..., blockBareASCII: true)` 時，若 `isBareSingleTokenASCII(markedText)` 為真，跳過鎖定段與尾段的所有 `learn` 呼叫（Spec 048 OD-1 進一步將同一個 `blockBareASCII: true` 防護延伸至 Tab／`.other`、非鍵位 `.char` 與失焦 `commitComposition()`）。
+   - 中文詞、中英混排句、多詞英文片語（含內部空白），以及明確以 Space、數字鍵、滑鼠點擊選取不受紅線 B 阻擋，維持既有學習行為；Spec 002 `I10` 改以 `{Space}` 測試大寫已學詞。
 
 ## Acceptance
 
@@ -56,5 +56,5 @@ Builds on: ADR-005、Spec 002（`CompositionSession`）、Spec 008（學習開�
 
 ## Non-goals
 
-- 時間衰減、使用次數統計、單筆遺忘／不再學習墓碑與跨模態語音熱詞自動合併（屬 Item #62 Slice 2）。
+- 時間衰減、使用次數統計、單筆遺忘／不再學習墓碑與跨模態語音熱詞自動合併（打字端個人記憶衛生與紅線 B 延伸至 Tab／失焦見 Spec 048）。
 - 更改 `user.json` 檔案 Schema 或安裝新版 `Taipo.app`。

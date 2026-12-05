@@ -1,0 +1,101 @@
+[
+  {
+    "id": "SL2",
+    "name": "ctx2-exact-match",
+    "given": "在「買了一個飯」後學過 wj06 → 糰，於相同前文「買了一個飯」再打 wj06",
+    "expect": "top1 = 糰 (learned)",
+    "learn": [["wj06", "糰", "買了一個飯"]],
+    "input": "wj06",
+    "precedingText": "買了一個飯",
+    "expectTop1": "糰",
+    "expectTop1Source": "learned"
+  },
+  {
+    "id": "SL2",
+    "name": "ctx1-suffix-match",
+    "given": "在「買了一個飯」後學過 wj06 → 糰，於 1 字相同尾前文「吃白飯」打 wj06",
+    "expect": "top1 = 糰 (learned)",
+    "learn": [["wj06", "糰", "買了一個飯"]],
+    "input": "wj06",
+    "precedingText": "吃白飯",
+    "expectTop1": "糰",
+    "expectTop1Source": "learned"
+  },
+  {
+    "id": "SL2",
+    "name": "unrelated-context-stays-default",
+    "given": "在「買了一個飯」後學過單音節 wj06 → 糰 1 次，改於無關前文「參加旅行」打 wj06",
+    "expect": "top1 = 團 (lexicon)",
+    "learn": [["wj06", "糰", "買了一個飯"]],
+    "input": "wj06",
+    "precedingText": "參加旅行",
+    "expectTop1": "團",
+    "expectTop1Source": "lexicon"
+  },
+  {
+    "id": "SL2",
+    "name": "ctx2-beats-ctx1",
+    "given": "先於「飯」學 wj06 → 摶，再於「個飯」學 wj06 → 糰，於「一個飯」打 wj06",
+    "expect": "top1 = 糰 (ctx2 優先於 ctx1)",
+    "learn": [["wj06", "摶", "飯"], ["wj06", "糰", "個飯"]],
+    "input": "wj06",
+    "precedingText": "一個飯",
+    "expectTop1": "糰",
+    "expectTop1Source": "learned"
+  },
+  {
+    "id": "SL2",
+    "name": "ctx-beats-global-multi-syllable",
+    "given": "先全域學 g4cl3 → 示好，再於「天氣」後學 g4cl3 → 嗜好，於「今天氣」打 g4cl3",
+    "expect": "top1 = 嗜好 (ctx2 優先於全域)",
+    "learn": [["g4cl3", "示好", ""], ["g4cl3", "嗜好", "天氣"]],
+    "input": "g4cl3",
+    "precedingText": "今天氣",
+    "expectTop1": "嗜好",
+    "expectTop1Source": "learned"
+  },
+  {
+    "id": "SL2",
+    "name": "multi-syllable-global-fallback",
+    "given": "在「今天」後學雙音節 w8 y94 → 她在 1 次，換無關前文「明天」打 w8 y94",
+    "expect": "top1 = 她在 (雙音節支援全域回退)",
+    "learn": [["w8 y94", "她在", "今天"]],
+    "input": "w8 y94",
+    "precedingText": "明天",
+    "expectTop1": "她在",
+    "expectTop1Source": "learned"
+  },
+  {
+    "id": "SL2",
+    "name": "punctuation-resets-context",
+    "given": "在「一個飯」後學單音節 wj06 → 糰 1 次，於「一個飯，」標點後打 wj06",
+    "expect": "top1 = 團 (標點視為無前文)",
+    "learn": [["wj06", "糰", "一個飯"]],
+    "input": "wj06",
+    "precedingText": "一個飯，",
+    "expectTop1": "團",
+    "expectTop1Source": "lexicon"
+  },
+  {
+    "id": "SL2",
+    "name": "punctuation-resets-over-preceding-cjk",
+    "given": "先於標點「。」後學 g4cl3 → 嗜好（空前文），再於「今天」後學 g4cl3 → 示好，於「今天，」後打 g4cl3",
+    "expect": "top1 = 嗜好 (標點重置前文，命中空前文而非「今天」)",
+    "learn": [["g4cl3", "嗜好", "。"], ["g4cl3", "示好", "今天"]],
+    "input": "g4cl3",
+    "precedingText": "今天，",
+    "expectTop1": "嗜好",
+    "expectTop1Source": "learned"
+  },
+  {
+    "id": "SL2",
+    "name": "ascii-does-not-store-context",
+    "given": "在英文詞「rice」後學單音節 wj06 → 糰 1 次，於「rice」後再打 wj06",
+    "expect": "top1 = 團 (ASCII 不存前文，單音節不觸發前文命中)",
+    "learn": [["wj06", "糰", "rice"]],
+    "input": "wj06",
+    "precedingText": "rice",
+    "expectTop1": "團",
+    "expectTop1Source": "lexicon"
+  }
+]

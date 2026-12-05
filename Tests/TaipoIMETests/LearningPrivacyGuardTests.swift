@@ -53,14 +53,14 @@ private let privacyRepoRoot = URL(fileURLWithPath: #filePath)
         let (control, controlURL, controlLearned) = try makeGuardSession(secure: controlFlag)
         defer { try? FileManager.default.removeItem(at: controlURL.deletingLastPathComponent()) }
         var committed = ""
-        for key in parseKeys("up{Space}{Down}{Enter}") { committed += control.handle(key).commit ?? "" }
-        #expect(committed == "音")
+        for key in parseKeys("g4cl3{Down}{Enter}") { committed += control.handle(key).commit ?? "" }
+        #expect(committed == "示好")
         let controlRecords = controlLearned()
         try #require(controlRecords.count == 1)
-        #expect(controlRecords[0] == ("up ", "音"))
+        #expect(controlRecords[0] == ("g4cl3", "示好"))
         #expect(FileManager.default.fileExists(atPath: controlURL.path))
-        for key in parseKeys("up{Space}") { _ = control.handle(key) }
-        #expect(control.markedText == "音")
+        for key in parseKeys("g4cl3") { _ = control.handle(key) }
+        #expect(control.markedText == "示好")
 
         // 2. Secure Input true on the entire buffer -> never learns, no user.json created.
         let alwaysFlag = SecureInputFlag(true)

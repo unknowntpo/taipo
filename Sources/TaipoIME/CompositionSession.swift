@@ -129,6 +129,12 @@ public final class CompositionSession {
     /// Spec 040 Behavior 6: the character before the insertion point in the client; nil when the
     /// client does not say. Asked only when nothing is composing and the trial switch decides.
     public var precedingCharacter: () -> Character? = { nil }
+    /// Spec 048 Behavior 2: text immediately before the insertion point when a composition starts;
+    /// empty when the client does not expose surrounding text (e.g. Terminal).
+    public var precedingText: () -> String = { "" }
+    /// Captured once when `buffer` transitions from empty to non-empty so marked-text updates
+    /// never shift the preceding-context window mid-composition.
+    private var compositionPrecedingText = ""
 
     public init(decoder: Decoder, isLearningEnabled: @escaping () -> Bool = { LearningSettings.isEnabled() },
                 punctuationStyle: @escaping () -> PunctuationStyle = { PunctuationSettings.current() },
@@ -260,7 +266,7 @@ public final class CompositionSession {
             return Response(consumed: true, commit: language == .en ? text + " " : text)
         case .enter:
             guard !buffer.isEmpty else { return pass() }
-            return Response(consumed: true, commit: commitShown(learnLocked: true, viaEnter: true))
+            return Response(consumed: true, commit: commitShown(learnLocked: true, blockBareASCII: true))
         case .escape:
             guard !buffer.isEmpty else { return pass() }
             // Spec 036 Behavior 10 (OD2 C): on a segment, Esc steps out one level.
@@ -281,6 +287,7 @@ public final class CompositionSession {
             wholeSentenceKeyFlags.removeLast()
             if buffer.isEmpty {
                 bufferTaintedBySecureInput = false
+                compositionPrecedingText = ""
             }
             // Spec 036 Behavior 9: a locked segment that lost a key is no longer locked.
             let keys = buffer.utf8.count
@@ -317,7 +324,7 @@ public final class CompositionSession {
             return Response(consumed: true, commit: punctuate(c))
         case .char, .other:
             guard !buffer.isEmpty else { return pass() }
-            return Response(consumed: false, commit: commitShown(learnLocked: false))
+            return Response(consumed: false, commit: commitShown(learnLocked: false, blockBareASCII: true))
         }
     }
 
@@ -420,7 +427,7 @@ public final class CompositionSession {
         guard !isSelecting, fixed.isEmpty, cursor == nil, !buffer.isEmpty, buffer != deepenedBuffer,
               !hasGeneratedForCurrentBuffer, Decoder.canDeepen(buffer) else { return false }
         deepenedBuffer = buffer
-        let deeper = decoder.decode(buffer, previousLanguage: previousLanguage, deep: true).candidates
+        let deeper = decoder.decode(buffer, previousLanguage: previousLanguage, precedingText: compositionPrecedingText, deep: true).candidates
         guard deeper.map(\.text) != candidates.map(\.text) else { return false }
         candidates = deeper
         selectedIndex = 0
@@ -434,14 +441,17 @@ public final class CompositionSession {
         return diagnostics
     }
 
-    /// Focus loss: commit what is shown (Behavior 12).
+    /// Focus loss: commit what is shown (Behavior 12; Spec 048 OD-1 Red Line B blocks bare ASCII).
     public func commitComposition() -> String? {
-        buffer.isEmpty ? nil : commitShown(learnLocked: false)
+        buffer.isEmpty ? nil : commitShown(learnLocked: false, blockBareASCII: true)
     }
 
     private func pass() -> Response { Response(consumed: false, commit: nil) }
 
     private func appendToBuffer(_ key: Character, wholeSentence: Bool, secure: Bool) {
+        if buffer.isEmpty {
+            compositionPrecedingText = String(precedingText().suffix(20))
+        }
         buffer.append(key)
         wholeSentenceKeyFlags.append(wholeSentence)
         if secure { bufferTaintedBySecureInput = true }
@@ -470,6 +480,7 @@ public final class CompositionSession {
         let text = Self.join(leading).text
         buffer = String(decoding: buffer.utf8.dropFirst(last.end), as: UTF8.self)
         previousLanguage = last.language
+        compositionPrecedingText = String((compositionPrecedingText + text).suffix(20))
         fixed = fixed.dropFirst(min(leading.count, fixed.count)).map { piece in
             var piece = piece
             piece.start -= last.end
@@ -489,6 +500,10 @@ public final class CompositionSession {
     private var tailKeys: String { String(decoding: buffer.utf8.dropFirst(tailStart), as: UTF8.self) }
     /// The language before the tail: the last locked segment's, or the one before the buffer.
     private var tailLanguage: Language? { fixed.last?.language ?? previousLanguage }
+    /// The preceding text immediately before the tail (including any locked segments).
+    private var tailPrecedingText: String {
+        fixed.isEmpty ? compositionPrecedingText : compositionPrecedingText + Self.join(fixed).text
+    }
     /// The language of the end of what is shown (Spec 002: the selected candidate's).
     private var shownLanguage: Language? {
         candidates.indices.contains(selectedIndex) ? candidates[selectedIndex].language : fixed.last?.language ?? previousLanguage
@@ -545,7 +560,8 @@ public final class CompositionSession {
         let piece = pieces[index]
         let keys = String(decoding: buffer.utf8.dropFirst(piece.start).prefix(piece.end - piece.start), as: UTF8.self)
         let before = index == 0 ? previousLanguage : pieces[index - 1].language
-        let decoded = decoder.decode(keys, previousLanguage: before).candidates
+        let piecePreceding = index == 0 ? compositionPrecedingText : (compositionPrecedingText + Self.join(Array(pieces[..<index])).text)
+        let decoded = decoder.decode(keys, previousLanguage: before, precedingText: piecePreceding).candidates
         let original = decoded.first { $0.text == piece.original }
             ?? Candidate(text: piece.original, language: piece.originalLanguage, edits: [], score: 0, source: .lexicon)
         var seen: Set<String> = [piece.original]
@@ -587,7 +603,7 @@ public final class CompositionSession {
             tail = []
             return
         }
-        let decoded = decoder.decode(keys, previousLanguage: tailLanguage).candidates
+        let decoded = decoder.decode(keys, previousLanguage: tailLanguage, precedingText: tailPrecedingText).candidates
         let text = Self.join(rest).text
         let match = decoded.first { $0.text == text }
         let segments = rest.map { Candidate.Segment(text: $0.text, language: $0.language, isTail: $0.isTail, end: $0.end - tailStart) }
@@ -638,7 +654,7 @@ public final class CompositionSession {
             syncTail()
             return
         }
-        candidates = decoder.decode(keys, previousLanguage: tailLanguage).candidates
+        candidates = decoder.decode(keys, previousLanguage: tailLanguage, precedingText: tailPrecedingText).candidates
         syncTail()
     }
 
@@ -688,7 +704,7 @@ public final class CompositionSession {
         let remainder = String(buffer.dropFirst(anchor.buffer.count))
         if remainder.isEmpty {
             let base = buffer.utf8.count <= Self.decoderMaxKeys
-                ? decoder.decode(buffer, previousLanguage: previousLanguage).candidates
+                ? decoder.decode(buffer, previousLanguage: previousLanguage, precedingText: compositionPrecedingText).candidates
                 : []
             return mergeGeneratedCandidates(anchor.texts, with: base)
         }
@@ -712,7 +728,7 @@ public final class CompositionSession {
             segments: [Candidate.Segment(text: text, language: language, isTail: false, end: buffer.utf8.count)]
         )
         guard buffer.utf8.count <= Self.decoderMaxKeys else { return [primary] }
-        let decoded = decoder.decode(buffer, previousLanguage: previousLanguage).candidates
+        let decoded = decoder.decode(buffer, previousLanguage: previousLanguage, precedingText: compositionPrecedingText).candidates
         return [primary] + decoded.filter { $0.text != text }
     }
 
@@ -810,6 +826,7 @@ public final class CompositionSession {
         cursor = nil
         wholeSentenceKeyFlags.removeAll()
         bufferTaintedBySecureInput = false
+        compositionPrecedingText = ""
         lastGenerated = nil
         chunkCache = nil
         endSelecting()
@@ -827,21 +844,29 @@ public final class CompositionSession {
     /// Spec 036 Behavior 11, 12: every commit sends what is shown. `learnLocked` (Enter, punctuation,
     /// digits and clicks at the end) also learns each locked segment; the tail candidate is learned
     /// as before Spec 036 when it is not the first (Spec 002 Behavior 8).
-    /// Spec 047 / ADR-005 Red Lines A & B: never learns when Secure Input touched the buffer or is
-    /// active at commit time, and never learns a bare single-token pure-ASCII commit submitted via Enter.
-    private func commitShown(learnLocked: Bool, learnTail: Bool = true, viaEnter: Bool = false) -> String {
+    /// Spec 047 / Spec 048 OD-1 (ADR-005 Red Lines A & B): never learns when Secure Input touched the
+    /// buffer or is active at commit time, and never learns a bare single-token pure-ASCII commit
+    /// submitted via Enter, Tab (`.other`), or focus-loss (`commitComposition()`).
+    private func commitShown(learnLocked: Bool, learnTail: Bool = true, blockBareASCII: Bool = false) -> String {
         let text = markedText
         let blockedBySecureInput = bufferTaintedBySecureInput || isSecureInput()
-        let blockedByBareASCIIEnter = viaEnter && Self.isBareSingleTokenASCII(text)
-        if isLearningEnabled(), !blockedBySecureInput, !blockedByBareASCIIEnter {
+        let blockedByBareASCII = blockBareASCII && Self.isBareSingleTokenASCII(text)
+        if isLearningEnabled(), !blockedBySecureInput, !blockedByBareASCII {
             if learnLocked {
-                for piece in fixed where piece.isLocked {
-                    learn(String(decoding: buffer.utf8.dropFirst(piece.start).prefix(piece.end - piece.start), as: UTF8.self), piece.text)
+                for (i, piece) in fixed.enumerated() where piece.isLocked {
+                    let piecePreceding = i == 0
+                        ? compositionPrecedingText
+                        : (compositionPrecedingText + Self.join(Array(fixed[..<i])).text)
+                    learn(
+                        String(decoding: buffer.utf8.dropFirst(piece.start).prefix(piece.end - piece.start), as: UTF8.self),
+                        piece.text,
+                        precedingText: piecePreceding
+                    )
                 }
             }
             if learnTail, selectedIndex != 0, candidates.indices.contains(selectedIndex),
                candidates[selectedIndex].source != .generated {
-                learn(tailKeys, candidates[selectedIndex].text)
+                learn(tailKeys, candidates[selectedIndex].text, precedingText: tailPrecedingText)
             }
         }
         previousLanguage = shownLanguage
@@ -849,10 +874,10 @@ public final class CompositionSession {
         return text
     }
 
-    private func learn(_ input: String, _ chosen: String) {
+    private func learn(_ input: String, _ chosen: String, precedingText: String) {
         onLearn?(input, chosen)
         do {
-            try decoder.learn(input: input, chosen: chosen)
+            try decoder.learn(input: input, chosen: chosen, precedingText: precedingText)
         } catch {
             diagnostics.append("learn failed: \(error)")
         }

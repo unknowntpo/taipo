@@ -807,21 +807,21 @@ func key2textLockedSegment() throws {
             wholeSentenceKey2Text: { true }
         )
 
-        // Teach the session a non-first choice for "up ": "音" instead of default "因".
-        for key in parseKeys("up{Space}{Down}{Enter}") { _ = session.handle(key) }
-        for key in parseKeys("up{Space}") { _ = session.handle(key) }
-        try #require(session.candidates.first?.text == "音")
+        // Teach the session a non-first choice for "g4cl3": "示好" instead of default "是好" (Spec 048 OD-2 multi-syllable).
+        for key in parseKeys("g4cl3{Down}{Enter}") { _ = session.handle(key) }
+        for key in parseKeys("g4cl3") { _ = session.handle(key) }
+        try #require(session.candidates.first?.text == "示好")
         try #require(session.candidates.first?.source == .learned)
 
         // Key2Text pause returns different candidates (including a duplicate of the .learned text).
-        let inserted = session.insertGenerated(["模型一", "音", "模型二"], ifBuffer: session.buffer)
+        let inserted = session.insertGenerated(["模型一", "示好", "模型二"], ifBuffer: session.buffer)
         #expect(inserted)
         #expect(session.hasGeneratedForCurrentBuffer)
         #expect(session.selectedIndex == 0)
-        #expect(session.candidates[0].text == "音")
+        #expect(session.candidates[0].text == "示好")
         #expect(session.candidates[0].source == .learned)
-        #expect(session.markedText == "音")
-        #expect(session.candidates.prefix(3).map(\.text) == ["音", "模型一", "模型二"])
+        #expect(session.markedText == "示好")
+        #expect(session.candidates.prefix(3).map(\.text) == ["示好", "模型一", "模型二"])
         #expect(session.candidates[1].source == .generated)
         #expect(session.candidates[2].source == .generated)
         let allTexts = session.candidates.map(\.text)
@@ -830,20 +830,20 @@ func key2textLockedSegment() throws {
         // Typing past and backspacing back to the anchored buffer still keeps .learned at #1.
         for key in parseKeys("su3") { _ = session.handle(key) }
         for _ in 0 ..< 3 { _ = session.handle(.backspace) }
-        #expect(session.buffer == "up ")
-        #expect(session.candidates[0].text == "音")
+        #expect(session.buffer == "g4cl3")
+        #expect(session.candidates[0].text == "示好")
         #expect(session.candidates[0].source == .learned)
-        #expect(session.candidates.prefix(3).map(\.text) == ["音", "模型一", "模型二"])
+        #expect(session.candidates.prefix(3).map(\.text) == ["示好", "模型一", "模型二"])
 
         // Pressing Enter commits the pinned .learned candidate, not Key2Text's top generated text.
-        #expect(session.handle(.enter).commit == "音")
+        #expect(session.handle(.enter).commit == "示好")
 
         // When Key2Text returns ONLY the already-learned text, candidates stay unchanged and no duplicate is added.
-        for key in parseKeys("up{Space}") { _ = session.handle(key) }
+        for key in parseKeys("g4cl3") { _ = session.handle(key) }
         try #require(session.candidates.first?.source == .learned)
-        #expect(!session.insertGenerated(["音"], ifBuffer: session.buffer))
+        #expect(!session.insertGenerated(["示好"], ifBuffer: session.buffer))
         #expect(session.hasGeneratedForCurrentBuffer)
-        #expect(session.candidates[0].text == "音")
+        #expect(session.candidates[0].text == "示好")
         #expect(session.candidates[0].source == .learned)
         #expect(Set(session.candidates.map(\.text)).count == session.candidates.count)
         _ = session.handle(.escape)
@@ -872,32 +872,32 @@ func key2textLockedSegment() throws {
             wholeSentenceKey2Text: { true }
         )
 
-        // Teach "up " -> "音".
-        for key in parseKeys("up{Space}{Down}{Enter}") { _ = session.handle(key) }
-        for key in parseKeys("up{Space}") { _ = session.handle(key) }
-        try #require(session.candidates.first?.text == "音")
+        // Teach "g4cl3" -> "示好" (Spec 048 OD-2 multi-syllable).
+        for key in parseKeys("g4cl3{Down}{Enter}") { _ = session.handle(key) }
+        for key in parseKeys("g4cl3") { _ = session.handle(key) }
+        try #require(session.candidates.first?.text == "示好")
         try #require(session.candidates.first?.source == .learned)
 
-        // Enter commit-wait skips Key2Text when #1 is already .learned and commits "音".
+        // Enter commit-wait skips Key2Text when #1 is already .learned and commits "示好".
         var called = 0
         let enterOutcome = Key2TextPolicy.finishBeforeCommit(for: .enter, session: session, cancelPause: {}) { _, _ in
             called += 1
-            return .success(.init(text: "因", helperMs: 5, roundTripMs: 6))
+            return .success(.init(text: "是好", helperMs: 5, roundTripMs: 6))
         }
         #expect(enterOutcome == .skipped)
         #expect(called == 0)
-        #expect(session.handle(.enter).commit == "音")
+        #expect(session.handle(.enter).commit == "示好")
 
         // Punctuation commit-wait also preserves .learned.
-        for key in parseKeys("up{Space}") { _ = session.handle(key) }
+        for key in parseKeys("g4cl3") { _ = session.handle(key) }
         try #require(session.candidates.first?.source == .learned)
         let punctOutcome = Key2TextPolicy.finishBeforeCommit(for: .punctuation("<"), session: session, cancelPause: {}) { _, _ in
             called += 1
-            return .success(.init(text: "因", helperMs: 5, roundTripMs: 6))
+            return .success(.init(text: "是好", helperMs: 5, roundTripMs: 6))
         }
         #expect(punctOutcome == .skipped)
         #expect(called == 0)
-        #expect(session.handle(.punctuation("<")).commit == "音，")
+        #expect(session.handle(.punctuation("<")).commit == "示好，")
 
         // Positive control: a non-.learned buffer still runs commit-wait normally.
         for key in parseKeys("su3") { _ = session.handle(key) }

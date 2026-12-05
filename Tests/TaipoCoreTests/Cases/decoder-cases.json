@@ -27,7 +27,7 @@
   {"id": "B6", "name": "tie-prev-en", "input": "up ", "previousLanguage": "en", "expectTop1": "up"},
   {"id": "B6", "name": "tie-no-hint", "input": "up ", "expectTop1": "因", "note": "D3：無 hint 預設 zh"},
   {"id": "B7", "name": "learn-literal", "learn": [["teh", "teh"]], "input": "teh", "expectTop1": "teh", "note": "學習前為 the（見 en-transpose）"},
-  {"id": "B7", "name": "learn-lexicon-word", "learn": [["ji3", "婐"]], "input": "ji3", "expectTop1": "婐", "note": "選過的詞庫詞排第一（學習前為 我）"},
+  {"id": "B7", "name": "learn-lexicon-word", "learn": [["g4cl3", "示好"]], "input": "g4cl3", "expectTop1": "示好", "note": "選過的雙字詞庫詞排第一（學習前為 是好；單音節全域升格門檻見 Spec 048 OD-2）"},
   {"id": "B7", "name": "user-word-fuzzy", "learn": [["taipo", "taipo"]], "input": "taipi", "expectInTop3": ["taipo"], "note": "新字進入模糊匹配；o 鄰 i"},
   {"id": "B7", "name": "user-word-control", "input": "taipi", "expectAbsent": ["taipo"], "note": "未學習時不存在（對照 user-word-fuzzy）"},
   {"id": "B8", "name": "literal-always", "input": "qqqqq", "expectInCandidates": ["qqqqq"]},

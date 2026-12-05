@@ -403,7 +403,7 @@ Owner 問：「有辦法 Tab 來自動更正補全嗎？」以下是分析與決
 測試計畫的 case file 在 Stage 1 建立（見「Test plan」）。Example 的字以 Stage 1 E1-1 擷取的實際分段為準；下列以 E1-1 實測的「他在｜公園｜三｜不」描述（4 個可停的段）。「情境 A 的按鍵」指 `w8{Space}y94ej/{Space}m06n041j4`。「learn 紀錄」指測試注入、記錄每次 `learn(input:chosen:)` 呼叫的紀錄。每個 ID 只屬於一個 Stage（見上表）。
 
 ### Behavior
-- CE1：具名測試（case file）：段列表。情境 A 的 buffer 有 4 個可停的段（他在｜公園｜三｜不）；單一詞（`ji3` → 一段，範圍整個 buffer）；`.learned` 候選（先學 `up␣` → 音）只有一段。
+- CE1：具名測試（case file）：段列表。情境 A 的 buffer 有 4 個可停的段（他在｜公園｜三｜不）；單一詞（`ji3` → 一段，範圍整個 buffer）；`.learned` 候選（先學 `g4cl3` → 示好）只有一段。
 - CE2：具名測試（case file）：← 的邊界。結尾按 ← 1、2、3、4、5 次，段游標依序是不、三、公園、他在、他在（第 4 與第 5 次兩側）。→ 從他在按 4 次回到結尾，第 5 次仍在結尾。全程 `consumed == true`、`commit == nil`、buffer 不變。
 - CE3：具名測試：段候選。段游標在「他在」按 ↓：段候選第一個是「他在」，清單含「她在」，不含 `.literal` 與 `.partial`；組字區只有第一段改變。
 - CE4：具名測試（case file）：情境 A 步驟 9–10。`↓` `2` 後 `commit == nil`，組字區「她在公園三不」；Enter 送出「她在公園三不」。
@@ -473,7 +473,7 @@ Stage 1 實作者的決定（2026-11-30）：CE 的 case row 放在新檔 `Tests
 | --- | --- | --- | --- |
 | CE1 | sentence-segments | `w8{Space}y94ej/{Space}m06n041j4` | 組字區 = 他在公園三不; 段 = 他在｜公園｜三｜不; 段游標 = 結尾 |
 | CE1 | single-word-one-segment | `ji3` | 段 = 我; 段游標 = 結尾 |
-| CE1 | learned-one-segment | `up{Space}{Down}{Enter}up{Space}` | 送出 = `音`; 段 = 音 |
+| CE1 | learned-one-segment | `g4cl3{Down}{Enter}g4cl3` | 送出 = `示好`; 段 = 示好 |
 | CE1 | down-at-end-follows-candidate | `w8{Space}y94ej/{Space}m06n041j4{Down}` | 組字區 = 他在公園散步; 段 = 他在｜公園｜散步; 段游標 = 結尾 |
 | CE2 | left-1 | `w8{Space}y94ej/{Space}m06n041j4{Left}` | 組字區 = 他在公園三不; 送出 = （無）; 最後一鍵被吃掉; 段游標 = 第 3 段 |
 | CE2 | left-3 | `w8{Space}y94ej/{Space}m06n041j4{Left}{Left}{Left}` | 組字區 = 他在公園三不; 送出 = （無）; 最後一鍵被吃掉; 段游標 = 第 1 段 |
@@ -484,8 +484,8 @@ Stage 1 實作者的決定（2026-11-30）：CE 的 case row 放在新檔 `Tests
 | CE2 | right-5-stays-end | `w8{Space}y94ej/{Space}m06n041j4{Left}{Left}{Left}{Left}{Right}{Right}{Right}{Right}{Right}` | 組字區 = 他在公園三不; 送出 = （無）; 最後一鍵被吃掉; 段游標 = 結尾 |
 | CE4 | pick-keeps-composition | `w8{Space}y94ej/{Space}m06n041j4{Left}{Left}{Left}{Left}{Down}2` | 組字區 = 她在公園三不; 送出 = （無）; 段游標 = 第 0 段; 鎖定段 = 0; 不在選字狀態 |
 | CE4 | pick-then-enter | `w8{Space}y94ej/{Space}m06n041j4{Left}{Left}{Left}{Left}{Down}2{Enter}` | 組字區 = （空）; 送出 = `她在公園三不`; 學習 `w8␣y94`→她在 |
-| CE13 | cursor-moves-do-not-learn | `up{Space}{Down}{Left}{Right}{Esc}up{Space}` | 組字區 = 因; 送出 = （無）; 不學習 |
-| CE13 | enter-learns-control | `up{Space}{Down}{Left}{Right}{Enter}up{Space}` | 組字區 = 音; 送出 = `音`; 學習 `up␣`→音 |
+| CE13 | cursor-moves-do-not-learn | `g4cl3{Down}{Left}{Right}{Esc}g4cl3` | 組字區 = 是好; 送出 = （無）; 不學習 |
+| CE13 | enter-learns-control | `g4cl3{Down}{Left}{Right}{Enter}g4cl3` | 組字區 = 示好; 送出 = `示好`; 學習 `g4cl3`→示好 |
 | CE14 | left-right-empty-pass | `{Left}{Right}` | 送出 = （無）; 最後一鍵交給 App |
 | CE14 | left-composing-consumed | `ji3{Left}` | 送出 = （無）; 最後一鍵被吃掉 |
 | CE19 | backspace-tail-key-keeps-lock | `w8{Space}y94ej/{Space}m06{Left}{Left}{Down}2{BS}` | 段游標 = 結尾; 鎖定段 = 0 |

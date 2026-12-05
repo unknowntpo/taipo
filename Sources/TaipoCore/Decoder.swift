@@ -100,9 +100,9 @@ public final class Decoder {
 
     public var diagnostics: [String] { user.diagnostics }
 
-    public init(lexicon: Lexicon, userDictionaryURL: URL) throws {
+    public init(lexicon: Lexicon, userDictionaryURL: URL, now: @escaping () -> Date = Date.init) throws {
         self.lexicon = lexicon
-        user = UserDictionary(url: userDictionaryURL)
+        user = UserDictionary(url: userDictionaryURL, now: now)
         rebuildUserTries()
     }
 
@@ -119,13 +119,13 @@ public final class Decoder {
         (retryMinKeys...retryMaxKeys).contains(input.utf8.count)
     }
 
-    public func candidates(for input: String, previousLanguage: Language?) -> [Candidate] {
-        decode(input, previousLanguage: previousLanguage).candidates
+    public func candidates(for input: String, previousLanguage: Language?, precedingText: String = "") -> [Candidate] {
+        decode(input, previousLanguage: previousLanguage, precedingText: precedingText).candidates
     }
 
     /// `deep: true` (Spec 006) may retry with one more edit; it is meant for a pause in typing,
     /// not for every keystroke (a 6–24-key retry costs tens of milliseconds).
-    public func decode(_ input: String, previousLanguage: Language?, deep: Bool = false) -> DecodeResult {
+    public func decode(_ input: String, previousLanguage: Language?, precedingText: String = "", deep: Bool = false) -> DecodeResult {
         if input.isEmpty { return DecodeResult(candidates: [], fuzzyEnabled: false, maxEdits: 0) }
         let literal = Candidate(text: input, language: .en, edits: [], score: -.infinity, source: .literal)
         guard input.count <= Decoder.maxKeys else {
@@ -141,9 +141,9 @@ public final class Decoder {
             budget += 1
             ordered = ranked(input, previousLanguage: previousLanguage, budget: budget, maxMissing: 1)
         }
-        if let chosen = user.choices[input] {
-            ordered.removeAll { $0.text == chosen }
-            ordered.insert(Candidate(text: chosen, language: Decoder.language(of: chosen), edits: [], score: 0, source: .learned), at: 0)
+        if let learned = user.bestMatch(keys: input, precedingText: precedingText) {
+            ordered.removeAll { $0.text == learned.text }
+            ordered.insert(Candidate(text: learned.text, language: learned.language, edits: [], score: 0, source: .learned), at: 0)
         }
         var seen = Set<String>()
         ordered = ordered.filter { seen.insert($0.text).inserted }
@@ -187,15 +187,69 @@ public final class Decoder {
         return top.language == .zh && top.edits.isEmpty && top.source != .literal
     }
 
-    public func learn(input: String, chosen: String) throws {
+    @discardableResult
+    public func learn(input: String, chosen: String, precedingText: String = "") throws -> PersonalMemoryRecordResult {
         defer { rebuildUserTries() }
-        try user.record(input: input, chosen: chosen, newWord: newUserWord(input: input, chosen: chosen))
+        return try user.record(
+            keys: input,
+            text: chosen,
+            precedingText: precedingText,
+            language: Decoder.language(of: chosen),
+            newWord: newUserWord(input: input, chosen: chosen)
+        )
     }
 
-    /// Spec 010: forgets every learned choice and word in memory; the file is the caller's job.
+    @discardableResult
+    public func addManualEntry(keys: String, contextPrefix: String = "", text: String, language: Language) throws -> PersonalEntry {
+        defer { rebuildUserTries() }
+        return try user.addManualEntry(
+            keys: keys,
+            contextPrefix: contextPrefix,
+            text: text,
+            language: language,
+            newWord: newUserWord(input: keys, chosen: text)
+        )
+    }
+
+    @discardableResult
+    public func forget(entryID: UUID, addTombstone: Bool = false) throws -> Bool {
+        defer { rebuildUserTries() }
+        return try user.forget(entryID: entryID, addTombstone: addTombstone)
+    }
+
+    @discardableResult
+    public func removeTombstone(id: UUID) throws -> Bool {
+        try user.removeTombstone(id: id)
+    }
+
+    public func listPersonalEntries() -> [PersonalEntry] {
+        user.listEntries()
+    }
+
+    public func listPersonalTombstones() -> [PersonalTombstone] {
+        user.listTombstones()
+    }
+
+    public var hasPreservedPersonalData: Bool {
+        user.hasPreservedData
+    }
+
+    /// Spec 010 / Spec 048 OD-3: clears auto-learned choices and words in memory while preserving manual entries and tombstones.
     public func clearUserDictionary() {
-        user.clear()
+        try? user.clearAutoEntries(persist: false)
         rebuildUserTries()
+    }
+
+    /// Spec 048 OD-3 secondary reset: clears all personal entries (auto + manual), words, and tombstones in memory.
+    public func resetAllUserDictionary() {
+        try? user.resetAll(persist: false)
+        rebuildUserTries()
+    }
+
+    /// Spec 048 SL12: applies an ID/opcode-only cross-process sync event to memory and rewrites disk atomically.
+    public func applySyncEvent(_ event: PersonalMemorySyncEvent, persist: Bool = true) throws {
+        defer { rebuildUserTries() }
+        try user.applySyncEvent(event, persist: persist)
     }
 
     public func explain(_ input: String, previousLanguage: Language?) -> String {

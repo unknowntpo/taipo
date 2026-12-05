@@ -44,6 +44,9 @@ final class SettingsModel: ObservableObject {
         didSet { PunctuationSettings.setHalfWidthAfterASCII(punctuationHalfWidthAfterASCII) }
     }
     @Published var learnedCount = UserDictionaryStore.entryCount()
+    @Published var autoCount = UserDictionaryStore.autoEntryCount()
+    @Published var entries: [PersonalEntry] = UserDictionaryStore.listEntries()
+    @Published var tombstones: [PersonalTombstone] = UserDictionaryStore.listTombstones()
     @Published var clearMessage = ""
 
     var key2textStatus: String {
@@ -54,15 +57,70 @@ final class SettingsModel: ObservableObject {
         Key2TextSettings.activeTypingSummary(enabled: key2text, missing: key2textMissing)
     }
 
-    /// Spec 010: move user.json to the Trash and tell the input method to forget it.
+    var manualCount: Int {
+        entries.filter { $0.origin == .manual }.count
+    }
+
+    func refreshPersonalMemory() {
+        entries = UserDictionaryStore.listEntries()
+        tombstones = UserDictionaryStore.listTombstones()
+        learnedCount = UserDictionaryStore.entryCount()
+        autoCount = UserDictionaryStore.autoEntryCount()
+    }
+
+    /// Spec 010 / Spec 048 OD-3: clear all auto-learned entries while preserving manual entries and tombstones.
     func clearLearning() {
         do {
+            let hadPreserved = !tombstones.isEmpty || manualCount > 0
             try UserDictionaryStore.clear()
-            clearMessage = "已清除（檔案已移到垃圾桶）"
+            clearMessage = hadPreserved
+                ? "已清除自動學習紀錄（已保留手動詞條與不再學習清單）"
+                : "已清除（檔案已移到垃圾桶）"
         } catch {
             clearMessage = "清除失敗：\(error.localizedDescription)"
         }
-        learnedCount = UserDictionaryStore.entryCount()
+        refreshPersonalMemory()
+    }
+
+    /// Spec 048 OD-3 secondary action: reset everything including manual entries and tombstones.
+    func resetAllLearning() {
+        do {
+            try UserDictionaryStore.resetAll()
+            clearMessage = "已全部重置（檔案已移到垃圾桶）"
+        } catch {
+            clearMessage = "重置失敗：\(error.localizedDescription)"
+        }
+        refreshPersonalMemory()
+    }
+
+    /// Spec 048 SL5: forget one entry, optionally adding a "never learn" tombstone.
+    func forget(_ entry: PersonalEntry, addTombstone: Bool) {
+        do {
+            let removed = try UserDictionaryStore.forget(entryID: entry.id, addTombstone: addTombstone)
+            if removed {
+                clearMessage = addTombstone ? "已遺忘並加入不再學習清單" : "已遺忘單筆紀錄"
+            } else {
+                clearMessage = "操作失敗：找不到該筆紀錄，已重新整理清單"
+            }
+        } catch {
+            clearMessage = "操作失敗：\(error.localizedDescription)"
+        }
+        refreshPersonalMemory()
+    }
+
+    /// Spec 048 SL5: remove one "never learn" tombstone so automatic learning resumes for that pair.
+    func removeTombstone(_ tombstone: PersonalTombstone) {
+        do {
+            let removed = try UserDictionaryStore.removeTombstone(id: tombstone.id)
+            if removed {
+                clearMessage = "已移除不再學習項目"
+            } else {
+                clearMessage = "操作失敗：找不到該筆不再學習項目，已重新整理清單"
+            }
+        } catch {
+            clearMessage = "操作失敗：\(error.localizedDescription)"
+        }
+        refreshPersonalMemory()
     }
 }
 
@@ -70,6 +128,7 @@ struct SettingsView: View {
     @StateObject private var model = SettingsModel()
     @StateObject private var voice = VoiceModel()
     @State private var confirmingClear = false
+    @State private var confirmingResetAll = false
 
     var body: some View {
         Form {
@@ -99,15 +158,68 @@ struct SettingsView: View {
             }
             Section("學習") {
                 Toggle("記住我的選擇", isOn: $model.learning)
-                Text("開啟時，選了不是第一名的字，下次同樣的按鍵會優先排它，並存到 ~/Library/Application Support/Taipo/user.json。關閉後完全不記錄、不寫檔。切換立即生效。")
+                Text("開啟時，選了不是第一名的字會依前文記錄至 ~/Library/Application Support/Taipo/user.json，自動紀錄會隨 14 天半衰期自然淡出；密碼欄與登入框單詞絕不自動記錄。關閉後完全不記錄、不寫檔。")
                     .font(.caption).foregroundStyle(.secondary)
                 HStack {
-                    LabeledContent("目前紀錄", value: "\(model.learnedCount) 筆")
+                    LabeledContent("目前紀錄", value: "\(model.entries.count) 筆（自動 \(model.autoCount)／手動 \(model.manualCount)），不再學習 \(model.tombstones.count) 筆")
                     Button("清除學習紀錄…", role: .destructive) { confirmingClear = true }
-                        .disabled(model.learnedCount == 0)
+                        .disabled(model.autoCount == 0 && model.learnedCount == 0)
+                    Button("全部重置…", role: .destructive) { confirmingResetAll = true }
+                        .disabled(model.entries.isEmpty && model.tombstones.isEmpty && model.learnedCount == 0)
                 }
                 if !model.clearMessage.isEmpty {
                     Text(model.clearMessage).font(.caption).foregroundStyle(.secondary)
+                }
+                if !model.entries.isEmpty {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 6) {
+                            ForEach(model.entries) { entry in
+                                HStack(spacing: 8) {
+                                    Text(entry.text).fontWeight(.medium)
+                                    Text(entry.origin == .manual ? "手動" : "自動")
+                                        .font(.caption2)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(entry.origin == .manual ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.15))
+                                        .clipShape(Capsule())
+                                    Text(entry.keys)
+                                        .font(.caption.monospaced())
+                                        .foregroundStyle(.secondary)
+                                    Text(entry.contextPrefix.isEmpty ? "全域" : "前文：\(entry.contextPrefix)")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    Spacer()
+                                    Text(entry.lastUsedAt.formatted(date: .abbreviated, time: .shortened))
+                                        .font(.caption2)
+                                        .foregroundStyle(.tertiary)
+                                    Button("忘記") { model.forget(entry, addTombstone: false) }
+                                        .buttonStyle(.borderless)
+                                        .font(.caption)
+                                    Button("不再學習", role: .destructive) { model.forget(entry, addTombstone: true) }
+                                        .buttonStyle(.borderless)
+                                        .font(.caption)
+                                }
+                                .padding(.vertical, 2)
+                            }
+                        }
+                    }
+                    .frame(maxHeight: 220)
+                }
+                if !model.tombstones.isEmpty {
+                    DisclosureGroup("不再學習清單（\(model.tombstones.count) 筆）") {
+                        ForEach(model.tombstones) { tombstone in
+                            HStack(spacing: 8) {
+                                Text(tombstone.text).fontWeight(.medium)
+                                Text(tombstone.keys)
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Button("移除") { model.removeTombstone(tombstone) }
+                                    .buttonStyle(.borderless)
+                                    .font(.caption)
+                            }
+                        }
+                    }
                 }
             }
             Section("標點") {
@@ -118,13 +230,18 @@ struct SettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
-        .confirmationDialog("清除 \(model.learnedCount) 筆學習紀錄？", isPresented: $confirmingClear) {
-            Button("清除", role: .destructive) { model.clearLearning() }
+        .confirmationDialog("清除 \(model.autoCount) 筆自動學習紀錄？", isPresented: $confirmingClear) {
+            Button("清除自動紀錄", role: .destructive) { model.clearLearning() }
         } message: {
-            Text("user.json 會移到垃圾桶，需要時可以從垃圾桶復原。輸入法立即回到沒學過的排序。")
+            Text("會清除所有自動學習紀錄並保留手動詞條與「不再學習」清單（若無手動詞條與不再學習項目，會將 user.json 移到垃圾桶）。")
+        }
+        .confirmationDialog("全部重置（含手動詞條與不再學習清單）？", isPresented: $confirmingResetAll) {
+            Button("全部重置", role: .destructive) { model.resetAllLearning() }
+        } message: {
+            Text("user.json 會整個移到垃圾桶，自動紀錄、手動詞條與不再學習清單都會清空。")
         }
         .onAppear {
-            model.learnedCount = UserDictionaryStore.entryCount()
+            model.refreshPersonalMemory()
             voice.refreshAvailability()
         }
         .formStyle(.grouped)

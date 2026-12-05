@@ -99,7 +99,7 @@ SCOWL 原始資料：`en-wl/wordlist` 分支 `v2`，commit `1e5b7d3`（2026-06-2
 4. **模糊匹配**：編輯類型有四種，每次在上限中算 1 次：鄰鍵替換（MacBook ANSI 配置上下左右相鄰）、相鄰對調、多按一鍵、少按一鍵。非相鄰替換只能用刪除＋插入表示（成本 2）。編輯上限依輸入鍵數：1–2 鍵為 0、3–5 鍵為 1、6 鍵以上為 2。
 5. **排序**：`score = log(詞頻) − 編輯懲罰`；中文多詞段時為各段 log 詞頻相加。相鄰對調的懲罰是其他編輯的 0.8 倍：它是快打最常見的錯，也用來打破 SCOWL 級別同分（the／ten）。同語言中，0 編輯的合法詞永遠排在所有修正候選之前。
 6. **語言判斷**：只有一種語言有 0 編輯候選時，該語言全部排在前面；兩種都有時，`previousLanguage` 那一種在前，沒有 hint 時預設 `zh`（D3）；兩種都沒有時，依分數交錯排序。
-7. **使用者字典**：`learn(input:chosen:)` 之後：(a) 同樣輸入時 `chosen` 排第一；(b) `chosen` 若不在詞庫中，就成為使用者詞，參與之後的模糊匹配。資料以 JSON 原子寫入指定路徑，重啟後仍存在。
+7. **使用者字典**：`learn(input:chosen:)` 之後：(a) 同樣輸入時 `chosen` 排第一（Spec 048 修訂：個人記憶改為純 CJK 前文綁定並具 14 天半衰期時間衰減；多音節詞與英文詞立即可全域回退，單音節中文字於相符前文立即排第一，須跨日反覆選取 `distinctDays ≥ 2 && count ≥ 3` 或手動加入始升格全域回退）；(b) `chosen` 若不在詞庫中，就成為使用者詞，參與之後的模糊匹配。資料以 JSON 原子寫入指定路徑，重啟後仍存在。
 8. **原文保底**：原始輸入（英文字面）一定是候選之一，讓使用者永遠能送出自己打的內容。
 9. **拼法變體**：英文詞庫讀取 SCOWL 行首的拼法標記，決定該行原形（head word）是否進詞庫、以什麼 size 進。美式（`A`）或不分地區（`_`）且變體等級 ≤ 1 的字，以該行 size 進詞庫。英式（`B`、`Z`）且等級 ≤ 1 的字，以 size + 5 進詞庫（D5）。等級 ≥ 2 的變體（例如 `A-: advertize`、`Bv: connexion`、`B=: encyclopaedia`）不進詞庫。只標 `C`（加拿大）或 `D`（澳洲）的字不進詞庫（例如 `C: yogourt`、`Av Bv D: verandah`）。詞性後的語意標記 `{…}`（例如 `_: so <av> {:1}`、`A C: curb <n> {street edge}: curbs`）不影響讀取；沒有拼法標記的行也一樣（例如 `genius <n> {brilliance}`）。詞性後帶用語標記 `(vulgar-N)` 或 `(offensive-N)` 的行，整行不進詞庫，原形與行內形式都不收（例如 `A: asshole <n> (vulgar-1)`、`B: arsehole <n> (vulgar-1)`、`_: shit <v> (vulgar-1)`，見 D6）。拼法標記對原形的規則與 SCOWL 預設美式字表 `word-list 60 A 1` 相同，再加上英式非變體字；用語標記這條是本專案自己的規則。拼法標記的規則只管原形；屈折形與衍生形還不照這條規則，見 Non-goals 的「英文屈折形的變體等級」。
 
@@ -169,7 +169,7 @@ SCOWL 原始資料：`en-wl/wordlist` 分支 `v2`，commit `1e5b7d3`（2026-06-2
 | B6 | tie-prev-en | `up␣` | en | — | top1 = up |
 | B6 | tie-no-hint | `up␣` | — | — | top1 = 因 |
 | B7 | learn-literal | `teh` | — | teh→teh | top1 = teh |
-| B7 | learn-lexicon-word | `ji3` | — | ji3→婐 | top1 = 婐 |
+| B7 | learn-lexicon-word | `g4cl3` | — | g4cl3→示好 | top1 = 示好 |
 | B7 | user-word-fuzzy | `taipi` | — | taipo→taipo | top3 ∋ taipo |
 | B7 | user-word-control | `taipi` | — | — | ∌ taipo |
 | B8 | literal-always | `qqqqq` | — | — | ∋ qqqqq |
