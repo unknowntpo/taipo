@@ -217,7 +217,7 @@
     "id": "QW18",
     "name": "short-rule-49-frames",
     "given": "49 框格：10 框格 −45 dBFS、39 框格 −52 dBFS（短錄音規則）",
-    "expect": "1 個請求（只看 −50 dBFS）",
+    "expect": "1 個請求（高於雜訊底＋6 dB 且高於 −50 dBFS）",
     "signal": [
       [
         "const",
@@ -313,7 +313,33 @@
       ]
     ],
     "expectRequests": 1,
-    "expectSpeechFrames": 30,
+    "expectSpeechFrames": 10,
+    "expectRequired": 8
+  },
+  {
+    "id": "QW18",
+    "name": "short-noise-with-click",
+    "given": "35 框格（0.7 秒）：−42 dBFS 環境底噪中夾雜 2 框格（40 ms）−20 dBFS 按鍵聲（HW17）",
+    "expect": "0 個請求（底噪低於雜訊底＋6 dB，孤立按鍵聲低於 80 ms）",
+    "signal": [
+      [
+        "const",
+        15,
+        -42
+      ],
+      [
+        "const",
+        2,
+        -20
+      ],
+      [
+        "const",
+        18,
+        -42
+      ]
+    ],
+    "expectRequests": 0,
+    "expectSpeechFrames": 0,
     "expectRequired": 8
   },
   {
@@ -570,6 +596,47 @@
         19300
       ]
     ]
+  },
+  {
+    "id": "QW9",
+    "name": "trim-ignores-trailing-click",
+    "given": "4.74 秒：2 秒人聲（−20）＋1.5 秒靜音（−45）＋40 ms 放鍵聲（−20）＋0.2 秒尾段（HW17）",
+    "expect": "1 段，樣本 12,800..<51,200（孤立放鍵聲被剔除，不拉長尾段靜音）",
+    "signal": [
+      [
+        "const",
+        50,
+        -45
+      ],
+      [
+        "const",
+        100,
+        -20
+      ],
+      [
+        "const",
+        75,
+        -45
+      ],
+      [
+        "const",
+        2,
+        -20
+      ],
+      [
+        "const",
+        10,
+        -45
+      ]
+    ],
+    "expectRequests": 1,
+    "expectChunks": [
+      [
+        12800,
+        38400
+      ]
+    ],
+    "expectSpeechFrames": 100
   },
   {
     "id": "QW4",
@@ -1080,6 +1147,162 @@
       [
         96160,
         143840
+      ]
+    ]
+  },
+  {
+    "id": "QW4",
+    "name": "long-pause-trailing-click-single-chunk",
+    "given": "10.44 秒：4 秒人聲＋6 秒底噪停頓＋40 ms 放鍵聲＋0.2 秒尾段（HW17）",
+    "expect": "1 段，樣本 0..<70,400（不產生純雜訊第二段）",
+    "signal": [
+      [
+        "const",
+        10,
+        -45
+      ],
+      [
+        "const",
+        200,
+        -20
+      ],
+      [
+        "const",
+        300,
+        -45
+      ],
+      [
+        "const",
+        2,
+        -20
+      ],
+      [
+        "const",
+        10,
+        -45
+      ]
+    ],
+    "expectRequests": 1,
+    "expectChunks": [
+      [
+        0,
+        70400
+      ]
+    ],
+    "expectSpeechFrames": 200
+  },
+  {
+    "id": "QW4",
+    "name": "press-and-release-clicks-single-chunk",
+    "given": "10.18 秒：40 ms 按鍵聲＋3 秒停頓＋4 秒人聲＋2.8 秒停頓＋40 ms 放鍵聲（HW17）",
+    "expect": "1 段，樣本 47,040..<117,440（前後按鍵聲皆剔除）",
+    "signal": [
+      [
+        "const",
+        5,
+        -45
+      ],
+      [
+        "const",
+        2,
+        -20
+      ],
+      [
+        "const",
+        150,
+        -45
+      ],
+      [
+        "const",
+        200,
+        -20
+      ],
+      [
+        "const",
+        140,
+        -45
+      ],
+      [
+        "const",
+        2,
+        -20
+      ],
+      [
+        "const",
+        10,
+        -45
+      ]
+    ],
+    "expectRequests": 1,
+    "expectChunks": [
+      [
+        47040,
+        70400
+      ]
+    ],
+    "expectSpeechFrames": 200
+  },
+  {
+    "id": "QW4",
+    "name": "hard-cut-drops-3-frame-tail-chunk",
+    "given": "10.06 秒；5–10 秒內無非人聲框格，10 秒硬切後尾段僅 3 框格（60 ms，低於 4 框格下限）（HW17）",
+    "expect": "1 段，樣本 0..<160,000（尾段不足 80 ms 不送出）",
+    "signal": [
+      [
+        "const",
+        100,
+        -30
+      ],
+      [
+        "const",
+        60,
+        -80
+      ],
+      [
+        "const",
+        343,
+        -30
+      ]
+    ],
+    "expectRequests": 1,
+    "expectChunks": [
+      [
+        0,
+        160000
+      ]
+    ]
+  },
+  {
+    "id": "QW4",
+    "name": "hard-cut-keeps-4-frame-tail-chunk",
+    "given": "10.08 秒；5–10 秒內無非人聲框格，10 秒硬切後尾段有 4 框格（80 ms）（HW17）",
+    "expect": "2 段，樣本 0..<160,000 與 160,000..<161,280",
+    "signal": [
+      [
+        "const",
+        100,
+        -30
+      ],
+      [
+        "const",
+        60,
+        -80
+      ],
+      [
+        "const",
+        344,
+        -30
+      ]
+    ],
+    "expectRequests": 2,
+    "expectChunks": [
+      [
+        0,
+        160000
+      ],
+      [
+        160000,
+        1280
       ]
     ]
   }

@@ -88,7 +88,17 @@ while true {
         }
         let start = VoiceHelperRuntime.monotonicMs()
         let model = weights.model
-        let text = samples.isEmpty ? "" : model.generate(audio: MLXArray(samples), context: context, language: language).text
+        let text: String
+        if samples.isEmpty {
+            text = ""
+        } else {
+            let audio = MLXArray(samples)
+            text = QwenContextEchoGuard.transcribeWithEchoRetry(
+                context: context,
+                initial: { model.generate(audio: audio, context: context, language: language).text },
+                retryEmpty: { model.generate(audio: audio, context: "", language: language).text }
+            )
+        }
         let ms = VoiceHelperRuntime.monotonicMs() - start
         guard text.utf8.count <= VoiceHelperFrame.maxTextBytes else {
             VoiceHelperRuntime.respond(channel, id: header.requestID, .error(.transcriptionFailed))

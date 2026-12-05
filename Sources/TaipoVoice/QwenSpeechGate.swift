@@ -13,11 +13,16 @@ public enum QwenSpeechGate {
     public static let absoluteDB = -50.0
     public static let relativeDB = 10.0
     public static let floorPercentile = 10.0
-    /// 1.0 s. Below it the floor cannot be estimated: the absolute threshold and the spread rule apply.
+    /// 1.0 s. Below it the short-recording rule applies (Spec 045 HW17): when spread >=
+    /// `minimumSpreadDB`, frames must exceed both `floor + minimumSpreadDB` and `absoluteDB`.
     public static let shortRecordingFrames = 50
     public static let minimumSpreadDB = 6.0
     /// 150 ms rounded up to whole frames: 8 frames (160 ms).
     public static let minimumSpeechFrames = 8
+    /// 80 ms (4 frames): shortest contiguous speech island retained after click/impulse rejection
+    /// (Spec 045 HW17). Rejects 20–60 ms mechanical key-press/release clicks (1–3 frames) before
+    /// computing trim bounds and requires at least this many speech frames per emitted chunk.
+    public static let minimumIslandFrames = 4
     /// 200 ms kept before the first and after the last speech frame.
     public static let padSamples = 3_200
     /// 10 s per `transcribe` request.
@@ -60,15 +65,16 @@ public enum QwenSpeechGate {
             return Decision(speech: [], frameDB: [], speechFrames: 0, requiredFrames: 1, range: nil)
         }
         let floor = percentile(db, floorPercentile)
-        let speech: [Bool]
+        let rawSpeech: [Bool]
         if db.count >= shortRecordingFrames {
-            speech = db.map { $0 > floor + relativeDB && $0 > absoluteDB }
+            rawSpeech = db.map { $0 > floor + relativeDB && $0 > absoluteDB }
         } else if (db.max() ?? floor) - floor >= minimumSpreadDB {
-            speech = db.map { $0 > absoluteDB }
+            rawSpeech = db.map { $0 > floor + minimumSpreadDB && $0 > absoluteDB }
         } else {
-            speech = [Bool](repeating: false, count: db.count)
+            rawSpeech = [Bool](repeating: false, count: db.count)
         }
         let required = min(minimumSpeechFrames, max(1, (db.count + 1) / 2))
+        let speech = filterShortIslands(rawSpeech, minFrames: min(minimumIslandFrames, required))
         let count = speech.filter { $0 }.count
         var range: Range<Int>?
         if count >= required, let first = speech.firstIndex(of: true), let last = speech.lastIndex(of: true) {
@@ -77,10 +83,29 @@ public enum QwenSpeechGate {
         return Decision(speech: speech, frameDB: db, speechFrames: count, requiredFrames: required, range: range)
     }
 
+    /// Zeros out contiguous `true` runs shorter than `minFrames` so isolated 20–60 ms mechanical
+    /// key clicks cannot stretch trim bounds across silent pauses (Spec 045 HW17).
+    static func filterShortIslands(_ raw: [Bool], minFrames: Int) -> [Bool] {
+        guard minFrames > 1, !raw.isEmpty else { return raw }
+        var out = [Bool](repeating: false, count: raw.count)
+        var i = 0
+        while i < raw.count {
+            guard raw[i] else { i += 1; continue }
+            var j = i
+            while j < raw.count, raw[j] { j += 1 }
+            if j - i >= minFrames {
+                for k in i ..< j { out[k] = true }
+            }
+            i = j
+        }
+        return out
+    }
+
     /// Behavior 6: the sample ranges to send, in order; empty when the gate rejects the recording.
     /// Each range is at most `maxChunkSamples`. Past the first 5 s of a chunk, it ends at the middle of
     /// the quietest non-speech frame that lies wholly within its first 10 s; with no such frame it ends
-    /// at 10 s. A range with no speech frame of the whole-recording mask is not sent.
+    /// at 10 s. A range with fewer than `min(minimumIslandFrames, decision.requiredFrames)` speech
+    /// frames of the whole-recording mask is not sent (Spec 045 HW17).
     public static func chunks(_ samples: [Float]) -> [Range<Int>] {
         chunks(samples, decision: decide(samples))
     }
@@ -109,10 +134,17 @@ public enum QwenSpeechGate {
             spans.append(start ..< cut)
             start = cut
         }
+        let minChunkSpeech = min(minimumIslandFrames, decision.requiredFrames)
         return spans.filter { span in
             let f0 = span.lowerBound / frameSamples
             let f1 = min(decision.speech.count, (span.upperBound + frameSamples - 1) / frameSamples)
-            return f0 < f1 && decision.speech[f0 ..< f1].contains(true)
+            guard f0 < f1 else { return false }
+            var speechCount = 0
+            for f in f0 ..< f1 where decision.speech[f] {
+                speechCount += 1
+                if speechCount >= minChunkSpeech { return true }
+            }
+            return false
         }
     }
 

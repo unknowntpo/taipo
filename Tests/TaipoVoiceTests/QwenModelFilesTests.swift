@@ -221,11 +221,13 @@ struct QwenModelFilesTests {
         #expect(!code.contains("decisionScores") && !code.contains("case .score"))
         #expect(!code.contains("memoryLimit") && !code.contains("800_000_000"))
         #expect(!code.contains("fromModelDirectory"))
-        let generate = try at("model.generate(audio: MLXArray(samples), context: context, language: language)")
-        #expect(load < generate)
+        let echoGuard = try at("QwenContextEchoGuard.transcribeWithEchoRetry(\n                context: context,\n                initial:")
+        let generate = try at("model.generate(audio: audio, context: context, language: language)")
+        let retryGenerate = try at("model.generate(audio: audio, context: \"\", language: language)")
+        #expect(load < echoGuard && echoGuard < generate && generate < retryGenerate)
         // Behavior 9: the language comes from `load` (the IME sends Chinese), never a literal.
         #expect(code.contains("language = request.language"))
-        #expect(code.components(separatedBy: "language:").count == 2, "one generate call")
+        #expect(code.components(separatedBy: "language:").count == 3, "primary + empty-context retry generate calls")
         #expect(!code.contains(#"language: ""#))
     }
 

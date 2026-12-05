@@ -1,7 +1,7 @@
 # Spec 045：Qwen3-ASR 個人熱詞（`context` 提示詞）
 
-Status: Accepted（2026-12-03，Owner 核准 OD1=A、OD2=A、OD3=A；2026-12-04 修訂：Owner 核准 Option 1「start bigger on macOS, shrink later」，新增 per-model `supportsPromptContext` 閘門、macOS `Qwen3-ASR-1.7B` 4-bit 選項與 `previewOutcome` 靜音裁剪）
-Date: 2026-12-04
+Status: Accepted（2026-12-03，Owner 核准 OD1=A、OD2=A、OD3=A；2026-12-04 修訂：Owner 核准 Option 1「start bigger on macOS, shrink later」，新增 per-model `supportsPromptContext` 閘門、macOS `Qwen3-ASR-1.7B` 4-bit 選項與 `previewOutcome` 靜音裁剪；2026-12-05 修訂：Owner 核准雙層尾段回吐防護 `HW17`＋`HW18`）
+Date: 2026-12-05
 Traceability: enforced
 Builds on: Spec 010（本機使用者資料隱私與路徑慣例）、Spec 012（語音輸入）、Spec 030（`VoicePrivacyLog` 與實驗旗標）、Spec 033（子程序框協定與生命週期）、Spec 034（`TaipoQwenHelper`、協定版本 2、`QwenModelFiles` 與記憶體／延遲上限）、Spec 037（iOS 跨平台純 Swift 邊界）
 
@@ -30,6 +30,10 @@ Owner 在本機使用 Qwen3-ASR 語音輸入時，實機辨識錯誤主要集中
    - 同批合成語料在 `moona3k/mlx-qwen3-asr-1.7b-4bit`（decoder 4-bit + `audio_tower` 8-bit，`quantization_config.json`）下，帶 `"Kafka, Consumer, taipo"` 時句內熱詞與一般英文 `typo` 皆正確分辨且無句首/尾段靜音回吐；僅純靜音／純雜訊未經 `QwenSpeechGate` 裁剪時仍可能回吐。註：合成 `say` 拼接片段 `my_taipo_trail1.5s` 顯示 `1.7B` 對 0.2s 前後靜音填充較敏感（零熱詞回吐，但 0.2s 填充下拼接英文 `typo` 可能漏詞，0.1s 填充則穩定輸出 `taipo`）。
    - 同步發現 `Qwen3ASRRecognizer.previewOutcome` 先前只檢查 `QwenSpeechGate.decide(samples).passes`，未將樣本切到 `decision.range` 就把未裁剪的 8 秒尾窗送進 `previewTranscribe`。
    - 2026-12-04 實機量測（`MacBookPro18,3`、Release `TaipoQwenHelper`、`load1 = 11.75–11.92`、`proc_pid_rusage`）：`0.6B-4bit` 穩態／峰值 `phys_footprint` 868.2 / 930.0 MB、p50 145.4 ms；`1.7B-4bit` 穩態／峰值 `phys_footprint` 1,514.0 / 1,580.0 MB（`footprint -p` 1,384 / 1,507 MiB）、p50 226.1 ms。Owner 核准 macOS「先大後小」策略：將 macOS `1.7B` 實驗上限放寬至峰值 ≤ 1,800 MB（≥ 16 GB Apple Silicon），`0.6B` 嚴格維持 Spec 034 QW20 ≤ 1,300 MB。
+
+6. **2026-12-05 實機尾段回吐診斷與重現（`Qwen3-ASR-1.7B-4bit`）**：
+   - Owner 實機語音測試在真實語句尾端出現整串熱詞回吐。以合成語音加上真實底噪（`-45` 至 `-35 dBFS`）與 30 ms 按鍵聲重現 75+ 次 `1.7B-4bit` 推論後確認：含真實語音之單段 0/48 回吐，但純雜訊／按鍵聲切片 24/24（100%）原樣回吐整串熱詞（五種提示詞格式皆無法消除，且空白／換行分隔會讓 `typo → Taipo` 召回退化）。
+   - 根因為 `QwenSpeechGate` 缺少孤立脈衝剔除（30 ms 放鍵聲把裁剪邊界拉過數秒靜音）、分段過濾僅檢查單一框格 `.contains(true)`（超過 10 秒時會切出純雜訊＋按鍵聲的第二段）、以及短錄音（`< 1.0 s`）分支忽略相對門檻。改以 Layer 1（80 ms 孤立脈衝剔除、每段 ≥ 80 ms 語音、短錄音保留相對門檻）加 Layer 2（`TaipoQwenHelper` 端確定性原樣熱詞回吐偵測與空 `context` 原音訊重解，8/8 純雜訊重解為獨立語氣詞 `嗯。` 後歸零）形成縱深防禦。
 
 ## Force Analysis
 
@@ -86,6 +90,13 @@ Owner 在本機使用 Qwen3-ASR 語音輸入時，實機辨識錯誤主要集中
 7. **離線評測與基準工具（FH4）**：
    - `taipo-asr` 支援 `qwen3-asr-1.7b-mlx4`、`qwen3-asr-1.7b-mlx4-hotwords` 與既有 `0.6b` 引擎；未傳 `--hotwords` 時強制空字串，絕不誤讀本機私人 `voice-hotwords.txt`。
    - `taipo-asr-preview` 在 `--engine qwen` 與 `--engine qwen-1.7b` 下支援選用 `--hotwords PATH`，僅印出詞數、位元組數與能力旗標（絕不印出熱詞原文）。
+8. **雙層尾段熱詞回吐防護（FH1、FH4、FH5、FH6、FH7；2026-12-05 修訂）**：
+   - **Layer 1（`QwenSpeechGate` 強化，HW17）**：`decide(_:)` 在計算語音框格數與裁剪範圍前剔除短於 `minimumIslandFrames`（4 框格＝80 ms，超短錄音依 `min(4, required)` 縮放）之孤立脈衝（排除 20–60 ms 機械按鍵聲，同時保留 100–250 ms 輕音尾字與 200 ms 前後填充）；`chunks(_:decision:)` 要求每段至少含 `min(4, required)` 語音框格才送出；短錄音（`< 50` 框格且 spread ≥ 6 dB）保留相對門檻 `frameDB > floor + minimumSpreadDB && frameDB > absoluteDB`。
+   - **Layer 2（確定性熱詞原樣回吐防護與空上下文重解，HW18）**：純 Swift `QwenContextEchoGuard` 位於 `Sources/TaipoVoiceHelperProtocol/QwenContextEchoGuard.swift`（零外部匯入，共用至 `TaipoQwenHelper`、`TaipoVoice`、`TaipoIME` 與 iOS，不更動協定 v2 線框）。當 `context` 非空且輸出之整段（`fullChunk`）或最後一句（`trailingSentence`，位於 `。！？!?\n` 之後且前句非空）僅由 `context` 中連續有序熱詞切片與清單分隔符組成（詞與詞之間須至少有一個空白或 `,`／`，`／`、`／`;`／`；` 分隔符；≥ 3 詞，或 2 詞且含明確逗號／頓號／分號）時，`TaipoQwenHelper` 以同一份記憶體 `MLXArray` 重跑 `context: ""`；若屬 `fullChunk` 且重解為空或僅獨立語氣詞（`嗯`/`呃`/`欸`＋標點）則回傳 `""`，確保真實口說不被誤刪、純雜訊切片零回吐。
+   - **已知取捨（Layer 1＋Layer 2）**：
+     - **短錄音／低訊噪比破碎語音（Layer 1）**：相較 `fd5b5b7`，因不設 hangover 或缺口橋接，80 ms 孤立脈衝剔除與短錄音相對門檻可能擋掉音量貼近門檻、語音遮罩破碎的極短或低訊噪比語句（實機試用時留意短促輕聲語句）。
+     - **原樣字形前提（Layer 2）**：回吐偵測依賴模型原樣照抄提示詞字形（已於 `1.7B 4-bit` 實測 16/16 次繁體原樣照抄，含純中文熱詞，Layer 2 啟用後 0/16 回吐；若模型改寫字形或轉簡體則不會觸發）。
+     - **`trailingSentence` 整段重解（Layer 2）**：命中 `trailingSentence` 時以 `context: ""` 重解整個 chunk，完整保留真實口說內容，但該 chunk 前半段同時失去熱詞偏置（前句專有名詞可能退回一般拼寫）。
 
 ## Acceptance
 
@@ -101,6 +112,8 @@ Owner 在本機使用 Qwen3-ASR 語音輸入時，實機辨識錯誤主要集中
 - HW14: macOS `Qwen3-ASR-1.7B` 支援：`VoiceEngine.qwen3ASR1p7B` 設定持久與缺檔／就緒檢查、`VoiceRecognizerRouter` 在 `0.6B`/`1.7B`/`SenseVoice`/`Breeze` 間切換完整回收舊子程序，以及 `QwenModelFiles.memoryLimitBytes` 依 1.7B 權重動態縮放（不影響 0.6B）。
 - HW15: `Qwen3ASRRecognizer.previewOutcome` 依 `QwenSpeechGate.decide(samples).range` 裁剪前後靜音後才送進 `previewTranscribe`，純靜音／純雜訊回傳 `.gated` 且不呼叫子程序。
 - HW16: 真實模型對抗測試（僅以合成音訊執行、CI 缺模型時自動略過）：`0.6B` 帶熱詞設定時零回吐；`1.7B` 帶 `"Kafka, Consumer, taipo"` 時保留一般英文 `typo`、語音加 1.5 秒尾段靜音不回吐熱詞，純靜音由 `QwenSpeechGate` 攔截。
+- HW17: `QwenSpeechGate` 脈衝／分段／短錄音強化：剔除孤立 `< 80 ms`（1–3 框格）機械按鍵聲且保留真實 100–250 ms 尾音節；短錄音（`< 1.0 s`）底噪＋按鍵聲被攔截（0 請求）；超過 10 秒錄音之停頓＋放鍵聲不切出純雜訊尾段，且每段須至少 4 個語音框格（80 ms）才送出。
+- HW18: `QwenContextEchoGuard` 確定性熱詞原樣回吐偵測與 `TaipoQwenHelper` 端空 `context` 原音訊重解：正確偵測整段／尾句回吐（含全形逗號），對真實句中熱詞（如 `"我用 Kafka Consumer 處理訊息。"`）與無逗號雙詞零誤判；`fullChunk` 重解若僅獨立語氣詞（`"嗯。"`）歸零且保留真實口說；`1.7B` 真實模型對抗測試（`C4`、`P1a`、`P1b`、`P1d`、正向熱詞與 `Taipo` 召回）零回吐。
 
 ### Failure and retry
 - HW8: 對於支援提示詞熱詞之模型（`supportsPromptContext == true`，即 `1.7B`），熱詞變更時 `refresh()` 與下次 `transcribe()`/`previewTranscribe()` 卸載並以新熱詞重啟子程序；僅空白／註解變更使正規化結果相同時不重啟熱子程序（`0.6B` 因 `supportsPromptContext == false` 永遠維持 `""`、不重啟，詳見 HW13）。

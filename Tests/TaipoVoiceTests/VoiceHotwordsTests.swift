@@ -443,13 +443,15 @@ struct VoiceHotwordsTests {
         #expect(!allLogs.contains(secretA))
         #expect(!allLogs.contains(secretB))
 
-        // Static check on TaipoQwenHelper/main.swift.
+        // Static check on TaipoQwenHelper/main.swift (HW9 + HW18 wiring).
         let helperMain = try String(
             contentsOf: repoRoot.appendingPathComponent("Packages/TaipoQwenHelper/Sources/TaipoQwenHelper/main.swift"),
             encoding: .utf8
         )
         #expect(helperMain.contains("context = VoiceHelperFrame.sanitizeQwenContext(request.context)"))
-        #expect(helperMain.contains("model.generate(audio: MLXArray(samples), context: context, language: language)"))
+        #expect(helperMain.contains("QwenContextEchoGuard.transcribeWithEchoRetry(\n                context: context,\n                initial:"))
+        #expect(helperMain.contains("model.generate(audio: audio, context: context, language: language)"))
+        #expect(helperMain.contains("model.generate(audio: audio, context: \"\", language: language)"))
     }
 
     @Test("HW10: Settings VoiceSection wires VoiceHotwordsStore editor, 1.7B/0.6B capability & readiness binding, local-only privacy notice, and apply button under Qwen3-ASR")
@@ -889,5 +891,393 @@ struct VoiceHotwordsRealModelTests {
         }
         #expect(pureSilence == "")
         #expect(pureSilencePreview == .gated)
+    }
+
+    @Test("HW18: (1.7B) Layer 1 + Layer 2 block C4 short noise+click, P1a/P1b multi-chunk tail clicks, and P1d non-stationary noise shift while keeping real hotwords and Taipo recall",
+          .enabled(if: hw16HelperBuilt && hw16Model17Dir != nil && FileManager.default.isExecutableFile(atPath: "/usr/bin/say")))
+    func hw18RealModel17BTailParrotDefense() async throws {
+        let modelDir = try #require(hw16Model17Dir)
+        let staged = try hw16StageHelper()
+        defer { try? FileManager.default.removeItem(at: staged.root) }
+        let rec = Qwen3ASRRecognizer(
+            engine: .qwen3ASR1p7B,
+            modelDirectory: modelDir,
+            helper: VoiceHelperConfiguration(executableURL: staged.helper, timeout: 60),
+            outputScriptProvider: { .simplifiedCN },
+            converterProvider: { .empty },
+            contextProvider: { "Kafka, Consumer, Taipo, Taipo輸入法" },
+            scheduleIdle: { _, _ in {} }
+        )
+        defer { rec.unload() }
+
+        func syntheticNoise(seconds: Double, db: Double, seed: UInt64) -> [Float] {
+            let count = Int((seconds * 16_000.0).rounded())
+            var state = seed
+            let amp = pow(10.0, db / 20.0) * 3.0.squareRoot()
+            var out = [Float]()
+            out.reserveCapacity(count)
+            for _ in 0 ..< count {
+                state = state &* 6364136223846793005 &+ 1442695040888963407
+                let u = Double(state >> 11) / Double(1 << 53) * 2.0 - 1.0
+                out.append(Float(max(-0.99, min(0.99, u * amp))))
+            }
+            return out
+        }
+
+        func syntheticClick(ms: Double, db: Double, seed: UInt64) -> [Float] {
+            let count = Int((ms / 1000.0 * 16_000.0).rounded())
+            var state = seed
+            let target = pow(10.0, db / 20.0)
+            var raw = [Double]()
+            raw.reserveCapacity(count)
+            var sumSq = 0.0
+            for i in 0 ..< count {
+                state = state &* 6364136223846793005 &+ 1442695040888963407
+                let u = Double(state >> 11) / Double(1 << 53) * 2.0 - 1.0
+                let env = exp(-Double(i) / max(1.0, Double(count) / 3.0))
+                let v = u * env
+                raw.append(v)
+                sumSq += v * v
+            }
+            let rms = sqrt(sumSq / Double(max(1, count)) + 1e-12)
+            return raw.map { Float(max(-0.99, min(0.99, $0 * target / rms))) }
+        }
+
+        func mix(_ a: [Float], _ b: [Float]) -> [Float] {
+            zip(a, b).map { max(-0.99, min(0.99, $0 + $1)) }
+        }
+
+        func normalizeRMS(_ samples: [Float], db: Double) -> [Float] {
+            let sumSq = samples.reduce(0.0) { $0 + Double($1) * Double($1) }
+            let rms = sqrt(sumSq / Double(max(1, samples.count)) + 1e-12)
+            let scale = pow(10.0, db / 20.0) / rms
+            return samples.map { Float(max(-0.99, min(0.99, Double($0) * scale))) }
+        }
+
+        let owner = normalizeRMS(hw16Trim(try hw16SynthSamples(
+            text: "但是這一百筆我們是誰設定 max poll records 啊",
+            voice: "Meijia", tmpDir: staged.root, tag: "hw18_owner"
+        )), db: -20)
+        let trueHW = normalizeRMS(hw16Trim(try hw16SynthSamples(
+            text: "我用 Kafka Consumer 處理訊息",
+            voice: "Meijia", tmpDir: staged.root, tag: "hw18_truehw"
+        )), db: -20)
+        let typoSentence = normalizeRMS(hw16Trim(try hw16SynthSamples(
+            text: "這是我寫的 typo 輸入法",
+            voice: "Meijia", tmpDir: staged.root, tag: "hw18_typo"
+        )), db: -20)
+        let click = syntheticClick(ms: 30, db: -20, seed: 77)
+        let click2 = syntheticClick(ms: 45, db: -18, seed: 88)
+
+        // C4: short 0.7 s -42 dB room noise + 30 ms click -> Layer 1 gates to 0 requests.
+        let c4 = syntheticNoise(seconds: 0.30, db: -42, seed: 505)
+            + click
+            + syntheticNoise(seconds: 0.37, db: -42, seed: 506)
+        let c4Out = try await rec.transcribe(c4)
+        #expect(c4Out == "", "C4 should be gated cleanly, got \(c4Out)")
+
+        // P1a: 4.3 s speech + 6.0 s -45 dB pause + 30 ms click + 0.2 s tail -> Layer 1 trims to 1 chunk.
+        let p1a = syntheticNoise(seconds: 0.2, db: -45, seed: 101)
+            + mix(owner, syntheticNoise(seconds: Double(owner.count) / 16_000.0, db: -45, seed: 102))
+            + syntheticNoise(seconds: 6.0, db: -45, seed: 103)
+            + click
+            + syntheticNoise(seconds: 0.2, db: -45, seed: 104)
+        #expect(QwenSpeechGate.chunks(p1a).count == 1)
+        let p1aOut = try await rec.transcribe(p1a)
+        #expect(!p1aOut.lowercased().contains("kafka"), "P1a leaked Kafka: \(p1aOut)")
+        #expect(!p1aOut.lowercased().contains("consumer"), "P1a leaked Consumer: \(p1aOut)")
+        #expect(!p1aOut.lowercased().contains("taipo"), "P1a leaked Taipo: \(p1aOut)")
+
+        // P1b: press click + 3 s pause + speech + 2.8 s pause + release click -> Layer 1 trims both clicks.
+        let p1b = syntheticNoise(seconds: 0.1, db: -45, seed: 111)
+            + click
+            + syntheticNoise(seconds: 3.0, db: -45, seed: 112)
+            + mix(owner, syntheticNoise(seconds: Double(owner.count) / 16_000.0, db: -45, seed: 113))
+            + syntheticNoise(seconds: 2.8, db: -45, seed: 114)
+            + click2
+            + syntheticNoise(seconds: 0.2, db: -45, seed: 115)
+        #expect(QwenSpeechGate.chunks(p1b).count == 1)
+        let p1bOut = try await rec.transcribe(p1b)
+        #expect(!p1bOut.lowercased().contains("kafka"), "P1b leaked Kafka: \(p1bOut)")
+        #expect(!p1bOut.lowercased().contains("consumer"), "P1b leaked Consumer: \(p1bOut)")
+        #expect(!p1bOut.lowercased().contains("taipo"), "P1b leaked Taipo: \(p1bOut)")
+
+        // P1d: quiet -52 dB lead + speech + 6.0 s louder -35 dB room noise -> spawns Chunk 2,
+        // exercising Layer 2 helper-side verbatim-echo detection + empty-context retry!
+        let p1d = syntheticNoise(seconds: 1.2, db: -52, seed: 131)
+            + owner
+            + syntheticNoise(seconds: 6.0, db: -35, seed: 132)
+        #expect(QwenSpeechGate.chunks(p1d).count == 2, "P1d must exercise Layer 2 on Chunk 2")
+        let p1dOut = try await rec.transcribe(p1d)
+        #expect(!p1dOut.lowercased().contains("kafka"), "P1d leaked Kafka: \(p1dOut)")
+        #expect(!p1dOut.lowercased().contains("consumer"), "P1d leaked Consumer: \(p1dOut)")
+        #expect(!p1dOut.lowercased().contains("taipo"), "P1d leaked Taipo: \(p1dOut)")
+        #expect(p1dOut.contains("但是") || p1dOut.contains("一百"), "P1d lost real speech: \(p1dOut)")
+
+        // G (FP control): genuine spoken "我用 Kafka Consumer 處理訊息" is preserved.
+        let gOut = try await rec.transcribe(trueHW)
+        #expect(gOut.lowercased().contains("kafka"), "FP control lost Kafka: \(gOut)")
+        #expect(gOut.lowercased().contains("consumer"), "FP control lost Consumer: \(gOut)")
+        #expect(!gOut.lowercased().contains("taipo"), "FP control parroted Taipo: \(gOut)")
+
+        // Positive hotword recall: "這是我寫的 typo 輸入法" still biases to Taipo.
+        let recallOut = try await rec.transcribe(typoSentence)
+        #expect(recallOut.lowercased().contains("taipo"), "hotword recall lost Taipo: \(recallOut)")
+        #expect(!recallOut.lowercased().contains("kafka"), "recall leaked Kafka: \(recallOut)")
+    }
+}
+
+// MARK: - HW17 & HW18: Pure model-free unit tests for Layer 1 VAD hardening & Layer 2 echo guard
+
+@Suite("Spec 045 HW17/HW18: Layer 1 VAD click/chunk hardening & Layer 2 verbatim-echo guard")
+struct QwenTailParrotDefenseTests {
+    private func constFrames(_ frames: Int, db: Double) -> [Float] {
+        let a = Float(pow(10.0, db / 20.0))
+        let count = frames * QwenSpeechGate.frameSamples
+        return (0 ..< count).map { $0 % 2 == 0 ? a : -a }
+    }
+
+    @Test("HW17: isolated 20-60 ms clicks are rejected while 80 ms+ real syllables and 200 ms tail pad are preserved")
+    func hw17IsolatedClickRejectionAndSyllablePreservation() {
+        // 3 frames (60 ms) trailing click after 1.5 s pause is dropped; 4 frames (80 ms) real soft syllable is kept.
+        let with3FrameClick = constFrames(50, db: -45)
+            + constFrames(60, db: -20)
+            + constFrames(75, db: -45)
+            + constFrames(3, db: -20)
+            + constFrames(10, db: -45)
+        let dClick = QwenSpeechGate.decide(with3FrameClick)
+        #expect(dClick.speechFrames == 60)
+        #expect(dClick.range == (50 * 320 - 3_200) ..< (110 * 320 + 3_200))
+
+        // Real 5-frame (100 ms) soft final syllable after a brief pause is preserved.
+        let withSoftFinalSyllable = constFrames(50, db: -45)
+            + constFrames(60, db: -20)
+            + constFrames(10, db: -45)
+            + constFrames(5, db: -30)
+            + constFrames(30, db: -45)
+        let dSyllable = QwenSpeechGate.decide(withSoftFinalSyllable)
+        #expect(dSyllable.speechFrames == 65)
+        #expect(dSyllable.range == (50 * 320 - 3_200) ..< (125 * 320 + 3_200))
+
+        // Direct boundary on 4-frame (80 ms) island: kept.
+        let with4FrameIsland = constFrames(50, db: -45)
+            + constFrames(60, db: -20)
+            + constFrames(10, db: -45)
+            + constFrames(4, db: -20)
+            + constFrames(30, db: -45)
+        #expect(QwenSpeechGate.decide(with4FrameIsland).speechFrames == 64)
+    }
+
+    @Test("HW17: short <1.0s room noise + 30ms click is gated (0 chunks), and >10s pause + click stays 1 chunk")
+    func hw17ShortNoiseAndLongPauseClick() {
+        // Short 0.7 s -42 dBFS noise + 2-frame click: blocked cleanly.
+        let shortNoiseClick = constFrames(15, db: -42) + constFrames(2, db: -20) + constFrames(18, db: -42)
+        let dShort = QwenSpeechGate.decide(shortNoiseClick)
+        #expect(dShort.speechFrames == 0)
+        #expect(QwenSpeechGate.chunks(shortNoiseClick).isEmpty)
+
+        // >10 s recording with 4 s speech + 6 s quiet pause + 2-frame release click -> 1 trimmed chunk.
+        let longPauseClick = constFrames(10, db: -45)
+            + constFrames(200, db: -20)
+            + constFrames(300, db: -45)
+            + constFrames(2, db: -20)
+            + constFrames(10, db: -45)
+        let chunks = QwenSpeechGate.chunks(longPauseClick)
+        #expect(chunks.count == 1)
+        #expect(chunks[0] == 0 ..< 70_400)
+
+        // Direct per-chunk minimum speech gate test: 3 speech frames in chunk 2 dropped, 4 kept.
+        let hardCut3 = constFrames(100, db: -30) + constFrames(60, db: -80) + constFrames(343, db: -30)
+        #expect(QwenSpeechGate.chunks(hardCut3).count == 1)
+        let hardCut4 = constFrames(100, db: -30) + constFrames(60, db: -80) + constFrames(344, db: -30)
+        #expect(QwenSpeechGate.chunks(hardCut4).count == 2)
+
+        // Ultra-short (<= 6 frames) positive control: 5 frames with 3 contiguous speech frames
+        // scales island/chunk minimum to min(4, required=3) = 3 and emits 0..<1600 (kills G4, G5).
+        let ultraShort5 = constFrames(1, db: -60) + constFrames(3, db: -30) + constFrames(1, db: -60)
+        let dUltraShort5 = QwenSpeechGate.decide(ultraShort5)
+        #expect(dUltraShort5.requiredFrames == 3)
+        #expect(dUltraShort5.speechFrames == 3)
+        #expect(QwenSpeechGate.chunks(ultraShort5) == [0 ..< 1_600])
+
+        // 4-frame alternating speech/silence/speech/silence: required=2, min(4, 2)=2 rejects
+        // 1-frame isolated pulses (kills G11).
+        let alternating4 = constFrames(1, db: -30)
+            + constFrames(1, db: -60)
+            + constFrames(1, db: -30)
+            + constFrames(1, db: -60)
+        let dAlt4 = QwenSpeechGate.decide(alternating4)
+        #expect(dAlt4.requiredFrames == 2)
+        #expect(dAlt4.speechFrames == 0)
+        #expect(QwenSpeechGate.chunks(alternating4).isEmpty)
+
+        // Short recording with floor -70 dBFS and 10 frames at -55 dBFS (> floor + 6 dB, but
+        // below absoluteDB -50 dBFS): must still produce 0 requests (kills G8).
+        let shortBelowAbsolute = constFrames(10, db: -70) + constFrames(10, db: -55) + constFrames(10, db: -70)
+        let dBelowAbs = QwenSpeechGate.decide(shortBelowAbsolute)
+        #expect(dBelowAbs.speechFrames == 0)
+        #expect(QwenSpeechGate.chunks(shortBelowAbsolute).isEmpty)
+    }
+
+    @Test("HW18: QwenContextEchoGuard detects verbatim full-chunk and trailing-sentence hotword echoes with zero false positives")
+    func hw18EchoDetectionTrueAndFalsePositives() {
+        let ctx4 = "Kafka, Consumer, Taipo, Taipo輸入法"
+        let ctx2 = "Kafka, Consumer"
+
+        // True positives: fullChunk
+        #expect(QwenContextEchoGuard.detect(text: "Kafka, Consumer, Taipo, Taipo輸入法。", context: ctx4) == .fullChunk)
+        #expect(QwenContextEchoGuard.detect(text: "Kafka，Consumer，Taipo，Taipo輸入法。", context: ctx4) == .fullChunk)
+        #expect(QwenContextEchoGuard.detect(text: "Kafka, Consumer, Taipo.", context: ctx4) == .fullChunk)
+        #expect(QwenContextEchoGuard.detect(text: "Consumer，Taipo，Taipo輸入法。", context: ctx4) == .fullChunk)
+        #expect(QwenContextEchoGuard.detect(text: "kafka consumer taipo", context: ctx4) == .fullChunk)
+        #expect(QwenContextEchoGuard.detect(text: "Kafka, Consumer.", context: ctx2) == .fullChunk)
+        #expect(QwenContextEchoGuard.detect(text: "Kafka、Consumer。", context: ctx2) == .fullChunk)
+        #expect(QwenContextEchoGuard.detect(text: "Kafka; Consumer", context: ctx2) == .fullChunk)
+        #expect(QwenContextEchoGuard.detect(text: "Kafka；Consumer", context: ctx2) == .fullChunk)
+
+        // True positives: trailingSentence (covers 。, ！, ？, !, ?, \n)
+        #expect(
+            QwenContextEchoGuard.detect(
+                text: "但是這一百筆我們是誰設定 max for records 啊？Kafka，Consumer，Taipo，Taipo輸入法。",
+                context: ctx4
+            ) == .trailingSentence
+        )
+        #expect(
+            QwenContextEchoGuard.detect(
+                text: "但是這一百筆我們是誰設定 max poll records 啊？Kafka, Consumer, Taipo, Taipo輸入法。",
+                context: ctx4
+            ) == .trailingSentence
+        )
+        #expect(
+            QwenContextEchoGuard.detect(
+                text: "今天天氣真好。Kafka，Consumer。",
+                context: ctx2
+            ) == .trailingSentence
+        )
+        #expect(
+            QwenContextEchoGuard.detect(
+                text: "今天天氣真好！Kafka, Consumer, Taipo。",
+                context: ctx4
+            ) == .trailingSentence
+        )
+        #expect(
+            QwenContextEchoGuard.detect(
+                text: "Nice work! Kafka, Consumer, Taipo.",
+                context: ctx4
+            ) == .trailingSentence
+        )
+        #expect(
+            QwenContextEchoGuard.detect(
+                text: "Are you ready? Kafka, Consumer, Taipo.",
+                context: ctx4
+            ) == .trailingSentence
+        )
+        #expect(
+            QwenContextEchoGuard.detect(
+                text: "今天天氣真好\nKafka, Consumer, Taipo。",
+                context: ctx4
+            ) == .trailingSentence
+        )
+
+        // False-positive controls: MUST return nil
+        let negatives: [(String, String)] = [
+            ("我用 Kafka Consumer 處理訊息。", ctx4),
+            ("Kafka Consumer 掛掉了。", ctx4),
+            ("我們今天改了 Kafka Consumer。", ctx4),
+            ("請問 Kafka、Consumer 怎麼設定？", ctx4),
+            ("Kafka, Consumer, Taipo 怎麼設定？", ctx4),  // starts with 3-term hotword list then real text (kills E12)
+            ("Kafka, Consumer 怎麼設定", ctx4),            // starts with 2-term hotword list then real text (kills E12)
+            ("KafkaConsumer", ctx4),                       // adjacent hotwords without separator
+            ("KafkaConsumerTaipo", ctx4),                  // 3 adjacent hotwords without separator (kills E17)
+            ("Kafka, ConsumerTaipo", ctx4),                // missing separator between later hotwords (kills E17)
+            ("這是 Taipo 輸入法。", ctx4),
+            ("Kafka Consumer。", ctx4),  // 2 terms without list comma
+            ("Kafka Consumer", ctx2),   // 2 terms without list comma
+            ("今天天氣真好。Kafka Consumer。", ctx2),  // trailing 2 terms without list comma
+            ("Taipo輸入法。", ctx4),    // single hotword
+            ("但是這一百筆我們是誰設定 max poll records 啊？", ctx4),
+            ("Consumer, Kafka。", ctx4),  // out-of-order, not an ordered slice
+            ("Kafka, Consumer, Taipo。", ""),  // empty context
+            ("Kafka, Consumer。", "Kafka"),    // fewer than 2 context terms
+            ("Kafka · Consumer · Taipo", ctx4),  // middle-dot separator is not a list separator (kills E18r)
+            ("Kafka•Consumer•Taipo", ctx4),      // bullet separator is not a list separator (kills E18r)
+        ]
+        for (text, ctx) in negatives {
+            #expect(QwenContextEchoGuard.detect(text: text, context: ctx) == nil, "false positive on \(text)")
+        }
+    }
+
+    @Test("HW18: isStandaloneFiller and transcribeWithEchoRetry collapse noise-chunk fillers while preserving real speech")
+    func hw18StandaloneFillerAndRetryBehavior() {
+        #expect(QwenContextEchoGuard.isStandaloneFiller(""))
+        #expect(QwenContextEchoGuard.isStandaloneFiller("。"))
+        #expect(QwenContextEchoGuard.isStandaloneFiller("嗯。"))
+        #expect(QwenContextEchoGuard.isStandaloneFiller(" 呃... "))
+        #expect(QwenContextEchoGuard.isStandaloneFiller("欸！"))
+        #expect(!QwenContextEchoGuard.isStandaloneFiller("嗯哼"))
+        #expect(!QwenContextEchoGuard.isStandaloneFiller("Kafka Consumer"))
+
+        let ctx = "Kafka, Consumer, Taipo, Taipo輸入法"
+
+        // 1. fullChunk echo -> empty-context retry returns "嗯。" -> collapses to "".
+        var retries = 0
+        let noiseOut = QwenContextEchoGuard.transcribeWithEchoRetry(
+            context: ctx,
+            initial: { "Kafka, Consumer, Taipo, Taipo輸入法。" },
+            retryEmpty: { retries += 1; return "嗯。" }
+        )
+        #expect(retries == 1)
+        #expect(noiseOut == "")
+
+        // 2. fullChunk echo -> user genuinely spoke it, empty-context retry returns real speech -> preserved!
+        retries = 0
+        let realListOut = QwenContextEchoGuard.transcribeWithEchoRetry(
+            context: ctx,
+            initial: { "Kafka, Consumer, Taipo。" },
+            retryEmpty: { retries += 1; return "Kafka, Consumer, Taipo." }
+        )
+        #expect(retries == 1)
+        #expect(realListOut == "Kafka, Consumer, Taipo.")
+
+        // 3. trailingSentence echo -> retries with empty context and returns clean E2E retry text.
+        retries = 0
+        let trailOut = QwenContextEchoGuard.transcribeWithEchoRetry(
+            context: ctx,
+            initial: { "但是這一百筆我們是誰設定 max for records 啊？Kafka，Consumer，Taipo，Taipo輸入法。" },
+            retryEmpty: { retries += 1; return "但是這一百筆我們是誰設定 max poll records 啊？" }
+        )
+        #expect(retries == 1)
+        #expect(trailOut == "但是這一百筆我們是誰設定 max poll records 啊？")
+
+        // 3b. trailingSentence echo whose retry returns a standalone filler ("嗯。") MUST preserve it
+        // rather than collapsing to "" like fullChunk (kills E10).
+        retries = 0
+        let trailFillerOut = QwenContextEchoGuard.transcribeWithEchoRetry(
+            context: ctx,
+            initial: { "嗯？Kafka, Consumer, Taipo。" },
+            retryEmpty: { retries += 1; return "嗯。" }
+        )
+        #expect(retries == 1)
+        #expect(trailFillerOut == "嗯。")
+
+        // 4. Normal speech containing hotwords -> NEVER calls retryEmpty.
+        retries = 0
+        let normalOut = QwenContextEchoGuard.transcribeWithEchoRetry(
+            context: ctx,
+            initial: { "我用 Kafka Consumer 處理訊息。" },
+            retryEmpty: { retries += 1; return "SHOULD NOT RUN" }
+        )
+        #expect(retries == 0)
+        #expect(normalOut == "我用 Kafka Consumer 處理訊息。")
+
+        // 5. Empty context -> NEVER calls retryEmpty even if text looks like a comma list.
+        retries = 0
+        let emptyCtxOut = QwenContextEchoGuard.transcribeWithEchoRetry(
+            context: "",
+            initial: { "Kafka, Consumer, Taipo。" },
+            retryEmpty: { retries += 1; return "SHOULD NOT RUN" }
+        )
+        #expect(retries == 0)
+        #expect(emptyCtxOut == "Kafka, Consumer, Taipo。")
     }
 }
