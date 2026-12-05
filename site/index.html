@@ -1,0 +1,563 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW" data-theme="light" data-lang="zh">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Taipo | 全本機端到端中英混打與雙語語音輸入法</title>
+  <meta name="description" content="Taipo 是專為 macOS Apple Silicon 打造的端到端中英混打與本機雙語語音輸入法。大千注音與英文零切換，100% 離線，密碼欄作業系統層級零記錄。">
+  <link rel="icon" type="image/svg+xml" href="assets/taipo-mark.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main" data-i18n="skip">跳至主要內容</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top" aria-label="Taipo">
+        <span class="brand-mark" aria-hidden="true">PO</span>
+        <span class="brand-name">Taipo</span>
+      </a>
+
+      <nav class="site-nav" aria-label="Primary">
+        <a href="#pillars" data-i18n="nav_pillars">核心設計</a>
+        <a href="#metrics" data-i18n="nav_metrics">實測數據</a>
+        <a href="#architecture" data-i18n="nav_arch">系統架構</a>
+        <a href="#install" data-i18n="nav_install">下載與常見問題</a>
+      </nav>
+
+      <div class="header-actions">
+        <div class="lang-toggle" role="group" aria-label="Language switch">
+          <button type="button" class="lang-btn is-active" data-set-lang="zh" aria-pressed="true">繁中</button>
+          <button type="button" class="lang-btn" data-set-lang="en" aria-pressed="false">EN</button>
+        </div>
+
+        <button type="button" class="icon-btn" id="themeToggle" aria-label="切換深淺色主題" title="切換深淺色主題">
+          <svg class="icon icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"></path>
+          </svg>
+          <svg class="icon icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+        </button>
+
+        <a class="btn btn-primary btn-sm header-cta" href="https://github.com/unknowntpo/taipo" target="_blank" rel="noopener noreferrer" data-i18n="cta_primary">GitHub 搶先體驗</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- SECTION 1: ASYMMETRIC SPLIT HERO -->
+    <section id="top" class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <p class="eyebrow" data-i18n="hero_eyebrow">macOS 本機生成式輸入法</p>
+          <h1 class="hero-title"><span class="title-clause" data-i18n="hero_title_1">越用越懂你，</span><span class="title-clause" data-i18n="hero_title_2">資料永不離開電腦。</span></h1>
+          <p class="hero-subtext" data-i18n="hero_subtext">專為台灣打造的端到端中英混打與本機雙語語音輸入法。大千注音與英文零切換，教一次就能記住，完全離線。</p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="https://github.com/unknowntpo/taipo" target="_blank" rel="noopener noreferrer">
+              <span data-i18n="cta_primary">GitHub 搶先體驗</span>
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M7 17L17 7M9 7h8v8"></path>
+              </svg>
+            </a>
+            <a class="btn btn-secondary" href="#architecture" data-i18n="cta_secondary">架構亮點</a>
+          </div>
+        </div>
+
+        <!-- INTERACTIVE MACOS INPUT SHOWCASE -->
+        <div class="showcase-shell" aria-label="Interactive macOS Input Showcase">
+          <!--
+            OPTIONAL SCREEN RECORDING SWAP-IN SLOT:
+            To replace or augment the live simulator with a real macOS capture later,
+            uncomment the block below and drop your MP4/WebM recording into site/assets/:
+
+            <div class="showcase-video-slot">
+              <video autoplay muted loop playsinline poster="assets/demo-poster.webp">
+                <source src="assets/taipo-demo.mp4" type="video/mp4">
+              </video>
+            </div>
+          -->
+          <div class="mac-window">
+            <div class="mac-titlebar">
+              <div class="mac-lights" aria-hidden="true">
+                <span></span>
+                <span></span>
+                <span></span>
+              </div>
+              <div class="mac-tabs" role="tablist" aria-label="Taipo interactive scenarios">
+                <button type="button" class="mac-tab is-active" role="tab" id="tab-typing" aria-selected="true" aria-controls="panel-typing" data-tab="typing" data-i18n="tab_typing">中英混打與容錯</button>
+                <button type="button" class="mac-tab" role="tab" id="tab-voice" aria-selected="false" aria-controls="panel-voice" data-tab="voice" data-i18n="tab_voice">右 Shift 本機語音</button>
+                <button type="button" class="mac-tab" role="tab" id="tab-privacy" aria-selected="false" aria-controls="panel-privacy" data-tab="privacy" data-i18n="tab_privacy">Secure Input 鎖定</button>
+              </div>
+              <div class="mac-ime-badge" title="Taipo Menu Bar Indicator">PO</div>
+            </div>
+
+            <!-- PANEL 1: MIXED TYPING + TYPO TOLERANCE + BEAM=4 CANDIDATES -->
+            <div class="mac-panel is-active" role="tabpanel" id="panel-typing" aria-labelledby="tab-typing">
+              <div class="panel-meta-row">
+                <span class="meta-label" data-i18n="typing_meta_label">零切換大千注音 + 英文手殘容錯</span>
+                <button type="button" class="replay-btn" id="replayTypingBtn">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
+                    <path d="M3 3v5h5"></path>
+                  </svg>
+                  <span data-i18n="replay">重播輸入</span>
+                </button>
+              </div>
+
+              <div class="editor-canvas">
+                <div class="editor-line">
+                  <span class="editor-committed" id="typingCommitted">這個 API 好像有點 tricky</span><span class="editor-caret" aria-hidden="true"></span>
+                </div>
+                <div class="raw-keys-row">
+                  <span class="raw-keys-label" data-i18n="raw_keys">原始按鍵</span>
+                  <code class="raw-keys-code" id="typingRawKeys">5k4ek4 API cl3vu;4 u.32u03 tricyk</code>
+                  <span class="typo-chip" id="typingTypoNote" data-i18n="typo_note">未切換英數 / 鄰鍵容錯</span>
+                </div>
+              </div>
+
+              <div class="candidate-popover" aria-label="macOS Candidate Bar">
+                <div class="candidate-header">
+                  <span>Key2Text CoreML · Beam=4</span>
+                  <span class="mono-stat">67.6 ms p50</span>
+                </div>
+                <div class="candidate-list" id="candidateList" role="listbox" aria-label="Top-4 Candidates">
+                  <button type="button" class="candidate-item is-selected" role="option" aria-selected="true" data-cand-index="0">
+                    <span class="cand-num">1</span>
+                    <span class="cand-text">這個 API 好像有點 tricky</span>
+                    <span class="cand-tag" data-i18n="cand_top">首選</span>
+                  </button>
+                  <button type="button" class="candidate-item" role="option" aria-selected="false" data-cand-index="1">
+                    <span class="cand-num">2</span>
+                    <span class="cand-text">這個 API 好像有點難搞</span>
+                  </button>
+                  <button type="button" class="candidate-item" role="option" aria-selected="false" data-cand-index="2">
+                    <span class="cand-num">3</span>
+                    <span class="cand-text">這格 API 好像有點 tricky</span>
+                  </button>
+                  <button type="button" class="candidate-item" role="option" aria-selected="false" data-cand-index="3">
+                    <span class="cand-num">4</span>
+                    <span class="cand-text">這個 api 好像有點 tricky</span>
+                  </button>
+                </div>
+                <p class="candidate-hint" id="candidateHint" data-i18n="cand_hint">點選任一候選詞即可即時切換送出結果。</p>
+              </div>
+            </div>
+
+            <!-- PANEL 2: RIGHT SHIFT ON-DEVICE BILINGUAL VOICE -->
+            <div class="mac-panel" role="tabpanel" id="panel-voice" aria-labelledby="tab-voice" hidden>
+              <div class="panel-meta-row">
+                <span class="meta-label" data-i18n="voice_meta_label">按住右 Shift 說話，全程留在本機記憶體</span>
+                <span class="cloud-badge">0 bytes cloud</span>
+              </div>
+
+              <div class="voice-stage">
+                <div class="voice-trigger-row">
+                  <button type="button" class="shift-keycap" id="voiceSimBtn" aria-pressed="false">
+                    <span class="keycap-symbol" aria-hidden="true">⇧</span>
+                    <span data-i18n="voice_btn">按一下模擬右 Shift 語音</span>
+                  </button>
+                  <span class="voice-state-text" id="voiceStateText" data-i18n="voice_ready">已就緒 · 靜音閘門與防回音啟用中</span>
+                </div>
+
+                <div class="waveform-box" id="waveformBox" aria-hidden="true">
+                  <span class="wave-bar"></span>
+                  <span class="wave-bar"></span>
+                  <span class="wave-bar"></span>
+                  <span class="wave-bar"></span>
+                  <span class="wave-bar"></span>
+                  <span class="wave-bar"></span>
+                  <span class="wave-bar"></span>
+                  <span class="wave-bar"></span>
+                  <span class="wave-bar"></span>
+                  <span class="wave-bar"></span>
+                  <span class="wave-bar"></span>
+                  <span class="wave-bar"></span>
+                  <span class="wave-bar"></span>
+                  <span class="wave-bar"></span>
+                  <span class="wave-bar"></span>
+                  <span class="wave-bar"></span>
+                  <span class="wave-bar"></span>
+                  <span class="wave-bar"></span>
+                </div>
+
+                <div class="voice-transcript-box">
+                  <div class="transcript-head">
+                    <span>Qwen3-ASR 1.7B 4-bit (MLX)</span>
+                    <span class="mono-stat">~226 ms p50</span>
+                  </div>
+                  <p class="transcript-output" id="voiceOutput">幫我把這個 PR 的 benchmark 跑完再 merge，測試報告貼在 Slack 就好。</p>
+                </div>
+              </div>
+            </div>
+
+            <!-- PANEL 3: SECURE INPUT ZERO-LEARNING GUARD -->
+            <div class="mac-panel" role="tabpanel" id="panel-privacy" aria-labelledby="tab-privacy" hidden>
+              <div class="panel-meta-row">
+                <span class="meta-label" data-i18n="privacy_meta_label">作業系統層級密碼欄保護與登入框防護</span>
+                <span class="guard-badge" data-i18n="guard_locked">學習已鎖定</span>
+              </div>
+
+              <div class="privacy-stage">
+                <div class="field-sim">
+                  <label class="field-sim-label" for="demoSecretInput" data-i18n="secret_field_label">模擬密碼欄或單詞登入框（可試打任意字元）</label>
+                  <div class="field-sim-control">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <rect x="4" y="11" width="16" height="10" rx="2"></rect>
+                      <path d="M8 11V7a4 4 0 0 1 8 0v4"></path>
+                    </svg>
+                    <input type="password" id="demoSecretInput" value="prod-token-9842" autocomplete="off" spellcheck="false" aria-describedby="secretGuardStatus">
+                    <span class="secure-flag">Secure Input</span>
+                  </div>
+                </div>
+
+                <div class="guard-telemetry" id="secretGuardStatus">
+                  <div class="guard-row">
+                    <span class="guard-key">IsSecureEventInputEnabled()</span>
+                    <span class="guard-val">true</span>
+                  </div>
+                  <div class="guard-row">
+                    <span class="guard-key" data-i18n="guard_rule_1">短時工作記憶狀態</span>
+                    <span class="guard-val" data-i18n="guard_val_1">已即時歸零</span>
+                  </div>
+                  <div class="guard-row">
+                    <span class="guard-key" data-i18n="guard_rule_2">單一英數字串 Enter 送出</span>
+                    <span class="guard-val" data-i18n="guard_val_2">絕不寫入學習紀錄</span>
+                  </div>
+                  <div class="guard-row">
+                    <span class="guard-key" data-i18n="guard_rule_3">網路連線封包</span>
+                    <span class="guard-val">0 bytes</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 2: THREE DIFFERENTIATING PILLARS (ASYMMETRIC 7+5 / 12 EDITORIAL GRID) -->
+    <section id="pillars" class="section section-pillars">
+      <div class="container">
+        <div class="section-head reveal">
+          <h2 class="section-title"><span class="title-clause" data-i18n="pillars_title_1">三種輸入體驗，</span><span class="title-clause" data-i18n="pillars_title_2">收進同一套離線引擎。</span></h2>
+          <p class="section-lead" data-i18n="pillars_lead">捨棄傳統「詞圖加補丁規則」與雲端語音工具的兩難，讓端到端生成式打字、本機雙語語音與零設定個人記憶在本機協作。</p>
+        </div>
+
+        <div class="pillars-grid">
+          <!-- Pillar 1: 7 cols, white elevated surface -->
+          <article class="pillar-panel pillar-wide reveal">
+            <div class="pillar-body">
+              <div class="pillar-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="2" y="5" width="20" height="14" rx="2"></rect>
+                  <path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M10 13h.01M14 13h.01M18 13h.01M8 16h8"></path>
+                </svg>
+              </div>
+              <h3><span class="title-clause" data-i18n="p1_title_1">零切換中英混打，</span><span class="title-clause" data-i18n="p1_title_2">手滑也能直接對</span></h3>
+              <p data-i18n="p1_desc">不用反覆按中英切換鍵。輕量 CoreML 生成式模型（Key2Text，35.45M 參數）在生成當下直接判讀整句大千注音與英文技術名詞，容忍鄰鍵誤按、漏鍵與漏聲調，並提供 Beam=4 多候選。</p>
+            </div>
+            <div class="pillar-specimen" aria-hidden="true">
+              <div class="specimen-row">
+                <span class="specimen-tag">Key2Text</span>
+                <code>5k4ek4 benchmark u.32u03 slwo</code>
+              </div>
+              <div class="specimen-arrow">↓ 67.6 ms p50</div>
+              <div class="specimen-result">這個 benchmark 有點 slow</div>
+            </div>
+          </article>
+
+          <!-- Pillar 2: 5 cols, tinted stone surface for visual diversity -->
+          <article class="pillar-panel pillar-tinted reveal">
+            <div class="pillar-body">
+              <div class="pillar-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="9" y="3" width="6" height="11" rx="3"></rect>
+                  <path d="M5 11a7 7 0 0 0 14 0"></path>
+                  <path d="M12 18v3m-3 0h6"></path>
+                </svg>
+              </div>
+              <h3 data-i18n="p2_title">純本機中英雙語語音</h3>
+              <p data-i18n="p2_desc">按住右 Shift 即可口說輸入，由本機 MLX 量化模型（Qwen3-ASR 1.7B 4-bit）在記憶體內完成辨識，不落地存檔也不上傳音訊。內建靜音閘門與防回音保護，避免空白片段吐出幻覺文字。</p>
+            </div>
+            <div class="pillar-foot-metric">
+              <span>~226 ms p50</span>
+              <span>~1.58 GB peak</span>
+            </div>
+          </article>
+
+          <!-- Pillar 3: Full 12 cols horizontal editorial band -->
+          <article class="pillar-panel pillar-full reveal">
+            <div class="pillar-full-left">
+              <div class="pillar-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 3l7 3v6c0 4.5-3 7.8-7 9-4-1.2-7-4.5-7-9V6l7-3z"></path>
+                  <path d="M9.5 12l1.8 1.8 3.7-3.8"></path>
+                </svg>
+              </div>
+              <h3><span class="title-clause" data-i18n="p3_title_1">隱私優先的本機個人化，</span><span class="title-clause" data-i18n="p3_title_2">不改動底層權重</span></h3>
+              <p data-i18n="p3_desc">日常選字與修正自然累積在自己的硬碟裡，無須手動維護詞表。Taipo 堅持不把私密詞彙微調進模型權重，以分層本機記憶兼顧跨句適應與未來的單筆徹底抹除控制（單筆遺忘介面開發中）。</p>
+            </div>
+            <ul class="redlines-list">
+              <li>
+                <strong data-i18n="r1_title">作業系統層級密碼欄零記錄</strong>
+                <span data-i18n="r1_desc">偵測到 Secure Input 或切換應用程式時，短時工作記憶立刻歸零。</span>
+              </li>
+              <li>
+                <strong data-i18n="r2_title">防登入框誤學保護</strong>
+                <span data-i18n="r2_desc">單獨一串 ASCII 英文直接按 Enter 送出時，系統強制略過自動學習。</span>
+              </li>
+              <li>
+                <strong data-i18n="r3_title">完整使用者主權</strong>
+                <span data-i18n="r3_desc">100% 離線不傳送按鍵或音訊，可隨時關閉學習開關或清除紀錄；單筆遺忘功能開發中。</span>
+              </li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 3: VERIFIED ENGINEERING NUMBERS & PRIVACY SPEC STRIP -->
+    <section id="metrics" class="section section-metrics">
+      <div class="container">
+        <div class="section-head reveal">
+          <h2 class="section-title"><span class="title-clause" data-i18n="metrics_title_1">實測工程數據，</span><span class="title-clause" data-i18n="metrics_title_2">不靠行銷話術。</span></h2>
+          <p class="section-lead" data-i18n="metrics_lead">每項數字皆來自 Apple Silicon 本機自動化評測與記憶體閘門，公開可核對。</p>
+        </div>
+
+        <div class="metric-rail reveal">
+          <div class="metric-cell">
+            <div class="metric-value">67.6<span class="metric-unit">ms</span></div>
+            <div class="metric-label" data-i18n="m1_label">Key2Text 打字推論 p50</div>
+            <p class="metric-note" data-i18n="m1_note">p95 延遲 88.5 ms，CoreML 35.45M int4_mixed 模型本機運算。</p>
+          </div>
+
+          <div class="metric-cell">
+            <div class="metric-value">87.5<span class="metric-unit">%</span></div>
+            <div class="metric-label" data-i18n="m2_label">Top-4 Oracle 整句命中率</div>
+            <p class="metric-note" data-i18n="m2_note">實測 105/120 驗證集命中，獨立子程序記憶體占用 28-87 MB。</p>
+          </div>
+
+          <div class="metric-cell">
+            <div class="metric-value">~226<span class="metric-unit">ms</span></div>
+            <div class="metric-label" data-i18n="m3_label">本機雙語語音 p50 延遲</div>
+            <p class="metric-note" data-i18n="m3_note">macOS MLX Qwen3-ASR 1.7B 4-bit，峰值記憶體約 1.58 GB。</p>
+          </div>
+
+          <div class="metric-cell">
+            <div class="metric-value">0<span class="metric-unit">bytes</span></div>
+            <div class="metric-label" data-i18n="m4_label">送往雲端的輸入與音訊</div>
+            <p class="metric-note" data-i18n="m4_note">100% 離線推論，主輸入法程序零連結 MLX 與 CoreML 框架。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 4: HIGH-LEVEL ARCHITECTURE DIAGRAM (RECRUITER / ENGINEER HIGHLIGHT) -->
+    <section id="architecture" class="section section-architecture">
+      <div class="container">
+        <div class="section-head reveal">
+          <p class="eyebrow" data-i18n="arch_eyebrow">系統架構與隔離邊界</p>
+          <h2 class="section-title"><span class="title-clause" data-i18n="arch_title_1">純 Swift 輸入法核心，</span><span class="title-clause"><span class="title-phrase" data-i18n="arch_title_2a">將模型推論</span><span class="title-phrase" data-i18n="arch_title_2b">完全隔離在程序之外。</span></span></h2>
+          <p class="section-lead" data-i18n="arch_lead">macOS 輸入法掛載在系統層級，穩定性與記憶體上限絕不能與大型推論引擎綁死。Taipo 將 ML 框架全數移出主程序，透過清晰邊界控管故障與隱私。</p>
+        </div>
+
+        <div class="arch-board reveal">
+          <div class="arch-svg-wrap">
+            <svg class="arch-svg" viewBox="0 0 1020 395" role="img" aria-labelledby="archSvgTitle archSvgDesc">
+              <title id="archSvgTitle">Taipo macOS Process Isolation Architecture</title>
+              <desc id="archSvgDesc">macOS App connects to Pure Swift Taipo IME with zero ML framework linkage, communicating across a strict process boundary to isolated CoreML Key2Text Helper and MLX Voice Helper, alongside a Secure Input guarded Local Private Memory.</desc>
+
+              <defs>
+                <marker id="arrowHead" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 1 1.5 L 8.5 5 L 1 8.5" fill="none" stroke="var(--arch-arrow)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                </marker>
+                <marker id="arrowAccent" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 1 1.5 L 8.5 5 L 1 8.5" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                </marker>
+              </defs>
+
+              <!-- Process Isolation Boundary Container -->
+              <rect x="602" y="22" width="398" height="350" rx="12" fill="var(--arch-zone)" stroke="var(--border-strong)" stroke-width="1.2" stroke-dasharray="6 5"/>
+              <text x="622" y="47" class="svg-zone-label" data-svg-i18n="svg_zone">OUT-OF-PROCESS ISOLATED HELPERS</text>
+
+              <!-- Node 1: macOS App -->
+              <rect x="20" y="96" width="218" height="106" rx="10" fill="var(--surface)" stroke="var(--border-strong)" stroke-width="1.2"/>
+              <text x="38" y="128" class="svg-node-title">macOS App</text>
+              <text x="38" y="152" class="svg-node-sub" data-svg-i18n="svg_app_1">任意文字框、終端機、IDE</text>
+              <text x="38" y="172" class="svg-node-sub" data-svg-i18n="svg_app_2">系統 Secure Input 密碼欄</text>
+
+              <!-- Arrow 1: macOS App <-> Taipo IME -->
+              <line x1="238" y1="149" x2="284" y2="149" stroke="var(--arch-arrow)" stroke-width="1.6" marker-end="url(#arrowHead)" marker-start="url(#arrowHead)"/>
+
+              <!-- Node 2: Taipo IME (Main Process) -->
+              <rect x="288" y="68" width="268" height="162" rx="10" fill="var(--surface)" stroke="var(--accent)" stroke-width="1.8"/>
+              <rect x="306" y="84" width="124" height="22" rx="5" fill="var(--accent-soft)"/>
+              <text x="316" y="99" class="svg-pill-accent">PURE SWIFT IME</text>
+              <text x="306" y="132" class="svg-node-title">Taipo IME</text>
+              <text x="306" y="155" class="svg-node-sub" data-svg-i18n="svg_ime_1">0 MLX / 0 CoreML 框架連結</text>
+              <text x="306" y="176" class="svg-node-sub" data-svg-i18n="svg_ime_2">低記憶體常駐、按鍵事件派送</text>
+              <text x="306" y="197" class="svg-node-sub" data-svg-i18n="svg_ime_3">候選窗呈現與降級容錯</text>
+
+              <!-- Node 3: Local Private Memory (Guarded) -->
+              <rect x="288" y="258" width="268" height="114" rx="10" fill="var(--surface)" stroke="var(--border-strong)" stroke-width="1.2"/>
+              <text x="306" y="288" class="svg-node-title" data-svg-i18n="svg_mem_title">Local Private Memory</text>
+              <text x="306" y="311" class="svg-node-sub" data-svg-i18n="svg_mem_1">OS Secure Input 零學習閘門</text>
+              <text x="306" y="331" class="svg-node-sub" data-svg-i18n="svg_mem_2">單詞 ASCII Enter 登入防護</text>
+              <text x="306" y="355" class="svg-node-mono">100% on-device · 0 bytes cloud</text>
+
+              <!-- Arrow: Taipo IME <-> Local Private Memory -->
+              <line x1="422" y1="230" x2="422" y2="254" stroke="var(--arch-arrow)" stroke-width="1.5" marker-end="url(#arrowHead)" marker-start="url(#arrowHead)"/>
+
+              <!-- Arrows from Taipo IME to Isolated Helpers -->
+              <path d="M 556 124 L 590 124 L 590 120 L 626 120" fill="none" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arrowAccent)"/>
+              <path d="M 556 176 L 590 176 L 590 274 L 626 274" fill="none" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arrowAccent)"/>
+
+              <!-- Helper 1: CoreML Key2Text Helper -->
+              <rect x="630" y="66" width="346" height="128" rx="10" fill="var(--surface)" stroke="var(--border-strong)" stroke-width="1.2"/>
+              <text x="650" y="96" class="svg-node-title">CoreML Key2Text Helper</text>
+              <text x="650" y="119" class="svg-node-sub" data-svg-i18n="svg_h1_1">35.45M 參數 · int4_mixed 量化</text>
+              <text x="650" y="140" class="svg-node-sub" data-svg-i18n="svg_h1_2">整句大千注音與英文混打、Beam=4 候選</text>
+              <text x="650" y="168" class="svg-node-mono">67.6 ms p50 / 88.5 ms p95 / 28-87 MB</text>
+
+              <!-- Helper 2: MLX Voice Helper -->
+              <rect x="630" y="216" width="346" height="128" rx="10" fill="var(--surface)" stroke="var(--border-strong)" stroke-width="1.2"/>
+              <text x="650" y="246" class="svg-node-title">MLX Voice Helper</text>
+              <text x="650" y="269" class="svg-node-sub" data-svg-i18n="svg_h2_1">Qwen3-ASR 1.7B 4-bit 本機雙語辨識</text>
+              <text x="650" y="290" class="svg-node-sub" data-svg-i18n="svg_h2_2">純記憶體錄音、靜音閘門與防回音強化</text>
+              <text x="650" y="318" class="svg-node-mono">~226 ms p50 / ~1.58 GB peak / 0 disk audio</text>
+            </svg>
+          </div>
+
+          <div class="arch-notes">
+            <div class="arch-note-item">
+              <h3 data-i18n="an1_title">主程序零 ML 依賴</h3>
+              <p data-i18n="an1_desc">Taipo 輸入法主程序以純 Swift 建置，不連結 CoreML 或 MLX。即使模型子程序重啟或記憶體回收，使用者打字與切換焦點依然穩定不卡死。</p>
+            </div>
+            <div class="arch-note-item">
+              <h3 data-i18n="an2_title">實證閘門與 ADR 治理</h3>
+              <p data-i18n="an2_desc">延遲、記憶體、靜音幻覺與隱私防護皆以架構決策紀錄（ADR）與自動化規格閘門驗證，每次變更皆通過可重複測試與公開外洩掃描。</p>
+            </div>
+            <div class="arch-note-item">
+              <h3 data-i18n="an3_title">跨平台務實路線</h3>
+              <p data-i18n="an3_desc">macOS 端已實裝完整本機打字與雙語語音；iOS 鍵盤目前開發中，從第一天就針對行動端嚴格記憶體上限規劃輕量架構。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 5: TRY ON MACOS & OPEN/PRIVATE BOUNDARY FAQ (2-COLUMN EDITORIAL SPLIT) -->
+    <section id="install" class="section section-install">
+      <div class="container install-grid">
+        <div class="install-left reveal">
+          <h2 class="section-title"><span class="title-clause" data-i18n="install_title_1">在 Apple Silicon Mac 上</span><span class="title-clause" data-i18n="install_title_2">立即試用</span></h2>
+          <p class="section-lead" data-i18n="install_lead">Taipo 目前支援 Apple Silicon Mac（macOS 14 以上），開源客戶端可直接從原始碼建置安裝；iOS 鍵盤正持續開發中。</p>
+
+          <dl class="req-list">
+            <div>
+              <dt data-i18n="req_hw_label">硬體需求</dt>
+              <dd>Apple Silicon Mac (M1 / M2 / M3 / M4)</dd>
+            </div>
+            <div>
+              <dt data-i18n="req_os_label">系統與工具</dt>
+              <dd>macOS 14+ / Xcode 26 (Swift 6.2)</dd>
+            </div>
+            <div>
+              <dt data-i18n="req_status_label">平台進度</dt>
+              <dd data-i18n="req_status_val">macOS 搶先體驗中 / iOS 開發中</dd>
+            </div>
+          </dl>
+
+          <div class="code-box">
+            <div class="code-box-head">
+              <span>Terminal</span>
+              <button type="button" class="copy-btn" id="copyCmdBtn" data-i18n="copy_btn">複製指令</button>
+            </div>
+            <pre><code id="installCmd">git clone https://github.com/unknowntpo/taipo.git
+cd taipo
+xcodebuild -downloadComponent MetalToolchain
+scripts/install-ime.sh</code></pre>
+          </div>
+
+          <div class="install-cta-row">
+            <a class="btn btn-primary" href="https://github.com/unknowntpo/taipo" target="_blank" rel="noopener noreferrer">
+              <span data-i18n="cta_primary">GitHub 搶先體驗</span>
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M7 17L17 7M9 7h8v8"></path>
+              </svg>
+            </a>
+            <span class="license-note">Apache License 2.0</span>
+          </div>
+        </div>
+
+        <div class="install-right reveal">
+          <h3 class="faq-heading" data-i18n="faq_heading">開源邊界與常見問題</h3>
+
+          <div class="faq-list">
+            <details class="faq-item" open>
+              <summary>
+                <span data-i18n="q1">為什麼客戶端開源，但訓練配方與模型權重維持私有？</span>
+                <svg class="faq-chevron" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M6 9l6 6 6-6"></path>
+                </svg>
+              </summary>
+              <p data-i18n="a1">輸入法會接觸密碼、私訊與機密程式碼。依據 ADR-006 Option B，Taipo 將 macOS 客戶端完整開源於 GitHub，讓任何人都能獨立審計網路零連線與隱私保護邏輯；同時將資料管線、訓練配方與自訓模型權重保留為私有資產，兼顧信任透明度與長期投入。</p>
+            </details>
+
+            <details class="faq-item">
+              <summary>
+                <span data-i18n="q2">Taipo 真的完全離線嗎？什麼時候會連網？</span>
+                <svg class="faq-chevron" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M6 9l6 6 6-6"></path>
+                </svg>
+              </summary>
+              <p data-i18n="a2">所有打字解碼、語音辨識與個人化紀錄都在你的 Mac 上完成，按鍵與音訊傳送至雲端的位元組數為 0 bytes。唯一的網路連線是你主動在設定 App 按下下載本機語音模型時發生。</p>
+            </details>
+
+            <details class="faq-item">
+              <summary>
+                <span data-i18n="q3">個人化學習會記住密碼或帳號嗎？能刪除嗎？</span>
+                <svg class="faq-chevron" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M6 9l6 6 6-6"></path>
+                </svg>
+              </summary>
+              <p data-i18n="a3">不會。當作業系統啟用 Secure Input（密碼欄）時學習自動鎖定且短時記憶歸零；未標記密碼欄但直接以單一英數字串按 Enter 送出的登入框也會強制略過。目前可在 Taipo App 隨時關閉學習或清除全部紀錄，單筆徹底遺忘管理介面正開發中。</p>
+            </details>
+
+            <details class="faq-item">
+              <summary>
+                <span data-i18n="q4">支援 iOS 或 Intel Mac 嗎？</span>
+                <svg class="faq-chevron" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M6 9l6 6 6-6"></path>
+                </svg>
+              </summary>
+              <p data-i18n="a4">目前正式支援 Apple Silicon Mac（macOS 14 以上），以善用統一記憶體與 CoreML / MLX 加速。iOS 鍵盤目前正在開發中，目標在行動端嚴格記憶體限制下提供同樣離線且具隱私保護的輸入體驗。</p>
+            </details>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <span class="brand-mark brand-mark-sm" aria-hidden="true">PO</span>
+        <span class="footer-tagline" data-i18n="footer_tagline">Taipo · 專為台灣打造的純本機中英混打與語音輸入法</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/unknowntpo/taipo" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/unknowntpo/taipo/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Apache-2.0</a>
+        <a href="#architecture" data-i18n="nav_arch">系統架構</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js" defer></script>
+</body>
+</html>
