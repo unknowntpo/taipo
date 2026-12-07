@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import TaipoCore
 import TaipoIME
@@ -48,6 +49,40 @@ final class SettingsModel: ObservableObject {
     @Published var entries: [PersonalEntry] = UserDictionaryStore.listEntries()
     @Published var tombstones: [PersonalTombstone] = UserDictionaryStore.listTombstones()
     @Published var clearMessage = ""
+    private nonisolated(unsafe) var observers: [(NotificationCenter, NSObjectProtocol)] = []
+
+    init() {
+        let distributed = DistributedNotificationCenter.default()
+        for name in [
+            UserDictionaryStore.updatedNotification,
+            UserDictionaryStore.synced,
+            UserDictionaryStore.cleared,
+        ] {
+            let token = distributed.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.refreshPersonalMemory()
+                }
+            }
+            observers.append((distributed, token))
+        }
+        let appCenter = NotificationCenter.default
+        let activeToken = appCenter.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.refreshPersonalMemory()
+            }
+        }
+        observers.append((appCenter, activeToken))
+    }
+
+    deinit {
+        for (center, token) in observers {
+            center.removeObserver(token)
+        }
+    }
 
     var key2textStatus: String {
         key2textMissing.isEmpty ? "已就緒" : "缺少 \(key2textMissing.joined(separator: "、"))"
@@ -162,6 +197,7 @@ struct SettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
                 HStack {
                     LabeledContent("目前紀錄", value: "\(model.entries.count) 筆（自動 \(model.autoCount)／手動 \(model.manualCount)），不再學習 \(model.tombstones.count) 筆")
+                    Button("重新整理") { model.refreshPersonalMemory() }
                     Button("清除學習紀錄…", role: .destructive) { confirmingClear = true }
                         .disabled(model.autoCount == 0 && model.learnedCount == 0)
                     Button("全部重置…", role: .destructive) { confirmingResetAll = true }

@@ -132,6 +132,9 @@ public final class CompositionSession {
     /// Spec 048 Behavior 2: text immediately before the insertion point when a composition starts;
     /// empty when the client does not expose surrounding text (e.g. Terminal).
     public var precedingText: () -> String = { "" }
+    /// Called after `decoder.learn` successfully records or updates a personal memory entry
+    /// (not when blocked by tombstone, Red Line A/B, disabled learning, candidate #1, or write failure).
+    public var onPersonalMemoryUpdated: () -> Void = {}
     /// Captured once when `buffer` transitions from empty to non-empty so marked-text updates
     /// never shift the preceding-context window mid-composition.
     private var compositionPrecedingText = ""
@@ -877,7 +880,9 @@ public final class CompositionSession {
     private func learn(_ input: String, _ chosen: String, precedingText: String) {
         onLearn?(input, chosen)
         do {
-            try decoder.learn(input: input, chosen: chosen, precedingText: precedingText)
+            if case .recorded = try decoder.learn(input: input, chosen: chosen, precedingText: precedingText) {
+                onPersonalMemoryUpdated()
+            }
         } catch {
             diagnostics.append("learn failed: \(error)")
         }

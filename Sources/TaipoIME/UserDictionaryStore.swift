@@ -7,6 +7,9 @@ public enum UserDictionaryStore {
     public static let cleared = Notification.Name("com.unknowntpo.inputmethod.Taipo.userDictionaryCleared")
     /// Posted (distributed) with ID/opcode-only `userInfo` after personal memory edits (SL12 / SL17).
     public static let synced = Notification.Name("com.unknowntpo.inputmethod.Taipo.personalMemorySynced")
+    /// Posted (distributed) with `userInfo: nil` (SL17) after the IME learns a personal memory entry,
+    /// so `TaipoSettingsApp` refreshes its live list without carrying any user text.
+    public static let updatedNotification = Notification.Name("com.unknowntpo.inputmethod.Taipo.personalMemoryUpdated")
 
     public static var defaultURL: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -139,5 +142,23 @@ public enum UserDictionaryStore {
             deliverImmediately: true
         )
         #endif
+    }
+
+    /// Posts `updatedNotification` with `userInfo: nil` (SL17: zero user text, keys, or context).
+    public static func postUpdated(
+        notify: (Notification.Name, [AnyHashable: Any]?) -> Void = { name, userInfo in
+            #if os(macOS)
+            DistributedNotificationCenter.default().postNotificationName(
+                name,
+                object: nil,
+                userInfo: userInfo,
+                deliverImmediately: true
+            )
+            #else
+            _ = (name, userInfo)
+            #endif
+        }
+    ) {
+        notify(updatedNotification, nil)
     }
 }

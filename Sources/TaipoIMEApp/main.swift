@@ -207,6 +207,8 @@ final class TaipoInputController: IMKInputController {
         session.precedingCharacter = { [weak self] in self?.client().flatMap { Self.textBeforeCursor($0).last } }
         // Spec 048 Behavior 2: preceding text for context-bound personal memory lookup; "" when unavailable.
         session.precedingText = { [weak self] in self?.client().map { Self.textBeforeCursor($0) } ?? "" }
+        // Notify Settings app with zero-payload distributed notification so personal memory refreshes live (SL17).
+        session.onPersonalMemoryUpdated = { UserDictionaryStore.postUpdated() }
         return session
     }
     /// Whether the client currently shows marked text; avoids redundant empty updates.

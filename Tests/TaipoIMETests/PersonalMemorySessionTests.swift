@@ -785,4 +785,156 @@ private func makeFastLexicon(in dir: URL) throws -> Lexicon {
             }
         }
     }
+
+    @Test("Live refresh: CompositionSession.onPersonalMemoryUpdated fires once on recorded learn and never when skipped, blocked, or failed")
+    func onPersonalMemoryUpdatedFiresOnlyOnRecordedLearn() throws {
+        let dir = try makeSessionTempDir("live-refresh-session")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let lex = try makeFastLexicon(in: dir)
+        let url = dir.appendingPathComponent("user.json")
+        let decoder = try Decoder(lexicon: lex, userDictionaryURL: url)
+        let learningEnabled = MutableFlag(true)
+        let secure = MutableFlag(false)
+        let ctx = MutableContext("買了一個飯")
+        let session = CompositionSession(
+            decoder: decoder,
+            isLearningEnabled: { learningEnabled.value },
+            isSecureInput: { secure.value }
+        )
+        session.precedingText = { ctx.text }
+
+        var updatedCount = 0
+        session.onPersonalMemoryUpdated = { updatedCount += 1 }
+
+        // 1. Selecting candidate #1 must NOT fire.
+        for key in parseKeys("g4cl3{Enter}") { _ = session.handle(key) }
+        #expect(updatedCount == 0, "candidate #1 must not fire onPersonalMemoryUpdated")
+
+        // 2. Learning disabled must NOT fire.
+        learningEnabled.value = false
+        for key in parseKeys("g4cl3{Down}{Enter}") { _ = session.handle(key) }
+        #expect(updatedCount == 0, "disabled learning must not fire onPersonalMemoryUpdated")
+        learningEnabled.value = true
+
+        // 3. Red Line A (Secure Input tainted buffer) must NOT fire.
+        secure.value = true
+        for key in parseKeys("g4cl3{Down}") { _ = session.handle(key) }
+        secure.value = false
+        _ = session.handle(.enter)
+        #expect(updatedCount == 0, "Secure Input taint must not fire onPersonalMemoryUpdated")
+
+        // 4. Red Line B (bare single-token ASCII on Enter, Tab/.other, non-layout .char, focus-loss) must NOT fire.
+        for commitWay in ["enter", "tabOther", "nonLayoutChar", "commitComposition"] {
+            for key in parseKeys("teh") { _ = session.handle(key) }
+            let idx = try #require(session.candidates.firstIndex { $0.text == "teh" })
+            try #require(idx > 0)
+            for _ in 0..<idx { _ = session.handle(.down) }
+            switch commitWay {
+            case "enter": _ = session.handle(.enter)
+            case "tabOther": _ = session.handle(.other)
+            case "nonLayoutChar": _ = session.handle(.char("\u{7F}"))
+            case "commitComposition": _ = session.commitComposition()
+            default: break
+            }
+            #expect(updatedCount == 0, "Red Line B (\(commitWay)) must not fire onPersonalMemoryUpdated")
+        }
+
+        // 5. Positive control: normal non-#1 learn fires ONCE.
+        for key in parseKeys("g4cl3{Down}{Enter}") { _ = session.handle(key) }
+        #expect(updatedCount == 1, "recorded non-#1 learn must fire onPersonalMemoryUpdated once")
+        let learnedEntry = try #require(decoder.listPersonalEntries().first { $0.keys == "g4cl3" && $0.text == "示好" })
+
+        // 6. Active tombstone blocks auto-learning and must NOT fire.
+        #expect(try decoder.forget(entryID: learnedEntry.id, addTombstone: true))
+        for key in parseKeys("g4cl3{Down}{Enter}") { _ = session.handle(key) }
+        #expect(updatedCount == 1, "tombstone-blocked learn must not fire onPersonalMemoryUpdated")
+
+        // 7. Write failure (decoder.learn throws) must NOT fire.
+        let unwritableDir = try makeSessionTempDir("live-refresh-unwritable")
+        defer { try? FileManager.default.removeItem(at: unwritableDir) }
+        let blockingFile = unwritableDir.appendingPathComponent("not-a-directory")
+        try Data("block".utf8).write(to: blockingFile)
+        let badURL = blockingFile.appendingPathComponent("user.json")
+        let failingDecoder = try Decoder(lexicon: lex, userDictionaryURL: badURL)
+        let failingSession = CompositionSession(decoder: failingDecoder, isLearningEnabled: { true }, isSecureInput: { false })
+        var failingUpdates = 0
+        failingSession.onPersonalMemoryUpdated = { failingUpdates += 1 }
+        for key in parseKeys("wj06{Down}{Enter}") { _ = failingSession.handle(key) }
+        #expect(failingUpdates == 0, "failed learn write must not fire onPersonalMemoryUpdated")
+        #expect(failingSession.takeDiagnostics().contains { $0.contains("learn failed:") })
+
+        // 8. Final positive control: a clean non-#1 learn after negative checks fires once more.
+        for key in parseKeys("wj06{Down}{Enter}") { _ = session.handle(key) }
+        #expect(updatedCount == 2, "subsequent recorded learn must fire onPersonalMemoryUpdated")
+    }
+
+    @Test("Live refresh & SL17: UserDictionaryStore.postUpdated posts updatedNotification with nil userInfo")
+    func postUpdatedPostsZeroPayloadNotification() throws {
+        var calls: [(Notification.Name, [AnyHashable: Any]?)] = []
+        UserDictionaryStore.postUpdated { name, userInfo in
+            calls.append((name, userInfo))
+        }
+        try #require(calls.count == 1)
+        #expect(calls[0].0 == UserDictionaryStore.updatedNotification)
+        #expect(calls[0].0.rawValue == "com.unknowntpo.inputmethod.Taipo.personalMemoryUpdated")
+        #expect(calls[0].1 == nil, "SL17: updatedNotification must carry userInfo == nil")
+        #expect(UserDictionaryStore.updatedNotification != UserDictionaryStore.synced)
+        #expect(UserDictionaryStore.updatedNotification != UserDictionaryStore.cleared)
+
+        // Verify production default delivers immediately and passes nil userInfo.
+        let storeSource = try String(
+            contentsOf: personalMemoryRepoRoot.appendingPathComponent("Sources/TaipoIME/UserDictionaryStore.swift"),
+            encoding: .utf8
+        )
+        let postUpdatedStart = try #require(storeSource.range(of: "public static func postUpdated("))
+        let postUpdatedSlice = String(storeSource[postUpdatedStart.lowerBound...])
+        #expect(postUpdatedSlice.contains("deliverImmediately: true"))
+        #expect(postUpdatedSlice.contains("notify(updatedNotification, nil)"))
+    }
+
+    @Test("Live refresh: static wiring confirms IME posts updatedNotification without self-loop and Settings observes & refreshes")
+    func liveRefreshStaticWiring() throws {
+        func stripLineComments(_ code: String) -> String {
+            code.components(separatedBy: .newlines).map { line in
+                if let range = line.range(of: "//") {
+                    return String(line[..<range.lowerBound])
+                }
+                return line
+            }.joined(separator: "\n")
+        }
+
+        let main = stripLineComments(try String(
+            contentsOf: personalMemoryRepoRoot.appendingPathComponent("Sources/TaipoIMEApp/main.swift"),
+            encoding: .utf8
+        ))
+        let routerStart = try #require(main.range(of: "private lazy var router = KeyRouter"))
+        let routerEnd = try #require(main.range(of: "return session", range: routerStart.upperBound..<main.endIndex))
+        let routerBody = main[routerStart.upperBound..<routerEnd.lowerBound]
+        #expect(routerBody.contains("session.onPersonalMemoryUpdated ="), "IME router must wire session.onPersonalMemoryUpdated")
+        #expect(routerBody.contains("UserDictionaryStore.postUpdated()"), "IME router must call UserDictionaryStore.postUpdated()")
+        #expect(!main.contains("UserDictionaryStore.updatedNotification"), "IME must NOT observe updatedNotification (no self-loop)")
+
+        let settings = try String(
+            contentsOf: personalMemoryRepoRoot.appendingPathComponent("Sources/TaipoSettingsApp/TaipoSettingsApp.swift"),
+            encoding: .utf8
+        )
+
+        let initBody = stripLineComments(try Self.extractBraceBody(in: settings, after: "init()"))
+        #expect(initBody.contains("DistributedNotificationCenter.default()"))
+        #expect(initBody.contains("UserDictionaryStore.updatedNotification"))
+        #expect(initBody.contains("UserDictionaryStore.synced"))
+        #expect(initBody.contains("UserDictionaryStore.cleared"))
+        let distributedObserverBody = try Self.extractBraceBody(in: initBody, after: "distributed.addObserver(")
+        #expect(distributedObserverBody.contains("refreshPersonalMemory()"), "Distributed notification observer must call refreshPersonalMemory()")
+        #expect(initBody.contains("NSApplication.didBecomeActiveNotification"))
+        let activeObserverBody = try Self.extractBraceBody(in: initBody, after: "NSApplication.didBecomeActiveNotification")
+        #expect(activeObserverBody.contains("refreshPersonalMemory()"), "didBecomeActiveNotification observer must call refreshPersonalMemory()")
+
+        let deinitBody = stripLineComments(try Self.extractBraceBody(in: settings, after: "deinit"))
+        #expect(deinitBody.contains("removeObserver("), "SettingsModel.deinit must remove notification observers")
+
+        let learnSection = stripLineComments(try Self.extractBraceBody(in: settings, after: "Section(\"學習\")"))
+        let refreshButtonBody = try Self.extractBraceBody(in: learnSection, after: "Button(\"重新整理\")")
+        #expect(refreshButtonBody.contains("model.refreshPersonalMemory()"), "Manual refresh button must call model.refreshPersonalMemory()")
+    }
 }
