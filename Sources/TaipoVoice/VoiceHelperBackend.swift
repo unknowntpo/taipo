@@ -20,6 +20,8 @@ public struct VoiceHelperRequestTiming: Sendable {
 /// Spec 033 OD4 timeout and the helper executable.
 public struct VoiceHelperConfiguration: Sendable {
     public static let defaultTimeout: TimeInterval = 10
+    /// Spec 050 Behavior 4: per-request timeout for warm typing candidate `log P` rerank (500 ms).
+    public static let defaultRerankTimeout: TimeInterval = 0.5
     /// Behavior 13: the executable's name inside `Taipo.app/Contents/Helpers/`.
     public static let bundledHelperName = "TaipoVoiceHelper"
     /// Spec 034 Behavior 3: the Qwen helper's name in the same directory.
@@ -265,6 +267,8 @@ final class VoiceHelperProcess {
 /// Spec 033 Behavior 2: SenseVoice in TaipoVoiceHelper, behind the existing backend protocol.
 /// Spec 034 Behavior 3: the same backend runs TaipoQwenHelper with protocol version 2.
 final class VoiceHelperBackend: OfflineSenseVoiceBackend, @unchecked Sendable {
+    /// Spec 050 Behavior 4: default per-request timeout for warm typing rerank (500 ms, 5× p95).
+    static let defaultRerankTimeout: TimeInterval = VoiceHelperConfiguration.defaultRerankTimeout
     private let lock = NSLock()
     private var process: VoiceHelperProcess?
     private var nextID: UInt32 = 1
@@ -343,7 +347,7 @@ final class VoiceHelperBackend: OfflineSenseVoiceBackend, @unchecked Sendable {
         case let .error(code):
             // C11: the helper's error code becomes the Spec 030 failure; the helper is reaped.
             throw end(.launchFailed, failure(for: code, load: load))
-        case .text:
+        case .text, .candidateScores:
             throw end(.protocolError, .loadFailed("語音子程序協定錯誤"))
         }
     }
@@ -397,7 +401,53 @@ final class VoiceHelperBackend: OfflineSenseVoiceBackend, @unchecked Sendable {
         case let .error(code):
             // Not an exit: the helper answered, so it stays loaded.
             throw Self.failure(for: code, load: load)
-        case .ready:
+        case .ready, .candidateScores:
+            throw endLocked(.protocolError, .transcriptionFailed("語音子程序協定錯誤"))
+        }
+    }
+
+    /// Spec 050 (RR2, RR4, RR15): warm-only `scoreCandidates` (0x04) RPC on protocol version 2.
+    /// Timeout, EOF, or protocol violation terminates & reaps the helper cleanly (`waitpid`);
+    /// `.error(.scoringFailed)` keeps the helper alive and throws a non-termination failure.
+    func scoreCandidates(_ candidates: [String], timeout: TimeInterval = VoiceHelperBackend.defaultRerankTimeout) throws -> (scores: [Float], helperMs: Double) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let process else { throw SenseVoiceFailure.loadFailed("語音子程序尚未載入") }
+        guard load.version == VoiceHelperFrame.qwenVersion else {
+            throw SenseVoiceFailure.transcriptionFailed("語音子程序不支援候選評分")
+        }
+        let id = nextID
+        nextID &+= 1
+        if nextID == 0 { nextID = 1 }
+        // Validate & encode before writing so invalid local arguments never kill a healthy helper.
+        let frame: [UInt8]
+        do {
+            frame = try VoiceHelperFrame.encodeScoreCandidates(id: id, candidates: candidates)
+        } catch {
+            throw SenseVoiceFailure.transcriptionFailed("候選評分參數無效")
+        }
+        let deadline = VoiceHelperDeadline(seconds: timeout, now: configuration.now)
+        let response: VoiceHelperFrame.Response
+        do {
+            try frame.withUnsafeBytes { (buffer) throws in
+                try process.write(buffer, deadline: deadline)
+            }
+            response = try process.readResponse(id: id, deadline: deadline)
+        } catch let error as VoiceHelperIOError {
+            throw Self.termination(for: error, end: endLocked, launching: false)
+        } catch {
+            throw endLocked(.protocolError, .transcriptionFailed("語音子程序協定錯誤"))
+        }
+        switch response {
+        case let .candidateScores(scores, helperMs):
+            guard scores.count == candidates.count, scores.allSatisfy(\.isFinite) else {
+                throw endLocked(.protocolError, .transcriptionFailed("語音子程序協定錯誤"))
+            }
+            return (scores, helperMs)
+        case let .error(code):
+            // Helper answered cleanly; keep it alive (RR15).
+            throw Self.failure(for: code, load: load)
+        case .ready, .text:
             throw endLocked(.protocolError, .transcriptionFailed("語音子程序協定錯誤"))
         }
     }
@@ -454,6 +504,7 @@ final class VoiceHelperBackend: OfflineSenseVoiceBackend, @unchecked Sendable {
         case (.loadFailed, _): return .loadFailed("語音子程序無法載入模型")
         case (.transcriptionFailed, _): return .transcriptionFailed("語音子程序辨識失敗")
         case (.gpuUnavailable, _): return .loadFailed("語音子程序回報 GPU 不可用")
+        case (.scoringFailed, _): return .transcriptionFailed("語音子程序候選評分失敗")
         }
     }
 }

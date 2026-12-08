@@ -273,7 +273,9 @@ final class TaipoInputController: IMKInputController {
         if mapped != .otherKey { voiceClient = client }
         MainActor.assumeIsolated {
             let voice = self.voice
+            if mapped != .otherKey { self.cancelPendingRerank() }
             let handled = voice.handle(mapped)
+            if voice.state != .idle { self.cancelPendingRerank() }
             guard mapped != .otherKey else { return }
             voiceLog.notice("""
                 trigger \(mapped == .triggerDown ? "down" : "up", privacy: .public), handled \(handled, privacy: .public), \
@@ -284,6 +286,7 @@ final class TaipoInputController: IMKInputController {
     }
 
     func commitForVoice() {
+        MainActor.assumeIsolated { self.cancelPendingRerank() }
         guard let client = client() else { return }
         apply(Response(consumed: true, commit: router.session?.commitComposition()), client: client)
     }
@@ -315,6 +318,7 @@ final class TaipoInputController: IMKInputController {
             return false
         }
         guard event.type == .keyDown, let client = sender as? IMKTextInput else { return false }
+        MainActor.assumeIsolated { self.cancelPendingRerank() }
         AppState.shiftTap.otherKey()
         if MainActor.assumeIsolated({ voice.handle(event.keyCode == 53 ? .escape : .otherKey) }) { return true }
         // Spec 044 Behavior 2–5: the trace sees the key and the state before it; the router decides after.
@@ -356,6 +360,7 @@ final class TaipoInputController: IMKInputController {
     /// failure, commit what is already shown (fail-open). Regular typing keys never wait.
     @discardableResult
     private func finishKey2TextBeforeCommitIfNeeded(for key: Key) -> Bool {
+        MainActor.assumeIsolated { self.cancelPendingRerank() }
         guard let session = router.session,
               let helper = MainActor.assumeIsolated({ Key2TextState.client }) else { return false }
         let buffer = session.key2TextInput
@@ -408,6 +413,7 @@ final class TaipoInputController: IMKInputController {
         }
         guard let session = router.session else { return }
         guard AppState.shiftTap.shift(down: edge.down, at: event.timestamp, otherModifiers: edge.otherModifiers) else { return }
+        MainActor.assumeIsolated { self.cancelPendingRerank() }
         let trace = MainActor.assumeIsolated { TypingTraceState.recorder }
         let traceKeys = session.buffer
         let traceRows = trace == nil ? [] : TypingTraceRecord.rows(session.candidates)
@@ -427,11 +433,16 @@ final class TaipoInputController: IMKInputController {
     }
 
     override func commitComposition(_ sender: Any!) {
+        MainActor.assumeIsolated { self.cancelPendingRerank() }
         guard let client = sender as? IMKTextInput else { return }
         apply(Response(consumed: true, commit: router.session?.commitComposition()), client: client)
     }
 
     override func deactivateServer(_ sender: Any!) {
+        MainActor.assumeIsolated {
+            self.pauseWork?.cancel()
+            self.cancelPendingRerank()
+        }
         if let voiceSession {
             MainActor.assumeIsolated {
                 if voiceSession.state != .idle {
@@ -452,6 +463,7 @@ final class TaipoInputController: IMKInputController {
     }
 
     override func candidateSelected(_ candidateString: NSAttributedString!) {
+        MainActor.assumeIsolated { self.cancelPendingRerank() }
         guard let session = router.session, let client = self.client(),
               let index = selectedLine(matching: candidateString) else { return }
         let traceKeys = session.buffer
@@ -570,9 +582,21 @@ final class TaipoInputController: IMKInputController {
     /// when Key2Text is on, ask the out-of-process CoreML helper for the whole sentence.
     /// A new key cancels the pending work; neither blocks a keystroke.
     private var pauseWork: DispatchWorkItem?
+    /// Spec 050 (RR5, RR13): monotonic generation & handle for async warm Qwen `log P` reranking.
+    /// Incremented and cancelled on any keystroke, voice trigger, commit, or deactivateServer.
+    private var rerankGeneration: UInt64 = 0
+    private var rerankTask: Task<Void, Never>?
+
+    @MainActor
+    private func cancelPendingRerank() {
+        rerankGeneration &+= 1
+        rerankTask?.cancel()
+        rerankTask = nil
+    }
 
     private func schedulePause(client: IMKTextInput) {
         pauseWork?.cancel()
+        MainActor.assumeIsolated { self.cancelPendingRerank() }
         guard let session = router.session, !session.buffer.isEmpty else { return }
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
@@ -606,6 +630,46 @@ final class TaipoInputController: IMKInputController {
                                     guard inserted else { return }
                                     log.notice("key2text inserted \(session.markedText, privacy: .private) (\(answer.candidates.count, privacy: .public) candidates) helper \(answer.helperMs, format: .fixed(precision: 1)) ms round trip \(answer.roundTripMs, format: .fixed(precision: 1)) ms")
                                     self.apply(Response(consumed: true, commit: nil), client: client)
+
+                                    // Spec 050 (RR5, RR6, RR8, RR11, RR12, RR23): two-stage background
+                                    // Qwen `log P` rerank only when Qwen 1.7B is already warm and voice is idle.
+                                    let fixedCount = session.activeClauseFixedCount
+                                    let skip = Key2TextRerankGate.preflight(
+                                        session: session,
+                                        candidates: answer.candidates,
+                                        isRerankEnabled: Key2TextRerankSettings.isEnabled(),
+                                        isVoiceAvailable: VoiceState.isSessionAvailable,
+                                        selectedEngine: VoiceSettings.selectedEngine(),
+                                        isQwenWarm: VoiceState.qwen1p7B.isLoaded,
+                                        isQwenStarting: VoiceState.qwen1p7B.isStartingHelper,
+                                        isVoiceIdle: (self.voiceSession?.state ?? .idle) == .idle,
+                                        isSecureInputNow: IsSecureEventInputEnabled()
+                                    )
+                                    guard skip == nil else { return }
+                                    self.cancelPendingRerank()
+                                    let generation = self.rerankGeneration
+                                    let candidateTexts = answer.candidateTexts
+                                    let originalCandidates = answer.candidates
+                                    self.rerankTask = Task { @MainActor [weak self] in
+                                        let outcome = await VoiceState.recognizer.scoreCandidatesIfWarm(candidateTexts)
+                                        guard let self,
+                                              !Task.isCancelled,
+                                              self.rerankGeneration == generation,
+                                              Key2TextState.client === helper else { return }
+                                        let (applied, line) = Key2TextRerankGate.finishAndApply(
+                                            session: session,
+                                            originalCandidates: originalCandidates,
+                                            expectedBuffer: buffer,
+                                            expectedFixedCount: fixedCount,
+                                            isVoiceIdle: (self.voiceSession?.state ?? .idle) == .idle,
+                                            isSecureInputNow: IsSecureEventInputEnabled(),
+                                            outcome: outcome
+                                        )
+                                        log.notice("\(line, privacy: .public)")
+                                        if applied {
+                                            self.apply(Response(consumed: true, commit: nil), client: client)
+                                        }
+                                    }
                                 case .failure(.superseded):
                                     break
                                 case let .failure(error):

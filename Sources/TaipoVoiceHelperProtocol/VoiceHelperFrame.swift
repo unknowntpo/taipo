@@ -15,11 +15,20 @@
 public enum VoiceHelperFrameType: UInt8, Sendable, CaseIterable {
     case load = 0x01
     case transcribe = 0x02
+    /// Spec 050 (v2 Qwen only): score 2..4 Key2Text candidates via zero-generation causal `log P`.
+    case scoreCandidates = 0x04
     case ready = 0x81
     case text = 0x82
     case error = 0x83
+    /// Spec 050 (v2 Qwen only): `f64 inferenceMs` + `u16 count` + `count * f32 sumLogP`.
+    case candidateScores = 0x85
 
     public var isRequest: Bool { rawValue < 0x80 }
+
+    /// True for frames valid only on protocol version 2 (`TaipoQwenHelper`).
+    public var isQwenV2Only: Bool {
+        self == .scoreCandidates || self == .candidateScores
+    }
 }
 
 /// The only failure detail a helper reports: a code, never free text, so no path can leak (Behavior 8).
@@ -30,6 +39,8 @@ public enum VoiceHelperErrorCode: UInt8, Sendable, CaseIterable {
     case transcriptionFailed = 4
     /// Spec 034 Behavior 4: the Qwen helper has no usable Metal device.
     case gpuUnavailable = 5
+    /// Spec 050 Behavior 2: candidate `log P` scoring failed (helper stays alive).
+    case scoringFailed = 6
 }
 
 public enum VoiceHelperProtocolError: Error, Equatable, Sendable {
@@ -61,7 +72,14 @@ public enum VoiceHelperFrame {
     public static let maxLoadPayload = 16_384
     /// Spec 045 (OD2=A, OD3=A): wire ceiling in UTF-8 bytes for `QwenLoadRequest.context`.
     public static let maxQwenContextBytes = 4_096
+    /// Spec 050 Behavior 2: bounds for `scoreCandidates` (0x04) and `candidateScores` (0x85).
+    public static let minScoreCandidates = 2
+    public static let maxScoreCandidates = 4
+    public static let maxScoreCandidateBytes = 1_024
+    public static let maxScoreCandidatesPayload = 4_096
+    public static let maxCandidateScoresPayload = 8 + 2 + maxScoreCandidates * 4
     static let textPrefix = 8  // f64 inference ms
+    static let candidateScoresPrefix = 10  // f64 inferenceMs + u16 count
 
     public struct Header: Equatable, Sendable {
         public let type: VoiceHelperFrameType
@@ -79,9 +97,11 @@ public enum VoiceHelperFrame {
         switch type {
         case .load: return UInt32(maxLoadPayload)
         case .transcribe: return UInt32(maxSamples * 4)
+        case .scoreCandidates: return UInt32(maxScoreCandidatesPayload)
         case .ready: return 8
         case .text: return UInt32(textPrefix + maxTextBytes)
         case .error: return 1
+        case .candidateScores: return UInt32(maxCandidateScoresPayload)
         }
     }
 
@@ -106,6 +126,9 @@ public enum VoiceHelperFrame {
         guard readU32(bytes, 0) == magic else { throw VoiceHelperProtocolError.badMagic }
         guard bytes[4] == version else { throw VoiceHelperProtocolError.badVersion(bytes[4]) }
         guard let type = VoiceHelperFrameType(rawValue: bytes[5]) else {
+            throw VoiceHelperProtocolError.unknownType(bytes[5])
+        }
+        if type.isQwenV2Only, version != qwenVersion {
             throw VoiceHelperProtocolError.unknownType(bytes[5])
         }
         let id = readU32(bytes, 8)
@@ -379,12 +402,82 @@ public enum VoiceHelperFrame {
         return samples
     }
 
+    /// Spec 050 Behavior 2 (v2 only): `[u16 count (2...4)] + count * ([u16 textLen (1...1024)] + UTF-8)`.
+    public static func encodeScoreCandidates(id: UInt32, candidates: [String]) throws -> [UInt8] {
+        guard (minScoreCandidates ... maxScoreCandidates).contains(candidates.count) else {
+            throw VoiceHelperProtocolError.malformedPayload(.scoreCandidates)
+        }
+        var payload: [UInt8] = []
+        append(UInt16(candidates.count), to: &payload)
+        for text in candidates {
+            let bytes = Array(text.utf8)
+            guard !bytes.isEmpty else {
+                throw VoiceHelperProtocolError.malformedPayload(.scoreCandidates)
+            }
+            guard bytes.count <= maxScoreCandidateBytes else {
+                throw VoiceHelperProtocolError.payloadTooLarge(type: .scoreCandidates, length: UInt32(bytes.count))
+            }
+            let nextCount = payload.count + 2 + bytes.count
+            guard nextCount <= maxScoreCandidatesPayload else {
+                throw VoiceHelperProtocolError.payloadTooLarge(type: .scoreCandidates, length: UInt32(nextCount))
+            }
+            append(UInt16(bytes.count), to: &payload)
+            payload += bytes
+        }
+        return encodeHeader(
+            Header(type: .scoreCandidates, requestID: id, length: UInt32(payload.count)),
+            version: qwenVersion
+        ) + payload
+    }
+
+    /// Spec 050 Behavior 2 (v2 only): strictly decodes 2..4 non-empty UTF-8 candidates with no trailing bytes.
+    public static func decodeScoreCandidates(_ payload: [UInt8]) throws -> [String] {
+        guard payload.count <= maxScoreCandidatesPayload else {
+            throw VoiceHelperProtocolError.payloadTooLarge(type: .scoreCandidates, length: UInt32(payload.count))
+        }
+        var at = 0
+        func take(_ n: Int) throws -> ArraySlice<UInt8> {
+            guard n >= 0, at + n <= payload.count else {
+                throw VoiceHelperProtocolError.malformedPayload(.scoreCandidates)
+            }
+            defer { at += n }
+            return payload[at ..< at + n]
+        }
+        let countBytes = Array(try take(2))
+        let count = Int(readU16(countBytes, 0))
+        guard (minScoreCandidates ... maxScoreCandidates).contains(count) else {
+            throw VoiceHelperProtocolError.malformedPayload(.scoreCandidates)
+        }
+        var candidates: [String] = []
+        candidates.reserveCapacity(count)
+        for _ in 0 ..< count {
+            let lenBytes = Array(try take(2))
+            let textLen = Int(readU16(lenBytes, 0))
+            guard textLen >= 1 else {
+                throw VoiceHelperProtocolError.malformedPayload(.scoreCandidates)
+            }
+            guard textLen <= maxScoreCandidateBytes else {
+                throw VoiceHelperProtocolError.payloadTooLarge(type: .scoreCandidates, length: UInt32(textLen))
+            }
+            guard let text = validUTF8(try take(textLen)) else {
+                throw VoiceHelperProtocolError.invalidUTF8
+            }
+            candidates.append(text)
+        }
+        guard at == payload.count else {
+            throw VoiceHelperProtocolError.malformedPayload(.scoreCandidates)
+        }
+        return candidates
+    }
+
     // MARK: Responses
 
     public enum Response: Equatable, Sendable {
         case ready(loadMs: Double)
         case text(String, inferenceMs: Double)
         case error(VoiceHelperErrorCode)
+        /// Spec 050 Behavior 2 (v2 only): finite `sum log P` scores aligned with request candidates.
+        case candidateScores([Float], inferenceMs: Double)
     }
 
     /// Throws on a text over `maxTextBytes`; the helper must never send one.
@@ -407,6 +500,21 @@ public enum VoiceHelperFrame {
         case let .error(code):
             type = .error
             payload.append(code.rawValue)
+        case let .candidateScores(scores, ms):
+            guard version == qwenVersion else {
+                throw VoiceHelperProtocolError.badVersion(version)
+            }
+            guard (minScoreCandidates ... maxScoreCandidates).contains(scores.count),
+                  ms.isFinite,
+                  scores.allSatisfy(\.isFinite) else {
+                throw VoiceHelperProtocolError.malformedPayload(.candidateScores)
+            }
+            type = .candidateScores
+            append(ms.bitPattern, to: &payload)
+            append(UInt16(scores.count), to: &payload)
+            for score in scores {
+                append(score.bitPattern, to: &payload)
+            }
         }
         return encodeHeader(Header(type: type, requestID: id, length: UInt32(payload.count)), version: version) + payload
     }
@@ -432,7 +540,28 @@ public enum VoiceHelperFrame {
                 throw VoiceHelperProtocolError.unknownErrorCode(payload[0])
             }
             return .error(code)
-        case .load, .transcribe:
+        case .candidateScores:
+            guard payload.count >= candidateScoresPrefix else {
+                throw VoiceHelperProtocolError.malformedPayload(.candidateScores)
+            }
+            let ms = Double(bitPattern: readU64(payload, 0))
+            guard ms.isFinite else { throw VoiceHelperProtocolError.malformedPayload(.candidateScores) }
+            let count = Int(readU16(payload, 8))
+            guard (minScoreCandidates ... maxScoreCandidates).contains(count),
+                  payload.count == candidateScoresPrefix + count * 4 else {
+                throw VoiceHelperProtocolError.malformedPayload(.candidateScores)
+            }
+            var scores: [Float] = []
+            scores.reserveCapacity(count)
+            for i in 0 ..< count {
+                let score = Float(bitPattern: readU32(payload, candidateScoresPrefix + i * 4))
+                guard score.isFinite else {
+                    throw VoiceHelperProtocolError.malformedPayload(.candidateScores)
+                }
+                scores.append(score)
+            }
+            return .candidateScores(scores, inferenceMs: ms)
+        case .load, .transcribe, .scoreCandidates:
             throw VoiceHelperProtocolError.unexpectedType(header.type)
         }
     }
@@ -456,6 +585,10 @@ public enum VoiceHelperFrame {
     static func append<T: FixedWidthInteger>(_ value: T, to out: inout [UInt8]) {
         var v = value.littleEndian
         withUnsafeBytes(of: &v) { out.append(contentsOf: $0) }
+    }
+
+    static func readU16(_ bytes: [UInt8], _ at: Int) -> UInt16 {
+        UInt16(bytes[at]) | (UInt16(bytes[at + 1]) << 8)
     }
 
     static func readU32(_ bytes: [UInt8], _ at: Int) -> UInt32 {

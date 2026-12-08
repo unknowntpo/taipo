@@ -15,6 +15,8 @@ public protocol OfflineSenseVoiceBackend: AnyObject, Sendable {
     /// request ends at `deadlineNs` (monotonic, the helper configuration's clock) if that is earlier
     /// than its own T.
     func transcribe(samples: [Float], deadlineNs: UInt64?) throws -> String
+    /// Spec 050 (RR4, RR15): score 2..4 candidates via Qwen v2 `scoreCandidates` frame.
+    func scoreCandidates(_ candidates: [String], timeout: TimeInterval) throws -> (scores: [Float], helperMs: Double)
 }
 
 public enum SenseVoiceUnloadReason: Sendable {
@@ -28,6 +30,9 @@ public extension OfflineSenseVoiceBackend {
     func unload(reason: SenseVoiceUnloadReason) { unload() }
     func endColdStartRequest() {}
     func transcribe(samples: [Float], deadlineNs: UInt64?) throws -> String { try transcribe(samples: samples) }
+    func scoreCandidates(_ candidates: [String], timeout: TimeInterval) throws -> (scores: [Float], helperMs: Double) {
+        throw SenseVoiceFailure.transcriptionFailed("不支援候選重排")
+    }
 }
 
 /// Recognizer settings evaluated in Exp 2 (Spec 030 Evidence 1); the Z10 and Z11 targets assume them.
@@ -176,22 +181,42 @@ public final class SenseVoiceRecognizer: ManagedSpeechRecognizer, @unchecked Sen
     private let queueKey = DispatchSpecificKey<Bool>()
 
     // Only accessed on `queue`.
-    private var backend: (any OfflineSenseVoiceBackend)?
+    private var backend: (any OfflineSenseVoiceBackend)? {
+        didSet {
+            let isNowLoaded = backend != nil
+            launchLock.withLock { loaded = isNowLoaded }
+        }
+    }
     private var cancelIdleTimer: IdleCanceller?
     private var idleGeneration: UInt64 = 0
     /// Spec 033 Behavior 6 (OD6): after any helper failure (crash, kill, timeout, protocol error,
     /// launch failure, load `error`), previews do not launch a new one; only a final does.
     /// Cleared by a successful load and by any normal unload.
     private var previewRestartBlocked = false
-    /// Spec 034 QW32: true while `makeBackend` runs (launch until `ready`). Its own lock, not `queue`:
-    /// the main actor reads it while the queue is busy with that launch.
+    /// Spec 034 QW32 & Spec 050 B1: lock-backed state readable in O(1) without waiting on `queue`
+    /// so main-thread checks (`isLoaded`, `isLaunchingBackend`, `backendLaunches`) never block while
+    /// a launch or slow `transcribe` holds the voice serial queue.
     private let launchLock = NSLock()
     private var launching = false
     private var launches = 0
+    private var loaded = false
+    /// Spec 050 (RR16): non-zero while a voice request is pending/active so queued reranks yield before I/O.
+    private var voicePreemptDepth = 0
+    /// Tests only (RR16): runs on `queue` right before the pre-pipe preemption/cancellation check.
+    var beforeRerankOnQueue: (@Sendable () -> Void)?
     /// Read by `Qwen3ASRRecognizer.isStartingHelper` only; SenseVoice never shows a warm-up hint.
     var isLaunchingBackend: Bool { launchLock.withLock { launching } }
     /// Launches begun so far, counted when `makeBackend` starts. Read by `Qwen3ASRRecognizer.helperLaunches` only.
     var backendLaunches: Int { launchLock.withLock { launches } }
+    private var hasPendingVoicePreempt: Bool { launchLock.withLock { voicePreemptDepth > 0 } }
+
+    public func beginVoicePreempt() {
+        launchLock.withLock { voicePreemptDepth += 1 }
+    }
+
+    public func endVoicePreempt() {
+        launchLock.withLock { voicePreemptDepth = max(0, voicePreemptDepth - 1) }
+    }
 
     public convenience init(
         libraryURL: URL = VoiceSettings.sherpaLibraryURL,
@@ -241,8 +266,11 @@ public final class SenseVoiceRecognizer: ManagedSpeechRecognizer, @unchecked Sen
         backend = nil
     }
 
+    /// Non-blocking O(1) lock-backed loaded state (Spec 050 Behavior 5): safe to read from the
+    /// main thread without waiting on `queue`. Authoritative operations on `queue` still check
+    /// `self.backend` directly so any lock-to-queue race stays zero-spawn.
     public var isLoaded: Bool {
-        syncOnQueue { backend != nil }
+        launchLock.withLock { loaded }
     }
 
     public func load() async throws {
@@ -280,6 +308,8 @@ public final class SenseVoiceRecognizer: ManagedSpeechRecognizer, @unchecked Sen
     private func run(_ samples: [Float], logsRecognition: Bool) async throws -> String {
         try Task.checkCancellation()
         guard !samples.isEmpty else { return "" }
+        beginVoicePreempt()
+        defer { endVoicePreempt() }
         let text = try await onQueue {
             try self.runLocked(samples, logsRecognition: logsRecognition)
         }
@@ -364,11 +394,60 @@ public final class SenseVoiceRecognizer: ManagedSpeechRecognizer, @unchecked Sen
     func rawTranscribe(_ samples: [Float], isFinal: Bool, deadlineNs: UInt64? = nil) async throws -> String {
         try Task.checkCancellation()
         guard !samples.isEmpty else { return "" }
+        beginVoicePreempt()
+        defer { endVoicePreempt() }
         let text = try await onQueue {
             try self.rawLocked(samples, isFinal: isFinal, deadlineNs: deadlineNs)
         }
         try Task.checkCancellation()
         return text
+    }
+
+    /// Spec 050 (RR4, RR10, RR15, RR16, OD-3=A): warm-only candidate `log P` scoring.
+    /// Never calls `ensureLoadedLocked()`, sets `previewRestartBlocked = true` on helper termination
+    /// (preserving Spec 033 Behavior 6 / OD6 adopted by Spec 034:227), and (OD-3=A) never resets or
+    /// re-arms the 120 s voice idle unload timer.
+    public func scoreCandidatesIfWarm(
+        _ candidates: [String],
+        timeout: TimeInterval = VoiceHelperConfiguration.defaultRerankTimeout
+    ) async -> QwenRerankBackendOutcome {
+        guard !Task.isCancelled else { return .skipped(.cancelled) }
+        guard !isLaunchingBackend else { return .skipped(.starting) }
+        guard !hasPendingVoicePreempt else { return .skipped(.voiceBusy) }
+        return await withCheckedContinuation { continuation in
+            queue.async {
+                self.beforeRerankOnQueue?()
+                if Task.isCancelled {
+                    continuation.resume(returning: .skipped(.cancelled))
+                    return
+                }
+                if self.hasPendingVoicePreempt {
+                    continuation.resume(returning: .skipped(.voiceBusy))
+                    return
+                }
+                // Strict zero-cold-boot guard (RR10): never launch a helper for typing rerank.
+                guard let loaded = self.backend else {
+                    continuation.resume(returning: .skipped(.notWarm))
+                    return
+                }
+                // OD-3=A: intentionally do NOT cancel or re-arm the 120 s voice idle timer.
+                let sentNs = DispatchTime.now().uptimeNanoseconds
+                do {
+                    let result = try loaded.scoreCandidates(candidates, timeout: timeout)
+                    let rtMs = Double(DispatchTime.now().uptimeNanoseconds - sentNs) / 1e6
+                    continuation.resume(returning: .scores(result.scores, helperMs: result.helperMs, roundTripMs: rtMs))
+                } catch let termination as SenseVoiceHelperTermination {
+                    // Already reaped by VoiceHelperBackend; drop reference and block preview relaunch
+                    // until an explicit final transcribe (Spec 033 Behavior 6 / OD6; Spec 034:227).
+                    self.backend = nil
+                    self.previewRestartBlocked = true
+                    continuation.resume(returning: .failed(termination.reason.rawValue))
+                } catch {
+                    // Helper returned an error code (e.g. `.scoringFailed`) and remains alive.
+                    continuation.resume(returning: .failed("scoring_failed"))
+                }
+            }
+        }
     }
 
     private func rawLocked(_ samples: [Float], isFinal: Bool, deadlineNs: UInt64?) throws -> String {

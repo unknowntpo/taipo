@@ -105,7 +105,24 @@ while true {
             continue
         }
         VoiceHelperRuntime.respond(channel, id: header.requestID, .text(text, inferenceMs: ms))
-    case .ready, .text, .error:
+    case .scoreCandidates:
+        guard let candidates = try? VoiceHelperFrame.decodeScoreCandidates(payload) else {
+            _exit(VoiceHelperRuntime.ExitCode.protocolError)
+        }
+        guard let weights, let tokenizer = weights.model.tokenizer else {
+            VoiceHelperRuntime.respond(channel, id: header.requestID, .error(.loadFailed))
+            continue
+        }
+        let start = VoiceHelperRuntime.monotonicMs()
+        guard let scores = QwenCandidateScorer.score(candidates, model: weights.model, tokenizer: tokenizer),
+              scores.count == candidates.count,
+              scores.allSatisfy(\.isFinite) else {
+            VoiceHelperRuntime.respond(channel, id: header.requestID, .error(.scoringFailed))
+            continue
+        }
+        let ms = VoiceHelperRuntime.monotonicMs() - start
+        VoiceHelperRuntime.respond(channel, id: header.requestID, .candidateScores(scores, inferenceMs: ms))
+    case .ready, .text, .error, .candidateScores:
         _exit(VoiceHelperRuntime.ExitCode.protocolError)
     }
 }

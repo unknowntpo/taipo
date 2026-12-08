@@ -217,8 +217,8 @@ struct QwenModelFilesTests {
         #expect(code[sizes...].prefix(160).contains(".error(.loadFailed)"))
         #expect(code[files...].prefix(160).contains(".error(.missingModelFiles)"))
         #expect(code[shaderGuard...].prefix(160).contains(".error(.missingRuntime)"))
-        // OD11: no decision scoring or fixed limit in main.swift; QwenWeights sets memoryLimit before evaluating.
-        #expect(!code.contains("decisionScores") && !code.contains("case .score"))
+        // OD11: no legacy decision scoring (`case .score:`) or fixed limit in main.swift; QwenWeights sets memoryLimit before evaluating.
+        #expect(!code.contains("decisionScores") && !code.contains("case .score:"))
         #expect(!code.contains("memoryLimit") && !code.contains("800_000_000"))
         #expect(!code.contains("fromModelDirectory"))
         let echoGuard = try at("QwenContextEchoGuard.transcribeWithEchoRetry(\n                context: context,\n                initial:")

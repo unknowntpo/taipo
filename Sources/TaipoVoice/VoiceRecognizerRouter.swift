@@ -70,6 +70,8 @@ public final class VoiceRecognizerRouter: VoicePreviewRecognizer, @unchecked Sen
         }
 
         func transcribe(_ samples: [Float]) async throws -> String {
+            qwen1p7B?.beginVoicePreempt()
+            defer { qwen1p7B?.endVoicePreempt() }
             await acquire()
             defer { release() }
             return try await transcribeLocked(samples)
@@ -82,6 +84,8 @@ public final class VoiceRecognizerRouter: VoicePreviewRecognizer, @unchecked Sen
             guard isVoiceEnabled() else { return .inactive }
             let engine = selectedEngine()
             guard engine != .breeze, let recognizer = helperEngine(engine) else { return .inactive }
+            qwen1p7B?.beginVoicePreempt()
+            defer { qwen1p7B?.endVoicePreempt() }
             // Check and take the gate with no suspension in between (actor reentrancy).
             guard !busy else { return .skipped }
             busy = true
@@ -90,6 +94,20 @@ public final class VoiceRecognizerRouter: VoicePreviewRecognizer, @unchecked Sen
             // Fail-closed like the final (Z7): an error is thrown, never routed to another engine.
             // Spec 034 Behavior 5: Qwen's gate may answer `.gated` without sending anything.
             return try await recognizer.previewOutcome(samples)
+        }
+
+        /// Spec 050 (RR4, RR7, RR10, RR16): non-blocking, warm-only typing rerank.
+        /// Never enters the FIFO `waiters` queue and never launches a helper.
+        func scoreCandidatesIfWarm(_ candidates: [String], timeout: TimeInterval) async -> QwenRerankBackendOutcome {
+            guard isVoiceEnabled() else { return .skipped(.engineInactive) }
+            guard selectedEngine() == .qwen3ASR1p7B, let recognizer = qwen1p7B else {
+                return .skipped(.engineInactive)
+            }
+            // Non-blocking voice priority arbitration (RR7): zero suspension before taking `busy`.
+            guard !busy else { return .skipped(.voiceBusy) }
+            busy = true
+            defer { release() }
+            return await recognizer.scoreCandidatesIfWarm(candidates, timeout: timeout)
         }
 
         /// The recognizer of a helper engine (SenseVoice, Qwen 0.6B, or Qwen 1.7B); nil for Breeze or an unwired Qwen.
@@ -268,6 +286,17 @@ public final class VoiceRecognizerRouter: VoicePreviewRecognizer, @unchecked Sen
     /// Spec 034 Behavior 11: I_Q for Qwen (0.6B or 1.7B), Spec 031 I otherwise.
     public var previewInterval: Double {
         selectedEngine().isQwen ? Qwen3ASRRecognizer.previewInterval : VoiceSession.previewInterval
+    }
+
+    /// Spec 050 (RR4, RR7, RR10, RR16): warm-only zero-cold-boot typing candidate `log P` scoring.
+    /// Never queues ahead of voice requests; if transcribe arrives while a rerank is already in flight
+    /// on Coordinator.busy, transcribe waits up to rerankTimeout (500 ms, ~86 ms typical) to preserve
+    /// the warm 1.7B model, while best-effort preview skips immediately.
+    public func scoreCandidatesIfWarm(
+        _ candidates: [String],
+        timeout: TimeInterval = VoiceHelperConfiguration.defaultRerankTimeout
+    ) async -> QwenRerankBackendOutcome {
+        await coordinator.scoreCandidatesIfWarm(candidates, timeout: timeout)
     }
 
     /// Requests queued behind the gate holder (tests).
