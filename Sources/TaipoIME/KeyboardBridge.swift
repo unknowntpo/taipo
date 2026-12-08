@@ -61,9 +61,12 @@ public final class KeyboardBridge {
         case .enter: target.insert("\n")
         case .backspace: target.deleteBackward()
         case let .char(c), let .punctuation(c): target.insert(String(c))
+        case let .keypadDigit(d): target.insert(String(d))
+        case .equals: target.insert("=")
         case .left: target.moveCursor(by: -1)
         case .right: target.moveCursor(by: 1)
-        case .escape, .up, .down, .other: break
+        case .tab: target.insert("\t")
+        case .shiftTab, .escape, .up, .down, .pageUp, .pageDown, .other: break
         }
     }
 

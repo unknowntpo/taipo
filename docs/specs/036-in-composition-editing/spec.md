@@ -291,7 +291,9 @@ Owner 問：「有辦法 Tab 來自動更正補全嗎？」以下是分析與決
    - 段游標在結尾時，以數字鍵或點選選目前清單的一列：照 Spec 014 送出（OD3 建議 A）。送出的是換上這一列之後顯示的文字；學習見 Behavior 11、12。
    - 一段的文字不等於原文字時，它是鎖定段。選回原文字時，它不再是鎖定段。
    - buffer 改變使該段的按鍵改變時（Behavior 9），原文字與鎖定一起丟掉。
-6. **Tab（T1，Owner 決定；Stage 2）**（F6、F7、F11）：
+6. **Tab（T1，Owner 決定；Stage 2）**（F6、F7、F11；**已由 Spec 049 Behavior 2 取代**）：
+   - **現行規格請見 Spec 049 Behavior 2（AI 原生 `Tab` 跳轉）**：組字中首次按 `Tab` 進入段游標並聚焦最早不確定／可編輯段且進入選字態（`isSelecting == true`，WYSIWYG 不先改字；純 ASCII 緩衝區則放行給宿主 App），續按 `Tab` 才於段候選正向循環，`Shift+Tab` 依跳轉歷史退回。
+   - （以下為原 Spec 036 Stage 2 舊設計，留作歷史脈絡：原設計為按 `Tab` 直接循環目前清單且不進入選字狀態。）
    - buffer 非空時，Tab（keyCode 48，無 ⌘／⌃／⌥／Shift）被吃掉：目前清單的反白移到下一個，並成為該段（段上）或尾段（結尾）的文字。
    - 最後一個之後回到第一個（循環），所以連按 Tab 可以回到原文字。
    - Tab 不進入選字狀態：之後的數字鍵仍是注音鍵（Spec 014 不受影響）。
@@ -310,14 +312,14 @@ Owner 問：「有辦法 Tab 來自動更正補全嗎？」以下是分析與決
    - Stage 1：有鎖定段、段游標不在結尾、或在選字狀態時，`deepen` 與 `promote` 都不執行（回傳 false）。沒有鎖定段而且段游標在結尾時，與今天相同。decider 的呼叫次數不超過今天（F10）。
    - Stage 2：有鎖定段時，`deepen` 只對尾段執行；`DecisionCoordinator` 只對尾段候選做決定，前後文是 `textBeforeCursor` 加上尾段之前所有段的文字；`promote` 只在「尾段的按鍵」與「鎖定段的內容」都和排程時相同時才生效。段游標不在結尾或在選字狀態時，仍不執行。
    - 尾段之前、沒有鎖定的段不重算（S1 比 OD-B 允許的更保守）。
-9. **Backspace**（Spec 002 Behavior 6；OD1）：
-   - buffer 非空時刪掉 buffer 最後一個按鍵（與今天相同），段游標回到結尾（OD1 建議 A）。
-   - 被刪的按鍵屬於某個鎖定段時，該段不再鎖定，併入尾段重算。
+9. **Backspace**（Spec 002 Behavior 6；OD1；**段上行為已由 Spec 049 Behavior 5 取代**）：
+   - **現行規格請見 Spec 049 Behavior 5（原地段重打）**：段游標聚焦於某段（`cursor != nil`）時按 `Backspace`，改呼叫 `beginRetype(at:)` 僅刪除該段並就地重打（不再刪除 buffer 最後一鍵或將段游標退回結尾）；段游標在結尾（`cursor == nil`）時維持刪掉 buffer 最後一個按鍵。
+   - 被刪的按鍵屬於某個鎖定段時（`cursor == nil` 路徑），該段不再鎖定，併入尾段重算。
    - buffer 為空時交給 App。
-10. **Esc**（Spec 002 Behavior 5；OD2）：
-    - 段游標在某段、在選字狀態：結束選字狀態，該段回到進入選字狀態前的文字，組字區保留（OD2 建議 C）。
+10. **Esc**（Spec 002 Behavior 5；OD2；**結尾選字態與 Tab 進入態已由 Spec 049 Behavior 2 取代**）：
+    - 段游標在某段、在選字狀態：結束選字狀態，該段回到進入選字狀態前的文字，組字區保留（OD2 建議 C；若係經 Spec 049 AI `Tab` 進入，第 1 下 `Esc` 一併退出段游標而不清空組字區）。
     - 段游標在某段、不在選字狀態：段游標回到結尾，組字區保留（OD2 建議 C）。
-    - 段游標在結尾：清空組字區，不送出，不論是否在選字狀態（與今天相同）。
+    - 段游標在結尾（**已由 Spec 049 Behavior 2 修訂**）：若處於 Stage 2 選字狀態（如 `ji3{Down}{Esc}`），第 1 下 `Esc` 先退出選字狀態退回 Stage 1 並保留 buffer；在 Stage 1（非選字狀態）再按 `Esc` 才清空組字區、不送出。
     - buffer 為空時交給 App。
 11. **Enter 送出與學習**（F2、F4、F12、F18）：
     - buffer 非空時，Enter 送出顯示的文字，清空組字區。選字狀態中顯示的文字也算在內。
@@ -413,7 +415,7 @@ Owner 問：「有辦法 Tab 來自動更正補全嗎？」以下是分析與決
 - CE8：具名測試（case file）：在結尾、沒有鎖定段時，Tab 換整段候選的下一個；Enter 送出它，學習同 Spec 002 Behavior 8。
 - CE9：具名測試：鎖定後打字。「她在」鎖定後、段游標在結尾時打 `ji3`：第一段仍是「她在」，只有尾段改變，段游標在結尾。
 - CE10：具名測試：選回原文字解除鎖定。`↓` `2` 再 `↓` `1` 後 Enter：送出「他在公園三不」，learn 紀錄為 0 筆。
-- CE11：具名測試：Esc（OD2 建議 C）。段上選字狀態中按 Esc：該段回到原文字，buffer 保留；段游標在某段、不在選字狀態時按 Esc：段游標回到結尾，buffer 保留；結尾按 Esc：清空，包括結尾的選字狀態中（`ji3{Down}{Esc}` 清空，同 Spec 002 I21）。
+- CE11：具名測試：Esc（OD2 建議 C；**結尾選字態已由 Spec 049 Behavior 2 修訂**）。段上選字狀態中按 Esc：該段回到原文字，buffer 保留；段游標在某段、不在選字狀態時按 Esc：段游標回到結尾，buffer 保留；結尾處於 Stage 2 選字狀態按第 1 下 Esc（`ji3{Down}{Esc}`）退出選字狀態退回 Stage 1 並保留 `ji3`，Stage 1 再按第 2 下 Esc 才清空（見 `CompositionEditTests.swift`）。
 - CE12：具名測試：Spec 008 開關關閉時，情境 A 照樣送出「她在公園三不」，learn 紀錄為 0 筆；正向對照：開啟時 1 筆。
 - CE32：具名測試（case file）：顯示即送出。情境 A 的按鍵加 `{Left}{Left}{Left}{Left}{Down}{Enter}`：送出「她在公園三不」，learn 紀錄 1 筆 `("w8 y94", "她在")`。另一側：`{Left}{Left}{Left}{Left}{Down}{Up}{Enter}` 送出「他在公園三不」，learn 紀錄 0 筆。
 - CE33：具名測試（case file）：↓ 後移動段游標保留文字。情境 A 的按鍵加 `{Left}{Left}{Left}{Left}{Down}{Right}`：組字區「她在公園三不」，段游標在「公園」，`isSelecting == false`，`commit == nil`，learn 紀錄 0 筆；再按 `{Enter}` 後 learn 紀錄 1 筆。
@@ -488,10 +490,10 @@ Stage 1 實作者的決定（2026-11-30）：CE 的 case row 放在新檔 `Tests
 | CE13 | enter-learns-control | `g4cl3{Down}{Left}{Right}{Enter}g4cl3` | 組字區 = 示好; 送出 = `示好`; 學習 `g4cl3`→示好 |
 | CE14 | left-right-empty-pass | `{Left}{Right}` | 送出 = （無）; 最後一鍵交給 App |
 | CE14 | left-composing-consumed | `ji3{Left}` | 送出 = （無）; 最後一鍵被吃掉 |
-| CE19 | backspace-tail-key-keeps-lock | `w8{Space}y94ej/{Space}m06{Left}{Left}{Down}2{BS}` | 段游標 = 結尾; 鎖定段 = 0 |
-| CE19 | backspace-to-lock-end-keeps-lock | `w8{Space}y94ej/{Space}m06{Left}{Left}{Down}2{BS}{BS}{BS}{BS}{BS}{BS}{BS}` | 組字區 = 她在; 段 = 她在; 段游標 = 結尾; 鎖定段 = 0 |
-| CE19 | backspace-into-lock-unlocks | `w8{Space}y94ej/{Space}m06{Left}{Left}{Down}2{BS}{BS}{BS}{BS}{BS}{BS}{BS}{BS}` | 組字區 = 他y9; 段游標 = 結尾; 沒有鎖定段 |
-| CE23 | space-commit-does-not-learn-lock | `w8{Space}y94ej/{Space}m06n041j4{Left}{Left}{Left}{Left}{Down}2{Space}` | 組字區 = （空）; 送出 = `她在公園三不`; 不學習 |
+| CE19 | backspace-tail-key-keeps-lock | `w8{Space}y94ej/{Space}m06{Left}{Left}{Down}2{Esc}{BS}` | 段游標 = 結尾; 鎖定段 = 0 |
+| CE19 | backspace-to-lock-end-keeps-lock | `w8{Space}y94ej/{Space}m06{Left}{Left}{Down}2{Esc}{BS}{BS}{BS}{BS}{BS}{BS}{BS}` | 組字區 = 她在; 段 = 她在; 段游標 = 結尾; 鎖定段 = 0 |
+| CE19 | backspace-into-lock-unlocks | `w8{Space}y94ej/{Space}m06{Left}{Left}{Down}2{Esc}{BS}{BS}{BS}{BS}{BS}{BS}{BS}{BS}` | 組字區 = 他y9; 段游標 = 結尾; 沒有鎖定段 |
+| CE23 | space-commit-does-not-learn-lock | `w8{Space}y94ej/{Space}m06n041j4{Left}{Left}{Left}{Left}{Down}2{Esc}{Space}` | 組字區 = （空）; 送出 = `她在公園三不`; 不學習 |
 | CE23 | other-key-does-not-learn-lock | `w8{Space}y94ej/{Space}m06n041j4{Left}{Left}{Left}{Left}{Down}2{@}` | 組字區 = （空）; 送出 = `她在公園三不`; 最後一鍵交給 App; 不學習 |
 | CE24 | auto-commit-24-keys-with-lock | `w8{Space}y94{Left}{Down}2ej/{Space}m06n041j4ji3cl` | 組字區 = 她在公園三不我cl; 送出 = （無）; 鎖定段 = 0 |
 | CE24 | auto-commit-25-keys-with-lock | `w8{Space}y94{Left}{Down}2ej/{Space}m06n041j4ji3cl3` | 組字區 = 三不我好; 送出 = `她在公園`; 沒有鎖定段; 不學習 |

@@ -202,6 +202,9 @@ public struct UserDictionary {
 
     public var words: [Word] { file.words }
 
+    /// O(1) check whether any personal entries exist (fast-path skip when empty).
+    public var hasEntries: Bool { !file.entries.isEmpty }
+
     /// True when the dictionary contains manual entries, manual words, or tombstones that Spec 010 clear must preserve.
     public var hasPreservedData: Bool {
         file.entries.contains { $0.origin == .manual }

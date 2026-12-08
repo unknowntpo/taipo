@@ -133,4 +133,42 @@ private let localB4ModelDir: URL = {
         let b1Candidates = try b1Converter.convertTopK(keys, beamSize: 4)
         #expect(b4Candidates.first?.text == b1Candidates.first?.text)
     }
+
+    @Test("TN4: real CoreML model does not leak Zhuyin tone digits (3/4/6/7) before English/numbers and preserves English/number controls",
+          .enabled(if: Key2TextModelFiles.missing(in: default5FileModelDir).isEmpty))
+    func realCoreMLNoToneDigitLeakBeforeEnglishOrNumbers() throws {
+        let converter = try Key2TextConverter.load(directory: default5FileModelDir)
+
+        // Owner's 4 real mixed-language sentences: none may leak the preceding Zhuyin tone digit.
+        let r1 = try converter.convertTopK("ru8 g;4 rate limit", beamSize: 4)
+        let t1 = try #require(r1.first?.text)
+        #expect(!t1.contains("4"), "must not leak tone 4: \(t1)")
+        #expect(t1.contains("rate limit"), "must keep English phrase: \(t1)")
+
+        let r2 = try converter.convertTopK("2k7 memory leak", beamSize: 4)
+        let t2 = try #require(r2.first?.text)
+        #expect(!t2.contains("7"), "must not leak tone 7: \(t2)")
+        #expect(t2.contains("memory leak"), "must keep English phrase: \(t2)")
+
+        let r3 = try converter.convertTopK("ru,3rm,6j06 conflict", beamSize: 4)
+        let t3 = try #require(r3.first?.text)
+        #expect(!t3.contains("6"), "must not leak tone 6: \(t3)")
+        #expect(t3.contains("conflict"), "must keep English word: \(t3)")
+
+        let r3Typo = try converter.convertTopK("r,3r,6j06 conflict", beamSize: 4)
+        let t3Typo = try #require(r3Typo.first?.text)
+        #expect(!t3Typo.contains("6"), "must not leak tone 6 even with dropped medial: \(t3Typo)")
+        #expect(t3Typo.contains("conflict"), "must keep English word: \(t3Typo)")
+
+        let r4 = try converter.convertTopK("yj/3ej/4 100 m06", beamSize: 4)
+        let t4 = try #require(r4.first?.text)
+        #expect(!t4.contains("4 "), "must not leak tone 4 before 100: \(t4)")
+        #expect(t4.contains("100"), "must preserve 100: \(t4)")
+
+        // Controls: genuine English + numbers must stay intact.
+        for control in ["v4 test", "HTTP 404", "mp3 player"] {
+            let out = try converter.convertTopK(control, beamSize: 4).first?.text
+            #expect(out == control, "control '\(control)' must remain intact, got \(out ?? "nil")")
+        }
+    }
 }

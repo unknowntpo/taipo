@@ -234,6 +234,17 @@ public final class Decoder {
         user.hasPreservedData
     }
 
+    /// O(1) check whether any personal memory entries exist.
+    public var hasPersonalEntries: Bool {
+        user.hasEntries
+    }
+
+    /// Read-only personal memory lookup honoring Spec 048 context priority, decay, single-syllable
+    /// promotion threshold, and tombstones (never mutates state or disk).
+    public func learnedMatch(for keys: String, precedingText: String = "") -> PersonalEntry? {
+        user.bestMatch(keys: keys, precedingText: precedingText)
+    }
+
     /// Spec 010 / Spec 048 OD-3: clears auto-learned choices and words in memory while preserving manual entries and tombstones.
     public func clearUserDictionary() {
         try? user.clearAutoEntries(persist: false)

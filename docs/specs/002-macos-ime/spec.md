@@ -37,8 +37,8 @@ Builds on: Spec 001
 2. **輸入鍵**：無 ⌘／⌃／⌥ 修飾的 `a–z`、`A–Z`、`0–9`、`,` `.` `;` `/` `-` 加入 buffer；每次變動都重算候選，選擇回到第一名；組字區顯示目前選中的候選。
 3. **空白鍵**：buffer 為空時不處理（交給 App）。否則：若 `buffer + 空白` 的第一名是 0 編輯的中文候選，空白加入 buffer（一聲）；不然送出目前選中的候選，英文候選後面補一個空白，中文不補。
 4. **Enter**：buffer 非空時送出選中的候選（不換行）；buffer 為空時交給 App。
-5. **Esc**：清空 buffer、不送出；buffer 為空時交給 App。Spec 036 Behavior 10（OD2 C）：段游標在某段時，Esc 先結束選字狀態（該段回到 ↓ 之前的文字），再把段游標移回結尾；段游標在結尾時才清空。
-6. **Backspace**：刪掉 buffer 最後一鍵；buffer 為空時交給 App。Spec 036 Behavior 9（OD1 A）：段游標回到結尾；被刪的鍵屬於鎖定段時，該段不再鎖定。
+5. **Esc**：清空 buffer、不送出；buffer 為空時交給 App。Spec 036 Behavior 10（OD2 C）：段游標在某段時，Esc 先結束選字狀態（該段回到 ↓ 之前的文字），再把段游標移回結尾。**Spec 049 Behavior 2（取代結尾選字態直接清空）**：於 Stage 2 選字態（含段游標在結尾）按第 1 下 `Esc` 先退回 Stage 1 而不清空 buffer，於 Stage 1 再按第 2 下 `Esc` 才清空。
+6. **Backspace**：刪掉 buffer 最後一鍵；buffer 為空時交給 App。Spec 036 Behavior 9（OD1 A）原定義段游標回到結尾並解除被刪鎖定段；**Spec 049 Behavior 5（取代段上 Backspace）**：段游標聚焦於某段（`cursor != nil`）時改進入原地段重打（`beginRetype(at:)`）僅刪除該段並就地重打，`cursor == nil` 維持刪尾鍵。
 7. **↑／↓**：buffer 非空時移動選擇（不循環）；為空時交給 App。Spec 036 Behavior 4：段游標在某段時，移動的是該段的段候選；在結尾、有鎖定段時，是尾段候選。
 8. **學習**：送出的候選不是第一名時，呼叫 `Decoder.learn(input: buffer, chosen:)`；送出第一名時不學習。Spec 047 Behavior 2–3 與 Spec 048 Behavior 5（紅線 A／B 例外）：安全輸入期間或曾被觸及的組字，以及透過 Enter、Tab（`.other`）、非鍵位 `.char` 或失焦（`commitComposition()`）送出的單一純 ASCII 英文詞，皆不學習。
 9. **其他鍵**（如 `!`、`?`、Tab、任何帶 ⌘／⌃／⌥ 的鍵）：buffer 非空時先送出選中的候選，再把該鍵交給 App。
@@ -124,7 +124,7 @@ Builds on: Spec 001
 | I16 | digits-literal | `123{Space}` | 送出 = `123␣` |
 | I20 | backspace-to-empty-clears | `ji{BS}{BS}` | 組字區 = （空）; 最後一鍵被吃掉 |
 | I20 | backspace-after-empty-passes | `ji{BS}{BS}{BS}` | 最後一鍵交給 App |
-| I21 | selection-resets-after-escape | `ji3{Down}{Esc}ji3` | 組字區 = 我 |
+| I21 | selection-resets-after-escape | `ji3{Down}{Esc}{Esc}ji3` | 組字區 = 我 |
 | I21 | selection-resets-after-typing | `ji3{Down}{BS}3` | 組字區 = 我 |
 | I25 | other-key-empty-passes | `{!}` | 送出 = （無）; 最後一鍵交給 App |
 | I26 | uppercase-zhuyin-is-literal | `JI3{Enter}` | 送出 = `JI3` |

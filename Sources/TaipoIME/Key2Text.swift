@@ -54,18 +54,18 @@ public enum Key2TextPolicy {
     /// Spec 046 OD1=A: synchronous Enter/punctuation commit-wait uses Greedy (`beam=1`) for low latency.
     public static let commitWaitMaxCandidates: UInt8 = 1
 
-    /// True when a pause (or commit-wait on Enter/punctuation) should send the buffer to the
-    /// helper: composing, not selecting, no locked segment, and no segment cursor. Whole-sentence
-    /// mode removes the piece-wise English bypass so mixed and English buffers go end-to-end.
+    /// True when a pause (or commit-wait on Enter/punctuation) should send the active clause to the
+    /// helper: active tail is non-empty with no locked segments in it (either `fixed` is empty or
+    /// ends at a punctuation clause boundary), not selecting, and no segment cursor.
     public static func shouldConvert(_ session: CompositionSession) -> Bool {
-        !session.buffer.isEmpty && !session.isSelecting && session.segmentCursor == nil
-            && session.lockedSegments.isEmpty
+        session.canConvertActiveTail && !session.isSelecting && session.segmentCursor == nil
     }
 
-    /// Spec 043 Behavior 10 (FK3 exception): only Enter and punctuation may synchronously wait up
-    /// to `commitWaitTimeout` (200 ms) when Key2Text is active and the current buffer has no model
-    /// result yet. Regular typing keys, English mode, empty buffers, or already-converted buffers
-    /// return `.skipped` with zero wait.
+    /// Spec 043 Behavior 10 (FK3 exception): Enter, punctuation, and Chinese-composing Tab may
+    /// synchronously wait up to `commitWaitTimeout` (200 ms) when Key2Text is active and the
+    /// current clause has no model result yet (Tab fetches Beam=4 alternatives). Regular typing
+    /// keys, pure-ASCII Tab, English mode, empty buffers, or already-converted clauses return
+    /// `.skipped` with zero wait.
     public static func finishBeforeCommit(
         for key: Key,
         session: CompositionSession,
@@ -73,15 +73,16 @@ public enum Key2TextPolicy {
         convertSync: (String, TimeInterval) -> Result<Key2TextResult, Key2TextClientError>
     ) -> Key2TextCommitWaitOutcome {
         switch key {
-        case .enter, .punctuation: break
+        case .enter, .punctuation, .tab: break
         default: return .skipped
         }
+        if key == .tab && session.shouldPassThroughTab { return .skipped }
         guard !session.isEnglishMode,
               !session.hasGeneratedForCurrentBuffer,
               session.candidates.first?.source != .learned,
               shouldConvert(session) else { return .skipped }
         cancelPause()
-        let buffer = session.buffer
+        let buffer = session.key2TextInput
         switch convertSync(buffer, commitWaitTimeout) {
         case let .success(answer):
             _ = session.insertGenerated(answer.candidateTexts, ifBuffer: buffer)

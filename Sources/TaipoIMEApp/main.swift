@@ -201,7 +201,9 @@ final class TaipoInputController: IMKInputController {
         let session = CompositionSession(
             decoder: try AppState.decoder.get(),
             wholeSentenceKey2Text: { MainActor.assumeIsolated { Key2TextState.client != nil } },
-            isSecureInput: { IsSecureEventInputEnabled() }
+            isSecureInput: { IsSecureEventInputEnabled() },
+            vimEditNavigation: { ReviewSettings.isVimEditNavigationEnabled() },
+            keepPunctuationInComposition: { ReviewSettings.isKeepPunctuationInCompositionEnabled() }
         )
         // Spec 040 Behavior 6: the character before the cursor; nil when the client does not report text.
         session.precedingCharacter = { [weak self] in self?.client().flatMap { Self.textBeforeCursor($0).last } }
@@ -213,8 +215,14 @@ final class TaipoInputController: IMKInputController {
     }
     /// Whether the client currently shows marked text; avoids redundant empty updates.
     private var showsMarkedText = false
-    /// True while `apply` reloads the candidate window, whose delegate callbacks must not move the selection.
-    private var isApplying = false
+    /// Monotonic generation incremented on every `apply` so deferred `IMKCandidates` highlight syncs
+    /// never apply stale row indices after a newer keystroke.
+    private var candidateApplyGeneration: UInt64 = 0
+    /// Cached candidate window state so cycling within the same segment & page calls only
+    /// `selectCandidate` instead of `update()`/`show()`, avoiding XPC row-0 blue-bar resets.
+    private var isCandidateWindowShown = false
+    private var lastCandidateWindowPage: [String] = []
+    private var lastCandidateWindowCursor: Int?
 
     // MARK: Spec 012 voice input
     /// The client that sent the last right-Shift event; used when `client()` is nil at insert time.
@@ -350,7 +358,7 @@ final class TaipoInputController: IMKInputController {
     private func finishKey2TextBeforeCommitIfNeeded(for key: Key) -> Bool {
         guard let session = router.session,
               let helper = MainActor.assumeIsolated({ Key2TextState.client }) else { return false }
-        let buffer = session.buffer
+        let buffer = session.key2TextInput
         let prevFirst = session.candidates.first?.text
         // Spec 044 Behavior 6: decided now, when the keys are sent, not when the answer arrives.
         let traceClean = MainActor.assumeIsolated { TypingTraceState.recorder?.bufferIsClean ?? false }
@@ -358,7 +366,12 @@ final class TaipoInputController: IMKInputController {
             for: key,
             session: session,
             cancelPause: { pauseWork?.cancel() },
-            convertSync: { helper.convertSync($0, timeout: $1) }
+            convertSync: {
+                if key == .tab || (key == .enter && session.willEnterReviewOnEnter) {
+                    return helper.convertSync($0, maxCandidates: Key2TextPolicy.pauseMaxCandidates, timeout: $1)
+                }
+                return helper.convertSync($0, timeout: $1)
+            }
         )
         return MainActor.assumeIsolated {
             guard Key2TextState.client === helper else { return false }
@@ -429,6 +442,9 @@ final class TaipoInputController: IMKInputController {
         }
         commitComposition(sender)
         AppState.candidates.hide()
+        isCandidateWindowShown = false
+        lastCandidateWindowPage = []
+        lastCandidateWindowCursor = nil
     }
 
     override func candidates(_ sender: Any!) -> [Any]! {
@@ -449,9 +465,24 @@ final class TaipoInputController: IMKInputController {
     }
 
     override func candidateSelectionChanged(_ candidateString: NSAttributedString!) {
-        guard !isApplying, let session = router.session, let index = selectedLine(matching: candidateString) else { return }
-        session.highlight(index)
-        if let client = self.client() { updateMarkedText(client: client) }
+        // CompositionSession is the single source of truth for selection state: all keyboard
+        // navigation is handled directly in `handle(_:client:)`, and mouse clicks arrive via
+        // `candidateSelected(_:)`. macOS `IMKCandidates` runs out-of-process over XPC and
+        // asynchronously delivers stale row-0 `candidateSelectionChanged` callbacks from `update()`
+        // and `show()` on a later RunLoop turn (after `apply()` returns), which must never write
+        // back into `session` and revert a user-selected segment (e.g. 已 -> 以).
+    }
+
+    @discardableResult
+    private func syncCandidateHighlight(line: Int, text: String?) -> Bool {
+        var identifier = AppState.candidates.candidateIdentifier(atLineNumber: line)
+        if identifier == NSNotFound, let text {
+            identifier = AppState.candidates.candidateStringIdentifier(text)
+        }
+        guard identifier != NSNotFound else { return false }
+        let selected = AppState.candidates.selectCandidate(withIdentifier: identifier)
+        let currentLine = AppState.candidates.lineNumberForCandidate(withIdentifier: AppState.candidates.selectedCandidate())
+        return selected && currentLine == line
     }
 
     /// The session index of the window's selected line; text matching alone is ambiguous when two
@@ -467,8 +498,8 @@ final class TaipoInputController: IMKInputController {
     }
 
     private func apply(_ response: Response, client: IMKTextInput) {
-        isApplying = true
-        defer { isApplying = false }
+        candidateApplyGeneration &+= 1
+        let generation = candidateApplyGeneration
         let none = NSRange(location: NSNotFound, length: NSNotFound)
         if let text = response.commit {
             client.insertText(text, replacementRange: none)
@@ -477,15 +508,62 @@ final class TaipoInputController: IMKInputController {
         updateMarkedText(client: client)
         for line in router.session?.takeDiagnostics() ?? [] { log.error("\(line, privacy: .public)") }
 
-        // Spec 036 Behavior 4: the window shows the current list (the segment's candidates on a segment).
-        guard let session = router.session, !session.buffer.isEmpty, session.currentCount > 1 else {
+        // Stage 1 composing hides the candidate window; Stage 2 (review / segment edit) shows it.
+        guard let session = router.session, session.showsCandidateWindow else {
             AppState.candidates.hide()
+            isCandidateWindowShown = false
+            lastCandidateWindowPage = []
+            lastCandidateWindowCursor = nil
             return
         }
+        let page = session.visibleCandidates
+        let cursor = session.segmentCursor
         let line = session.currentIndex - session.pageStart
-        AppState.candidates.update()
-        AppState.candidates.show(kIMKLocateCandidatesBelowHint)
-        AppState.candidates.selectCandidate(withIdentifier: AppState.candidates.candidateIdentifier(atLineNumber: line))
+        let selectedText = page.indices.contains(line) ? page[line] : nil
+        let needsReload = !isCandidateWindowShown || !AppState.candidates.isVisible() || page != lastCandidateWindowPage || cursor != lastCandidateWindowCursor
+        if needsReload {
+            AppState.candidates.update()
+            AppState.candidates.show(kIMKLocateCandidatesBelowHint)
+            isCandidateWindowShown = true
+            lastCandidateWindowPage = page
+            lastCandidateWindowCursor = cursor
+            syncCandidateHighlight(line: line, text: selectedText)
+            if line > 0 {
+                for delay in [0.0, 0.03, 0.08] {
+                    let work = { [weak self] in
+                        guard let self, self.candidateApplyGeneration == generation,
+                              let session = self.router.session, session.showsCandidateWindow,
+                              session.currentIndex - session.pageStart == line else { return }
+                        self.syncCandidateHighlight(line: line, text: selectedText)
+                    }
+                    if delay == 0.0 {
+                        DispatchQueue.main.async(execute: work)
+                    } else {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+                    }
+                }
+            }
+        } else {
+            // Same segment & same page (e.g. 1–9 / Tab / ↓ / ↑ / j / k): skip update()/show() so
+            // out-of-process IMKCandidates XPC never tears down or resets the blue highlight bar.
+            syncCandidateHighlight(line: line, text: selectedText)
+            for delay in [0.0, 0.03] {
+                let work = { [weak self] in
+                    guard let self, self.candidateApplyGeneration == generation,
+                          let session = self.router.session, session.showsCandidateWindow,
+                          session.currentIndex - session.pageStart == line else { return }
+                    let currentLine = AppState.candidates.lineNumberForCandidate(withIdentifier: AppState.candidates.selectedCandidate())
+                    if currentLine != line {
+                        self.syncCandidateHighlight(line: line, text: selectedText)
+                    }
+                }
+                if delay == 0.0 {
+                    DispatchQueue.main.async(execute: work)
+                } else {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+                }
+            }
+        }
     }
 
     /// Spec 006 / Spec 043: after a 150 ms pause, run adaptive deepen search (rule engine) and,
@@ -509,7 +587,7 @@ final class TaipoInputController: IMKInputController {
                 if let helper = Key2TextState.client {
                     guard !session.hasGeneratedForCurrentBuffer else { return }
                     guard Key2TextPolicy.shouldConvert(session) else { return }
-                    let buffer = session.buffer
+                    let buffer = session.key2TextInput
                     // Spec 044 Behavior 6: decided now, when the keys are sent, not when the answer arrives.
                     let traceClean = TypingTraceState.recorder?.bufferIsClean ?? false
                     helper.convert(buffer, maxCandidates: Key2TextPolicy.pauseMaxCandidates) { [weak self] result in
@@ -575,14 +653,13 @@ final class TaipoInputController: IMKInputController {
         ])
         let ranges = session?.segmentRanges ?? []
         let current = session?.segmentCursor
-        var caret = length
+        let caret = min(max(0, session?.markedCaretLocation ?? length), length)
         for (i, range) in ranges.enumerated() {
             let lower = min(range.lowerBound, length), upper = min(range.upperBound, length)
             guard upper > lower else { continue }
             let style: NSUnderlineStyle = i == current ? .thick : .single
             attributed.addAttributes([.underlineStyle: style.rawValue, .markedClauseSegment: i],
                                      range: NSRange(location: lower, length: upper - lower))
-            if i == current { caret = lower }
         }
         client.setMarkedText(attributed, selectionRange: NSRange(location: caret, length: 0), replacementRange: none)
         showsMarkedText = !marked.isEmpty
@@ -592,6 +669,7 @@ final class TaipoInputController: IMKInputController {
     static func key(for event: NSEvent) -> Key {
         if !event.modifierFlags.intersection([.command, .control, .option]).isEmpty { return .other }
         switch event.keyCode {
+        case 48: return event.modifierFlags.contains(.shift) ? .shiftTab : .tab
         case 49: return .space
         case 36, 76: return .enter
         case 53: return .escape
@@ -600,10 +678,23 @@ final class TaipoInputController: IMKInputController {
         case 125: return .down
         case 123: return .left
         case 124: return .right
+        case 116: return .pageUp
+        case 121: return .pageDown
+        case 83: return .keypadDigit(1)
+        case 84: return .keypadDigit(2)
+        case 85: return .keypadDigit(3)
+        case 86: return .keypadDigit(4)
+        case 87: return .keypadDigit(5)
+        case 88: return .keypadDigit(6)
+        case 89: return .keypadDigit(7)
+        case 91: return .keypadDigit(8)
+        case 92: return .keypadDigit(9)
         default: break
         }
-        // Keypad digits and operators are not Zhuyin keys.
+        // Keypad 0 and operators are not Zhuyin keys.
         if event.modifierFlags.contains(.numericPad) { return .other }
+        if event.characters == "\u{19}" { return .shiftTab }
+        if event.characters == "=" { return .equals }
         return Key.typed(event.characters)  // Spec 040 Behavior 1: Shift+, is `.punctuation("<")`
     }
 }
@@ -1004,6 +1095,8 @@ enum ModeHUD {
 
 let server = IMKServer(name: "com.unknowntpo.inputmethod.Taipo_Connection", bundleIdentifier: Bundle.main.bundleIdentifier)
 AppState.candidates = IMKCandidates(server: server, panelType: kIMKSingleColumnScrollingCandidatePanel)
+AppState.candidates.setAttributes([IMKCandidatesSendServerKeyEventFirst: true])
+AppState.candidates.setDismissesAutomatically(false)
 _ = AppState.decoder
 // Spec 043 Behavior 12: start or end the Key2Text helper client when the switch changes.
 DistributedNotificationCenter.default().addObserver(forName: Key2TextSettings.changed, object: nil, queue: .main) { _ in

@@ -28,6 +28,10 @@ final class SettingsModel: ObservableObject {
     @Published var key2text = Key2TextSettings.isEnabled() {
         didSet { Key2TextSettings.setEnabled(key2text) }
     }
+    /// Optional Vim navigation while editing a segment (`cursor != nil`): h/l segment, j/k candidate.
+    @Published var vimEditNavigation = ReviewSettings.isVimEditNavigationEnabled() {
+        didSet { ReviewSettings.setVimEditNavigation(vimEditNavigation) }
+    }
     /// Spec 044 Behavior 1.
     @Published var typingTrace = TypingTraceSettings.isEnabled() {
         didSet { TypingTraceSettings.setEnabled(typingTrace) }
@@ -184,6 +188,9 @@ struct SettingsView: View {
                     Text("使用本機詞庫與大千注音規則解碼，不啟動 Key2Text 模型子程序。切換立即生效。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                Toggle("改字模式啟用 Vim 鍵位（h/l 切詞、j/k 選字）", isOn: $model.vimEditNavigation)
+                Text("開啟後，按 Tab 或 ← 進入改字狀態時可用 h / l 左右切換詞段、j / k 上下選字；平時打字完全不受影響，免重開輸入法立即生效。")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             VoiceSection(model: voice)
             Section("打字紀錄（實驗，只存在這台電腦）") {

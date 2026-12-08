@@ -30,7 +30,7 @@
   {"id": "I16", "name": "digits-literal", "keys": "123{Space}", "expectCommitted": "123 "},
   {"id": "I20", "name": "backspace-to-empty-clears", "keys": "ji{BS}{BS}", "expectMarked": "", "expectLastConsumed": true, "note": "刪光後不留舊候選"},
   {"id": "I20", "name": "backspace-after-empty-passes", "keys": "ji{BS}{BS}{BS}", "expectLastConsumed": false},
-  {"id": "I21", "name": "selection-resets-after-escape", "keys": "ji3{Down}{Esc}ji3", "expectMarked": "我"},
+  {"id": "I21", "name": "selection-resets-after-escape", "keys": "ji3{Down}{Esc}{Esc}ji3", "expectMarked": "我", "note": "Stage 2 審閱態下第一個 Esc 退回 Stage 1 並還原游標，第二個 Esc 才清空組字區"},
   {"id": "I21", "name": "selection-resets-after-typing", "keys": "ji3{Down}{BS}3", "expectMarked": "我", "note": "刪鍵再打回來，選擇回到第一名"},
   {"id": "I25", "name": "other-key-empty-passes", "keys": "{!}", "expectCommitted": "", "expectLastConsumed": false},
   {"id": "I26", "name": "uppercase-zhuyin-is-literal", "keys": "JI3{Enter}", "expectCommitted": "JI3", "note": "Caps Lock 下不當注音"},

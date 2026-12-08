@@ -121,7 +121,8 @@ public struct Key2TextConverter {
     /// Always calls `next(token:position:)` directly with zero log-softmax/beam overhead (Spec 046 KB3).
     public func decodeIDs(_ keys: String) throws -> [Int] {
         let config = network.config
-        let keyIDs = try tokenizer.encode(keys, encLen: config.encLen)
+        let modelKeys = Key2TextInputNormalizer.stripRedundantToneSpaces(keys)
+        let keyIDs = try tokenizer.encode(modelKeys, encLen: config.encLen)
         var pass = try network.start(keyIDs: keyIDs)
         var output: [Int] = []
         var token = Key2TextTokens.bos
@@ -150,7 +151,8 @@ public struct Key2TextConverter {
         if shouldCancel() { throw Key2TextError.cancelled }
 
         let config = network.config
-        let keyIDs = try tokenizer.encode(keys, encLen: config.encLen)
+        let modelKeys = Key2TextInputNormalizer.stripRedundantToneSpaces(keys)
+        let keyIDs = try tokenizer.encode(modelKeys, encLen: config.encLen)
         let beamSize = options.beamSize
         let alpha = options.lengthPenaltyAlpha
 
@@ -753,6 +755,156 @@ public enum Key2TextOutputFilter {
             lower.append((0x41 ... 0x5A).contains(b) ? (b &+ 32) : b)
         }
         return String(decoding: lower, as: UTF8.self)
+    }
+}
+
+/// Strips redundant spaces immediately following an explicit Daqian Zhuyin tone key (`3`/`4`/`6`/`7`)
+/// before a following ASCII letter or digit (e.g. `g;4 rate` -> `g;4rate`, `2k7 memory` -> `2k7memory`,
+/// `j06 conflict` -> `j06conflict`, `ej/4 100` -> `ej/4100`).
+///
+/// Key2Text's training corpus concatenates explicit-tone Zhuyin syllables directly onto following
+/// English words / numbers without an intervening space; keeping that space causes the model to
+/// emit BOTH the Chinese character and a leaked literal `3`/`4`/`6`/`7` digit.
+/// Pure English tokens with digits (`v4 test`, `HTTP 404`, `2026 100`, `gpt4 model`, `mp3 player`,
+/// `S3 bucket`, `504 gateway`) are untouched.
+public enum Key2TextInputNormalizer {
+    private static let excludedStandaloneASCII: Set<String> = ["mp3", "mp4"]
+
+    public static func stripRedundantToneSpaces(_ keys: String) -> String {
+        let bytes = Array(keys.utf8)
+        guard bytes.count >= 3, bytes.contains(0x20) else { return keys }
+
+        var out: [UInt8] = []
+        out.reserveCapacity(bytes.count)
+        var i = 0
+        var changed = false
+
+        while i < bytes.count {
+            let b = bytes[i]
+            if b == 0x20, !out.isEmpty, isExplicitTone(out[out.count - 1]) {
+                var nextIdx = i + 1
+                while nextIdx < bytes.count, bytes[nextIdx] == 0x20 { nextIdx += 1 }
+                if nextIdx < bytes.count, isASCIIAlnum(bytes[nextIdx]),
+                   endsWithValidDaqianToneToken(out) {
+                    changed = true
+                    i = nextIdx
+                    continue
+                }
+            }
+            out.append(b)
+            i += 1
+        }
+        return changed ? String(decoding: out, as: UTF8.self) : keys
+    }
+
+    private static func endsWithValidDaqianToneToken(_ bytes: [UInt8]) -> Bool {
+        let end = bytes.count
+        var start = end
+        while start > 0 && bytes[start - 1] != 0x20 {
+            start -= 1
+        }
+        let token = bytes[start..<end]
+        guard token.count >= 2 else { return false }
+        // Pure-digit tokens (e.g. "283", "504", "404", "2026") are numbers, never Zhuyin.
+        guard token.contains(where: { !(0x30...0x39).contains($0) }) else { return false }
+        // Daqian Zhuyin keys are strictly lowercase; any uppercase letter means ASCII (e.g. "S3", "V4", "HTTP").
+        guard !token.contains(where: { (0x41...0x5A).contains($0) }) else { return false }
+        if token.count <= 4,
+           excludedStandaloneASCII.contains(String(decoding: token, as: UTF8.self)) {
+            return false
+        }
+        // Every explicit-tone-delimited chunk inside the non-space token must be a phonotactically
+        // valid Daqian Zhuyin syllable.
+        var segStart = start
+        var idx = start
+        while idx < end {
+            if isExplicitTone(bytes[idx]) {
+                guard isValidDaqianSyllableBody(bytes[segStart..<idx]) else { return false }
+                segStart = idx + 1
+            }
+            idx += 1
+        }
+        return segStart == end
+    }
+
+    private static func isValidDaqianSyllableBody(_ body: ArraySlice<UInt8>) -> Bool {
+        guard (1...3).contains(body.count) else { return false }
+        var idx = body.startIndex
+        var initial: UInt8?
+        var medial: UInt8?
+        var finalKey: UInt8?
+
+        if idx < body.endIndex, isDaqianInitial(body[idx]) {
+            initial = body[idx]
+            idx = body.index(after: idx)
+        }
+        if idx < body.endIndex, isDaqianMedial(body[idx]) {
+            medial = body[idx]
+            idx = body.index(after: idx)
+        }
+        if idx < body.endIndex, isDaqianFinal(body[idx]) {
+            finalKey = body[idx]
+            idx = body.index(after: idx)
+        }
+        guard idx == body.endIndex else { return false }
+
+        // Apical-vowel rule: a bare initial without medial/final is valid only for ㄓㄔㄕㄖㄗㄘㄙ.
+        if let ini = initial, medial == nil, finalKey == nil {
+            switch ini {
+            case 0x35, 0x74, 0x67, 0x62, 0x79, 0x68, 0x6E: // 5 t g b y h n
+                return true
+            default:
+                return false
+            }
+        }
+        // Palatal rule: ㄐㄑㄒ (r f v) require medial ㄧ (u) or ㄩ (m) when the final is an ASCII
+        // letter (preventing English-like tokens such as `vi4`, `ro4`, `fl4`); non-letter Zhuyin
+        // finals (`,`, `.`, `;`, `/`, `8`, `9`, `0`) are allowed so dropped-medial typos like `r,3`
+        // still normalize cleanly.
+        if let ini = initial, (ini == 0x72 || ini == 0x66 || ini == 0x76) {
+            let isNonLetterFinal = finalKey.map { !(0x61...0x7A).contains($0) } ?? false
+            if !isNonLetterFinal {
+                guard medial == 0x75 || medial == 0x6D else { return false }
+            }
+        }
+        // Retroflex ㄦ ('-') takes no initial or medial.
+        if finalKey == 0x2D {
+            guard initial == nil && medial == nil else { return false }
+        }
+        return true
+    }
+
+    private static func isExplicitTone(_ b: UInt8) -> Bool {
+        b == 0x33 || b == 0x34 || b == 0x36 || b == 0x37 // '3', '4', '6', '7'
+    }
+
+    private static func isASCIIAlnum(_ b: UInt8) -> Bool {
+        (0x30...0x39).contains(b) || (0x41...0x5A).contains(b) || (0x61...0x7A).contains(b)
+    }
+
+    private static func isDaqianInitial(_ b: UInt8) -> Bool {
+        switch b {
+        case 0x31, 0x32, 0x35, // 1 2 5
+             0x71, 0x61, 0x7A, 0x77, 0x73, 0x78, 0x65, 0x64, 0x63, // q a z w s x e d c
+             0x72, 0x66, 0x76, 0x74, 0x67, 0x62, 0x79, 0x68, 0x6E: // r f v t g b y h n
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func isDaqianMedial(_ b: UInt8) -> Bool {
+        b == 0x75 || b == 0x6A || b == 0x6D // u j m
+    }
+
+    private static func isDaqianFinal(_ b: UInt8) -> Bool {
+        switch b {
+        case 0x38, 0x39, 0x30, // 8 9 0
+             0x69, 0x6B, 0x2C, 0x6F, 0x6C, 0x2E, 0x70, 0x3B, 0x2F, 0x2D: // i k , o l . p ; / -
+            return true
+        default:
+            return false
+        }
     }
 }
 

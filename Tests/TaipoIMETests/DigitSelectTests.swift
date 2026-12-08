@@ -102,9 +102,11 @@ func digitPastLastRow() throws {
     #expect(session.isSelecting)
 }
 
-@Test("N9: Esc clears and Backspace deletes a key and leaves the selecting state")
+@Test("N9: Esc steps out of Stage 2 then clears, and Backspace deletes a key and leaves the selecting state")
 func escAndBackspaceWhileSelecting() throws {
     let esc = try composing("ji3{Down}")
+    #expect(esc.handle(.escape) == Response(consumed: true, commit: nil))
+    #expect(esc.buffer == "ji3" && !esc.isSelecting && esc.markedText == "我")
     #expect(esc.handle(.escape) == Response(consumed: true, commit: nil))
     #expect(esc.buffer.isEmpty && !esc.isSelecting)
 

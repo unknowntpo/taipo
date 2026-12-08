@@ -135,7 +135,10 @@ func escapeLayers() throws {
     #expect(locked.session.segmentCursor == nil)
 
     let end = try Recorded("ji3{Down}{Esc}")
-    #expect(end.session.buffer.isEmpty, "Spec 002 I21: Esc at the end clears even while selecting")
+    #expect(end.session.buffer == "ji3" && !end.session.isSelecting, "Stage 2 review: 1st Esc exits review without clearing buffer")
+    #expect(end.session.markedText == "我")
+    end.type("{Esc}")
+    #expect(end.session.buffer.isEmpty, "2nd Esc in Stage 1 clears buffer")
 }
 
 @Test("CE12: with Spec 008 off, nothing is learned; on, one choice")
