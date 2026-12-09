@@ -1,0 +1,222 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tw-ime-bench.org/spec/schema-v0.1.json",
+  "title": "TW-IME-Bench v0.1 Item Schema",
+  "description": "Unified JSONL item schema for single-sentence evaluation items (D1-D4) and multi-step personalization scenarios (D5).",
+  "oneOf": [
+    { "$ref": "#/$defs/sentence_item" },
+    { "$ref": "#/$defs/personalization_scenario" }
+  ],
+  "$defs": {
+    "split_enum": {
+      "type": "string",
+      "enum": ["public_dev", "sealed_holdout_a", "sealed_holdout_b"]
+    },
+    "license_cc0": {
+      "type": "string",
+      "const": "CC0-1.0"
+    },
+    "sentence_item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "id",
+        "split",
+        "dimension",
+        "subcat",
+        "register",
+        "left_context",
+        "keys_dachen",
+        "keys_dachen_trailing_space",
+        "bopomofo_syllables",
+        "expected",
+        "acceptable_variants",
+        "en_tokens",
+        "tags",
+        "provenance",
+        "license",
+        "notes"
+      ],
+      "properties": {
+        "schema_version": {
+          "type": "string",
+          "const": "0.1"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^twime-v0\\.1-d[1-4]-[0-9]{4}$"
+        },
+        "split": { "$ref": "#/$defs/split_enum" },
+        "dimension": {
+          "type": "string",
+          "enum": ["D1", "D2", "D3", "D4"]
+        },
+        "subcat": {
+          "type": "string",
+          "minLength": 1
+        },
+        "register": {
+          "type": "string",
+          "enum": ["chat", "formal", "technical", "diagnostic"]
+        },
+        "left_context": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "keys_dachen": {
+          "type": "string",
+          "minLength": 1
+        },
+        "keys_dachen_trailing_space": {
+          "type": "string",
+          "minLength": 1
+        },
+        "bopomofo_syllables": {
+          "type": ["string", "null"]
+        },
+        "expected": {
+          "type": "string",
+          "minLength": 1
+        },
+        "acceptable_variants": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "en_tokens": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "provenance": {
+          "type": "string",
+          "minLength": 1
+        },
+        "license": { "$ref": "#/$defs/license_cc0" },
+        "notes": {
+          "type": "string"
+        }
+      }
+    },
+    "personalization_step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "left_context", "keys_dachen"],
+      "properties": {
+        "op": {
+          "type": "string",
+          "enum": ["baseline_probe", "teach", "eval_probe", "forget"]
+        },
+        "left_context": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "keys_dachen": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expected": {
+          "type": "string",
+          "minLength": 1
+        },
+        "target_text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "anti_contamination_control",
+            "one_shot_hit",
+            "anti_contamination_check",
+            "boundary_reset_check",
+            "forget_restore",
+            "precedence_check"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "op": { "enum": ["baseline_probe", "eval_probe"] } }
+          },
+          "then": {
+            "required": ["expected", "role"]
+          }
+        },
+        {
+          "if": {
+            "properties": { "op": { "enum": ["teach", "forget"] } }
+          },
+          "then": {
+            "required": ["target_text"]
+          }
+        }
+      ]
+    },
+    "personalization_scenario": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "id",
+        "split",
+        "dimension",
+        "subcat",
+        "license",
+        "provenance",
+        "notes",
+        "steps"
+      ],
+      "properties": {
+        "schema_version": {
+          "type": "string",
+          "const": "0.1"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^twime-v0\\.1-d5-[0-9]{4}$"
+        },
+        "split": { "$ref": "#/$defs/split_enum" },
+        "dimension": {
+          "type": "string",
+          "const": "D5"
+        },
+        "subcat": {
+          "type": "string",
+          "enum": [
+            "ctx_bound_char",
+            "new_entity_cross_sent",
+            "boundary_reset",
+            "single_forget"
+          ]
+        },
+        "license": { "$ref": "#/$defs/license_cc0" },
+        "provenance": {
+          "type": "string",
+          "minLength": 1
+        },
+        "notes": {
+          "type": "string"
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 2,
+          "items": { "$ref": "#/$defs/personalization_step" }
+        }
+      }
+    }
+  }
+}

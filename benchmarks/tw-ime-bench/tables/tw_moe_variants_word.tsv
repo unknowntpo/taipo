@@ -1,0 +1,41 @@
+# TW-IME-Bench v0.1 Word-Level Taiwan Variant Table (CC0-1.0)
+# Independently authored strictly conservative TW word-level orthographic variants.
+# Zero semantic distortion: every pair is interchangeable in everyday TW writing.
+# Format: variant<TAB>canonical<TAB>note
+variant	canonical	note
+計劃	計畫	common TW orthographic pair (plan)
+身份	身分	common TW orthographic pair (identity)
+帳戶	帳號	common TW account reference pair
+賬戶	帳號	orthographic variant of account
+賬號	帳號	orthographic variant of account number
+登錄	登入	common TW login orthographic pair
+紀錄	記錄	common TW record orthographic pair
+部份	部分	common TW part/portion orthographic pair
+網絡	網路	common TW network variant
+規劃	規畫	common TW planning variant
+企劃	企畫	common TW project planning variant
+策劃	策畫	common TW strategy planning variant
+區劃	區畫	common TW zoning variant
+劃分	畫分	common TW division variant
+佈署	部署	common TW deployment variant
+布署	部署	common TW deployment variant
+成份	成分	common TW ingredient/component variant
+充份	充分	common TW sufficient variant
+水份	水分	common TW moisture variant
+養份	養分	common TW nutrient variant
+本份	本分	common TW duty variant
+職份	職分	common TW role/duty variant
+天份	天分	common TW talent variant
+過份	過分	common TW excessive variant
+緣份	緣分	common TW fate/affinity variant
+澈底	徹底	common TW thorough variant
+交待	交代	common TW explain/hand over variant
+倒霉	倒楣	common TW unlucky variant
+回復	回覆	common TW reply variant
+賬單	帳單	common TW bill variant
+僱用	雇用	common TW employ variant
+僱主	雇主	common TW employer variant
+僱員	雇員	common TW employee variant
+厘清	釐清	common TW clarify variant
+按贊	按讚	common TW like-button variant
+復元	復原	common TW recovery variant

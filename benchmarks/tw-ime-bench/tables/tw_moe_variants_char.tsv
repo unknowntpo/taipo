@@ -1,0 +1,70 @@
+# TW-IME-Bench v0.1 Character-Level Taiwan Variant Table (CC0-1.0)
+# Independently authored conservative equivalences for Taiwan Traditional Chinese IME scoring.
+# Format: variant<TAB>canonical<TAB>category<TAB>note
+variant	canonical	category	note
+臺	台	orthographic	common TW variant for tai
+裏	裡	orthographic	common TW variant for inside
+爲	為	orthographic	orthographic variant of wei
+着	著	orthographic	orthographic variant of zhe/zhu
+佔	占	orthographic	common TW interchangeable variant
+羣	群	orthographic	orthographic variant of qun
+綫	線	orthographic	orthographic variant of xian
+啓	啟	orthographic	orthographic variant of qi
+峯	峰	orthographic	orthographic variant of feng
+却	卻	orthographic	orthographic variant of que
+纔	才	orthographic	orthographic variant of cai
+嚐	嘗	orthographic	common TW variant of chang
+週	周	orthographic	common TW variant in week/cycle
+託	托	orthographic	common TW interchangeable variant
+菸	煙	orthographic	common TW variant of yan
+麪	麵	orthographic	orthographic variant of mian
+衞	衛	orthographic	orthographic variant of wei
+査	查	orthographic	orthographic variant of cha
+麽	麼	orthographic	orthographic variant of me
+脚	腳	orthographic	orthographic variant of jiao
+眞	真	orthographic	orthographic variant of zhen
+値	值	orthographic	orthographic variant of zhi
+敎	教	orthographic	orthographic variant of jiao
+淸	清	orthographic	orthographic variant of qing
+温	溫	orthographic	orthographic variant of wen
+黄	黃	orthographic	orthographic variant of huang
+戸	戶	orthographic	orthographic variant of hu
+説	說	orthographic	orthographic variant of shuo
+閲	閱	orthographic	orthographic variant of yue
+内	內	orthographic	orthographic variant of nei
+够	夠	orthographic	orthographic variant of gou
+溼	濕	orthographic	common TW variant of shi
+滙	匯	orthographic	orthographic variant of hui
+携	攜	orthographic	orthographic variant of xie
+敍	敘	orthographic	orthographic variant of xu
+叙	敘	orthographic	orthographic variant of xu
+舘	館	orthographic	orthographic variant of guan
+鷄	雞	orthographic	orthographic variant of ji
+硏	研	orthographic	orthographic variant of yan
+强	強	orthographic	orthographic variant of qiang
+恒	恆	orthographic	orthographic variant of heng
+祕	秘	orthographic	common TW variant of mi
+汙	污	orthographic	common TW variant of wu
+歎	嘆	orthographic	orthographic variant of tan
+衆	眾	orthographic	orthographic variant of zhong
+脉	脈	orthographic	orthographic variant of mai
+脣	唇	orthographic	orthographic variant of chun
+牀	床	orthographic	orthographic variant of chuang
+嶋	島	orthographic	orthographic variant of dao
+厨	廚	orthographic	orthographic variant of chu
+効	效	orthographic	orthographic variant of xiao
+碁	棋	orthographic	orthographic variant of qi
+谿	溪	orthographic	orthographic variant of xi
+畧	略	orthographic	orthographic variant of lue
+疎	疏	orthographic	orthographic variant of shu
+痩	瘦	orthographic	orthographic variant of shou
+窓	窗	orthographic	orthographic variant of chuang
+笋	筍	orthographic	orthographic variant of sun
+脱	脫	orthographic	orthographic variant of tuo
+蹟	跡	orthographic	common TW variant of ji
+踪	蹤	orthographic	orthographic variant of zong
+閑	閒	orthographic	orthographic variant of xian
+妳	你	pronoun_uncontextualized	2nd-person pronoun equivalence without gender cue
+她	他	pronoun_uncontextualized	3rd-person pronoun equivalence without gender cue
+牠	他	pronoun_uncontextualized	3rd-person pronoun equivalence without gender cue
+它	他	pronoun_uncontextualized	3rd-person pronoun equivalence without gender cue

@@ -1,0 +1,107 @@
+{
+  "schema_version": "0.1",
+  "benchmark_version": "0.1-alpha",
+  "license_data": "CC0-1.0",
+  "license_code": "Apache-2.0",
+  "total_items": 268,
+  "by_dimension": {
+    "D1": 84,
+    "D2": 60,
+    "D3": 36,
+    "D4": 72,
+    "D5": 16
+  },
+  "by_subcat": {
+    "D1": {
+      "chat_daily": 20,
+      "formal_writing": 10,
+      "function_words": 12,
+      "hard_homophones": 34,
+      "multi_sentence_ctx": 8
+    },
+    "D2": {
+      "acronym": 7,
+      "acronym_num": 1,
+      "alnum_tech": 1,
+      "en_first": 7,
+      "en_mid": 1,
+      "en_mid_end": 4,
+      "en_zh_en_alt": 8,
+      "multiword_en": 7,
+      "proper_tech": 4,
+      "short_en": 8,
+      "short_en_ext": 6,
+      "workplace_tw": 6
+    },
+    "D3": {
+      "tech_symbols": 6,
+      "tone_space_en": 7,
+      "year_currency_sandwich": 8,
+      "zhuyin_collide_alnum": 15
+    },
+    "D4": {
+      "adj_typo_sent": 10,
+      "allcaps_acronyms": 10,
+      "missing_tone1_space": 10,
+      "same_slot_en_guard": 12,
+      "same_slot_overwrite": 10,
+      "transpose_2key": 10,
+      "zh_digits": 10
+    },
+    "D5": {
+      "boundary_reset": 4,
+      "ctx_bound_char": 6,
+      "new_entity_cross_sent": 4,
+      "single_forget": 2
+    }
+  },
+  "files": {
+    "public_dev/d1_pure_zh_seed.jsonl": {
+      "count": 84,
+      "bytes": 64302,
+      "sha256": "60ae4d08cb909cb63dfa65c9e2897f16dc595c82a8600eb74cb13683cbad0a1a",
+      "dimension": "D1",
+      "license": "CC0-1.0"
+    },
+    "public_dev/d2_code_switch_dev.jsonl": {
+      "count": 60,
+      "bytes": 35740,
+      "sha256": "301bb5ba8d99cf2b53716cc7a6ae07d4e1738eb0aca4c0778fdf8eefbaba5ab3",
+      "dimension": "D2",
+      "license": "CC0-1.0"
+    },
+    "public_dev/d3_tone_space_digits_collide.jsonl": {
+      "count": 36,
+      "bytes": 21051,
+      "sha256": "72bb948e7316204c3e1ce0e172621c51d6bdf2a0854af44f9580a8e86c387822",
+      "dimension": "D3",
+      "license": "CC0-1.0"
+    },
+    "public_dev/d4_muscle_memory_6axis.jsonl": {
+      "count": 72,
+      "bytes": 37354,
+      "sha256": "94386bf673383954d4c2913e4f13fa569ed559be5a2e70cce279f327416917d8",
+      "dimension": "D4",
+      "license": "CC0-1.0"
+    },
+    "public_dev/d5_personalization_scenarios.jsonl": {
+      "count": 16,
+      "bytes": 12887,
+      "sha256": "2a426530c1d6ec5266151388f3702d35a0661072d305a71729487ebeb5f12d4f",
+      "dimension": "D5",
+      "license": "CC0-1.0"
+    }
+  },
+  "tables": {
+    "tables/tw_moe_variants_char.tsv": {
+      "bytes": 3637,
+      "sha256": "1a50448a3da098091c5fa3b4d3c72168a82b4b4d9cb8381efd66caa12f434b1b",
+      "license": "CC0-1.0"
+    },
+    "tables/tw_moe_variants_word.tsv": {
+      "bytes": 1874,
+      "sha256": "9e37eaa5a125f5fc3ac7a57bf8dbf76e961600a890c6601cfc6332727e0849c3",
+      "license": "CC0-1.0"
+    }
+  }
+}
