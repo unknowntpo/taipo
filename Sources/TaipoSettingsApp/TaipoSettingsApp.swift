@@ -28,10 +28,6 @@ final class SettingsModel: ObservableObject {
     @Published var key2text = Key2TextSettings.isEnabled() {
         didSet { Key2TextSettings.setEnabled(key2text) }
     }
-    /// Spec 050 (OD-2=A): warm-only Qwen3-ASR 1.7B `log P` Beam=4 candidate reranking (default ON).
-    @Published var key2textQwenRerank = Key2TextRerankSettings.isEnabled() {
-        didSet { Key2TextRerankSettings.setEnabled(key2textQwenRerank) }
-    }
     /// Optional Vim navigation while editing a segment (`cursor != nil`): h/l segment, j/k candidate.
     @Published var vimEditNavigation = ReviewSettings.isVimEditNavigationEnabled() {
         didSet { ReviewSettings.setVimEditNavigation(vimEditNavigation) }
@@ -187,9 +183,6 @@ struct SettingsView: View {
                 if model.key2text {
                     LabeledContent("模型狀態", value: model.key2textStatus)
                     Text("模型路徑：~/Library/Application Support/Taipo/models/key2text-int4/。空白保留在組字區內，停頓 150 ms 或按 Enter／標點時由獨立子程序整句轉換；失敗或逾時自動退回規則引擎。換權重後切回規則引擎再切回即生效。")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Toggle("語音模型常駐時自動重排候選（Qwen log P）", isOn: $model.key2textQwenRerank)
-                    Text("僅在 Qwen3-ASR 1.7B 語音子程序已暖機常駐、且語音閒置時複用其文字解碼器重排 Beam=4 候選（零額外權重記憶體、絕不為打字冷啟動，也不延長語音 120 秒閒置卸載計時）。")
                         .font(.caption).foregroundStyle(.secondary)
                 } else {
                     Text("使用本機詞庫與大千注音規則解碼，不啟動 Key2Text 模型子程序。切換立即生效。")

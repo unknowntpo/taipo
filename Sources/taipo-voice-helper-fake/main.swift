@@ -36,8 +36,6 @@ import TaipoVoiceHelperProtocol
 struct Step: Decodable {
     let op: String
     var text: String?
-    var scores: [Float]?
-    var inferenceMs: Double?
     var ms: Int?
     var code: Int?
     var bytes: Int?
@@ -223,12 +221,6 @@ while true {
     guard let step else {
         if header.type == .load {
             VoiceHelperRuntime.respond(channel, id: id, .ready(loadMs: 1))
-        } else if header.type == .scoreCandidates {
-            guard let candidates = try? VoiceHelperFrame.decodeScoreCandidates(payload) else {
-                _exit(VoiceHelperRuntime.ExitCode.protocolError)
-            }
-            let scores = candidates.indices.map { -10.0 - Float($0) }
-            VoiceHelperRuntime.respond(channel, id: id, .candidateScores(scores, inferenceMs: 1))
         } else {
             VoiceHelperRuntime.respond(channel, id: id, .text("samples=\(payload.count / 4)", inferenceMs: 1))
         }
@@ -237,31 +229,6 @@ while true {
     switch step.op {
     case "ready":
         VoiceHelperRuntime.respond(channel, id: id, .ready(loadMs: 1))
-    case "scores":
-        let scores = step.scores ?? [-10.0, -5.0]
-        VoiceHelperRuntime.respond(channel, id: id, .candidateScores(scores, inferenceMs: step.inferenceMs ?? 1))
-    case "badScoresCount":
-        let count = step.code ?? 5
-        var raw: [UInt8] = []
-        var ms = (1.0).bitPattern.littleEndian
-        withUnsafeBytes(of: &ms) { raw += $0 }
-        var c = UInt16(count).littleEndian
-        withUnsafeBytes(of: &c) { raw += $0 }
-        for i in 0 ..< count {
-            var v = Float(-1.0 - Float(i)).bitPattern.littleEndian
-            withUnsafeBytes(of: &v) { raw += $0 }
-        }
-        VoiceHelperRuntime.write(channel, rawResponse(type: VoiceHelperFrameType.candidateScores.rawValue, id: id, payload: raw))
-    case "nanScore":
-        var raw: [UInt8] = []
-        var ms = (1.0).bitPattern.littleEndian
-        withUnsafeBytes(of: &ms) { raw += $0 }
-        raw += [2, 0]
-        var s0 = Float(-10.0).bitPattern.littleEndian
-        var s1 = Float.nan.bitPattern.littleEndian
-        withUnsafeBytes(of: &s0) { raw += $0 }
-        withUnsafeBytes(of: &s1) { raw += $0 }
-        VoiceHelperRuntime.write(channel, rawResponse(type: VoiceHelperFrameType.candidateScores.rawValue, id: id, payload: raw))
     case "text":
         VoiceHelperRuntime.respond(channel, id: id, .text(step.text ?? "", inferenceMs: 1))
     case "fdinfo":

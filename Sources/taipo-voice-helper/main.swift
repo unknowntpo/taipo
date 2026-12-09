@@ -66,7 +66,7 @@ while true {
             continue
         }
         VoiceHelperRuntime.respond(channel, id: header.requestID, .text(text, inferenceMs: ms))
-    case .ready, .text, .error, .scoreCandidates, .candidateScores:
+    case .ready, .text, .error:
         _exit(VoiceHelperRuntime.ExitCode.protocolError)
     }
 }

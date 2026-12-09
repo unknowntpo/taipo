@@ -40,37 +40,6 @@ public enum VoiceOutputScript: String, Sendable, Equatable, CaseIterable {
     }
 }
 
-/// Spec 050: non-content skip reasons for typing Beam=4 `log P` reranking.
-public enum QwenRerankSkipReason: String, Equatable, Sendable {
-    case disabled
-    case engineInactive = "engine_inactive"
-    case notWarm = "not_warm"
-    case starting
-    case voiceBusy = "voice_busy"
-    case secureInput = "secure_input"
-    case learnedTop = "learned_top"
-    case editing
-    case notEligible = "not_eligible"
-    case cancelled
-}
-
-/// Spec 050: non-content structured log outcome for `typing rerank` diagnostics (RR23).
-public enum QwenRerankLogOutcome: String, Equatable, Sendable {
-    case applied
-    case unchanged
-    case stale
-    case skipped
-    case failed
-}
-
-/// Spec 050: outcome of a warm-only `scoreCandidatesIfWarm` call through `TaipoVoice`.
-public enum QwenRerankBackendOutcome: Equatable, Sendable {
-    case scores([Float], helperMs: Double, roundTripMs: Double)
-    case skipped(QwenRerankSkipReason)
-    /// Non-content failure code only (`timeout`, `crash`, `protocol`, `scoring_failed`).
-    case failed(String)
-}
-
 /// Lifecycle control for mutually exclusive voice recognizer backends (Spec 030 Z2, Z6).
 public protocol ManagedSpeechRecognizer: SpeechRecognizer {
     func load() async throws
@@ -91,11 +60,6 @@ public protocol ManagedSpeechRecognizer: SpeechRecognizer {
     /// Spec 045 (OD2=A): reconcile live backend with updated configuration (e.g., unload warm Qwen
     /// helper only when its formatted hotwords context changed).
     func refreshConfiguration() async
-    /// Spec 050 (RR4, RR10): warm-only zero-cold-boot `log P` scoring for 2..4 Key2Text candidates.
-    func scoreCandidatesIfWarm(_ candidates: [String], timeout: TimeInterval) async -> QwenRerankBackendOutcome
-    /// Spec 050 (RR16): marks an incoming voice request so any queued typing rerank yields before pipe I/O.
-    func beginVoicePreempt()
-    func endVoicePreempt()
 }
 
 public extension ManagedSpeechRecognizer {
@@ -103,13 +67,6 @@ public extension ManagedSpeechRecognizer {
     var helperLaunches: Int { 0 }
 
     func refreshConfiguration() async {}
-
-    func scoreCandidatesIfWarm(_ candidates: [String], timeout: TimeInterval) async -> QwenRerankBackendOutcome {
-        .skipped(.engineInactive)
-    }
-
-    func beginVoicePreempt() {}
-    func endVoicePreempt() {}
 
     func previewOutcome(_ samples: [Float]) async throws -> VoicePreviewOutcome {
         .text(try await previewTranscribe(samples))
@@ -193,50 +150,6 @@ public enum VoicePrivacyLog {
             backend.rawValue, summary.runs, summary.skips, summary.p50Ms, summary.maxMs,
             summary.maxWindowSeconds, summary.errors
         ) + (backend.isQwen ? " vad_skips=\(summary.gated)" : "")
-    }
-
-    /// Spec 050 Behavior 6 (RR23): single-line zero-content structured log for typing reranking.
-    /// Numbers and fixed enum tags only; never candidate text, keystrokes, personal entries, or paths.
-    public static func typingRerankEvent(
-        backend: VoiceEngine = .qwen3ASR1p7B,
-        candidates: Int,
-        swapped: Bool,
-        delta: Double,
-        helperMs: Double,
-        roundTripMs: Double,
-        outcome: QwenRerankLogOutcome,
-        reason: String? = nil
-    ) -> String {
-        let safeDelta = delta.isFinite ? delta : 0
-        let safeHelper = helperMs.isFinite ? helperMs : 0
-        let safeRT = roundTripMs.isFinite ? roundTripMs : 0
-        var line = String(
-            format: "typing rerank backend=%@ candidates=%d swapped=%@ delta=%.2f helper_ms=%.1f rt_ms=%.1f outcome=%@",
-            backend.rawValue,
-            candidates,
-            swapped ? "true" : "false",
-            safeDelta,
-            safeHelper,
-            safeRT,
-            outcome.rawValue
-        )
-        if let reason, !reason.isEmpty {
-            let safeReason = sanitizeTag(reason)
-            if !safeReason.isEmpty {
-                line += " reason=\(safeReason)"
-            }
-        }
-        return line
-    }
-
-    private static func sanitizeTag(_ raw: String) -> String {
-        String(raw.unicodeScalars.filter {
-            ($0.value >= 0x30 && $0.value <= 0x39)
-                || ($0.value >= 0x41 && $0.value <= 0x5A)
-                || ($0.value >= 0x61 && $0.value <= 0x7A)
-                || $0.value == 0x5F
-                || $0.value == 0x2D
-        })
     }
 
     public static func recognitionEvent(

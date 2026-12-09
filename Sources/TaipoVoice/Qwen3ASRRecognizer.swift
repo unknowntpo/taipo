@@ -87,11 +87,6 @@ public final class Qwen3ASRRecognizer: ManagedSpeechRecognizer, @unchecked Senda
     private let extraChunkBudget: TimeInterval
     /// Tests only: runs on the recognizer's task after chunk `n` (1-based) returns, before the next.
     var afterChunk: (@Sendable (Int) -> Void)?
-    /// Tests only (RR16): hook forwarded to `core.beforeRerankOnQueue`.
-    var beforeRerankOnQueue: (@Sendable () -> Void)? {
-        get { core.beforeRerankOnQueue }
-        set { core.beforeRerankOnQueue = newValue }
-    }
 
     /// Spec 045: sanitize and clamp injected context strings so raw IPC/providers never exceed caps
     /// or leak Qwen special tokens.
@@ -173,7 +168,6 @@ public final class Qwen3ASRRecognizer: ManagedSpeechRecognizer, @unchecked Senda
         }
     }
 
-    /// Non-blocking O(1) lock-backed loaded state (Spec 050 Behavior 5): never waits on the voice serial queue.
     public var isLoaded: Bool { core.isLoaded }
 
     /// QW32: launched, `ready` not yet received. Never waits for the serial queue.
@@ -206,26 +200,6 @@ public final class Qwen3ASRRecognizer: ManagedSpeechRecognizer, @unchecked Senda
         if contextState.get() != desired {
             await unloadAndWait()
         }
-    }
-
-    public func beginVoicePreempt() {
-        core.beginVoicePreempt()
-    }
-
-    public func endVoicePreempt() {
-        core.endVoicePreempt()
-    }
-
-    /// Spec 050 (RR4, RR10, RR15, RR16): warm-only candidate `log P` scoring for Qwen3-ASR 1.7B only.
-    /// Returns `.skipped` at 0 ms whenever engine is not `.qwen3ASR1p7B`, helper is starting, or helper is unloaded.
-    public func scoreCandidatesIfWarm(
-        _ candidates: [String],
-        timeout: TimeInterval = VoiceHelperConfiguration.defaultRerankTimeout
-    ) async -> QwenRerankBackendOutcome {
-        guard engine == .qwen3ASR1p7B else { return .skipped(.engineInactive) }
-        guard !core.isLaunchingBackend else { return .skipped(.starting) }
-        guard core.isLoaded else { return .skipped(.notWarm) }
-        return await core.scoreCandidatesIfWarm(candidates, timeout: timeout)
     }
 
     /// Behavior 8: gate, then each chunk in order with one request in flight; any chunk failure fails

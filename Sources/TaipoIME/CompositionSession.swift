@@ -224,12 +224,6 @@ public final class CompositionSession {
     /// True while editing an in-place segment slot created by pressing `Backspace` on a segment.
     public var isRetyping: Bool { retype != nil }
 
-    /// Spec 050 (RR11): true if secure input (Red Line A) was active at any point during this buffer.
-    public var isSecureInputTainted: Bool { bufferTaintedBySecureInput }
-
-    /// Spec 050 (RR5, RR12): locked/punctuation prefix count for the active clause, guarding against cross-clause drift.
-    public var activeClauseFixedCount: Int { fixed.count }
-
     /// True when the active tail has non-empty keys and no locked segments of its own (either
     /// `fixed` is empty or `fixed` ends at a punctuation clause boundary), so Key2Text may convert
     /// `key2TextInput` (`tailKeys`). Disabled during in-place segment retype.
@@ -791,24 +785,6 @@ public final class CompositionSession {
     @discardableResult
     public func insertGenerated(_ text: String, ifBuffer expected: String) -> Bool {
         insertGenerated([text], ifBuffer: expected)
-    }
-
-    /// Spec 050 (RR5, RR6, RR12): applies Qwen `log P` reranked Key2Text candidates only while the
-    /// user remains on the exact same Stage 1 active clause (`tailKeys == expected`, `fixed.count == fixedCount`),
-    /// is not selecting/editing/retyping, and `#0` is not a `.learned` personal entry. Delegates to
-    /// `insertGenerated` so Spec 049 M1-3 personal-memory sub-phrase patching keeps learned words at `#0`
-    /// and `.generated` candidates never persist to `user.json` (Spec 046 KB9).
-    @discardableResult
-    public func applyRerankedGenerated(_ texts: [String], ifBuffer expected: String, fixedCount: Int) -> Bool {
-        guard !isSelecting,
-              canConvertActiveTail,
-              cursor == nil,
-              retype == nil,
-              fixed.count == fixedCount,
-              tailKeys == expected,
-              !expected.isEmpty else { return false }
-        guard candidates.first?.source != .learned else { return false }
-        return insertGenerated(texts, ifBuffer: expected)
     }
 
     /// Spec 006: after a pause, decode the buffer again with the adaptive retry. Returns true when
