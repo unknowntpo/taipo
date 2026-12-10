@@ -563,22 +563,25 @@ struct TabAutoSuggestionTests {
         }
     }
 
-    @Test("TB10: Regression — IMKCandidates routes keys to server first, disables auto-dismiss, keeps candidateSelectionChanged no-op, and syncs blue highlight bar")
+    @Test("TB10: Regression — native CandidatePanel replaces IMKCandidates with zero XPC bounce-back, synchronous highlight sync, and mouse click selection")
     func candidateSelectionChangedAndReloadCache() throws {
-        let main = try String(contentsOf: tabRepoRoot.appendingPathComponent("Sources/TaipoIMEApp/main.swift"), encoding: .utf8)
-        let changedStart = try #require(main.range(of: "override func candidateSelectionChanged("))
-        let nextFn = try #require(main.range(of: "private func syncCandidateHighlight(", range: changedStart.upperBound ..< main.endIndex))
-        let changedBody = main[changedStart.lowerBound ..< nextFn.lowerBound]
-        #expect(!changedBody.contains("session.highlight("),
-                "candidateSelectionChanged must NOT call session.highlight (prevents async IMKCandidates XPC row-0 bounce-back reverting 已 -> 以)")
-        #expect(main.contains("AppState.candidates.setAttributes([IMKCandidatesSendServerKeyEventFirst: true])"))
-        #expect(main.contains("AppState.candidates.setDismissesAutomatically(false)"))
-        #expect(main.contains("let needsReload = !isCandidateWindowShown || !AppState.candidates.isVisible() || page != lastCandidateWindowPage || cursor != lastCandidateWindowCursor"))
-        #expect(main.contains("AppState.candidates.candidateStringIdentifier(text)"))
-        #expect(main.contains("if currentLine != line {"))
-        #expect(main.contains("candidateApplyGeneration &+= 1"))
-        #expect(main.contains("self.candidateApplyGeneration == generation"))
-        #expect(main.contains("let commit = session.select(index)"), "mouse click via candidateSelected must still select")
+        let appDir = tabRepoRoot.appendingPathComponent("Sources/TaipoIMEApp")
+        let appFiles = try FileManager.default.contentsOfDirectory(at: appDir, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "swift" }
+        #expect(appFiles.count >= 2, "TaipoIMEApp should contain main.swift and CandidatePanel.swift")
+        for file in appFiles {
+            let source = try String(contentsOf: file, encoding: .utf8)
+            #expect(!source.contains("IMKCandidates"),
+                    "\(file.lastPathComponent) must have zero IMKCandidates references")
+        }
+        let main = try String(contentsOf: appDir.appendingPathComponent("main.swift"), encoding: .utf8)
+        #expect(!main.contains("session.highlight("),
+                "TaipoIMEApp must NOT call session.highlight from external callbacks (CompositionSession is single source of truth)")
+        #expect(main.contains("AppState.candidatePanel.show("))
+        #expect(main.contains("session.currentIndex - session.pageStart"))
+        #expect(main.contains("AppState.candidatePanel.hide()"))
+        #expect(main.contains("let commit = session.select(index)"), "mouse click via CandidatePanel onSelect must still select")
+        #expect(main.contains("how: \"mouse\""), "mouse click selection must keep typing trace mouse attribution")
     }
 
     @Test("TB11: Beam-rank priority visits earliest Beam disagreement (Beam #2 經祭→經寄) BEFORE later disagreement (Beam #3 已→以)")
