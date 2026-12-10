@@ -37,8 +37,11 @@ final class FakeClock {
 /// Captures `seconds` of audio per recording.
 final class PhoneRecorder: VoiceAudioRecorder {
     var seconds: Double
-    var starts = 0, stops = 0, sessionEnds = 0
+    var starts = 0, stops = 0, sessionEnds = 0, standbyPrepares = 0
     var failStart = false
+    var failStandby = false
+    var liveSamples: [Float] = []
+    var level: Double = 0
     /// Records "recorder stop" and "recorder end" in order with the container's journal (IV56).
     var journal: (String) -> Void = { _ in }
     init(seconds: Double = 1.0) { self.seconds = seconds }
@@ -46,12 +49,19 @@ final class PhoneRecorder: VoiceAudioRecorder {
         if failStart { throw CocoaError(.featureUnsupported) }
         starts += 1
     }
+    func prepareStandby() throws {
+        if failStandby { throw CocoaError(.featureUnsupported) }
+        standbyPrepares += 1
+        journal("recorder standby")
+    }
     func stop() -> [Float] {
         stops += 1
         journal("recorder stop")
         return Array(repeating: 0, count: Int((seconds * VoiceTiming.sampleRate).rounded()))
     }
     func endSession() { sessionEnds += 1; journal("recorder end") }
+    func snapshotSamples() -> [Float] { liveSamples }
+    func currentLevel() -> Double { level }
 }
 
 final class FakeTranscriber: VoiceTranscriber {
@@ -108,6 +118,7 @@ final class Harness {
     var hasFullAccess = true
     var containerAvailable = true
     var s2Enabled = false
+    var pipActive = false
     var microphoneGranted = true
     var responders: [ResponderKind] = [.other, .scene, .application]
     var storeCalls = 0
@@ -168,7 +179,8 @@ final class Harness {
             backgroundTasks += 1
             container.journal.append("bg begin")
             return { [unowned self] in container.journal.append("bg end") }
-        }
+        },
+        isPiPActive: { [unowned self] in pipActive }
     ))
     let postProcess: (String) -> String
 
@@ -490,7 +502,9 @@ func iv7S2AppPath() throws {
 
 @Test("IV32: S1 auto return — after stop, result.json is written first, then mobilenotes:// opens once")
 func iv32S1AutoReturn() throws {
-    let h = Harness(resolver: ChosenReturnTargetResolver(settings: VoiceSettings(defaults: throwawayDefaults())))
+    let settings = VoiceSettings(defaults: throwawayDefaults())
+    settings.returnChoice = .notes
+    let h = Harness(resolver: ChosenReturnTargetResolver(settings: settings))
     h.run("start")
     h.container.journal.removeAll()
     h.run("stop")
@@ -521,20 +535,38 @@ func iv33S2AutoReturn() throws {
     #expect(h.store.result != nil)
 }
 
-@Test("IV34: the return target defaults to Notes; LINE once chosen")
+@Test("IV34: return target defaults to off so other apps are never hijacked; Notes and LINE still persist and resolve")
 func iv34DefaultTarget() {
-    let settings = VoiceSettings(defaults: throwawayDefaults())
+    let defaults = throwawayDefaults()
+    let settings = VoiceSettings(defaults: defaults)
     let resolver = ChosenReturnTargetResolver(settings: settings)
-    #expect(settings.returnChoice == .notes)
+    #expect(settings.returnChoice == .off)
+    #expect(resolver.target() == .none)
+    // Positive controls: Notes and LINE persist and resolve identically.
+    settings.returnChoice = .notes
+    #expect(VoiceSettings(defaults: defaults).returnChoice == .notes)
     #expect(resolver.target() == .url(URL(string: "mobilenotes://")!))
     settings.returnChoice = .line
+    #expect(VoiceSettings(defaults: defaults).returnChoice == .line)
     #expect(resolver.target() == .url(URL(string: "line://")!))
 }
 
-@Test("IV35: the S2 switch is off by default; off ignores a live s2.json and never opens a session")
-func iv35S2OffByDefault() throws {
-    let settings = VoiceSettings(defaults: throwawayDefaults())
-    #expect(settings.s2Enabled == false)
+@Test("IV35: S2 switch defaults to on for zero-jump dictation; off persists, ignores s2.json, and never opens a session")
+func iv35S2OnByDefaultWithOffControl() throws {
+    let defaults = throwawayDefaults()
+    let settings = VoiceSettings(defaults: defaults)
+    #expect(settings.s2Enabled == true)
+
+    // Default ON: starting opens an S2 session automatically.
+    let onHarness = Harness()
+    onHarness.s2Enabled = settings.s2Enabled
+    onHarness.run("start")
+    #expect(onHarness.store.s2 != nil)
+    #expect(onHarness.app.s2Active)
+
+    // Positive control: turning S2 off persists, ignores live s2.json, and never opens an S2 session.
+    settings.s2Enabled = false
+    #expect(VoiceSettings(defaults: defaults).s2Enabled == false)
     let h = Harness()
     h.s2Enabled = settings.s2Enabled
     h.clock.now = 100
@@ -549,8 +581,6 @@ func iv35S2OffByDefault() throws {
     h.run("start")
     #expect(h.store.s2 == nil)
     #expect(!h.app.s2Active)
-    settings.s2Enabled = true
-    #expect(settings.s2Enabled, "positive control: the switch can be turned on")
 }
 
 @Test("IV36: the keyboard is 330 pt high and its content (326 pt) fits")
@@ -1520,4 +1550,297 @@ func iv58NoUnloadWhileBusy() {
     #expect(s2.app.recordingSession == nil, "precondition: the segment stopped")
     #expect(s2.store.result != nil, "precondition: recognized")
     #expect(s2.unloads == 0, "the S2 session is still open")
+}
+
+// MARK: - Typeless-style Live Preview, Audio Level & Cancel (Item #144)
+
+@Test("Item #144: live VoicePreview streams to keyboard, never logs text, and deletes preview.json on stop")
+func item144LivePreviewStreamingAndCleanupOnStop() throws {
+    let previewPhrase = "測試即時語音預覽"
+    let h = Harness(recognizer: .text("最終完整文字"))
+    h.s2Enabled = true
+    h.clock.now = 500
+    h.run("start")
+    h.keyboard.viewWillAppear()
+    h.keyboard.refreshStatus()
+    #expect(h.keyboard.isRecordingLive)
+
+    h.app.publishPreview(text: previewPhrase, level: 0.72)
+    #expect(h.store.preview == VoicePreview(session: "S1", text: previewPhrase, level: 0.72, updatedAt: 500))
+    #expect(h.appNotifier.posted.contains(.previewUpdated))
+
+    // Keyboard picks up preview text and audio level on previewUpdatedSignal().
+    h.keyboard.previewUpdatedSignal()
+    #expect(h.keyboard.previewText == previewPhrase)
+    #expect(h.keyboard.audioLevel == 0.72)
+
+    // Privacy red line (IV29): logs contain char count only, NEVER any character of preview text.
+    let joinedLogs = h.logs.joined(separator: "\n")
+    #expect(joinedLogs.contains("voice preview session=S1 chars=\(previewPhrase.count)"))
+    for ch in previewPhrase {
+        #expect(!joinedLogs.contains(ch), "preview text must never be logged")
+    }
+
+    // Audio level update preserves latest preview text while refreshing RMS level.
+    h.recorder.level = 0.35
+    h.clock.now = 500.12
+    h.app.publishAudioLevel()
+    h.keyboard.previewUpdatedSignal()
+    #expect(h.keyboard.previewText == previewPhrase)
+    #expect(h.keyboard.audioLevel == 0.35)
+
+    // Stopping deletes preview.json immediately and clears keyboard preview state.
+    h.run("stop")
+    #expect(h.store.preview == nil, "preview.json must be deleted immediately on stop")
+    #expect(h.app.latestPreviewText.isEmpty)
+    h.keyboard.previewUpdatedSignal()
+    #expect(h.keyboard.previewText.isEmpty)
+    #expect(h.keyboard.audioLevel == 0)
+}
+
+@Test("Item #144: requestLivePreviewIfReady respects thresholds, single-flight, and drops stale previews after stop")
+func item144RequestLivePreviewSingleFlightAndStaleDrop() {
+    let h = Harness(recognizer: .text("嗯，即時串流"))
+    h.transcriber.deferred = true
+    h.clock.now = 100
+    h.run("start")
+
+    // Below 0.45 s threshold -> does not invoke transcriber.
+    h.recorder.liveSamples = Array(repeating: 0.05, count: Int(0.30 * VoiceTiming.sampleRate))
+    h.app.requestLivePreviewIfReady()
+    #expect(h.transcriber.calls == 0)
+
+    // Above 0.45 s -> invokes transcriber once; a second call while in-flight is ignored.
+    h.recorder.liveSamples = Array(repeating: 0.05, count: Int(0.60 * VoiceTiming.sampleRate))
+    h.recorder.level = 0.55
+    h.app.requestLivePreviewIfReady()
+    h.recorder.liveSamples = Array(repeating: 0.05, count: Int(1.20 * VoiceTiming.sampleRate))
+    h.app.requestLivePreviewIfReady()
+    #expect(h.transcriber.calls == 1, "single-flight prevents overlapping preview decodes")
+
+    // Completing the preview writes post-processed text to preview.json.
+    h.transcriber.finishOne()
+    #expect(h.store.preview?.text == "即時串流")
+    #expect(h.store.preview?.level == 0.55)
+
+    // Start another preview decode, then stop before it finishes -> stale completion is dropped.
+    h.recorder.liveSamples = Array(repeating: 0.05, count: Int(2.00 * VoiceTiming.sampleRate))
+    h.app.requestLivePreviewIfReady()
+    #expect(h.transcriber.calls == 2)
+    h.run("stop")  // queues final recognition (call #3) and removes preview.json
+    #expect(h.store.preview == nil)
+    h.transcriber.finishOne()  // stale preview finishes
+    #expect(h.store.preview == nil, "stale preview must not recreate preview.json after stop")
+}
+
+@Test("Item #144: cancel from keyboard discards audio, writes no VoiceResult, deletes preview.json, and keeps S2 alive")
+func item144CancelDiscardsAudioAndKeepsS2Alive() throws {
+    let h = Harness(recognizer: .text("不應該被輸出"))
+    h.s2Enabled = true
+    h.clock.now = 200
+    h.run("start")
+    h.app.publishPreview(text: "講到一半取消", level: 0.6)
+    h.keyboard.viewWillAppear()
+    h.keyboard.refreshStatus()
+    h.keyboard.previewUpdatedSignal()
+    #expect(h.keyboard.previewText == "講到一半取消")
+    #expect(h.store.preview != nil)
+
+    // Tap Cancel on keyboard.
+    h.keyboard.cancelVoiceTapped()
+    #expect(h.store.command?.action == .cancel)
+    #expect(h.store.command?.session == "S1")
+    #expect(h.store.preview == nil)
+    #expect(h.keyboard.previewText.isEmpty)
+    #expect(h.keyboard.audioLevel == 0)
+    #expect(h.keyboard.banner == .none)
+    #expect(!h.keyboard.isRecordingLive)
+    #expect(h.keyboardNotifier.posted.contains(.commandReady))
+
+    // Main app handles cancel command in background.
+    h.app.commandSignal(inForeground: false)
+    #expect(h.recorder.stops == 1)
+    #expect(h.transcriber.calls == 0, "cancel must never invoke transcription")
+    #expect(h.store.result == nil, "cancel must never write VoiceResult")
+    #expect(h.store.preview == nil, "preview.json must remain deleted")
+    #expect(h.store.state?.code == .idle)
+    #expect(h.app.s2Active, "S2 session stays alive after cancel so next tap needs zero app-switch")
+    #expect(h.store.s2 != nil)
+    #expect(h.recorder.sessionEnds == 0)
+
+    // Positive control: next tap starts a fresh S2 segment with zero app-switch.
+    h.keyboardOpens.removeAll()
+    h.keyboard.voiceKeyTapped()
+    #expect(h.keyboardOpens.isEmpty)
+    #expect(h.store.command?.action == .start)
+}
+
+@Test("Item #144: preview.json is deleted on interruption, S2 end, and idle cleanup; DarwinNotifier delivers previewUpdated")
+func item144PreviewCleanupAndDarwinSignal() async throws {
+    // Interruption cleanup.
+    let h1 = Harness(seconds: 0.2)
+    h1.run("start")
+    h1.app.publishPreview(text: "中斷測試", level: 0.4)
+    #expect(h1.store.preview != nil)
+    h1.run("interrupt")
+    #expect(h1.store.preview == nil)
+
+    // S2 end cleanup.
+    let h2 = Harness()
+    h2.s2Enabled = true
+    h2.run("start")
+    h2.app.publishPreview(text: "結束測試", level: 0.5)
+    #expect(h2.store.preview != nil)
+    h2.run("endS2")
+    #expect(h2.store.preview == nil)
+
+    // Stale preview ignored by keyboard.
+    let h3 = Harness()
+    h3.clock.now = 100
+    h3.run("start")
+    h3.app.publishPreview(text: "過期預覽", level: 0.5)
+    h3.keyboard.viewWillAppear()
+    h3.clock.now = 106  // older than VoiceTiming.heartbeatTimeout (5s)
+    h3.keyboard.previewUpdatedSignal()
+    #expect(h3.keyboard.previewText.isEmpty)
+    #expect(h3.keyboard.audioLevel == 0)
+
+    // DarwinNotifier round-trip for `.previewUpdated`.
+    #expect(VoiceSignal.previewUpdated.rawValue == "com.unknowntpo.taipo.voice.previewUpdated")
+    let sender = DarwinNotifier()
+    let receiver = DarwinNotifier()
+    final class Box: @unchecked Sendable { var hits = 0 }
+    let box = Box()
+    await MainActor.run { receiver.observe(.previewUpdated) { box.hits += 1 } }
+    sender.post(.previewUpdated)
+    for _ in 0..<50 where await MainActor.run(body: { box.hits }) == 0 { try await Task.sleep(for: .milliseconds(50)) }
+    #expect(await MainActor.run { box.hits } == 1)
+    withExtendedLifetime(receiver) {}
+}
+
+// MARK: - Typeless-style Picture-in-Picture Skip-App-Switching Voice Mode (Item #145)
+
+@Test("Item #145: isPiPActive keeps S2 alive past idle and 10-minute limits; flipping it off expires and cleans up")
+func item145PiPKeepAlivePreventsS2Expiry() throws {
+    let h = Harness()
+    h.s2Enabled = true
+    h.pipActive = true
+    h.clock.now = 100
+    h.run("start")
+    h.run("stop")
+    #expect(h.app.s2Active)
+    #expect(h.store.s2 != nil)
+
+    // Advance past s2IdleSeconds (120 s) -> stays alive while PiP is active.
+    h.clock.now = 350
+    h.run("tick")
+    #expect(h.app.s2Active)
+    #expect(h.store.s2?.heartbeat == 350)
+    #expect(h.recorder.sessionEnds == 0)
+    #expect(h.unloads == 0)
+
+    // Advance well past s2MaximumSeconds (600 s) -> still alive while PiP is active.
+    h.clock.now = 2_000
+    h.run("tick")
+    #expect(h.app.s2Active)
+    #expect(h.store.s2?.heartbeat == 2_000)
+    #expect(h.recorder.sessionEnds == 0)
+    #expect(h.unloads == 0)
+
+    // Positive control: once PiP is no longer active, the next tick expires S2 cleanly.
+    h.pipActive = false
+    h.clock.now = 2_001
+    h.run("tick")
+    #expect(!h.app.s2Active)
+    #expect(h.store.s2 == nil)
+    #expect(h.store.preview == nil)
+    #expect(h.store.state?.code == .idle)
+    #expect(h.recorder.sessionEnds == 1)
+    #expect(h.unloads == 1)
+}
+
+@Test("Item #145: ensureStandbyS2ForPiP arms warm S2 standby without recording until keyboard taps 說")
+func item145EnsureStandbyS2ForPiPZeroJumpFlow() throws {
+    let h = Harness(recognizer: .text("畫中畫零跳轉"))
+    h.s2Enabled = true
+    h.pipActive = true
+    h.clock.now = 50
+
+    var readyResult: Bool?
+    h.app.ensureStandbyS2ForPiP { readyResult = $0 }
+    #expect(readyResult == true)
+    #expect(h.recorder.standbyPrepares == 1)
+    #expect(h.recorder.starts == 0, "warm standby must not start capturing audio until user taps 說")
+    #expect(h.app.s2Active)
+    #expect(h.app.recordingSession == nil)
+    #expect(h.store.s2?.heartbeat == 50)
+    #expect(h.store.state?.code == .idle)
+
+    // Keyboard taps 說 -> zero app-switch, signals S2 start command directly.
+    h.keyboard.viewWillAppear()
+    h.keyboard.voiceKeyTapped()
+    #expect(h.keyboardOpens.isEmpty, "keyboard must not jump to TaipoApp when PiP standby S2 is live")
+    #expect(h.store.command?.action == .start)
+    #expect(h.keyboardNotifier.posted == [.commandReady])
+
+    // Main app handles start command in background -> starts capturing.
+    h.app.commandSignal(inForeground: false)
+    #expect(h.recorder.starts == 1)
+    #expect(h.app.recordingSession == h.store.command?.session)
+    #expect(h.store.state?.code == .recording)
+
+    // Keyboard taps 停 -> stops segment, transcribes, auto-inserts, and keeps standby S2 alive.
+    h.clock.now = 54
+    h.app.tick()
+    #expect(h.app.recordingElapsedSeconds == 4)
+    h.keyboard.voiceKeyTapped()
+    #expect(h.store.command?.action == .stop)
+    h.app.commandSignal(inForeground: false)
+    h.keyboard.resultReadySignal()
+    #expect(h.inserted == ["畫中畫零跳轉"])
+    #expect(h.app.s2Active)
+    #expect(h.recorder.sessionEnds == 0)
+
+    // Closing PiP (`×`) calls endS2Session() -> releases mic, deletes s2.json & preview.json, unloads model.
+    h.pipActive = false
+    h.app.endS2Session()
+    #expect(!h.app.s2Active)
+    #expect(h.store.s2 == nil)
+    #expect(h.store.preview == nil)
+    #expect(h.store.state?.code == .idle)
+    #expect(h.recorder.sessionEnds == 1)
+    #expect(h.unloads == 1)
+}
+
+@Test("Item #145: ensureStandbyS2ForPiP fails closed on mic denied or recorder error, and VoiceSettings.pipEnabled defaults false")
+func item145PiPStandbyFailurePathsAndSettings() {
+    // Mic denied
+    let denied = Harness()
+    denied.microphoneGranted = false
+    var deniedOK: Bool?
+    denied.app.ensureStandbyS2ForPiP { deniedOK = $0 }
+    #expect(deniedOK == false)
+    #expect(!denied.app.s2Active)
+    #expect(denied.store.s2 == nil)
+    #expect(denied.store.state?.code == .micDenied)
+    #expect(denied.recorder.standbyPrepares == 0)
+
+    // Recorder standby failure
+    let failed = Harness()
+    failed.recorder.failStandby = true
+    var failedOK: Bool?
+    failed.app.ensureStandbyS2ForPiP { failedOK = $0 }
+    #expect(failedOK == false)
+    #expect(!failed.app.s2Active)
+    #expect(failed.store.s2 == nil)
+    #expect(failed.store.state?.code == .interrupted)
+
+    // VoiceSettings.pipEnabled defaults to false and persists cleanly.
+    let defaults = throwawayDefaults()
+    let settings = VoiceSettings(defaults: defaults)
+    #expect(settings.pipEnabled == false)
+    settings.pipEnabled = true
+    #expect(VoiceSettings(defaults: defaults).pipEnabled == true)
+    settings.pipEnabled = false
+    #expect(VoiceSettings(defaults: defaults).pipEnabled == false)
 }

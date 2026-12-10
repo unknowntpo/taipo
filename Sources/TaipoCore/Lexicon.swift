@@ -39,6 +39,84 @@ public final class Lexicon: Sendable {
         return zh.entries(at: node).contains { $0.text == phrase }
     }
 
+    /// Lightweight read-only English prefix max-logp index sharing `self.en`'s trie buffers.
+    public struct EnglishPrefixIndex: Sendable {
+        private let trie: Trie
+        private let subtreeMaxLogp: [Float]
+        public let maxWordLogp: Float
+        public let minWordLogp: Float
+
+        init(trie: Trie) {
+            self.trie = trie
+            self.subtreeMaxLogp = trie.buildSubtreeMaxLogp()
+            var hi: Float = -.infinity
+            var lo: Float = .infinity
+            for entry in trie.entries {
+                if entry.logp > hi { hi = entry.logp }
+                if entry.logp < lo { lo = entry.logp }
+            }
+            self.maxWordLogp = hi.isFinite ? hi : 0
+            self.minWordLogp = lo.isFinite ? lo : 0
+        }
+
+        /// Trie node matching `prefix` (lowercased ASCII), or `nil` if no English word starts with it.
+        /// Empty prefix returns the root node (`0`).
+        public func node(forPrefix prefix: String) -> Int32? {
+            trie.node(for: prefix.utf8)
+        }
+
+        /// O(1) trie step from `node` by a single lowercased ASCII byte.
+        public func child(of node: Int32, asciiByte byte: UInt8) -> Int32? {
+            trie.child(of: node, byte)
+        }
+
+        /// O(1) lookup of max word `logp` extending an existing prefix node by one ASCII byte.
+        public func maxLogp(extendingNode node: Int32, withASCIIByte byte: UInt8) -> Float? {
+            guard let next = trie.child(of: node, byte) else { return nil }
+            let value = subtreeMaxLogp[Int(next)]
+            return value.isFinite ? value : nil
+        }
+
+        /// Convenience lookup of max word `logp` for a full prefix string.
+        public func maxLogp(forPrefix prefix: String) -> Float? {
+            guard !prefix.isEmpty, let node = trie.node(for: prefix.utf8) else { return nil }
+            let value = subtreeMaxLogp[Int(node)]
+            return value.isFinite ? value : nil
+        }
+    }
+
+    /// Builds a compact English prefix frequency index over `en.tsv` (~0.87 MiB, O(len) lookup).
+    public func makeEnglishPrefixIndex() -> EnglishPrefixIndex {
+        EnglishPrefixIndex(trie: en)
+    }
+
+    /// Extracts all single-syllable Daqian Zhuyin keys (ending in tone `' '`, `'3'`, `'4'`, `'6'`, `'7'`)
+    /// together with their highest entry `logp` from `zh.tsv`.
+    public func singleSyllableZhuyinMaxLogP() -> [String: Float] {
+        var result: [String: Float] = [:]
+        result.reserveCapacity(1500)
+        var path: [UInt8] = []
+        path.reserveCapacity(4)
+
+        func walk(_ node: Int32, depth: Int) {
+            guard depth < 4 else { return }
+            zh.forEachChild(of: node) { child, byte in
+                path.append(byte)
+                let isTone = byte == 32 || byte == 51 || byte == 52 || byte == 54 || byte == 55 // ' ', '3', '4', '6', '7'
+                if isTone {
+                    if let top = zh.entries(at: child).first {
+                        result[String(decoding: path, as: UTF8.self)] = top.logp
+                    }
+                } else {
+                    walk(child, depth: depth + 1)
+                }
+                path.removeLast()
+            }
+        }
+        walk(Trie.root, depth: 0)
+        return result
+    }
+
     typealias Field = UnsafeBufferPointer<UInt8>
 
     /// Single pass: each row yields (key, text, weight); log-probabilities are

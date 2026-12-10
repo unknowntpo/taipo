@@ -35,6 +35,10 @@ final class CorpusRecorder: VoiceAudioRecorder {
         player = node
     }
 
+    func prepareStandby() throws {
+        try start()
+    }
+
     func stop() -> [Float] {
         guard !clips.isEmpty else { return [] }
         defer { index += 1 }

@@ -14,7 +14,7 @@ public protocol ReturnTargetResolver: AnyObject {
     func target() -> ReturnTarget
 }
 
-/// The choices offered in the main app (Behavior 11). Notes is the default.
+/// The choices offered in the main app (Behavior 11). Off is the default so voice never hijacks another app into Notes.
 public enum ReturnChoice: String, CaseIterable, Sendable {
     case notes, line, off
 
@@ -40,19 +40,26 @@ public enum ReturnChoice: String, CaseIterable, Sendable {
 public final class VoiceSettings {
     static let returnChoiceKey = "voice.returnChoice"
     static let s2EnabledKey = "voice.s2Enabled"
+    static let pipEnabledKey = "voice.pipEnabled"
     private let defaults: UserDefaults
     public init(defaults: UserDefaults) { self.defaults = defaults }
 
-    /// IV34: never set means Notes.
+    /// IV34: never set means off (no forced jump to Notes).
     public var returnChoice: ReturnChoice {
-        get { defaults.string(forKey: Self.returnChoiceKey).flatMap(ReturnChoice.init(rawValue:)) ?? .notes }
+        get { defaults.string(forKey: Self.returnChoiceKey).flatMap(ReturnChoice.init(rawValue:)) ?? .off }
         set { defaults.set(newValue.rawValue, forKey: Self.returnChoiceKey) }
     }
 
-    /// OD3 / IV35: the S2 switch. Never set means off.
+    /// OD3 / IV35: the S2 switch. Never set means on for zero-jump background dictation.
     public var s2Enabled: Bool {
-        get { defaults.bool(forKey: Self.s2EnabledKey) }
+        get { defaults.object(forKey: Self.s2EnabledKey) as? Bool ?? true }
         set { defaults.set(newValue, forKey: Self.s2EnabledKey) }
+    }
+
+    /// Item #145: Picture-in-Picture skip-app-switching standby preference. Defaults to false (opt-in).
+    public var pipEnabled: Bool {
+        get { defaults.object(forKey: Self.pipEnabledKey) as? Bool ?? false }
+        set { defaults.set(newValue, forKey: Self.pipEnabledKey) }
     }
 }
 

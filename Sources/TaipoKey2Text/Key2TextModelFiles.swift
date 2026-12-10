@@ -14,8 +14,18 @@ public enum Key2TextModelFiles {
     public static let all = [encoder, decoder, config, keyTokenizer, outputTokenizer]
 
     /// `~/Library/Application Support/Taipo/models/key2text-int4`.
-    public static func defaultDirectory(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
-        home.appendingPathComponent("Library/Application Support/Taipo/models", isDirectory: true)
+    public static func defaultDirectory(home: URL? = nil) -> URL {
+        let base: URL
+        if let home {
+            base = home
+        } else {
+            #if os(macOS)
+            base = FileManager.default.homeDirectoryForCurrentUser
+            #else
+            base = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+            #endif
+        }
+        return base.appendingPathComponent("Library/Application Support/Taipo/models", isDirectory: true)
             .appendingPathComponent(folderName, isDirectory: true)
     }
 

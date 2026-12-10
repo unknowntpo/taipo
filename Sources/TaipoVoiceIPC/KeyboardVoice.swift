@@ -108,6 +108,10 @@ public final class KeyboardVoiceController {
     public private(set) var isVisible = false
     /// Owner decision I: a recording with a fresh heartbeat is live; the voice key shows 「停」.
     public private(set) var isRecordingLive = false
+    /// Live transient preview text streamed from the main app while recording.
+    public private(set) var previewText: String = ""
+    /// Live normalized microphone RMS level (`0.0...1.0`) while recording.
+    public private(set) var audioLevel: Double = 0
     private let env: KeyboardVoiceEnvironment
 
     public init(environment: KeyboardVoiceEnvironment, memory: KeyboardVoiceMemory = KeyboardVoiceMemory()) {
@@ -118,6 +122,9 @@ public final class KeyboardVoiceController {
     public func viewWillAppear() {
         isVisible = true
         refreshStatus()
+        if isRecordingLive {
+            previewUpdatedSignal()
+        }
         checkResult()
     }
 
@@ -128,6 +135,59 @@ public final class KeyboardVoiceController {
     public func resultReadySignal() {
         guard isVisible else { return }
         checkResult()
+    }
+
+    /// The Darwin `previewUpdated` callback: refreshes live transcript preview & mic level while visible.
+    public func previewUpdatedSignal() {
+        guard isVisible, env.hasFullAccess(), let store = env.store() else { return }
+        guard let preview = store.preview else {
+            clearPreview()
+            return
+        }
+        let now = env.now()
+        guard now - preview.updatedAt <= VoiceTiming.heartbeatTimeout else {
+            clearPreview()
+            return
+        }
+        if let state = store.state {
+            let stateFresh = now - state.heartbeat <= VoiceTiming.heartbeatTimeout
+            guard state.code == .recording, stateFresh else {
+                clearPreview()
+                return
+            }
+            if let stateSession = state.session, preview.session != stateSession {
+                clearPreview()
+                return
+            }
+            isRecordingLive = true
+            if banner != .insertResult { banner = .recording }
+        } else {
+            guard isRecordingLive || banner == .recording else {
+                clearPreview()
+                return
+            }
+            if let latest = memory.latestSession, preview.session != latest {
+                clearPreview()
+                return
+            }
+        }
+        previewText = preview.text
+        audioLevel = min(max(preview.level, 0), 1)
+    }
+
+    /// Cancels the active recording from the keyboard without producing any text.
+    public func cancelVoiceTapped() {
+        clearPreview()
+        isRecordingLive = false
+        banner = .none
+        guard env.hasFullAccess(), let store = env.store() else { return }
+        let now = env.now()
+        let activeSession = store.state?.session ?? memory.latestSession ?? ""
+        store.removeResult()
+        store.removePreview()
+        try? store.write(VoiceCommand(action: .cancel, session: activeSession, createdAt: now))
+        env.notifier.post(.commandReady)
+        env.log("voice cancel session=\(activeSession.isEmpty ? "-" : activeSession)")
     }
 
     public func voiceKeyTapped() {
@@ -190,20 +250,36 @@ public final class KeyboardVoiceController {
             if env.now() - result.createdAt > VoiceTiming.resultLifetime {
                 store.removeResult()
                 banner = .none
+                clearPreview()
                 env.log("voice expired session=\(result.session)")
             }
+            if !isRecordingLive { clearPreview() }
             return
         }
-        guard let state else { banner = .none; return }
+        guard let state else { banner = .none; clearPreview(); return }
         switch state.code {
-        case .recording: banner = fresh ? .recording : .interrupted
-        case .recognizing: banner = fresh ? .recognizing : .interrupted
-        case .idle, .ready: banner = .none
-        default: banner = state.session != nil && state.session == latestSession ? .error(state.code) : .none
+        case .recording:
+            banner = fresh ? .recording : .interrupted
+            if !fresh { clearPreview() }
+        case .recognizing:
+            banner = fresh ? .recognizing : .interrupted
+            audioLevel = 0
+            if !fresh { clearPreview() }
+        case .idle, .ready:
+            banner = .none
+            clearPreview()
+        default:
+            banner = state.session != nil && state.session == latestSession ? .error(state.code) : .none
+            clearPreview()
         }
     }
 
     // MARK: - Private
+
+    private func clearPreview() {
+        previewText = ""
+        audioLevel = 0
+    }
 
     /// OD15 (b): an un-inserted result is deleted before a new session's command is written.
     private func begin(store: VoiceStore, now: Double) -> String? {
@@ -263,6 +339,8 @@ public final class KeyboardVoiceController {
         memory.inserted.insert(result.session)
         env.insert(result.text)
         banner = .none
+        isRecordingLive = false
+        clearPreview()
         env.log("voice inserted session=\(result.session) chars=\(result.text.count)")
     }
 }

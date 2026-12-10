@@ -107,4 +107,21 @@ struct Trie: Sendable {
         }
         return node
     }
+
+    /// Maximum entry `logp` in the subtree rooted at each node (O(N), zero recursion).
+    /// Relies on `insertPath` always appending child indices strictly greater than their parent.
+    func buildSubtreeMaxLogp() -> [Float] {
+        var result = [Float](repeating: -.infinity, count: label.count)
+        for node in stride(from: label.count - 1, through: 0, by: -1) {
+            var best: Float = entryCount[node] > 0 ? entries[Int(entryStart[node])].logp : -.infinity
+            var c = firstChild[node]
+            while c >= 0 {
+                let childBest = result[Int(c)]
+                if childBest > best { best = childBest }
+                c = nextSibling[Int(c)]
+            }
+            result[node] = best
+        }
+        return result
+    }
 }

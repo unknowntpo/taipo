@@ -3,10 +3,11 @@ import Foundation
 // Spec 037: the files the iOS keyboard extension and the main app share in the App Group.
 // No UIKit here, so `swift test` runs all of it on macOS with fakes (Behavior 1, 10).
 
-public enum VoiceAction: String, Codable, Sendable { case start, stop }
+public enum VoiceAction: String, Codable, Sendable { case start, stop, cancel }
 
 /// `command.json`: written by the keyboard. Never holds recognized text (Behavior 9).
 public struct VoiceCommand: Codable, Equatable, Sendable {
+    public typealias Action = VoiceAction
     public var action: VoiceAction
     public var session: String
     public var createdAt: Double
@@ -52,6 +53,21 @@ public struct VoiceResult: Codable, Equatable, Sendable {
         self.session = session
         self.text = text
         self.createdAt = createdAt
+    }
+}
+
+/// `preview.json`: transient live preview while recording. Deleted immediately on stop, cancel,
+/// interruption, S2 end, and idle (Behavior 9 privacy red line).
+public struct VoicePreview: Codable, Equatable, Sendable {
+    public let session: String
+    public let text: String
+    public let level: Double
+    public let updatedAt: Double
+    public init(session: String, text: String, level: Double, updatedAt: Double) {
+        self.session = session
+        self.text = text
+        self.level = level
+        self.updatedAt = updatedAt
     }
 }
 
@@ -109,13 +125,14 @@ public final class DirectoryContainer: VoiceContainer {
     public func names() -> [String] { (try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? [] }
 }
 
-/// Typed access to the four files.
+/// Typed access to the shared IPC files.
 public final class VoiceStore {
     public enum File {
         public static let command = "command.json"
         public static let state = "state.json"
         public static let result = "result.json"
         public static let s2 = "s2.json"
+        public static let preview = "preview.json"
     }
 
     public let container: VoiceContainer
@@ -125,13 +142,16 @@ public final class VoiceStore {
     public var state: VoiceState? { decode(File.state) }
     public var result: VoiceResult? { decode(File.result) }
     public var s2: VoiceS2Session? { decode(File.s2) }
+    public var preview: VoicePreview? { decode(File.preview) }
 
     public func write(_ value: VoiceCommand) throws { try encode(value, File.command) }
     public func write(_ value: VoiceState) throws { try encode(value, File.state) }
     public func write(_ value: VoiceResult) throws { try encode(value, File.result) }
     public func write(_ value: VoiceS2Session) throws { try encode(value, File.s2) }
+    public func write(_ value: VoicePreview) throws { try encode(value, File.preview) }
     public func removeResult() { container.remove(File.result) }
     public func removeS2() { container.remove(File.s2) }
+    public func removePreview() { container.remove(File.preview) }
 
     private func decode<T: Decodable>(_ name: String) -> T? {
         container.read(name).flatMap { try? JSONDecoder().decode(T.self, from: $0) }
@@ -147,6 +167,7 @@ public final class VoiceStore {
 public enum VoiceSignal: String, Sendable {
     case commandReady = "com.unknowntpo.taipo.ios.voice.command"
     case resultReady = "com.unknowntpo.taipo.ios.voice.result"
+    case previewUpdated = "com.unknowntpo.taipo.voice.previewUpdated"
 }
 
 public protocol VoiceNotifier: AnyObject {

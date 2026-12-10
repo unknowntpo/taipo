@@ -6,10 +6,22 @@ import Foundation
 public protocol VoiceAudioRecorder: AnyObject {
     /// Starts capturing 16 kHz mono. Throws when the audio session cannot start.
     func start() throws
+    /// Arms the audio session and engine in warm standby without capturing samples (Item #145 PiP).
+    func prepareStandby() throws
     /// Stops capturing and returns the samples. Audio stays in memory only (Behavior 5).
     func stop() -> [Float]
     /// S2: releases the microphone at the end of a session (Behavior 7).
     func endSession()
+    /// Non-destructive snapshot of in-memory audio while recording.
+    func snapshotSamples() -> [Float]
+    /// Live normalized RMS microphone level in `0.0...1.0`.
+    func currentLevel() -> Double
+}
+
+public extension VoiceAudioRecorder {
+    func prepareStandby() throws {}
+    func snapshotSamples() -> [Float] { [] }
+    func currentLevel() -> Double { 0.0 }
 }
 
 public enum VoiceRecognitionError: Error, Equatable, Sendable { case modelUnavailable }
@@ -59,6 +71,8 @@ public struct VoiceAppEnvironment {
     public var isForeground: () -> Bool
     /// Owner decision G: `UIApplication.beginBackgroundTask`; the returned closure ends the task.
     public var beginBackgroundTask: () -> (() -> Void)
+    /// Item #145: while Picture-in-Picture standby is active, S2 keeps refreshing without expiring.
+    public var isPiPActive: () -> Bool
 
     public init(store: VoiceStore?, recorder: VoiceAudioRecorder, transcriber: VoiceTranscriber,
                 postProcess: @escaping (String) -> String, now: @escaping () -> Double,
@@ -67,7 +81,8 @@ public struct VoiceAppEnvironment {
                 requestMicrophone: @escaping (@escaping (Bool) -> Void) -> Void,
                 log: @escaping (String) -> Void = { _ in }, unloadModel: @escaping () -> Void = {},
                 isForeground: @escaping () -> Bool = { true },
-                beginBackgroundTask: @escaping () -> (() -> Void) = { {} }) {
+                beginBackgroundTask: @escaping () -> (() -> Void) = { {} },
+                isPiPActive: @escaping () -> Bool = { false }) {
         self.store = store
         self.recorder = recorder
         self.transcriber = transcriber
@@ -82,6 +97,7 @@ public struct VoiceAppEnvironment {
         self.unloadModel = unloadModel
         self.isForeground = isForeground
         self.beginBackgroundTask = beginBackgroundTask
+        self.isPiPActive = isPiPActive
     }
 }
 
@@ -92,6 +108,15 @@ public final class VoiceSessionController {
     public private(set) var s2Active = false
     /// The last status code written, for the debug section (IV29). Never text.
     public private(set) var lastCode: VoiceStateCode = .idle
+    /// Latest transient live preview text (in memory while recording; cleared on stop/cancel/idle).
+    public private(set) var latestPreviewText: String = ""
+    /// Latest live normalized RMS mic level (`0.0...1.0`).
+    public private(set) var latestAudioLevel: Double = 0
+    /// Elapsed seconds of the active recording segment, or `0` when not recording.
+    public var recordingElapsedSeconds: Double {
+        guard recordingSession != nil else { return 0 }
+        return max(0, env.now() - recordingStartedAt)
+    }
     private let env: VoiceAppEnvironment
     private var s2Session: String?
     private var s2StartedAt: Double = 0
@@ -107,6 +132,11 @@ public final class VoiceSessionController {
     private var recordingStartedAt: Double = 0
     /// A start waiting for the microphone prompt (IV62).
     private var startAwaitingMicrophone: String?
+    /// Single-flight live preview decoding guard & sample counter.
+    private var isPreviewDecoding = false
+    private var lastPreviewSampleCount = 0
+    private var previewGeneration: UInt64 = 0
+    private var hasPublishedPreview = false
 
     public init(environment: VoiceAppEnvironment) { env = environment }
 
@@ -131,10 +161,86 @@ public final class VoiceSessionController {
     /// The stop button in the main app (S1), or the end of an S2 segment.
     public func stopTapped() { stop(returnAfter: !s2Active) }
 
+    /// Cancels the active recording, discarding samples (no transcription, no `VoiceResult`),
+    /// deleting transient preview/result, and writing `.idle`. Keeps an active S2 session alive.
+    public func cancelTapped() {
+        let session = recordingSession
+        if session != nil {
+            _ = env.recorder.stop()
+            recordingSession = nil
+            lastActivity = env.now()
+            if !s2Active {
+                env.recorder.endSession()
+            }
+        }
+        clearPreviewState(notify: true)
+        env.store?.removeResult()
+        if pendingRecognitions == 0 {
+            write(.idle, nil)
+        }
+        env.log("voice cancelled session=\(session ?? "-")")
+        unloadIfIdleInBackground()
+    }
+
+    /// Publishes transient live preview text & level to `preview.json` and notifies the keyboard.
+    /// Logs ONLY session ID and char count — NEVER the text (Spec 037 Behavior 9 / IV29).
+    public func publishPreview(text: String, level: Double) {
+        guard let session = recordingSession, let store = env.store else { return }
+        let clamped = min(max(level, 0), 1)
+        latestPreviewText = text
+        latestAudioLevel = clamped
+        hasPublishedPreview = true
+        try? store.write(VoicePreview(session: session, text: text, level: clamped, updatedAt: env.now()))
+        env.notifier.post(.previewUpdated)
+        env.log("voice preview session=\(session) chars=\(text.count)")
+    }
+
+    /// Lightweight audio-level heartbeat (~0.12 s while recording) that updates `preview.level`
+    /// while keeping the latest `preview.text` intact for smooth waveform animation.
+    public func publishAudioLevel() {
+        guard let session = recordingSession, let store = env.store else { return }
+        let clamped = min(max(env.recorder.currentLevel(), 0), 1)
+        latestAudioLevel = clamped
+        hasPublishedPreview = true
+        try? store.write(VoicePreview(session: session, text: latestPreviewText, level: clamped, updatedAt: env.now()))
+        env.notifier.post(.previewUpdated)
+    }
+
+    /// Single-flight non-blocking live preview decoder for in-memory audio while recording.
+    public func requestLivePreviewIfReady() {
+        guard let session = recordingSession, !isPreviewDecoding, env.store != nil else { return }
+        let samples = env.recorder.snapshotSamples()
+        let minSamples = Int(0.45 * VoiceTiming.sampleRate)
+        let minDelta = Int(0.25 * VoiceTiming.sampleRate)
+        guard samples.count >= minSamples, samples.count - lastPreviewSampleCount >= minDelta else { return }
+        let maxWindowSamples = Int(15.0 * VoiceTiming.sampleRate)
+        let window: [Float] = samples.count > maxWindowSamples ? Array(samples.suffix(maxWindowSamples)) : samples
+        isPreviewDecoding = true
+        lastPreviewSampleCount = samples.count
+        let gen = previewGeneration
+        env.transcriber.transcribe(window) { [self] outcome in
+            guard previewGeneration == gen else { return }
+            isPreviewDecoding = false
+            guard recordingSession == session else { return }
+            guard case let .success(raw) = outcome else { return }
+            let text = env.postProcess(raw)
+            let level = env.recorder.currentLevel()
+            publishPreview(text: text, level: level)
+        }
+    }
+
+    /// Removes any leftover transient `preview.json` when the app goes idle/background.
+    public func clearTransientPreview() {
+        guard recordingSession == nil else { return }
+        clearPreviewState(notify: false)
+    }
+
     /// Stops the current recording. Only the main app's own stop in S1 returns to the target app; a stop
     /// sent by the keyboard (S2 segment, or OD17 in S1) leaves the user where they are.
     private func stop(returnAfter: Bool) {
         guard let session = recordingSession else { return }
+        let notifyPreview = hasPublishedPreview
+        clearPreviewState(notify: notifyPreview)
         // Owner decision G: the background task covers stop → recognition → result → release.
         let endTask = env.beginBackgroundTask()
         let samples = env.recorder.stop()
@@ -149,6 +255,10 @@ public final class VoiceSessionController {
         switch command.action {
         case .stop:
             if recordingSession == command.session { stop(returnAfter: false) }
+        case .cancel:
+            if recordingSession == command.session || command.session.isEmpty || recordingSession == nil {
+                cancelTapped()
+            }
         case .start:
             guard recordingSession == nil else { return }
             if s2Active {
@@ -165,6 +275,8 @@ public final class VoiceSessionController {
 
     /// `AVAudioSession.interruptionNotification` began (Behavior 8).
     public func interrupted() {
+        let notifyPreview = hasPublishedPreview
+        clearPreviewState(notify: notifyPreview)
         if let session = recordingSession {
             let endTask = env.beginBackgroundTask()
             let samples = env.recorder.stop()
@@ -197,12 +309,78 @@ public final class VoiceSessionController {
             write(.recognizing, session, quiet: true)
         }
         guard s2Active, let session = s2Session else { return }
-        if now - s2StartedAt >= VoiceTiming.s2MaximumSeconds
-            || (recordingSession == nil && now - lastActivity >= VoiceTiming.s2IdleSeconds) {
+        if !env.isPiPActive()
+            && (now - s2StartedAt >= VoiceTiming.s2MaximumSeconds
+                || (recordingSession == nil && now - lastActivity >= VoiceTiming.s2IdleSeconds)) {
             endS2Session()
             return
         }
         try? env.store?.write(VoiceS2Session(session: session, startedAt: s2StartedAt, heartbeat: now))
+    }
+
+    /// Item #145: arms an S2 warm-standby session for Picture-in-Picture mode while foregrounded.
+    /// Requests microphone permission if needed, starts the recorder in warm standby without capturing
+    /// samples, writes a fresh `VoiceS2Session` heartbeat and `.idle` state so the keyboard can start
+    /// recording with zero app-switching.
+    public func ensureStandbyS2ForPiP(completion: ((Bool) -> Void)? = nil) {
+        if s2Active {
+            if let session = s2Session {
+                try? env.store?.write(VoiceS2Session(session: session, startedAt: s2StartedAt, heartbeat: env.now()))
+            }
+            completion?(true)
+            return
+        }
+        guard env.store != nil else {
+            write(.containerUnavailable, nil)
+            completion?(false)
+            return
+        }
+        if let session = recordingSession {
+            let now = env.now()
+            s2Active = true
+            s2Session = session
+            s2StartedAt = now
+            lastActivity = now
+            try? env.store?.write(VoiceS2Session(session: session, startedAt: now, heartbeat: now))
+            completion?(true)
+            return
+        }
+        guard startAwaitingMicrophone == nil else {
+            env.log("voice pip_standby_ignored busy")
+            completion?(false)
+            return
+        }
+        let session = "pip-\(UUID().uuidString.prefix(8).lowercased())"
+        startAwaitingMicrophone = session
+        env.requestMicrophone { [self] granted in
+            startAwaitingMicrophone = nil
+            guard granted else {
+                write(.micDenied, nil)
+                completion?(false)
+                return
+            }
+            if s2Active {
+                completion?(true)
+                return
+            }
+            do {
+                try env.recorder.prepareStandby()
+            } catch {
+                write(.interrupted, nil)
+                completion?(false)
+                return
+            }
+            let now = env.now()
+            s2Active = true
+            s2Session = session
+            s2StartedAt = now
+            lastActivity = now
+            clearPreviewState(notify: false)
+            try? env.store?.write(VoiceS2Session(session: session, startedAt: now, heartbeat: now))
+            write(.idle, nil)
+            env.log("voice pip_standby_ready session=\(session)")
+            completion?(true)
+        }
     }
 
     /// OD19: switching S2 off ends a live session, like 「結束錄音段落」.
@@ -214,6 +392,7 @@ public final class VoiceSessionController {
     public func endS2Session() {
         guard s2Active else { return }
         if recordingSession != nil { stopTapped() }
+        clearPreviewState(notify: hasPublishedPreview)
         env.recorder.endSession()
         env.store?.removeS2()
         s2Active = false
@@ -228,13 +407,28 @@ public final class VoiceSessionController {
     /// Behavior 7 and OD7: the session's last state is idle, then the model is unloaded.
     private func finishSession() {
         finishSessionAfterRecognition = false
+        clearPreviewState(notify: false)
         write(.idle, nil)
         env.unloadModel()
     }
 
     // MARK: - Private
 
+    private func clearPreviewState(notify: Bool) {
+        previewGeneration &+= 1
+        isPreviewDecoding = false
+        lastPreviewSampleCount = 0
+        latestPreviewText = ""
+        latestAudioLevel = 0
+        hasPublishedPreview = false
+        env.store?.removePreview()
+        if notify {
+            env.notifier.post(.previewUpdated)
+        }
+    }
+
     private func beginRecording(_ session: String) -> Bool {
+        clearPreviewState(notify: false)
         do { try env.recorder.start() } catch {
             write(.interrupted, session)
             return false

@@ -25,5 +25,8 @@ scripts/asr/ctc_bias/__pycache__/
 iOS/Vendor/
 iOS/*.xcodeproj/
 *.xcframework/
+*.xcarchive/
+*.ipa
+*.p8
 *.onnx
 typing-*.jsonl

@@ -20,8 +20,18 @@ public enum TypingTraceSettings {
     }
 
     /// `~/Library/Application Support/Taipo/traces`.
-    public static func defaultDirectory(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
-        home.appendingPathComponent("Library/Application Support/Taipo", isDirectory: true)
+    public static func defaultDirectory(home: URL? = nil) -> URL {
+        let base: URL
+        if let home {
+            base = home
+        } else {
+            #if os(macOS)
+            base = FileManager.default.homeDirectoryForCurrentUser
+            #else
+            base = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+            #endif
+        }
+        return base.appendingPathComponent("Library/Application Support/Taipo", isDirectory: true)
             .appendingPathComponent(folderName, isDirectory: true)
     }
 }

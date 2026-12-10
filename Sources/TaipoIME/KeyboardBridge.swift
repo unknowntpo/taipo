@@ -49,6 +49,25 @@ public final class KeyboardBridge {
         if session.deepen() { refreshMarked() }
     }
 
+    /// Inserts Key2Text candidates into the session and updates marked text if changed.
+    @discardableResult
+    public func insertGenerated(_ texts: [String], ifBuffer expected: String) -> Bool {
+        let changed = session.insertGenerated(texts, ifBuffer: expected)
+        if changed { refreshMarked() }
+        return changed
+    }
+
+    /// Refreshes marked text on the target to match the current session state.
+    public func syncMarkedText() {
+        refreshMarked()
+    }
+
+    /// Drops an active composition after an external cursor or field change in the host app.
+    public func discardComposition() {
+        _ = session.handle(.escape)
+        shownMarked = ""
+    }
+
     private func commit(_ text: String) {
         target.setMarked(text)
         target.unmark()

@@ -290,6 +290,11 @@ public final class CompositionSession {
     public var markedText: String { Self.join(displayPieces).text }
 
     public var displayCandidates: [String] { candidates.map(displayText) }
+    /// Candidates matching `currentList` (whole-sentence at end, segment choices when cursor is on a segment),
+    /// guaranteed 1-to-1 with `select(_ index:)`.
+    public var currentDisplayCandidates: [String] {
+        cursor == nil ? currentList.map(displayText) : currentList.map(\.text)
+    }
 
     /// Spec 036 Behavior 1: the segment texts, in order.
     public var segmentTexts: [String] { displayPieces.map(\.text) }
