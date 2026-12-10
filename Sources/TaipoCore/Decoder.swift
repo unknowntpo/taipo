@@ -245,6 +245,78 @@ public final class Decoder {
         user.bestMatch(keys: keys, precedingText: precedingText)
     }
 
+    /// True when `text` is an exact 0-edit Chinese entry for `keys` in either the bundled lexicon
+    /// or the user word trie (checks all homophones, not just the top-10 Viterbi slice).
+    public func containsExactChinese(_ text: String, forKeys keys: String) -> Bool {
+        guard !text.isEmpty, !keys.isEmpty else { return false }
+        if lexicon.containsChinese(text, keys: keys) { return true }
+        if let node = userZh.node(for: keys.utf8),
+           userZh.entries(at: node).contains(where: { $0.text == text }) {
+            return true
+        }
+        return false
+    }
+
+    /// True when `keys` is a valid single-syllable Dachen Zhuyin key sequence with at least one
+    /// single-character Chinese reading in the bundled lexicon or user dictionary.
+    public func isSingleZhuyinSyllable(_ keys: String) -> Bool {
+        let bytes = Array(keys.utf8)
+        guard !bytes.isEmpty, bytes.allSatisfy(Layout.zhuyinKeys.contains) else { return false }
+        var toneCount = 0
+        for (i, b) in bytes.enumerated() where Decoder.toneKeys.contains(b) {
+            toneCount += 1
+            if i != bytes.count - 1 { return false }
+        }
+        guard toneCount <= 1 else { return false }
+        if let node = lexicon.zh.node(for: bytes),
+           lexicon.zh.entries(at: node).contains(where: { $0.text.count == 1 }) {
+            return true
+        }
+        if let node = userZh.node(for: bytes),
+           userZh.entries(at: node).contains(where: { $0.text.count == 1 }) {
+            return true
+        }
+        return false
+    }
+
+    /// Returns exact 0-edit Chinese entries for `keys` directly from `userZh` and `lexicon.zh`
+    /// without running Viterbi segmentation (prevents noisy unigram Cartesian combinations).
+    public func exactChineseEntries(forKeys keys: String, limit: Int = 6) -> [Candidate] {
+        let bytes = Array(keys.utf8)
+        guard !bytes.isEmpty, bytes.allSatisfy(Layout.zhuyinKeys.contains) else { return [] }
+        var out: [Candidate] = []
+        var seen: Set<String> = []
+        if let node = userZh.node(for: bytes) {
+            for entry in userZh.entries(at: node) {
+                guard seen.insert(entry.text).inserted else { continue }
+                out.append(Candidate(
+                    text: entry.text,
+                    language: .zh,
+                    edits: [],
+                    score: Double(entry.logp),
+                    source: .user,
+                    segments: [.init(text: entry.text, language: .zh, isTail: false, end: bytes.count)]
+                ))
+                if out.count >= limit { return out }
+            }
+        }
+        if let node = lexicon.zh.node(for: bytes) {
+            for entry in lexicon.zh.entries(at: node) {
+                guard seen.insert(entry.text).inserted else { continue }
+                out.append(Candidate(
+                    text: entry.text,
+                    language: .zh,
+                    edits: [],
+                    score: Double(entry.logp),
+                    source: .lexicon,
+                    segments: [.init(text: entry.text, language: .zh, isTail: false, end: bytes.count)]
+                ))
+                if out.count >= limit { return out }
+            }
+        }
+        return out
+    }
+
     /// Spec 010 / Spec 048 OD-3: clears auto-learned choices and words in memory while preserving manual entries and tombstones.
     public func clearUserDictionary() {
         try? user.clearAutoEntries(persist: false)

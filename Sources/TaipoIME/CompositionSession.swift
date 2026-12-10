@@ -64,6 +64,21 @@ public final class CompositionSession {
     /// Spec 001 / `Decoder.maxKeys`: rule engine falls back to raw keys above this length.
     private static let decoderMaxKeys = 32
 
+    /// One selectable entry in a segment's candidate list (`spanCount == 1` for single-segment,
+    /// `2...4` for multi-segment phrases starting at `cursor`).
+    struct SegmentChoice {
+        let candidate: Candidate
+        let spanCount: Int
+        let originalSpanText: String
+    }
+
+    /// Multi-segment Beam phrase alternative starting at a segment (`spanCount` in `2...4`).
+    struct MultiBeamAlternative: Equatable {
+        let spanCount: Int
+        let text: String
+        var minRank: Int
+    }
+
     /// Spec 036: one segment of the composition, with its key span in the buffer (UTF-8 offsets).
     struct Piece {
         var start: Int
@@ -75,10 +90,12 @@ public final class CompositionSession {
         let isTail: Bool
         /// True for non-committing punctuation kept inside a multi-clause composition (never learned, skipped by word cursor stops).
         let isPunctuation: Bool
-        /// Spec 036 Behavior 4: built on first need, kept until the buffer changes.
-        var choices: [Candidate]?
+        /// Spec 036 Behavior 4 + cursor multi-segment phrases: built on first need, kept until invalidated.
+        var segmentChoices: [SegmentChoice]?
         /// Contextual alternatives proposed for this segment by Key2Text Beam=4 candidates, in Beam rank order.
         var beamAlternatives: [String] = []
+        /// Multi-segment contextual phrase alternatives proposed by Key2Text Beam=4 candidates starting at this segment.
+        var multiBeamAlternatives: [MultiBeamAlternative] = []
         /// 1-based rank of the earliest Key2Text Beam candidate that disagreed on this segment.
         var minBeamDiffRank: Int? = nil
 
@@ -98,6 +115,19 @@ public final class CompositionSession {
         var isEditableStop: Bool { !isTail && !isPunctuation }
     }
 
+    /// Snapshot taken when live segment candidate browsing starts (`↓`/`↑`/`Tab`/`j`/`k`/`PageDown`),
+    /// so browsing between single-segment and multi-segment (`spanCount > 1`) choices or pressing `Esc`
+    /// cleanly restores the exact original pieces without losing absorbed neighbor segments.
+    private struct SelectingSnapshot {
+        let fixed: [Piece]
+        let tail: [Piece]
+        let candidates: [Candidate]
+        let selectedIndex: Int
+        let cursor: Int
+        let choices: [SegmentChoice]
+        var choiceIndex: Int
+    }
+
     private struct RetypeUndoSnapshot {
         let buffer: String
         let wholeSentenceKeyFlags: [Bool]
@@ -111,7 +141,9 @@ public final class CompositionSession {
         let editJumpHistory: [Int]
         let lastGenerated: (tailKeys: String, fixedCount: Int, texts: [String], primary: String)?
         let originalTargetKeys: String
+        let originalTargetFlags: [Bool]
         let originalTargetText: String
+        let originalTargetLanguage: Language
     }
 
     private struct RetypeState {
@@ -119,6 +151,8 @@ public final class CompositionSession {
         let suffixKeys: String
         let suffixFlags: [Bool]
         let undo: RetypeUndoSnapshot
+        /// Single-character pinpoint candidates (以詞定字) extracted from multi-char retype words.
+        var pinpointTexts: Set<String> = []
     }
 
     private let decoder: Decoder
@@ -138,8 +172,9 @@ public final class CompositionSession {
     private var tail: [Piece] = []
     /// Spec 036 Behavior 2: index into `fixed + tail`; nil is the end.
     private var cursor: Int?
-    /// Spec 036 Behavior 10: the segment's text before ↓/↑ started selecting on it.
-    private var selectingFrom: String?
+    /// Spec 036 Behavior 10 + multi-segment preview: snapshot of segments & frozen choice list
+    /// before ↓/↑/Tab/j/k started selecting on `cursor`, so switching spans and Esc restore cleanly.
+    private var selectingSnapshot: SelectingSnapshot?
     /// Whole-sentence review: `selectedIndex` before Stage 2 began at the end, so Esc reverts cleanly.
     private var selectingFromIndex: Int?
     /// True when the current segment cursor was entered via `Tab` from composing (so 1st Esc both
@@ -243,10 +278,12 @@ public final class CompositionSession {
             && lastGenerated?.tailKeys == tailKeys
     }
 
-    /// All pieces currently shown in the composition area (including suffix pieces during in-place retype).
+    /// All pieces currently shown in the composition area (including non-overlapping suffix pieces during in-place retype).
     private var displayPieces: [Piece] {
         guard let retype else { return pieces }
-        return fixed + tail + retype.suffixPieces
+        let slotText = Self.join(tail).text
+        let overlap = retypeSuffixOverlap(for: slotText, state: retype)?.pieceCount ?? 0
+        return fixed + tail + Array(retype.suffixPieces.dropFirst(overlap))
     }
 
     /// What the composition area shows, and what every commit sends (Spec 036 F18).
@@ -276,7 +313,7 @@ public final class CompositionSession {
     /// Beam disagreement (`minBeamDiffRank` ascending) and tie-broken left-to-right.
     public var uncertainSegmentIndices: [Int] {
         pieces.indices
-            .filter { pieces[$0].isEditableStop && !pieces[$0].beamAlternatives.isEmpty }
+            .filter { pieces[$0].isEditableStop && (!pieces[$0].beamAlternatives.isEmpty || !pieces[$0].multiBeamAlternatives.isEmpty) }
             .sorted { lhs, rhs in
                 let lRank = pieces[lhs].minBeamDiffRank ?? Int.max
                 let rRank = pieces[rhs].minBeamDiffRank ?? Int.max
@@ -328,12 +365,23 @@ public final class CompositionSession {
     }
     /// Spec 036 Behavior 4: the list ↓/↑, digits, clicks and the window act on — the current
     /// segment's candidates, or the tail's at the end.
-    var currentList: [Candidate] { cursor.map(choices) ?? candidates }
+    var currentList: [Candidate] {
+        if let cursor {
+            if let snap = selectingSnapshot, snap.cursor == cursor {
+                return snap.choices.map(\.candidate)
+            }
+            return segmentChoices(cursor).map(\.candidate)
+        }
+        return candidates
+    }
     /// The highlighted row of `currentList`: where the current text is in it.
     public var currentIndex: Int {
         guard let cursor else { return selectedIndex }
+        if let snap = selectingSnapshot, snap.cursor == cursor {
+            return snap.choiceIndex
+        }
         let text = pieces[cursor].text
-        return choices(cursor).firstIndex { $0.text == text } ?? 0
+        return segmentChoices(cursor).firstIndex { $0.candidate.text == text } ?? 0
     }
     /// Number of rows in `currentList`.
     public var currentCount: Int { currentList.count }
@@ -378,9 +426,8 @@ public final class CompositionSession {
             let index = pageStart + digit - 1
             guard currentList.indices.contains(index) else { return Response(consumed: true, commit: nil) }
             if let cursor {
-                // Spec 036 Behavior 5: on a segment, a digit changes that segment and keeps composing/reviewing.
-                setPiece(cursor, to: choices(cursor)[index])
-                endSelecting()
+                // Spec 036 Behavior 5: on a segment, a digit changes that segment (or multi-segment span) and keeps composing/reviewing.
+                confirmSegmentChoice(at: cursor, choiceIndex: index)
                 return Response(consumed: true, commit: nil)
             }
             selectedIndex = index
@@ -393,14 +440,16 @@ public final class CompositionSession {
             return Response(consumed: true, commit: nil)
         case .char("h") where cursor != nil && vimEditNavigation():
             if let cursor {
+                commitActiveSelectionMergeIfNeeded()
                 let stops = editableStops
                 let newCursor = stops.last { $0 < cursor } ?? cursor
                 if newCursor != cursor {
                     recordJumpHistory(cursor)
                     self.cursor = newCursor
-                    selectingFrom = pieces[newCursor].text
+                    endSelecting()
+                    beginSegmentSelecting(at: newCursor)
                 } else if !isSelecting {
-                    selectingFrom = pieces[newCursor].text
+                    beginSegmentSelecting(at: newCursor)
                 }
                 visitedUncertainSegments.insert(newCursor)
                 isSelecting = true
@@ -408,14 +457,16 @@ public final class CompositionSession {
             return Response(consumed: true, commit: nil)
         case .char("l") where cursor != nil && vimEditNavigation():
             if let cursor {
+                commitActiveSelectionMergeIfNeeded()
                 let stops = editableStops
                 let newCursor = stops.first { $0 > cursor } ?? cursor
                 if newCursor != cursor {
                     recordJumpHistory(cursor)
                     self.cursor = newCursor
-                    selectingFrom = pieces[newCursor].text
+                    endSelecting()
+                    beginSegmentSelecting(at: newCursor)
                 } else if !isSelecting {
-                    selectingFrom = pieces[newCursor].text
+                    beginSegmentSelecting(at: newCursor)
                 }
                 visitedUncertainSegments.insert(newCursor)
                 isSelecting = true
@@ -423,20 +474,12 @@ public final class CompositionSession {
             return Response(consumed: true, commit: nil)
         case .char("j") where cursor != nil && vimEditNavigation():
             if let cursor {
-                let list = choices(cursor)
-                guard !list.isEmpty else { return Response(consumed: true, commit: nil) }
-                if !isSelecting { selectingFrom = pieces[cursor].text }
-                setPiece(cursor, to: list[min(currentIndex + 1, list.count - 1)])
-                isSelecting = true
+                stepSegmentChoice(at: cursor, delta: 1, wrap: false)
             }
             return Response(consumed: true, commit: nil)
         case .char("k") where cursor != nil && vimEditNavigation():
             if let cursor {
-                let list = choices(cursor)
-                guard !list.isEmpty else { return Response(consumed: true, commit: nil) }
-                if !isSelecting { selectingFrom = pieces[cursor].text }
-                setPiece(cursor, to: list[max(currentIndex - 1, 0)])
-                isSelecting = true
+                stepSegmentChoice(at: cursor, delta: -1, wrap: false)
             }
             return Response(consumed: true, commit: nil)
         case let .char(c) where Key.isLayoutCharacter(c):
@@ -454,6 +497,8 @@ public final class CompositionSession {
         case .space:
             guard !buffer.isEmpty else { return pass() }
             if let cursor {
+                commitActiveSelectionMergeIfNeeded()
+                endSelecting()
                 visitedUncertainSegments.insert(cursor)
                 let stops = editableStops
                 let uncertain = uncertainSegmentIndices
@@ -468,7 +513,7 @@ public final class CompositionSession {
                     // next segment WITHOUT auto-mutating it yet. Never commits while cursor != nil.
                     self.cursor = nextTarget
                     visitedUncertainSegments.insert(nextTarget)
-                    selectingFrom = pieces[nextTarget].text
+                    beginSegmentSelecting(at: nextTarget)
                     isSelecting = true
                 }
                 return Response(consumed: true, commit: nil)
@@ -520,7 +565,12 @@ public final class CompositionSession {
             // segment and exits cursor/selection cleanly without wiping the typed sentence.
             if let cursor {
                 if isSelecting {
-                    if let from = selectingFrom { setText(cursor, from) }
+                    if let snap = selectingSnapshot, snap.cursor == cursor {
+                        fixed = snap.fixed
+                        tail = snap.tail
+                        candidates = snap.candidates
+                        selectedIndex = snap.selectedIndex
+                    }
                     endSelecting()
                     if enteredCursorViaTab {
                         self.cursor = nil
@@ -571,15 +621,13 @@ public final class CompositionSession {
             let step = key == .down ? 1 : -1
             if let cursor {
                 // Spec 036 Behavior 4: the highlighted segment candidate is the segment's text at once.
-                let list = choices(cursor)
-                if !isSelecting { selectingFrom = pieces[cursor].text }
-                setPiece(cursor, to: list[min(max(currentIndex + step, 0), list.count - 1)])
+                stepSegmentChoice(at: cursor, delta: step, wrap: false)
             } else if !candidates.isEmpty {
                 if !isSelecting { selectingFromIndex = selectedIndex }
                 selectedIndex = min(max(selectedIndex + step, 0), candidates.count - 1)
                 syncTail()
+                isSelecting = true
             }
-            isSelecting = true
             return Response(consumed: true, commit: nil)
         case .pageUp:
             guard !buffer.isEmpty else { return pass() }
@@ -598,12 +646,7 @@ public final class CompositionSession {
         case .tab:
             guard !buffer.isEmpty else { return pass() }
             if let cursor {
-                let list = choices(cursor)
-                guard !list.isEmpty else { return Response(consumed: true, commit: nil) }
-                if !isSelecting { selectingFrom = pieces[cursor].text }
-                let next = (currentIndex + 1) % list.count
-                setPiece(cursor, to: list[next])
-                isSelecting = true
+                stepSegmentChoice(at: cursor, delta: 1, wrap: true)
                 return Response(consumed: true, commit: nil)
             }
             if shouldPassThroughTab {
@@ -621,12 +664,14 @@ public final class CompositionSession {
             enteredCursorViaTab = true
             visitedUncertainSegments = [target]
             editJumpHistory.removeAll()
-            selectingFrom = pieces[target].text
+            beginSegmentSelecting(at: target)
             isSelecting = true
             return Response(consumed: true, commit: nil)
         case .shiftTab:
             guard !buffer.isEmpty else { return pass() }
             if let cursor {
+                commitActiveSelectionMergeIfNeeded()
+                endSelecting()
                 let stops = editableStops
                 var target: Int?
                 while let prev = editJumpHistory.popLast() {
@@ -640,7 +685,7 @@ public final class CompositionSession {
                 }
                 if let target {
                     self.cursor = target
-                    selectingFrom = pieces[target].text
+                    beginSegmentSelecting(at: target)
                     isSelecting = true
                 }
                 return Response(consumed: true, commit: nil)
@@ -648,6 +693,9 @@ public final class CompositionSession {
             return Response(consumed: false, commit: commitShown(learnLocked: false, blockBareASCII: true))
         case .left, .right:
             guard !buffer.isEmpty else { return pass() }
+            if cursor != nil {
+                commitActiveSelectionMergeIfNeeded()
+            }
             if key == .left, cursor == nil {
                 prepareSegmentsForReview()
             }
@@ -708,8 +756,7 @@ public final class CompositionSession {
             return nil
         }
         if let cursor {
-            setPiece(cursor, to: choices(cursor)[index])
-            endSelecting()
+            confirmSegmentChoice(at: cursor, choiceIndex: index)
             return nil
         }
         selectedIndex = index
@@ -722,7 +769,15 @@ public final class CompositionSession {
         guard currentList.indices.contains(index) else { return }
         if isSecureInput() { bufferTaintedBySecureInput = true }
         if let cursor {
-            setPiece(cursor, to: choices(cursor)[index])
+            if var snap = selectingSnapshot, snap.cursor == cursor, snap.choices.indices.contains(index) {
+                snap.choiceIndex = index
+                selectingSnapshot = snap
+                applySegmentChoice(at: cursor, choice: snap.choices[index], from: snap)
+            } else {
+                let list = segmentChoices(cursor)
+                guard list.indices.contains(index) else { return }
+                applySegmentChoice(at: cursor, choice: list[index], from: nil)
+            }
         } else {
             selectedIndex = index
             syncTail()
@@ -956,46 +1011,257 @@ public final class CompositionSession {
         tail = candidates.indices.contains(selectedIndex) ? pieces(of: candidates[selectedIndex]) : []
     }
 
-    /// Spec 036 Behavior 4 + AI-Native Beam-diff suggestions: the segment's original/shown text
-    /// first, then Beam contextual alternatives in rank order, then matching personal-memory
-    /// entries, then standard dictionary/decoder candidates without duplicates, raw keys, or
-    /// unfinished tails. Fixed until the buffer changes.
-    private func choices(_ index: Int) -> [Candidate] {
-        if index < fixed.count, let list = fixed[index].choices { return list }
-        if index >= fixed.count, let list = tail[index - fixed.count].choices { return list }
-        let piece = pieces[index]
-        let keys = String(decoding: buffer.utf8.dropFirst(piece.start).prefix(piece.end - piece.start), as: UTF8.self)
-        let before = index == 0 ? previousLanguage : pieces[index - 1].language
-        let piecePreceding = index == 0 ? compositionPrecedingText : (compositionPrecedingText + Self.join(Array(pieces[..<index])).text)
-        let decoded = decoder.decode(keys, previousLanguage: before, precedingText: piecePreceding).candidates
+    /// Spec 036 Behavior 4 + cursor multi-segment phrases + AI-Native Beam-diff suggestions:
+    /// 1. `#1`: segment's original/shown text (`spanCount = 1`) — Spec 036 invariant.
+    /// 2. Learned / user multi-segment phrases (`spanCount = 2...4`, longest/score-first).
+    /// 3. Multi-segment Beam & exact lexicon phrases (`spanCount = 2...4`, capped at 3 total multi-segment items).
+    /// 4. Single-segment Beam contextual alternatives (`spanCount = 1`).
+    /// 5. Single-segment `.learned` / `.user` candidates (`spanCount = 1`).
+    /// 6. Single-segment `.lexicon` / decoder candidates (`spanCount = 1`), deduplicated without raw keys or tails.
+    private func segmentChoices(_ index: Int) -> [SegmentChoice] {
+        if index < fixed.count, let list = fixed[index].segmentChoices { return list }
+        if index >= fixed.count, let list = tail[index - fixed.count].segmentChoices { return list }
+        let all = pieces
+        let piece = all[index]
+        let rawKeys = String(decoding: buffer.utf8.dropFirst(piece.start).prefix(piece.end - piece.start), as: UTF8.self)
+        let before = index == 0 ? previousLanguage : all[index - 1].language
+        let piecePreceding = index == 0 ? compositionPrecedingText : (compositionPrecedingText + Self.join(Array(all[..<index])).text)
+        let decoded = decoder.decode(rawKeys, previousLanguage: before, precedingText: piecePreceding).candidates
         let original = decoded.first { $0.text == piece.original }
             ?? Candidate(text: piece.original, language: piece.originalLanguage, edits: [], score: 0, source: .lexicon)
         var seen: Set<String> = [piece.original]
-        var list: [Candidate] = [original]
+        var list: [SegmentChoice] = [
+            SegmentChoice(candidate: original, spanCount: 1, originalSpanText: piece.original)
+        ]
+
+        // Feature 2: multi-segment phrase candidates (span 2...4 consecutive non-punctuation Chinese segments).
+        if piece.language == .zh, !piece.isPunctuation, !piece.isTail {
+            var learnedMulti: [(choice: SegmentChoice, span: Int, score: Double)] = []
+            var otherMulti: [(choice: SegmentChoice, isBeam: Bool, rank: Int, span: Int, score: Double)] = []
+            let maxSpan = min(4, all.count - index)
+            if maxSpan >= 2 {
+                for span in 2...maxSpan {
+                    let spanSlice = all[index..<(index + span)]
+                    guard spanSlice.allSatisfy({ $0.language == .zh && !$0.isPunctuation && !$0.isTail }) else { break }
+                    let currentSpanText = spanSlice.map(\.text).joined()
+                    let originalSpanText = spanSlice.map(\.original).joined()
+                    let spanKeys = spanSlice.map { p in
+                        Self.normalizedZhuyinKeys(String(decoding: buffer.utf8.dropFirst(p.start).prefix(p.end - p.start), as: UTF8.self))
+                    }.joined()
+                    guard !spanKeys.isEmpty, spanKeys.utf8.count <= Self.decoderMaxKeys else { continue }
+
+                    if let learned = decoder.learnedMatch(for: spanKeys, precedingText: piecePreceding),
+                       learned.language == .zh, learned.text != currentSpanText, learned.text.count >= 2 {
+                        let cand = Candidate(
+                            text: learned.text,
+                            language: .zh,
+                            edits: [],
+                            score: 1_000,
+                            source: .learned,
+                            segments: [.init(text: learned.text, language: .zh, isTail: false, end: spanKeys.utf8.count)]
+                        )
+                        learnedMulti.append((
+                            SegmentChoice(candidate: cand, spanCount: span, originalSpanText: originalSpanText),
+                            span,
+                            1_000
+                        ))
+                    }
+
+                    let exactEntries = decoder.exactChineseEntries(forKeys: spanKeys, limit: 6)
+                    for entry in exactEntries where entry.text != currentSpanText && entry.text.count == currentSpanText.count {
+                        let sc = SegmentChoice(candidate: entry, spanCount: span, originalSpanText: originalSpanText)
+                        if entry.source == .user {
+                            learnedMulti.append((sc, span, entry.score))
+                        } else {
+                            otherMulti.append((sc, false, Int.max, span, entry.score))
+                        }
+                    }
+
+                    for mBeam in piece.multiBeamAlternatives where mBeam.spanCount == span && mBeam.text != currentSpanText {
+                        let cand = Candidate(
+                            text: mBeam.text,
+                            language: Self.inferredLanguage(for: mBeam.text),
+                            edits: [],
+                            score: 0,
+                            source: .generated
+                        )
+                        otherMulti.append((
+                            SegmentChoice(candidate: cand, spanCount: span, originalSpanText: originalSpanText),
+                            true,
+                            mBeam.minRank,
+                            span,
+                            0
+                        ))
+                    }
+                }
+            }
+
+            learnedMulti.sort { ($0.span, $0.score) > ($1.span, $1.score) }
+            otherMulti.sort { lhs, rhs in
+                if lhs.isBeam != rhs.isBeam { return lhs.isBeam }
+                if lhs.rank != rhs.rank { return lhs.rank < rhs.rank }
+                if lhs.span != rhs.span { return lhs.span > rhs.span }
+                return lhs.score > rhs.score
+            }
+            var multiAdded = 0
+            let multiCap = 3
+            for item in learnedMulti where multiAdded < multiCap {
+                if seen.insert(item.choice.candidate.text).inserted {
+                    list.append(item.choice)
+                    multiAdded += 1
+                }
+            }
+            for item in otherMulti where multiAdded < multiCap {
+                if seen.insert(item.choice.candidate.text).inserted {
+                    list.append(item.choice)
+                    multiAdded += 1
+                }
+            }
+        }
+
         for alt in piece.beamAlternatives {
             guard seen.insert(alt).inserted else { continue }
+            let cand: Candidate
             if let existing = decoded.first(where: { $0.text == alt }) {
-                list.append(existing)
+                cand = existing
             } else {
-                list.append(Candidate(text: alt, language: Self.inferredLanguage(for: alt), edits: [], score: 0, source: .generated))
+                cand = Candidate(text: alt, language: Self.inferredLanguage(for: alt), edits: [], score: 0, source: .generated)
             }
+            list.append(SegmentChoice(candidate: cand, spanCount: 1, originalSpanText: piece.original))
         }
         for candidate in decoded where candidate.source == .learned || candidate.source == .user {
             if seen.insert(candidate.text).inserted {
-                list.append(candidate)
+                list.append(SegmentChoice(candidate: candidate, spanCount: 1, originalSpanText: piece.original))
             }
         }
         for candidate in decoded where candidate.source != .literal && candidate.source != .partial {
             if seen.insert(candidate.text).inserted {
-                list.append(candidate)
+                list.append(SegmentChoice(candidate: candidate, spanCount: 1, originalSpanText: piece.original))
             }
         }
-        if index < fixed.count { fixed[index].choices = list } else { tail[index - fixed.count].choices = list }
+        if index < fixed.count { fixed[index].segmentChoices = list } else { tail[index - fixed.count].segmentChoices = list }
         return list
     }
 
-    private func setPiece(_ index: Int, to candidate: Candidate) {
-        setText(index, candidate.text, language: candidate.language)
+    @discardableResult
+    private func beginSegmentSelecting(at index: Int) -> SelectingSnapshot {
+        if let existing = selectingSnapshot, existing.cursor == index {
+            return existing
+        }
+        let list = segmentChoices(index)
+        let text = pieces[index].text
+        let initial = list.firstIndex { $0.candidate.text == text } ?? 0
+        let snap = SelectingSnapshot(
+            fixed: fixed,
+            tail: tail,
+            candidates: candidates,
+            selectedIndex: selectedIndex,
+            cursor: index,
+            choices: list,
+            choiceIndex: initial
+        )
+        selectingSnapshot = snap
+        return snap
+    }
+
+    private func stepSegmentChoice(at index: Int, delta: Int, wrap: Bool) {
+        var snap = beginSegmentSelecting(at: index)
+        guard !snap.choices.isEmpty else { return }
+        let next: Int
+        if wrap {
+            next = (snap.choiceIndex + delta + snap.choices.count) % snap.choices.count
+        } else {
+            next = min(max(snap.choiceIndex + delta, 0), snap.choices.count - 1)
+        }
+        snap.choiceIndex = next
+        selectingSnapshot = snap
+        applySegmentChoice(at: index, choice: snap.choices[next], from: snap)
+        isSelecting = true
+    }
+
+    private func confirmSegmentChoice(at index: Int, choiceIndex: Int) {
+        let activeSnap = (selectingSnapshot?.cursor == index) ? selectingSnapshot : nil
+        let list = activeSnap?.choices ?? segmentChoices(index)
+        guard list.indices.contains(choiceIndex) else { return }
+        let choice = list[choiceIndex]
+        applySegmentChoice(at: index, choice: choice, from: activeSnap)
+        if choice.spanCount > 1 {
+            adjustIndicesForMergedSpan(at: index, absorbedCount: choice.spanCount - 1)
+            invalidateNearbySegmentChoices(around: index, includeSelf: true)
+        } else {
+            invalidateNearbySegmentChoices(around: index, includeSelf: false)
+        }
+        endSelecting()
+    }
+
+    private func commitActiveSelectionMergeIfNeeded() {
+        guard let cursor, let snap = selectingSnapshot, snap.cursor == cursor,
+              snap.choices.indices.contains(snap.choiceIndex) else { return }
+        let choice = snap.choices[snap.choiceIndex]
+        if choice.spanCount > 1 {
+            adjustIndicesForMergedSpan(at: cursor, absorbedCount: choice.spanCount - 1)
+            invalidateNearbySegmentChoices(around: cursor, includeSelf: true)
+        } else if choice.candidate.text != (snap.fixed + snap.tail)[cursor].text {
+            invalidateNearbySegmentChoices(around: cursor, includeSelf: false)
+        }
+    }
+
+    private func adjustIndicesForMergedSpan(at index: Int, absorbedCount: Int) {
+        guard absorbedCount > 0 else { return }
+        let absorbedRange = (index + 1)...(index + absorbedCount)
+        visitedUncertainSegments = Set(visitedUncertainSegments.compactMap { i in
+            if absorbedRange.contains(i) { return nil }
+            return i > index + absorbedCount ? i - absorbedCount : i
+        })
+        editJumpHistory = editJumpHistory.compactMap { i in
+            if absorbedRange.contains(i) { return nil }
+            return i > index + absorbedCount ? i - absorbedCount : i
+        }
+    }
+
+    private func invalidateNearbySegmentChoices(around index: Int, includeSelf: Bool) {
+        let low = max(0, index - 3)
+        let high = min(pieces.count - 1, includeSelf ? index : index - 1)
+        guard low <= high else { return }
+        for i in low...high {
+            if i < fixed.count {
+                fixed[i].segmentChoices = nil
+            } else {
+                tail[i - fixed.count].segmentChoices = nil
+            }
+        }
+    }
+
+    private func applySegmentChoice(at index: Int, choice: SegmentChoice, from snapshot: SelectingSnapshot?) {
+        if let snap = snapshot {
+            fixed = snap.fixed
+            tail = snap.tail
+            candidates = snap.candidates
+            selectedIndex = snap.selectedIndex
+        }
+        var all = pieces
+        guard all.indices.contains(index) else { return }
+        let span = max(1, min(choice.spanCount, all.count - index))
+        if span == 1 {
+            setText(index, choice.candidate.text, language: choice.candidate.language)
+            return
+        }
+        let first = all[index]
+        let last = all[index + span - 1]
+        let merged = Piece(
+            start: first.start,
+            end: last.end,
+            text: choice.candidate.text,
+            original: choice.originalSpanText,
+            language: choice.candidate.language,
+            isTail: false,
+            isPunctuation: false
+        )
+        all.replaceSubrange(index..<(index + span), with: [merged])
+        let count = all.lastIndex(where: \.isFixedBoundary).map { $0 + 1 } ?? 0
+        fixed = Array(all[..<count])
+        if !canConvertActiveTail { lastGenerated = nil }
+        rebuildTail(Array(all[count...]))
     }
 
     /// Changes one segment's text, then moves the tail boundary to just after the last locked segment
@@ -1046,7 +1312,7 @@ public final class CompositionSession {
 
     private func endSelecting() {
         isSelecting = false
-        selectingFrom = nil
+        selectingSnapshot = nil
         selectingFromIndex = nil
     }
 
@@ -1056,8 +1322,11 @@ public final class CompositionSession {
         let targetPageStart = pageStart + delta
         guard list.indices.contains(targetPageStart) else { return }
         if let cursor {
-            if !isSelecting { selectingFrom = pieces[cursor].text }
-            setPiece(cursor, to: list[targetPageStart])
+            var snap = beginSegmentSelecting(at: cursor)
+            guard snap.choices.indices.contains(targetPageStart) else { return }
+            snap.choiceIndex = targetPageStart
+            selectingSnapshot = snap
+            applySegmentChoice(at: cursor, choice: snap.choices[targetPageStart], from: snap)
             isSelecting = true
         } else {
             if !isSelecting { selectingFromIndex = selectedIndex }
@@ -1080,21 +1349,92 @@ public final class CompositionSession {
         }
     }
 
-    /// Attaches deduplicated Beam contextual alternatives and earliest disagreement rank to each
-    /// editable segment of `tail`.
+    /// Strips an inter-word space absorbed after an explicit Zhuyin tone key (`3`/`4`/`6`/`7`),
+    /// while preserving tone-1 trailing spaces (e.g. `"u "` for 一).
+    private static func normalizedZhuyinKeys(_ keys: String) -> String {
+        guard keys.hasSuffix(" ") else { return keys }
+        let beforeSpace = keys.dropLast().last
+        if beforeSpace == "3" || beforeSpace == "4" || beforeSpace == "6" || beforeSpace == "7" {
+            return String(keys.dropLast())
+        }
+        return keys
+    }
+
+    private static func trimOuterSpaces(_ s: String, leading: Bool = true, trailing: Bool = true) -> String {
+        var sub = s[...]
+        if leading { sub = sub.drop(while: \.isWhitespace) }
+        if trailing {
+            while let last = sub.last, last.isWhitespace { sub = sub.dropLast() }
+        }
+        return String(sub)
+    }
+
+    /// True when `text` is phonetically compatible with Chinese Zhuyin `keys` (either an exact
+    /// entry in the full lexicon/user trie, or a non-literal/non-partial decoder candidate).
+    private func isPhoneticallyCompatible(_ text: String, forZhuyinKeys keys: String) -> Bool {
+        guard !text.isEmpty, !keys.isEmpty else { return false }
+        if decoder.containsExactChinese(text, forKeys: keys) { return true }
+        return decoder.decode(keys, previousLanguage: .zh).candidates.contains {
+            $0.source != .literal && $0.source != .partial && $0.text == text
+        }
+    }
+
+    /// Attaches deduplicated Beam contextual alternatives (single- and multi-segment) and earliest
+    /// disagreement rank to each editable segment of `tail`, enforcing a phonetic sanity guard on
+    /// single-syllable Chinese segments so shifted/unrelated characters can never bleed in.
     private func attachBeamAlternatives(from beamTexts: [String]) {
         guard !tail.isEmpty, !beamTexts.isEmpty else { return }
-        let diffs = Self.beamSegmentDiffs(for: tail, beamTexts: beamTexts)
+        let detailed = Self.beamSegmentDiffsDetailed(for: tail, beamTexts: beamTexts)
         for i in tail.indices {
             var changed = false
-            for alt in diffs[i].alternatives where !tail[i].beamAlternatives.contains(alt) {
-                tail[i].beamAlternatives.append(alt)
-                changed = true
+            let rawKeys = String(decoding: buffer.utf8.dropFirst(tail[i].start).prefix(tail[i].end - tail[i].start), as: UTF8.self)
+            let pieceKeys = Self.normalizedZhuyinKeys(rawKeys)
+            let enforceSingleSyllable = tail[i].language == .zh
+                && !tail[i].isPunctuation
+                && !tail[i].isTail
+                && decoder.isSingleZhuyinSyllable(pieceKeys)
+
+            for item in detailed[i].singles {
+                if enforceSingleSyllable && !isPhoneticallyCompatible(item.text, forZhuyinKeys: pieceKeys) {
+                    continue
+                }
+                if !tail[i].beamAlternatives.contains(item.text) {
+                    tail[i].beamAlternatives.append(item.text)
+                    changed = true
+                }
+                tail[i].minBeamDiffRank = min(tail[i].minBeamDiffRank ?? Int.max, item.rank)
             }
-            if let rank = diffs[i].minRank {
-                tail[i].minBeamDiffRank = min(tail[i].minBeamDiffRank ?? Int.max, rank)
+
+            for item in detailed[i].multis {
+                guard i + item.spanCount <= tail.count else { continue }
+                let spanSlice = tail[i..<(i + item.spanCount)]
+                guard spanSlice.allSatisfy({ $0.language == .zh && !$0.isPunctuation && !$0.isTail }) else { continue }
+                let spanKeys = spanSlice.map { p in
+                    Self.normalizedZhuyinKeys(String(decoding: buffer.utf8.dropFirst(p.start).prefix(p.end - p.start), as: UTF8.self))
+                }.joined()
+                let exactMatch = decoder.containsExactChinese(item.text, forKeys: spanKeys)
+                let anyCharMatches: Bool = {
+                    let chars = Array(item.text)
+                    guard chars.count == spanSlice.count else { return false }
+                    for (offset, p) in spanSlice.enumerated() {
+                        let pk = Self.normalizedZhuyinKeys(String(decoding: buffer.utf8.dropFirst(p.start).prefix(p.end - p.start), as: UTF8.self))
+                        if decoder.containsExactChinese(String(chars[offset]), forKeys: pk) { return true }
+                    }
+                    return false
+                }()
+                guard exactMatch || anyCharMatches || isPhoneticallyCompatible(item.text, forZhuyinKeys: spanKeys) else {
+                    continue
+                }
+                if let existingIdx = tail[i].multiBeamAlternatives.firstIndex(where: { $0.spanCount == item.spanCount && $0.text == item.text }) {
+                    tail[i].multiBeamAlternatives[existingIdx].minRank = min(tail[i].multiBeamAlternatives[existingIdx].minRank, item.rank)
+                } else {
+                    tail[i].multiBeamAlternatives.append(MultiBeamAlternative(spanCount: item.spanCount, text: item.text, minRank: item.rank))
+                    changed = true
+                }
+                tail[i].minBeamDiffRank = min(tail[i].minBeamDiffRank ?? Int.max, item.rank)
             }
-            if changed { tail[i].choices = nil }
+
+            if changed { tail[i].segmentChoices = nil }
         }
     }
 
@@ -1118,66 +1458,188 @@ public final class CompositionSession {
         return (chars, ranges)
     }
 
-    /// Aligns Key2Text Beam candidates (`B_1..B_k`) against the split editable segments of the
-    /// active sentence (`B_0`), returning both per-segment deduplicated alternatives and the
-    /// 1-based rank of the earliest Beam candidate that disagreed on each segment.
-    static func beamSegmentDiffs(for tail: [Piece], beamTexts: [String]) -> [(alternatives: [String], minRank: Int?)] {
-        var result: [(alternatives: [String], minRank: Int?)] = Array(repeating: ([], nil), count: tail.count)
+    /// Weighted LCS match pairs between `base` and `alt` (non-whitespace matches outweigh whitespace
+    /// matches so shifted spaces never steal a real character match). Returns matched `(baseIdx, altIdx)`
+    /// pairs in strictly increasing order.
+    private static func lcsMatches(_ base: [Character], _ alt: [Character]) -> [(Int, Int)] {
+        let n = base.count
+        let m = alt.count
+        guard n > 0, m > 0 else { return [] }
+        // Guard DP table size for pathologically long inputs: fall back to shared prefix/suffix anchors.
+        if n > 200 || m > 200 {
+            let minLen = min(n, m)
+            var prefixLen = 0
+            while prefixLen < minLen && base[prefixLen] == alt[prefixLen] { prefixLen += 1 }
+            var suffixLen = 0
+            while suffixLen < minLen - prefixLen && base[n - 1 - suffixLen] == alt[m - 1 - suffixLen] { suffixLen += 1 }
+            var pairs: [(Int, Int)] = []
+            pairs.reserveCapacity(prefixLen + suffixLen)
+            for k in 0..<prefixLen { pairs.append((k, k)) }
+            for k in 0..<suffixLen {
+                let offset = suffixLen - 1 - k
+                pairs.append((n - 1 - offset, m - 1 - offset))
+            }
+            return pairs
+        }
+        let width = m + 1
+        var dp = [Int](repeating: 0, count: (n + 1) * width)
+        for i in stride(from: n - 1, through: 0, by: -1) {
+            let row = i * width
+            let nextRow = (i + 1) * width
+            let b = base[i]
+            let w = b.isWhitespace ? 1 : 2
+            for j in stride(from: m - 1, through: 0, by: -1) {
+                if b == alt[j] {
+                    dp[row + j] = w + dp[nextRow + j + 1]
+                } else {
+                    let down = dp[nextRow + j]
+                    let right = dp[row + j + 1]
+                    dp[row + j] = down >= right ? down : right
+                }
+            }
+        }
+        var pairs: [(Int, Int)] = []
+        pairs.reserveCapacity(min(n, m))
+        var i = 0, j = 0
+        while i < n && j < m {
+            if base[i] == alt[j] {
+                let w = base[i].isWhitespace ? 1 : 2
+                if dp[i * width + j] == w + dp[(i + 1) * width + j + 1] {
+                    pairs.append((i, j))
+                    i += 1
+                    j += 1
+                    continue
+                }
+            }
+            if dp[(i + 1) * width + j] >= dp[i * width + j + 1] {
+                i += 1
+            } else {
+                j += 1
+            }
+        }
+        return pairs
+    }
+
+    private struct PieceBeamDiffs {
+        var singles: [(text: String, rank: Int)] = []
+        var multis: [(spanCount: Int, text: String, rank: Int)] = []
+    }
+
+    /// LCS-aligned Beam diff extraction: isolates true differing hunks between `B_0` (`tail`) and
+    /// each Beam candidate `B_k`, mapping each hunk cleanly to either a single segment or a
+    /// contiguous `2...4` Chinese multi-segment span (never slicing by naive equal-length index).
+    private static func beamSegmentDiffsDetailed(for tail: [Piece], beamTexts: [String]) -> [PieceBeamDiffs] {
+        var result = Array(repeating: PieceBeamDiffs(), count: tail.count)
         guard !tail.isEmpty, !beamTexts.isEmpty else { return result }
         let (baseChars, ranges) = characterRanges(of: tail)
         for (offset, beam) in beamTexts.enumerated() {
             let rank = offset + 1
             let altChars = Array(beam)
             guard !altChars.isEmpty, altChars != baseChars else { continue }
-            if altChars.count == baseChars.count {
-                for i in tail.indices where !tail[i].isTail {
-                    let slice = String(altChars[ranges[i]])
-                    guard !slice.isEmpty, slice != tail[i].text,
-                          !slice.allSatisfy(\.isWhitespace) else { continue }
-                    if result[i].minRank == nil {
-                        result[i].minRank = rank
+
+            let matches = lcsMatches(baseChars, altChars)
+            var hunks: [(baseRange: Range<Int>, altRange: Range<Int>)] = []
+            var prevB = 0
+            var prevA = 0
+            for (bi, aj) in matches {
+                if bi > prevB || aj > prevA {
+                    hunks.append((prevB..<bi, prevA..<aj))
+                }
+                prevB = bi + 1
+                prevA = aj + 1
+            }
+            if prevB < baseChars.count || prevA < altChars.count {
+                hunks.append((prevB..<baseChars.count, prevA..<altChars.count))
+            }
+
+            for hunk in hunks {
+                let baseRange = hunk.baseRange
+                let altRange = hunk.altRange
+                if baseRange.isEmpty {
+                    // Pure insertion at `pos`: map to the containing/rightmost touching piece (e.g. App→Apps, 蘋果→青蘋果).
+                    let pos = baseRange.lowerBound
+                    let rawAlt = String(altChars[altRange])
+                    guard !rawAlt.allSatisfy(\.isWhitespace) else { continue }
+                    let matching = tail.indices.filter {
+                        !tail[$0].isTail && !tail[$0].isPunctuation
+                            && ranges[$0].lowerBound <= pos && pos <= ranges[$0].upperBound
                     }
-                    if !result[i].alternatives.contains(slice) {
-                        result[i].alternatives.append(slice)
+                    guard let i = matching.last else { continue }
+                    let segRange = ranges[i]
+                    let altPiece = trimOuterSpaces(rawAlt, leading: pos == segRange.lowerBound, trailing: pos == segRange.upperBound)
+                    let replacement = String(baseChars[segRange.lowerBound..<pos])
+                        + altPiece
+                        + String(baseChars[pos..<segRange.upperBound])
+                    guard !replacement.isEmpty, replacement != tail[i].text,
+                          !replacement.allSatisfy(\.isWhitespace),
+                          replacement.count <= tail[i].text.count + 3 else { continue }
+                    if !result[i].singles.contains(where: { $0.text == replacement }) {
+                        result[i].singles.append((replacement, rank))
+                    }
+                    continue
+                }
+
+                let overlapping = tail.indices.filter {
+                    !tail[$0].isTail && !tail[$0].isPunctuation && ranges[$0].overlaps(baseRange)
+                }
+                if overlapping.count == 1, let i = overlapping.first {
+                    let segRange = ranges[i]
+                    let diffStart = max(baseRange.lowerBound, segRange.lowerBound)
+                    let diffEnd = min(baseRange.upperBound, segRange.upperBound)
+                    let rawAlt = String(altChars[altRange])
+                    let altPiece = trimOuterSpaces(
+                        rawAlt,
+                        leading: diffStart == segRange.lowerBound,
+                        trailing: diffEnd == segRange.upperBound
+                    )
+                    let replacement = String(baseChars[segRange.lowerBound..<diffStart])
+                        + altPiece
+                        + String(baseChars[diffEnd..<segRange.upperBound])
+                    guard !replacement.isEmpty, replacement != tail[i].text,
+                          !replacement.allSatisfy(\.isWhitespace),
+                          replacement.count <= tail[i].text.count + 3 else { continue }
+                    if !result[i].singles.contains(where: { $0.text == replacement }) {
+                        result[i].singles.append((replacement, rank))
+                    }
+                } else if overlapping.count >= 2 && overlapping.count <= 4,
+                          let firstIdx = overlapping.first,
+                          let lastIdx = overlapping.last,
+                          lastIdx - firstIdx + 1 == overlapping.count,
+                          overlapping.allSatisfy({ tail[$0].language == .zh }) {
+                    let spanStart = ranges[firstIdx].lowerBound
+                    let spanEnd = ranges[lastIdx].upperBound
+                    let diffStart = max(baseRange.lowerBound, spanStart)
+                    let diffEnd = min(baseRange.upperBound, spanEnd)
+                    let rawAlt = String(altChars[altRange])
+                    let altPiece = trimOuterSpaces(
+                        rawAlt,
+                        leading: diffStart == spanStart,
+                        trailing: diffEnd == spanEnd
+                    )
+                    let replacement = String(baseChars[spanStart..<diffStart])
+                        + altPiece
+                        + String(baseChars[diffEnd..<spanEnd])
+                    let origSpanText = overlapping.map { tail[$0].text }.joined()
+                    guard !replacement.isEmpty, replacement != origSpanText,
+                          !replacement.allSatisfy(\.isWhitespace),
+                          replacement.count <= origSpanText.count + 2 else { continue }
+                    let spanCount = overlapping.count
+                    if !result[firstIdx].multis.contains(where: { $0.spanCount == spanCount && $0.text == replacement }) {
+                        result[firstIdx].multis.append((spanCount, replacement, rank))
                     }
                 }
-                continue
-            }
-            // Minor length difference: trim shared prefix & shared suffix to locate the differing span.
-            guard abs(altChars.count - baseChars.count) <= 3 else { continue }
-            let minLen = min(baseChars.count, altChars.count)
-            var prefixLen = 0
-            while prefixLen < minLen && baseChars[prefixLen] == altChars[prefixLen] {
-                prefixLen += 1
-            }
-            var suffixLen = 0
-            while suffixLen < minLen - prefixLen
-                && baseChars[baseChars.count - 1 - suffixLen] == altChars[altChars.count - 1 - suffixLen] {
-                suffixLen += 1
-            }
-            let diffStart0 = prefixLen
-            let diffEnd0 = baseChars.count - suffixLen
-            let diffStartM = prefixLen
-            let diffEndM = altChars.count - suffixLen
-            let matching = tail.indices.filter {
-                !tail[$0].isTail && ranges[$0].lowerBound <= diffStart0 && diffEnd0 <= ranges[$0].upperBound
-            }
-            guard let i = matching.last else { continue }
-            let segRange = ranges[i]
-            let replacement = String(baseChars[segRange.lowerBound..<diffStart0])
-                + String(altChars[diffStartM..<diffEndM])
-                + String(baseChars[diffEnd0..<segRange.upperBound])
-            guard !replacement.isEmpty, replacement != tail[i].text,
-                  !replacement.allSatisfy(\.isWhitespace),
-                  replacement.count <= tail[i].text.count + 3 else { continue }
-            if result[i].minRank == nil {
-                result[i].minRank = rank
-            }
-            if !result[i].alternatives.contains(replacement) {
-                result[i].alternatives.append(replacement)
             }
         }
         return result
+    }
+
+    /// Aligns Key2Text Beam candidates (`B_1..B_k`) against the split editable segments of the
+    /// active sentence (`B_0`), returning both per-segment deduplicated alternatives and the
+    /// 1-based rank of the earliest Beam candidate that disagreed on each segment.
+    static func beamSegmentDiffs(for tail: [Piece], beamTexts: [String]) -> [(alternatives: [String], minRank: Int?)] {
+        beamSegmentDiffsDetailed(for: tail, beamTexts: beamTexts).map { entry in
+            (alternatives: entry.singles.map(\.text), minRank: entry.singles.map(\.rank).min())
+        }
     }
 
     static func beamSegmentAlternatives(for tail: [Piece], beamTexts: [String]) -> [[String]] {
@@ -1455,7 +1917,7 @@ public final class CompositionSession {
         enteredCursorViaTab = false
         visitedUncertainSegments.removeAll()
         editJumpHistory.removeAll()
-        for i in fixed.indices { fixed[i].choices = nil }
+        for i in fixed.indices { fixed[i].segmentChoices = nil }
         let wholeSentence = wholeSentenceKey2Text()
         if !wholeSentence {
             lastGenerated = nil
@@ -1771,6 +2233,7 @@ public final class CompositionSession {
         guard target.start >= 0, target.end <= bufBytes.count, target.start <= target.end else { return }
 
         let targetKeys = String(decoding: bufBytes[target.start..<target.end], as: UTF8.self)
+        let targetFlags = Array(wholeSentenceKeyFlags[target.start..<target.end])
         let undo = RetypeUndoSnapshot(
             buffer: buffer,
             wholeSentenceKeyFlags: wholeSentenceKeyFlags,
@@ -1784,11 +2247,13 @@ public final class CompositionSession {
             editJumpHistory: editJumpHistory,
             lastGenerated: lastGenerated,
             originalTargetKeys: targetKeys,
-            originalTargetText: target.original
+            originalTargetFlags: targetFlags,
+            originalTargetText: target.original,
+            originalTargetLanguage: target.language
         )
 
         var prefixPieces = Array(all[..<index])
-        for i in prefixPieces.indices { prefixPieces[i].choices = nil }
+        for i in prefixPieces.indices { prefixPieces[i].segmentChoices = nil }
         let prefixKeys = String(decoding: bufBytes[..<target.start], as: UTF8.self)
         let prefixFlags = Array(wholeSentenceKeyFlags.prefix(target.start))
 
@@ -1805,6 +2270,7 @@ public final class CompositionSession {
                 isPunctuation: p.isPunctuation
             )
             np.beamAlternatives = p.beamAlternatives
+            np.multiBeamAlternatives = p.multiBeamAlternatives
             np.minBeamDiffRank = p.minBeamDiffRank
             return np
         }
@@ -1935,14 +2401,77 @@ public final class CompositionSession {
     private func refreshRetypeSlot() {
         selectedIndex = 0
         endSelecting()
+        retype?.pinpointTexts = []
         let keys = tailKeys
         guard !keys.isEmpty else {
             candidates = []
             tail = []
             return
         }
-        candidates = decoder.decode(keys, previousLanguage: tailLanguage, precedingText: tailPrecedingText).candidates
+        var decoded = decoder.decode(keys, previousLanguage: tailLanguage, precedingText: tailPrecedingText).candidates
+
+        // Feature 1B (以詞定字): when retyping a single-syllable Chinese segment (e.g. `g4` for 是)
+        // with a multi-character word (e.g. `hk4g4` -> 測試, `dl3g4` -> 考試), extract homophone
+        // character(s) matching `originalTargetKeys` and surface them right after `#1`.
+        if let state = retype, state.undo.originalTargetLanguage == .zh {
+            let origKeys = Self.normalizedZhuyinKeys(state.undo.originalTargetKeys)
+            if keys != state.undo.originalTargetKeys, keys != origKeys, decoder.isSingleZhuyinSyllable(origKeys) {
+                var pinpoints: [Candidate] = []
+                var pinpointSet: Set<String> = []
+                let topText = decoded.first?.text
+                for cand in decoded.prefix(8) where cand.language == .zh && cand.source != .literal && cand.source != .partial && cand.text.count >= 2 {
+                    for ch in cand.text {
+                        let chStr = String(ch)
+                        guard chStr != state.undo.originalTargetText,
+                              chStr != topText,
+                              !pinpointSet.contains(chStr),
+                              decoder.containsExactChinese(chStr, forKeys: origKeys) else { continue }
+                        pinpointSet.insert(chStr)
+                        pinpoints.append(Candidate(
+                            text: chStr,
+                            language: .zh,
+                            edits: [],
+                            score: 0,
+                            source: .lexicon,
+                            segments: [.init(text: chStr, language: .zh, isTail: false, end: keys.utf8.count)]
+                        ))
+                        if pinpoints.count >= 3 { break }
+                    }
+                    if pinpoints.count >= 3 { break }
+                }
+                if !pinpoints.isEmpty, let first = decoded.first {
+                    let rest = decoded.dropFirst().filter { !pinpointSet.contains($0.text) }
+                    decoded = [first] + pinpoints + rest
+                    retype?.pinpointTexts = pinpointSet
+                }
+            }
+        }
+
+        candidates = decoded
         syncTail()
+    }
+
+    /// Feature 1A: detects when a retyped multi-character Chinese word ends with `1...3` leading
+    /// Chinese suffix pieces AND its remaining prefix matches `originalTargetKeys` (e.g. `[是]打`
+    /// retyped as `試打` -> absorbs leading `打` so the result is `試打`, never `試打打`).
+    private func retypeSuffixOverlap(for text: String, state: RetypeState) -> (pieceCount: Int, suffixText: String, suffixKeyBytes: Int)? {
+        guard state.undo.originalTargetLanguage == .zh,
+              !state.suffixPieces.isEmpty,
+              text.count >= 2 else { return nil }
+        let origKeys = Self.normalizedZhuyinKeys(state.undo.originalTargetKeys)
+        guard !origKeys.isEmpty else { return nil }
+        let maxK = min(3, state.suffixPieces.count)
+        for k in stride(from: maxK, through: 1, by: -1) {
+            let slice = state.suffixPieces[0..<k]
+            guard slice.allSatisfy({ $0.language == .zh && !$0.isPunctuation && !$0.isTail }) else { continue }
+            let suffixText = slice.map(\.text).joined()
+            guard !suffixText.isEmpty, text.count > suffixText.count, text.hasSuffix(suffixText) else { continue }
+            let prefixText = String(text.dropLast(suffixText.count))
+            guard isPhoneticallyCompatible(prefixText, forZhuyinKeys: origKeys) else { continue }
+            guard let lastPiece = slice.last else { continue }
+            return (k, suffixText, lastPiece.end)
+        }
+        return nil
     }
 
     private func cancelRetype() {
@@ -1971,7 +2500,40 @@ public final class CompositionSession {
         var slotPieces = tail
         let slotKeys = tailKeys
         let slotText = Self.join(slotPieces).text
-        if slotPieces.count == 1 {
+        var absorbedSuffixPieces = 0
+        var absorbedSuffixKeyBytes = 0
+
+        if !slotPieces.isEmpty, candidates.indices.contains(selectedIndex),
+           state.pinpointTexts.contains(candidates[selectedIndex].text) {
+            // Feature 1B (以詞定字): restore the slot's raw keys to `originalTargetKeys` (e.g. `g4`,
+            // NOT `hk4g4`) while locking the chosen pinpoint character (e.g. `試`).
+            let chosenText = candidates[selectedIndex].text
+            let prefixBytes = tailStart
+            buffer = String(decoding: buffer.utf8.prefix(prefixBytes), as: UTF8.self) + state.undo.originalTargetKeys
+            wholeSentenceKeyFlags = Array(wholeSentenceKeyFlags.prefix(prefixBytes)) + state.undo.originalTargetFlags
+            let newEnd = buffer.utf8.count
+            slotPieces = [Piece(
+                start: prefixBytes,
+                end: newEnd,
+                text: chosenText,
+                original: state.undo.originalTargetText,
+                language: .zh,
+                isTail: false
+            )]
+        } else if !slotPieces.isEmpty, let overlap = retypeSuffixOverlap(for: slotText, state: state) {
+            // Feature 1A: absorb overlapping leading suffix piece(s) and lock the combined phrase
+            // against `originalTargetText + overlap.suffixText` so commit learns `(slotKeys, slotText)`.
+            absorbedSuffixPieces = overlap.pieceCount
+            absorbedSuffixKeyBytes = overlap.suffixKeyBytes
+            slotPieces = [Piece(
+                start: tailStart,
+                end: buffer.utf8.count,
+                text: slotText,
+                original: state.undo.originalTargetText + overlap.suffixText,
+                language: .zh,
+                isTail: false
+            )]
+        } else if slotPieces.count == 1 {
             let p = slotPieces[0]
             if selectedIndex != 0, let top = candidates.first, top.text != p.text {
                 slotPieces[0] = Piece(start: p.start, end: p.end, text: p.text, original: top.text, language: p.language, isTail: p.isTail, isPunctuation: p.isPunctuation)
@@ -1982,12 +2544,14 @@ public final class CompositionSession {
 
         let prefixPieces = fixed
         let suffixBase = buffer.utf8.count
-        buffer += state.suffixKeys
-        wholeSentenceKeyFlags += state.suffixFlags
-        let restoredSuffix: [Piece] = state.suffixPieces.map { p in
+        let remainingSuffixKeys = String(decoding: state.suffixKeys.utf8.dropFirst(absorbedSuffixKeyBytes), as: UTF8.self)
+        let remainingSuffixFlags = Array(state.suffixFlags.dropFirst(absorbedSuffixKeyBytes))
+        buffer += remainingSuffixKeys
+        wholeSentenceKeyFlags += remainingSuffixFlags
+        let restoredSuffix: [Piece] = state.suffixPieces.dropFirst(absorbedSuffixPieces).map { p in
             var np = Piece(
-                start: p.start + suffixBase,
-                end: p.end + suffixBase,
+                start: p.start - absorbedSuffixKeyBytes + suffixBase,
+                end: p.end - absorbedSuffixKeyBytes + suffixBase,
                 text: p.text,
                 original: p.original,
                 language: p.language,
@@ -1995,6 +2559,7 @@ public final class CompositionSession {
                 isPunctuation: p.isPunctuation
             )
             np.beamAlternatives = p.beamAlternatives
+            np.multiBeamAlternatives = p.multiBeamAlternatives
             np.minBeamDiffRank = p.minBeamDiffRank
             return np
         }
@@ -2032,9 +2597,6 @@ public final class CompositionSession {
         visitedUncertainSegments.removeAll()
         editJumpHistory.removeAll()
         endSelecting()
-        if let c = cursor, pieces.indices.contains(c) {
-            selectingFrom = pieces[c].text
-        }
     }
 
     // MARK: - M1-3: Whole-sentence personal memory sub-phrase application
