@@ -57,6 +57,8 @@ let package = Package(
         .target(name: "TaipoKey2TextCoreML", dependencies: ["TaipoKey2Text"], linkerSettings: [.linkedFramework("CoreML")]),
         .executableTarget(name: "taipo-key2text-helper", dependencies: ["TaipoKey2Text", "TaipoKey2TextCoreML", "TaipoVoiceHelperProtocol"]),
         .executableTarget(name: "taipo-key2text", dependencies: ["TaipoKey2Text", "TaipoKey2TextCoreML"]),
+        // Spec 050: release smoke test. Drives a TaipoKey2TextHelper binary through the IME client.
+        .executableTarget(name: "taipo-key2text-smoke", dependencies: ["TaipoIME", "TaipoKey2Text"]),
         // Spec 044: reads the typing traces; numbers only unless the user marked a sentence.
         .executableTarget(name: "taipo-trace", dependencies: ["TaipoIME"]),
         .executableTarget(name: "taipo-asr", dependencies: ["TaipoSpeech", "TaipoVoice", "TaipoSherpa"]),

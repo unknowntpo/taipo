@@ -80,7 +80,23 @@ final class VoiceModel: ObservableObject {
         VoiceSettings.qwenStatusText(for: selectedEngine, readiness06B: qwenReadiness, readiness1p7B: qwen1p7BReadiness)
     }
 
-    /// Concise one-line summary shown in the Settings "目前生效引擎" overview.
+    /// Spec 050 Behavior 9: the default view shows only the flagship Qwen3-ASR 1.7B. Turning voice on
+    /// there moves a user still on the default Breeze engine (not downloaded) to 1.7B; an engine
+    /// picked in Developer Mode is kept.
+    func setEnabledFromDefaultView(_ on: Bool) {
+        if on && selectedEngine == .breeze && !installed { selectedEngine = .qwen3ASR1p7B }
+        enabled = on
+    }
+
+    /// Human status for the default view.
+    var flagshipStatus: String {
+        if selectedEngine == .breeze && !installed { return "尚未安裝本地語音模型" }
+        guard selectedEngine == .qwen3ASR1p7B else { return "使用開發者模式選擇的引擎" }
+        if case .ready = qwen1p7BReadiness { return "已就緒" }
+        return "尚未安裝本地語音模型"
+    }
+
+    /// Concise one-line summary shown in the Developer Mode "目前生效引擎" overview.
     var activeSummary: String {
         VoiceSettings.activeEngineSummary(
             enabled: enabled,
@@ -179,10 +195,53 @@ final class VoiceModel: ObservableObject {
 
 struct VoiceSection: View {
     @ObservedObject var model: VoiceModel
+    var developerMode = false
 
     var body: some View {
-        Section("語音輸入（本機執行）") {
-            Toggle("按住右 Shift 說話，放開後送出文字", isOn: $model.enabled)
+        Section("本地語音輸入（選配）") {
+            Toggle("按住右 Shift 說話，放開後自動轉文字", isOn: Binding(
+                get: { model.enabled },
+                set: { model.setEnabledFromDefaultView($0) }))
+            if model.enabled {
+                LabeledContent("語音模型", value: model.flagshipStatus)
+                Picker("輸出文字", selection: $model.outputScript) {
+                    ForEach(VoiceOutputScript.allCases, id: \.self) { script in
+                        Text(script == .traditionalTW ? "繁體中文（台灣）" : "簡體中文").tag(script)
+                    }
+                }
+                if model.selectedEngine == .qwen3ASR1p7B {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("個人熱詞（專有名詞、人名、同音字）")
+                            Spacer()
+                            Button("套用熱詞") { model.saveHotwords() }
+                                .disabled(!model.hotwordsDirty)
+                        }
+                        TextEditor(text: $model.hotwordsRaw)
+                            .font(.body.monospaced())
+                            .frame(minHeight: 72, maxHeight: 120)
+                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.25)))
+                        Text("每行一個詞（或用逗號分隔），讓辨識更準確；只存在這台 Mac，不寫入紀錄、不上傳。\(model.hotwordsStatus)。")
+                            .font(.caption).foregroundStyle(.secondary)
+                        if !model.hotwordsMessage.isEmpty {
+                            Text(model.hotwordsMessage).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            Text("完全在你的 Mac 執行，錄音只留在記憶體，不存檔也不上傳。")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .onAppear { model.refreshAvailability() }
+    }
+}
+
+/// Spec 050 Behavior 9: every engine, status and model path, shown only in Developer Mode.
+struct VoiceDeveloperSection: View {
+    @ObservedObject var model: VoiceModel
+
+    var body: some View {
+        Section("開發者：語音引擎") {
             Picker("語音引擎", selection: $model.selectedEngine) {
                 Text("Qwen3-ASR-1.7B（MLX 4-bit，支援個人熱詞）").tag(VoiceEngine.qwen3ASR1p7B)
                 Text("Qwen3-ASR-0.6B（MLX 4-bit，輕量）").tag(VoiceEngine.qwen3ASR)
@@ -201,28 +260,12 @@ struct VoiceSection: View {
                     }
                 }
                 .disabled(!model.enabled)
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("個人熱詞（專有名詞、人名、同音字）")
-                        Spacer()
-                        Button("套用熱詞") { model.saveHotwords() }
-                            .disabled(!model.enabled || !model.hotwordsDirty)
-                    }
-                    TextEditor(text: $model.hotwordsRaw)
-                        .font(.body.monospaced())
-                        .frame(minHeight: 72, maxHeight: 120)
-                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.25)))
-                        .disabled(!model.enabled)
-                    Text(is1p7B
-                        ? "熱詞提示詞：已啟用（Qwen3-ASR-1.7B 支援 context 熱詞注入）。"
-                        : "熱詞提示詞：0.6B 已停用（避免小模型回吐整串提示詞；切換至 Qwen3-ASR-1.7B 即自動生效）。")
-                        .font(.caption).foregroundStyle(is1p7B ? Color.secondary : Color.orange)
-                    Text("\(model.hotwordsStatus)。每行一個詞（或逗號分隔）；僅儲存在本機 ~/Library/Application Support/Taipo/\(VoiceHotwords.fileName)，不寫入紀錄、不上傳。")
-                        .font(.caption).foregroundStyle(.secondary)
-                    if !model.hotwordsMessage.isEmpty {
-                        Text(model.hotwordsMessage).font(.caption).foregroundStyle(.secondary)
-                    }
-                }
+                Text(is1p7B
+                    ? "熱詞提示詞：已啟用（Qwen3-ASR-1.7B 支援 context 熱詞注入）。"
+                    : "熱詞提示詞：0.6B 已停用（避免小模型回吐整串提示詞；切換至 Qwen3-ASR-1.7B 即自動生效）。")
+                    .font(.caption).foregroundStyle(is1p7B ? Color.secondary : Color.orange)
+                Text("熱詞檔：~/Library/Application Support/Taipo/\(VoiceHotwords.fileName)")
+                    .font(.caption).foregroundStyle(.secondary)
                 if is1p7B {
                     Text("模型路徑：~/Library/Application Support/Taipo/models/\(VoiceSettings.qwen1p7BModelDirName)/（約 1.3 GB，獨立子程序按需啟動、閒置 120 秒自動結束以釋放記憶體；冷啟動期間會顯示「Qwen 載入中…」）。")
                         .font(.caption).foregroundStyle(.secondary)
@@ -260,6 +303,5 @@ struct VoiceSection: View {
             }
             if !model.message.isEmpty { Text(model.message).font(.caption).foregroundStyle(.secondary) }
         }
-        .onAppear { model.refreshAvailability() }
     }
 }

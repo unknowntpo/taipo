@@ -193,6 +193,8 @@ public final class IOSKey2TextSettings {
         public static let gripCalibrationLeftCount = "ios.keyboard.gripCalibration.leftCount"
         public static let gripCalibrationRightCount = "ios.keyboard.gripCalibration.rightCount"
         public static let gripCalibrationResetGeneration = "ios.keyboard.gripCalibration.resetGeneration"
+        /// Spec 050 Behavior 10: reveals engineering sections and the keyboard telemetry pill (defaults to `false`).
+        public static let developerModeEnabled = "ios.developerModeEnabled"
 
         public static let telemetryState = "ios.key2text.telemetry.state"
         public static let telemetryLatencyMs = "ios.key2text.telemetry.latencyMs"
@@ -214,6 +216,12 @@ public final class IOSKey2TextSettings {
     public var key2textEnabled: Bool {
         get { defaults.object(forKey: Keys.key2textEnabled) as? Bool ?? true }
         set { defaults.set(newValue, forKey: Keys.key2textEnabled) }
+    }
+
+    /// Spec 050 Behavior 10: default-off Developer Mode, toggled by five taps on the host app footer.
+    public var developerModeEnabled: Bool {
+        get { defaults.object(forKey: Keys.developerModeEnabled) as? Bool ?? false }
+        set { defaults.set(newValue, forKey: Keys.developerModeEnabled) }
     }
 
     /// Beam search width on iOS: `1` (Greedy, default, ~22.5 MiB peak) or `2` (opt-in).

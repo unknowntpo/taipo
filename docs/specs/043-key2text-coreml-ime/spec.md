@@ -117,7 +117,7 @@ Builds on: Spec 002（`CompositionSession`）、Spec 004（停頓後選字）、
       - 超過 32 鍵預覽與 fail-open：buffer ≤ 32 鍵時若未與錨點完全相等，由規則引擎即時解碼（避免音節中途停頓破壞組字）；buffer > 32 鍵時保留最近一次模型結果錨點 `lastGenerated` 作為前綴並僅以規則引擎解碼尾段（妥善保留英文詞間空白且不誤插中文聲調空白）；若無 `lastGenerated` 且 buffer > 32 鍵，含空白或聲調鍵（`3`/`4`/`6`/`7`）者以 ≤ 32 鍵逐塊解碼，前 32 鍵完全無空白與聲調鍵的連續 literal run（如網址／長識別字）則原樣輸出至下一個空白或結尾，不切斷送進模糊解碼。Backspace 退短於 `lastGenerated.buffer` 或關閉開關時清空錨點（`hasGeneratedForCurrentBuffer` 在開關關閉時亦即時回傳 false）。
       - **FK3 例外（Owner 核准）**：僅 Enter 與標點鍵在尚無該 buffer 的模型結果時，最多同步等 `200 ms`（`convertSync`）；逾時回傳 `displayTimeout` 並 fail-open 送出目前畫面文字，不結束 helper、不觸發 120 秒重啟閘門。一般打字按鍵永不等待模型。
 11. **與 Spec 004 的關係**：Key2Text 開啟時，停頓後不跑選字重排。
-12. **設定**（FK6）：`UserDefaults` 鍵 `typingExperimentalKey2Text`（布林，預設關閉），存在 `com.unknowntpo.inputmethod.Taipo` domain，變更時發 `com.unknowntpo.inputmethod.Taipo.key2textSettingsChanged`。設定 App 有開關，模型檔不齊時顯示缺少的檔名。
+12. **設定**（FK6）：`UserDefaults` 鍵 `typingExperimentalKey2Text`（布林，預設關閉；Spec 050 自 v0.1.0-beta 起改為預設開啟），存在 `com.unknowntpo.inputmethod.Taipo` domain，變更時發 `com.unknowntpo.inputmethod.Taipo.key2textSettingsChanged`。設定 App 有開關，模型檔不齊時顯示缺少的檔名。
 13. **打包**：`install-ime.sh` 建置 `taipo-key2text-helper`，複製到 `Contents/Helpers/TaipoKey2TextHelper`，ad-hoc 簽章，通過 `check-helper-signature.sh`。
 
 ## Acceptance
@@ -131,7 +131,7 @@ Builds on: Spec 002（`CompositionSession`）、Spec 004（停頓後選字）、
 - KX6: 輸出規則：按鍵非 `-` 開頭時去掉 `- `；按鍵 `-` 開頭時保留；沒有 `- ` 的輸出不變（正向對照）。
 - KX7: `convert`、`text`、`error` frame 來回一致。
 - KX8: `TaipoIME`、`TaipoIMEApp`、`TaipoCore` 的原始碼沒有 `import CoreML`，`TaipoIMEApp` 的依賴與 `TaipoIME` 的依賴都不含 `TaipoKey2TextCoreML`；`TaipoKey2TextCoreML` 有（正向對照）。
-- KX9: 設定預設關閉，可在 preferences domain 來回存取。
+- KX9: 設定預設關閉（Spec 050 MB2 改為預設開啟），可在 preferences domain 來回存取。
 - KX10: `insertGenerated` 在 buffer 不變時把文字插入第一名，來源 `generated`，單一分段涵蓋整個 buffer，純 ASCII 英數標記 `.en` 其餘 `.zh`，並記錄 `hasGeneratedForCurrentBuffer`；送出時得到這段文字。
 - KX11: `insertGenerated` 的文字與另一個候選相同時，移動該候選而不新增。
 - KX12: 整句模式移除英文排除後，中文、英文與中英混打的非空 buffer 的 `Key2TextPolicy.shouldConvert` 皆為真；空 buffer 為假（正向對照）。

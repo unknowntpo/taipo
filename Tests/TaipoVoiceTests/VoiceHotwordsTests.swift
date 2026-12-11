@@ -494,11 +494,14 @@ struct VoiceHotwordsTests {
         }
         // Guard against regressing 1.7B model status back to hardcoded 0.6B `model.qwenStatus` (kills M19).
         #expect(!voice.contains(#"LabeledContent("模型狀態", value: model.qwenStatus)"#))
-        // Ensure the hotwords UI lives under the Qwen3-ASR branch (not Breeze or SenseVoice).
-        let qwenBranch = try #require(voice.range(of: "case .qwen3ASR, .qwen3ASR1p7B:"))
-        let senseBranch = try #require(voice.range(of: "case .senseVoice:"))
+        // Ensure the hotwords UI is shown only for Qwen3-ASR 1.7B (not 0.6B, Breeze or SenseVoice).
+        // Spec 050 Behavior 9 moved the editor into the default view, guarded by the 1.7B check; the
+        // Developer Mode engine switch carries no second editor.
+        let guard1p7B = try #require(voice.range(of: "if model.selectedEngine == .qwen3ASR1p7B {"))
+        let developerSection = try #require(voice.range(of: "struct VoiceDeveloperSection"))
         let editorPos = try #require(voice.range(of: "TextEditor(text: $model.hotwordsRaw)"))
-        #expect(editorPos.lowerBound > qwenBranch.upperBound && editorPos.upperBound < senseBranch.lowerBound)
+        #expect(editorPos.lowerBound > guard1p7B.upperBound && editorPos.upperBound < developerSection.lowerBound)
+        #expect(voice.components(separatedBy: "TextEditor(").count == 2)
     }
 
     @Test("HW13: per-model supportsPromptContext forces empty context on 0.6B (no parroting, no reload on edit) while delivering and reloading hotwords on 1.7B")

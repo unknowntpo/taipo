@@ -13,9 +13,39 @@
       nav_pillars: "核心設計",
       nav_metrics: "實測數據",
       nav_arch: "系統架構",
-      nav_install: "下載與常見問題",
-      cta_primary: "GitHub 搶先體驗",
-      cta_secondary: "架構亮點",
+      nav_download: "公測下載",
+      nav_install: "原始碼與常見問題",
+      cta_header: "下載公測版",
+      cta_primary: "GitHub 原始碼",
+      cta_download: "下載 macOS 公測版",
+      cta_install_steps: "安裝說明",
+      hero_beta_meta: "Apple Silicon · macOS 14+ · Apple 公證簽章 · 打字永久免費",
+
+      dl_eyebrow: "macOS v0.1.0-beta 公測",
+      dl_title_1: "macOS 公測版，",
+      dl_title_2: "現在就能下載。",
+      dl_lead: "一個 .dmg 裝好輸入法與設定 App。內建本地 AI 整句選字預設開啟，零上傳保護隱私。",
+      dl_meta_chip: "Apple Silicon（M1–M4）",
+      dl_meta_notarized: "Apple 公證簽章",
+      cta_download_dmg: "下載 .dmg（64.7 MB）",
+      dl_release_link: "GitHub Release 頁面與更新說明",
+      copy_sha: "複製",
+      dl_verify_hint: "下載後可在終端機核對：",
+      steps_title: "三步完成安裝",
+      step1_head: "打開 .dmg，拖進「應用程式」",
+      step1_desc: "下載並打開 Taipo-0.1.0-beta-arm64.dmg，將 Taipo.app 拖進「應用程式」資料夾。",
+      step2_head: "開啟 Taipo，點「安裝 Taipo 輸入法」",
+      step2_desc: "設定 App 會把輸入法裝到你的使用者帳號下，不需要終端機或系統管理員密碼。",
+      step3_head: "在「系統設定 → 鍵盤 → 輸入方式」加入 Taipo",
+      step3_desc: "按「+」，選「繁體中文」→「Taipo」。內建本地 AI 整句選字預設開啟；若要使用右 Shift 離線語音，在設定 App 的語音區按「下載模型」即可。",
+      bt1_title: "打字永久免費",
+      bt1_desc: "大千注音與英文混打、本地 AI 整句選字、基本個人學習與隱私保護，永遠免費。",
+      bt2_title: "Beta 期間離線語音全功能免費",
+      bt2_desc: "公測期間，右 Shift 離線語音全功能免費開放體驗。未來正式版推出 Pro 訂閱方案時，會另行公告。",
+      bt3_title: "零上傳保護隱私",
+      bt3_desc: "按鍵與音訊只在你的 Mac 上處理，不上傳任何伺服器。唯一的連網是你主動下載語音模型或檢查更新。",
+      ios_status: "iOS 版內測中，即將開放公測。",
+      contact_label: "聯絡與社群：",
 
       hero_eyebrow: "macOS 本機生成式輸入法",
       hero_title_1: "越用越懂你，",
@@ -85,7 +115,7 @@
       arch_title_1: "純 Swift 輸入法核心，",
       arch_title_2a: "將模型推論",
       arch_title_2b: "完全隔離在程序之外。",
-      arch_lead: "macOS 輸入法掛載在系統層級，穩定性與記憶體上限絕不能與大型推論引擎綁死。Taipo 將 ML 框架全數移出主程序，透過清晰邊界控管故障與隱私。",
+      arch_lead: "macOS 輸入法掛載在系統層級，穩定性與記憶體上限絕不能與大型推論引擎綁死。Taipo 將 CoreML 與 MLX 推論全數移出主程序，透過清晰邊界控管故障與隱私。",
 
       svg_zone: "獨立程序隔離區 (OUT-OF-PROCESS HELPERS)",
       svg_app_1: "任意文字框、終端機、IDE",
@@ -101,32 +131,33 @@
       svg_h2_1: "Qwen3-ASR 1.7B 4-bit 本機雙語辨識",
       svg_h2_2: "純記憶體錄音、靜音閘門與防回音強化",
 
-      an1_title: "主程序零 ML 依賴",
+      an1_title: "主程序隔離 CoreML / MLX",
       an1_desc: "Taipo 輸入法主程序以純 Swift 建置，不連結 CoreML 或 MLX。即使模型子程序重啟或記憶體回收，使用者打字與切換焦點依然穩定不卡死。",
       an2_title: "實證閘門與 ADR 治理",
       an2_desc: "延遲、記憶體、靜音幻覺與隱私防護皆以架構決策紀錄（ADR）與自動化規格閘門驗證，每次變更皆通過可重複測試與公開外洩掃描。",
       an3_title: "跨平台務實路線",
-      an3_desc: "macOS 端已實裝完整本機打字與雙語語音；iOS 鍵盤目前開發中，從第一天就針對行動端嚴格記憶體上限規劃輕量架構。",
+      an3_desc: "macOS 端已開放 v0.1.0-beta 公測，包含完整本機打字與雙語語音；iOS 版內測中，從第一天就針對行動端嚴格記憶體上限規劃輕量架構。",
 
-      install_title_1: "在 Apple Silicon Mac 上",
-      install_title_2: "立即試用",
-      install_lead: "Taipo 目前支援 Apple Silicon Mac（macOS 14 以上），開源客戶端可直接從原始碼建置安裝；iOS 鍵盤正持續開發中。",
+      install_title_1: "想自己審計？",
+      install_title_2: "從原始碼建置。",
+      install_lead: "一般使用者請直接下載上方的公證版 .dmg。客戶端以 Apache-2.0 開源，也能自行從原始碼建置；自行建置版不含私有模型權重。",
       req_hw_label: "硬體需求",
       req_os_label: "系統與工具",
       req_status_label: "平台進度",
-      req_status_val: "macOS 搶先體驗中 / iOS 開發中",
+      req_status_val: "macOS v0.1.0-beta 公測中 / iOS 內測中",
       copy_btn: "複製指令",
       copy_done: "已複製",
+      copy_fail: "請手動選取",
 
       faq_heading: "開源邊界與常見問題",
       q1: "為什麼客戶端開源，但訓練配方與模型權重維持私有？",
       a1: "輸入法會接觸密碼、私訊與機密程式碼。依據 ADR-006 Option B，Taipo 將 macOS 客戶端完整開源於 GitHub，讓任何人都能獨立審計網路零連線與隱私保護邏輯；同時將資料管線、訓練配方與自訓模型權重保留為私有資產，兼顧信任透明度與長期投入。",
       q2: "Taipo 真的完全離線嗎？什麼時候會連網？",
-      a2: "所有打字解碼、語音辨識與個人化紀錄都在你的 Mac 上完成，按鍵與音訊傳送至雲端的位元組數為 0 bytes。唯一的網路連線是你主動在設定 App 按下下載本機語音模型時發生。",
+      a2: "所有整句選字、語音辨識與個人化紀錄都在你的 Mac 上完成，按鍵與音訊傳送至雲端的位元組數為 0 bytes。只有你主動在設定 App 按「下載模型」或「檢查更新」時才會連網。",
       q3: "個人化學習會記住密碼或帳號嗎？能刪除嗎？",
       a3: "不會。當作業系統啟用 Secure Input（密碼欄）時學習自動鎖定且短時記憶歸零；未標記密碼欄但直接以單一英數字串按 Enter 送出的登入框也會強制略過。目前可在 Taipo App 隨時關閉學習或清除全部紀錄，單筆徹底遺忘管理介面正開發中。",
       q4: "支援 iOS 或 Intel Mac 嗎？",
-      a4: "目前正式支援 Apple Silicon Mac（macOS 14 以上），以善用統一記憶體與 CoreML / MLX 加速。iOS 鍵盤目前正在開發中，目標在行動端嚴格記憶體限制下提供同樣離線且具隱私保護的輸入體驗。",
+      a4: "macOS 公測版支援 Apple Silicon Mac（M1–M4，macOS 14 以上），不支援 Intel Mac。iOS 版內測中，即將開放公測。",
 
       footer_tagline: "Taipo · 專為台灣打造的純本機中英混打與語音輸入法"
     },
@@ -137,9 +168,39 @@
       nav_pillars: "Design",
       nav_metrics: "Benchmarks",
       nav_arch: "Architecture",
-      nav_install: "Install & FAQ",
-      cta_primary: "Get on GitHub",
-      cta_secondary: "Architecture",
+      nav_download: "Download Beta",
+      nav_install: "Source & FAQ",
+      cta_header: "Download Beta",
+      cta_primary: "Source on GitHub",
+      cta_download: "Download macOS Beta",
+      cta_install_steps: "How to install",
+      hero_beta_meta: "Apple Silicon · macOS 14+ · Notarized by Apple · Typing free forever",
+
+      dl_eyebrow: "macOS v0.1.0-beta Public Beta",
+      dl_title_1: "The macOS public beta ",
+      dl_title_2: "is ready to download.",
+      dl_lead: "One .dmg installs the input method and its Settings app. On-device AI sentence conversion is on by default, and nothing is uploaded.",
+      dl_meta_chip: "Apple Silicon (M1–M4)",
+      dl_meta_notarized: "Notarized by Apple",
+      cta_download_dmg: "Download .dmg (64.7 MB)",
+      dl_release_link: "GitHub Release page & notes",
+      copy_sha: "Copy",
+      dl_verify_hint: "Verify after download in Terminal:",
+      steps_title: "Install in three steps",
+      step1_head: "Open the .dmg and drag Taipo to Applications",
+      step1_desc: "Download and open Taipo-0.1.0-beta-arm64.dmg, then drag Taipo.app into the Applications folder.",
+      step2_head: "Open Taipo and click “Install Taipo Input Method”",
+      step2_desc: "The Settings app installs the input method for your user account. No Terminal or admin password needed.",
+      step3_head: "Add Taipo in System Settings → Keyboard → Input Sources",
+      step3_desc: "Click “+”, choose Traditional Chinese → Taipo. On-device AI sentence conversion is on by default. For Right Shift offline voice, click “Download model” in the Settings app’s voice section.",
+      bt1_title: "Typing is free forever",
+      bt1_desc: "Mixed Zhuyin-English typing, on-device AI sentence conversion, basic personal learning, and privacy guards stay free.",
+      bt2_title: "Offline voice is fully free during the beta",
+      bt2_desc: "Right Shift offline voice is fully unlocked for the public beta. A future Pro subscription for the 1.0 release will be announced separately.",
+      bt3_title: "Zero upload, privacy first",
+      bt3_desc: "Keystrokes and audio are processed only on your Mac and never sent to a server. The app goes online only when you download the voice model or check for updates.",
+      ios_status: "iOS is in internal TestFlight testing; public beta coming soon.",
+      contact_label: "Contact & community:",
 
       hero_eyebrow: "On-Device macOS Input Method",
       hero_title_1: "Adapts to you. ",
@@ -209,7 +270,7 @@
       arch_title_1: "Pure Swift IME host ",
       arch_title_2a: "with strict out-of-process ",
       arch_title_2b: "ML isolation.",
-      arch_lead: "System input methods must never risk freezing user apps or bloating host memory. Taipo keeps zero ML frameworks inside the main IME process and isolates every inference worker across a clean boundary.",
+      arch_lead: "System input methods must never risk freezing user apps or bloating host memory. Taipo keeps CoreML and MLX inference out of the main IME process and isolates every inference worker across a clean boundary.",
 
       svg_zone: "OUT-OF-PROCESS ISOLATED HELPERS",
       svg_app_1: "Text fields, terminal, or IDE",
@@ -225,32 +286,33 @@
       svg_h2_1: "Qwen3-ASR 1.7B 4-bit bilingual ASR",
       svg_h2_2: "In-RAM audio, silence gate & echo-guard",
 
-      an1_title: "Zero ML linkage in main IME",
+      an1_title: "CoreML & MLX isolated out of process",
       an1_desc: "The macOS IME process is pure Swift with zero CoreML or MLX linkage. Helper restarts or memory reclamation never freeze typing across your apps.",
       an2_title: "ADR & automated verification gates",
       an2_desc: "Latency budgets, silence hallucination defenses, and privacy guards are governed by ADRs, automated test suites, and a fail-closed public leak gate.",
       an3_title: "Pragmatic cross-platform path",
-      an3_desc: "Full local typing and bilingual voice run on Apple Silicon macOS today; the iOS keyboard is in active development with strict mobile memory budgets in mind.",
+      an3_desc: "The macOS v0.1.0-beta public beta ships full local typing and bilingual voice; iOS is in internal TestFlight testing, designed for strict mobile memory budgets.",
 
-      install_title_1: "Try Taipo on ",
-      install_title_2: "Apple Silicon macOS",
-      install_lead: "Built for Apple Silicon Macs running macOS 14 or newer. Audit and build the open-source client from GitHub; iOS keyboard is in progress.",
+      install_title_1: "Want to audit it? ",
+      install_title_2: "Build from source.",
+      install_lead: "Most people should download the notarized .dmg above. The client is open source under Apache-2.0 and can be built from source; source builds do not include the private model weights.",
       req_hw_label: "Hardware",
       req_os_label: "OS & Toolchain",
       req_status_label: "Platform status",
-      req_status_val: "macOS Early Access / iOS in progress",
+      req_status_val: "macOS v0.1.0-beta public beta / iOS internal testing",
       copy_btn: "Copy",
       copy_done: "Copied",
+      copy_fail: "Select manually",
 
       faq_heading: "Open / Private Boundary & FAQ",
       q1: "Why is the client open-source while training recipes and model weights stay private?",
       a1: "An input method sees passwords, private messages, and proprietary code. Following ADR-006 Option B, Taipo open-sources the entire macOS client under Apache License 2.0 so anyone can verify zero-telemetry privacy guarantees, while keeping training pipelines and self-trained model weights proprietary.",
       q2: "Is Taipo truly 100% offline? When does it use the network?",
-      a2: "All typing inference, voice recognition, and local learning stay on your Mac with 0 bytes of keystrokes or audio sent to any server. The only network request happens when you explicitly click download for the local voice model inside the Settings app.",
+      a2: "All typing inference, voice recognition, and local learning stay on your Mac with 0 bytes of keystrokes or audio sent to any server. Taipo goes online only when you click “Download model” or “Check for updates” in the Settings app.",
       q3: "Can personalization accidentally learn passwords, and can I erase history?",
       a3: "No. OS-level Secure Input locks learning and clears short-term memory immediately, and single-token bare ASCII strings submitted with Enter are skipped to protect unmarked login fields. You can disable learning or clear all history in Taipo App today; single-entry forget controls are in progress.",
       q4: "Are iOS or Intel Macs supported?",
-      a4: "Apple Silicon Macs (macOS 14+) are supported today to leverage unified memory with CoreML and MLX. An iOS keyboard is currently in progress, engineered from day one for strict mobile keyboard memory limits.",
+      a4: "The macOS public beta supports Apple Silicon Macs (M1–M4, macOS 14+). Intel Macs are not supported. iOS is in internal TestFlight testing, with a public beta coming soon.",
 
       footer_tagline: "Taipo · On-device bilingual typing & voice IME built for Taiwan"
     }
@@ -287,6 +349,8 @@
       btn.setAttribute("aria-pressed", String(active));
     });
   }
+
+  applyLanguage(currentLang);
 
   /* Language Toggle */
   document.querySelectorAll("[data-set-lang]").forEach((btn) => {
@@ -461,23 +525,25 @@
     voiceSimBtn.addEventListener("click", triggerVoiceSim);
   }
 
-  /* Copy Install Command */
-  const copyCmdBtn = document.getElementById("copyCmdBtn");
-  const installCmd = document.getElementById("installCmd");
-  if (copyCmdBtn && installCmd) {
-    copyCmdBtn.addEventListener("click", async () => {
-      const text = installCmd.textContent || "";
+  /* Copy buttons: each [data-copy-target] copies the text of the element with that id */
+  document.querySelectorAll("[data-copy-target]").forEach((btn) => {
+    const target = document.getElementById(btn.getAttribute("data-copy-target"));
+    if (!target) return;
+    const labelKey = btn.getAttribute("data-i18n");
+    btn.addEventListener("click", async () => {
+      const dict = I18N[currentLang];
+      let ok = true;
       try {
-        await navigator.clipboard.writeText(text);
-        copyCmdBtn.textContent = I18N[currentLang].copy_done;
-        setTimeout(() => {
-          copyCmdBtn.textContent = I18N[currentLang].copy_btn;
-        }, 1600);
+        await navigator.clipboard.writeText((target.textContent || "").trim());
       } catch (_err) {
-        copyCmdBtn.textContent = I18N[currentLang].copy_btn;
+        ok = false;
       }
+      btn.textContent = ok ? dict.copy_done : dict.copy_fail;
+      setTimeout(() => {
+        btn.textContent = I18N[currentLang][labelKey];
+      }, 1600);
     });
-  }
+  });
 
   /* Scroll Reveal via IntersectionObserver (No scroll event listeners) */
   const revealEls = Array.from(document.querySelectorAll(".reveal"));

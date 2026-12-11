@@ -1,0 +1,75 @@
+# Spec 050：macOS v0.1.0-beta 公證 DMG、內建 Key2Text、一鍵安裝輸入法
+
+Status: Active
+Date: 2026-12-11
+Traceability: enforced
+Builds on: Spec 033（語音 helper 子程序）、Spec 034（Qwen helper）、Spec 043（Key2Text CoreML 輸入法）、Spec 046（Beam=4）
+Supersedes: Spec 043 Behavior 12 的預設值（預設關閉 → 預設開啟）
+
+## Intent
+
+讓任何 Apple Silicon macOS 使用者下載一個 DMG，把 `Taipo.app` 拖進「應用程式」，打開後按一個按鈕安裝輸入法，就能用 Key2Text 整句模式打字。不需要手動下載模型、不需要終端機、不需要 `sudo`。
+
+## Evidence
+
+- `main`（`70af503`）的 Key2Text 只讀 `~/Library/Application Support/Taipo/models/key2text-int4`，開關預設關閉；新使用者裝好後看到的是規則引擎。
+- 安裝輸入法只能用 `scripts/install-ime.sh`：要原始碼、Xcode、終端機，簽章是 ad-hoc，別台電腦的 Gatekeeper 會擋。
+
+## Example
+
+2026-12-11，本機模型資料夾有 6 個檔案（41 MB）。`taipo-key2text-smoke <TaipoKey2TextHelper> <model dir>` 對 `u b06d83y94` 輸出 `依然卡在`。
+
+## Behavior
+
+1. **模型資料夾解析**：`Key2TextModelFiles.resolveDirectory(home:appBundles:)` 依序檢查使用者資料夾 `~/Library/Application Support/Taipo/models/key2text-int4`，再檢查每個 app bundle 的 `Contents/Resources/models/key2text-int4`。回傳第一個 `missing(in:)` 為空的資料夾；都不完整時回傳使用者資料夾，讓缺檔訊息指向使用者能補的位置。使用者自行放的模型永遠優先，所以之後換新版權重不必重裝 app。
+   - 輸入法以自己的 bundle（`~/Library/Input Methods/Taipo.app`）解析，把結果交給 `TaipoKey2TextHelper`。
+   - 設定 App 依序用使用者資料夾、已安裝的輸入法、自己攜帶的 `Contents/Resources/TaipoIME.app` 解析，所以「目前生效引擎」在剛安裝時就顯示「Key2Text 整句模式（本機 CoreML）」。
+2. **預設開啟**：`Key2TextSettings.isEnabled(in:)` 在沒有設定或型別不對時回傳 `true`。使用者明確關閉的設定（`false`）不受影響。
+3. **安裝狀態**：`IMEBundleInstaller.state()` 比較攜帶的 `TaipoIME.app` 與已安裝 `Taipo.app` 的 `CFBundleShortVersionString` + `CFBundleVersion`，結果是 `noEmbeddedBundle`（開發版，沒有攜帶）、`notInstalled`、`updateAvailable(installed:bundled:)`、`upToDate(version:)` 之一。版本不同就算可更新。`IMEBundleVersion.isNewer(than:)` 先依語意化版本比 short，相同時以數字比 build；已安裝的版本比攜帶的新時，設定 App 顯示「比這個 App 內附的版本新」，預設畫面不提供降級按鈕；開發者模式顯示「改裝這個 App 內附的版本」，讓用 `install-ime.sh` 裝了開發版（`0.1.0 (1)`，排在 `0.1.0-beta` 之後）的電腦仍能改裝 DMG 內的版本。
+4. **一鍵安裝**：`IMEBundleInstaller.install(terminateRunning:register:)` 依序：
+   1. 把攜帶的 bundle 複製到 `~/Library/Input Methods/.taipo-staging-<UUID>/Taipo.app`（隱藏資料夾，系統不會當成輸入法），並移除 `com.apple.quarantine`。複製失敗就停止，已安裝的版本不變，也不結束執行中的輸入法。
+   2. 結束執行中的輸入法：只用 `NSRunningApplication.runningApplications(withBundleIdentifier: "com.unknowntpo.inputmethod.Taipo")`，等 2 秒後強制結束。不可用 `pkill -x Taipo`，因為設定 App 的程序也叫 Taipo。
+   3. 用 `FileManager.replaceItemAt` 整包換上，不留半套 bundle。
+   4. 呼叫 `TISRegisterInputSource`。非 0 狀態回報為錯誤。
+   設定 App 用 `TISCreateInputSourceList(filter, false)` 判斷 Taipo 是否已加入輸入選單；未加入時顯示「打開系統設定 → 鍵盤輸入方式」。
+5. **檢查更新**：只在按下「檢查更新」時查 `https://api.github.com/repos/unknowntpo/taipo/releases?per_page=10`。不用 `/releases/latest`，因為它略過預發布版（例如 `v0.1.0-beta`），beta 使用者會收不到 `v0.1.1-beta`。略過 draft；清單不保證依版本排序，所以取清單中最高的版本，比目前版本新才提供下載，舊版永遠不會被當成更新。404 與空清單顯示「目前已是最新版本」。版本依語意化版本比較，正式版大於同號的預發布版。
+6. **App 圖示**：`scripts/make-app-icon.sh` 從 iOS 的 1024 pt 圖示產生 `AppIcon.icns`，`Settings-Info.plist` 以 `CFBundleIconFile` 指向它。`install-ime.sh` 與發布腳本都會產生。`scripts/make-mac-icon.swift` 先把滿版的 iOS 圖示裁成 macOS 圓角方形（824 × 824，圓角半徑 185），置中放在 1024 × 1024 透明畫布上並加柔和陰影，所以在 Finder 與 Dock 中和系統 App 一樣大。選單列的輸入法圖示 `taipo.tiff` 由 `scripts/make-icon.swift` 產生：22 × 16 pt（@1x 22 × 16 px、@2x 44 × 32 px）圓角 3.5 pt 的深色徽章（#141518，1 pt 邊線 RGB(120,130,150)、alpha 0.63），中間是從 iOS 圖示裁出的 `tPO|`；在 repo 外執行時改畫向量字。
+7. **發布腳本** `scripts/release-macos-dmg.sh --dry-run|--notarize`：
+   - 檢查模型的 6 個檔案，Release arm64 建置，把模型放進 `TaipoIME.app/Contents/Resources/models/key2text-int4`，用 PlistBuddy 改建置副本的版本號。
+   - 由內而外簽章（hardened runtime + secure timestamp，不用 `--deep` 簽）：`whisper.framework` → 3 個 helper → `TaipoIME.app` → 放入 `Taipo.app` → `Taipo.app`。
+   - 驗證每個 Mach-O 都是 Developer ID、同一 Team、有 runtime 旗標與 timestamp，並用 `taipo-key2text-smoke` 讓簽好的 helper 載入 bundle 內的模型轉一句。
+   - 產生 UDZO DMG（含 `/Applications` 連結）並簽章。
+   - `--notarize` 送三次 `notarytool`（JSON 判斷 `Accepted`，失敗時印出 log），讓兩個 app 本身也帶離線公證票：
+     1. 簽好的 `TaipoIME.app` 壓成 zip 送審，`stapler staple` + `stapler validate`。必須在放入 `Taipo.app` 之前：staple 會新增 `Contents/CodeResources`，若 `Taipo.app` 已簽，外層封存會失效（2026-12-11 實測 `codesign --verify` 回報 `file added`）。
+     2. 放入 `Taipo.app` 並簽章，壓成 zip 送審，staple + validate `Taipo.app`，再 validate 內層 `TaipoIME.app`。zip 放在 `.build/dmg-stage`，不在 DMG 根目錄。
+     3. 用已 staple 的 `Taipo.app` 做 DMG、簽章、送審、staple、`stapler validate`、`spctl`。
+     最後掛載 DMG，對其中兩個 app 跑 `spctl --assess --type execute`、`stapler validate`、`codesign --verify --deep --strict` 與 smoke test。
+   - 開發流程不變：`install-ime.sh` 與 `check-helper-signature.sh` 仍是 ad-hoc、無 hardened runtime。
+8. **Entitlements**：輸入法 `com.apple.security.device.audio-input`（hardened runtime 下錄音）；3 個 helper `com.apple.security.cs.disable-library-validation`（TaipoVoiceHelper 要 dlopen 下載的 sherpa-onnx dylib）；設定 App 空白。
+
+9. **macOS 開發者模式**：設定 App 預設只顯示一般使用者需要的內容。`DeveloperModeSettings`（`UserDefaults` 鍵 `taipoDeveloperModeEnabled`）預設關閉，非布林值視為關閉。頁尾顯示 `Taipo v<CFBundleShortVersionString>`；`DeveloperModeTapCounter` 在連續 5 次點擊（每次間隔 ≤ 1.5 秒）時切換開關，較慢的一次點擊重新計數。開啟時頁尾顯示「開發者模式」標籤，開發者區塊有「關閉開發者模式」按鈕。
+   - 預設畫面：「Taipo 輸入法」（1. 安裝輸入法、2. 加入輸入選單、檢查更新）、「打字與標點」（本地 AI 整句選字、兩個標點開關、Vim 鍵位）、「個人常用詞」（自動記住常用選字、詞條清單、清除與重置）、「本地語音輸入（選配）」（右 Shift 開關、Qwen3-ASR 1.7B 是否就緒、輸出文字、個人熱詞）。預設畫面沒有檔案路徑、引擎名稱與工程用語。
+   - 開發者模式另外顯示：「即時檢視」分頁、目前生效引擎、Key2Text／規則引擎選擇與模型路徑、四個語音引擎的選擇與狀態及模型路徑、打字紀錄、開發版的 `install-ime.sh` 狀態。
+   - 隱藏只影響顯示，不改任何已存的設定值。預設畫面打開語音時，若引擎仍是預設的 Breeze 且尚未下載，改選 Qwen3-ASR 1.7B；開發者模式選的其他引擎保留。
+10. **iOS 開發者模式**：`IOSKey2TextSettings.developerModeEnabled`（App Group 鍵 `ios.developerModeEnabled`）預設關閉。Host App 頁尾 `Taipo iOS v<CFBundleShortVersionString>` 用同一個 `DeveloperModeTapCounter`。
+   - 預設畫面：啟用 Taipo 鍵盤（2 步驟與「前往系統設定」）、試打體驗區、鍵盤手感與顯示、本地語音輸入（選配）；錄音中的「語音進行中」區塊永遠顯示。
+   - 開發者模式另外顯示：Key2Text 開關與 Beam、內建模型大小、引擎狀態、軟鍵數、推論延遲、`phys_footprint`、隱形熱區開關與次數、握姿 dx／dy、S2 開關、手滑座標採樣沙盒、除錯紀錄、語音模型的技術細節。UI 測試 App（`TAIPO_UITEST`）視同開發者模式開啟，以保留 `s2Toggle` 與 `writeStaleState`。
+   - 鍵盤候選列左側的狀態標籤在關閉時只顯示「Taipo」（密碼欄顯示「密碼安全」），點擊無作用；開啟時才可點開 `ms / MB / B / 軟` 數字。
+
+## Acceptance
+
+### Behavior
+- MB1: 使用者資料夾完整時優先；使用者資料夾缺檔或不存在時用 bundle 內的模型；都不完整時回傳使用者資料夾；多個 bundle 依序檢查。設定 App 原始碼用相同解析。
+- MB2: 開關預設開啟；非布林值視為預設（開啟）；明確寫入的 `false` 仍是關閉。
+- MB3: 四種安裝狀態依兩個 bundle 的版本號判定；bundle 版本先比語意化 short，再以數字比 build。
+- MB4: 安裝在先複製後才結束輸入法；換上後舊檔不殘留；複製失敗時不結束輸入法且舊版不變；註冊失敗回報狀態碼；暫存資料夾不殘留；quarantine 旗標被移除。
+- MB5: 查 release 清單 URL；404 與空清單視為最新；其他 HTTP 錯誤、無法解析的回應與非清單回應回報失敗；較新的預發布版會提供；draft 略過；取清單中最高版本，與排列順序無關；目前版本較新時不提供；版本比較依語意化版本。
+- MB6: [measure] `scripts/release-macos-dmg.sh --notarize` 三次送審（TaipoIME、Taipo、dmg）都顯示 `Accepted`；DMG、`Taipo.app`、`TaipoIME.app` 的 `stapler validate` 都通過；掛載後兩個 app 的 `spctl --assess` 為 `accepted / Notarized Developer ID`，smoke test 輸出 `依然卡在`。
+- MB9: 開發者模式預設關閉；非布林值視為關閉；明確寫入的 `true` 保持開啟。
+- MB10: 5 次快速點擊切換開發者模式；4 次或中間有一次慢點擊不切換；切換後重新計數。
+- MB11: [measure] iOS `xcodebuild test` 的 `IOSKeyboardHomingKeyTests.testDeveloperModeDefaultsOffAndPersists` 通過：`developerModeEnabled` 預設關閉、可寫入、其他設定預設值不變。
+- MB12: [manual] 預設畫面（macOS 設定 App、iOS Host App、iOS 鍵盤候選列）沒有檔案路徑、引擎名稱與遙測數字；頁尾點 5 次後出現，再點 5 次或按「關閉開發者模式」後消失。
+- MB7: [manual] 在乾淨帳號下打開 `Taipo.app`，按「安裝 Taipo 輸入法」後輸入法出現在系統設定可加入的清單，加入後直接以 Key2Text 打字。
+
+### Failure and retry
+- MB8: [measure] 公證被拒時腳本印出 `notarytool log` 並以非 0 結束。

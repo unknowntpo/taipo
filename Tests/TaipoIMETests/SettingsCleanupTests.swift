@@ -89,7 +89,9 @@ struct SettingsCleanupTests {
         #expect(settings.contains(#"Section("目前生效引擎")"#))
         #expect(settings.contains(#"Picker("打字引擎""#))
         #expect(settings.contains("didSet { Key2TextSettings.setEnabled(key2text) }"))
-        #expect(settings.contains("var key2textMissing: [String] { Key2TextModelFiles.missing(in: Key2TextModelFiles.defaultDirectory()) }"))
+        // Spec 050 MB1: Settings checks the folder the input method resolves (user, installed, embedded).
+        #expect(settings.contains("var key2textMissing: [String] { Key2TextModelFiles.missing(in: key2textDirectory) }"))
+        #expect(settings.contains("Key2TextModelFiles.resolveDirectory(appBundles: [IMEBundleInstaller.installedBundle()]"))
         #expect(settings.contains("Key2TextSettings.activeTypingSummary(enabled: key2text, missing: key2textMissing)"))
         #expect(!settings.contains("Decision model"))
         #expect(!settings.contains("ClefMini"))

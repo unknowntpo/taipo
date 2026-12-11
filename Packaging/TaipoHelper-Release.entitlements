@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<!-- Spec 050 Behavior 8: TaipoVoiceHelper dlopens the sherpa-onnx dylibs downloaded into
+     ~/Library/Application Support/Taipo/runtimes/, which no team signed; hardened runtime needs
+     library validation off for that. The other helpers share the file. -->
+<dict>
+	<key>com.apple.security.cs.disable-library-validation</key><true/>
+</dict>
+</plist>

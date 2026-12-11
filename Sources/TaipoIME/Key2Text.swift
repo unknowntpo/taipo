@@ -8,8 +8,9 @@ public enum Key2TextSettings {
     public static let enabledKey = "typingExperimentalKey2Text"
     public static let changed = Notification.Name("com.unknowntpo.inputmethod.Taipo.key2textSettingsChanged")
 
+    /// Spec 050 Behavior 2: on by default since v0.1.0-beta, which ships the model inside the app.
     public static func isEnabled(in defaults: UserDefaults? = DecisionSettings.sharedDefaults) -> Bool {
-        defaults?.object(forKey: enabledKey) as? Bool ?? false
+        defaults?.object(forKey: enabledKey) as? Bool ?? true
     }
 
     public static func setEnabled(_ enabled: Bool, in defaults: UserDefaults? = DecisionSettings.sharedDefaults) {

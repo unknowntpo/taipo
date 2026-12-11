@@ -181,6 +181,8 @@ final class KeyboardModel: ObservableObject {
     @Published private(set) var isEnglishLeadManual = false
     @Published private(set) var isSecureInput = false
     @Published var showTelemetryPill = false
+    /// Spec 050 Behavior 10: the telemetry pill is reachable only in Developer Mode (default off).
+    @Published private(set) var developerModeEnabled = false
     @Published private(set) var engineState: IOSKey2TextEngineState = .unloaded
     @Published private(set) var lastLatencyMs: Double = 0
     @Published private(set) var lastFootprintMiB: Double = 0
@@ -705,6 +707,7 @@ final class KeyboardModel: ObservableObject {
     }
 
     func toggleTelemetryPill() {
+        guard developerModeEnabled else { return }
         triggerHaptic()
         syncTelemetry()
         showTelemetryPill.toggle()
@@ -870,6 +873,11 @@ final class KeyboardModel: ObservableObject {
         let gripCalibration = key2TextSettings.gripCalibrationEnabled
         let resetGen = key2TextSettings.gripCalibrationResetGeneration
         let homingHaptics = key2TextSettings.homingHapticsEnabled
+        let developerMode = key2TextSettings.developerModeEnabled
+        if developerMode != developerModeEnabled {
+            developerModeEnabled = developerMode
+            if !developerMode { showTelemetryPill = false }
+        }
         if homingHaptics != homingHapticsEnabled {
             homingHapticsEnabled = homingHaptics
         }
@@ -1088,7 +1096,7 @@ final class KeyboardModel: ObservableObject {
         case .interrupted: "語音中斷"
         case let .error(code): switch code {
             case .micDenied: "麥克風權限被拒"
-            case .modelUnavailable: "請先打開 Taipo App 下載 Qwen3-ASR 語音模型"
+            case .modelUnavailable: "請先打開 Taipo App 下載離線語音模型"
             case .tooShort: "錄音太短"
             case .empty: "沒有辨識到文字"
             default: "語音錯誤：\(code.rawValue)"

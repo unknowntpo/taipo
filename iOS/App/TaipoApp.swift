@@ -55,6 +55,18 @@ final class AppModel: ObservableObject {
         key2TextTelemetry.supportsSoftKeyMix || bundledSupportsSoftKeyMix
     }
 
+    /// Spec 050 Behavior 10: default-off Developer Mode, toggled by five taps on the footer version.
+    @Published var developerModeEnabled: Bool { didSet { key2TextSettings.developerModeEnabled = developerModeEnabled } }
+    private var developerTapCounter = DeveloperModeTapCounter()
+
+    func tapVersion() {
+        if developerTapCounter.registerTap(now: ProcessInfo.processInfo.systemUptime) { developerModeEnabled.toggle() }
+    }
+
+    var appVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+    }
+
     @Published var returnChoice: ReturnChoice { didSet { settings.returnChoice = returnChoice } }
     @Published var s2Enabled: Bool {
         didSet {
@@ -111,6 +123,7 @@ final class AppModel: ObservableObject {
         bundledModelSizeMiB = IOSKey2TextEngine.bundledModelSizeMiB()
         bundledSupportsSoftKeyMix = IOSKey2TextEngine.bundledModelDeclaresSoftKeyMix()
         key2TextTelemetry = key2TextSettings.readTelemetry()
+        developerModeEnabled = key2TextSettings.developerModeEnabled
 
         #if TAIPO_UITEST
         isVoiceModelReady = true
@@ -391,7 +404,7 @@ struct MainView: View {
         ("免切鍵盤中英混打", "這個 bug 應該是 race condition", "中英夾雜手滑容錯測試"),
         ("免切鍵盤中英混打", "先把 docker 關掉再重新 build", "多段英文關鍵字自然夾雜"),
         ("駝峰開發者專有名詞", "請幫我把 branch 合併到 main", "工程師日常 git 術語"),
-        ("駝峰開發者專有名詞", "在 iPhone 上跑 Key2Text 測試", "大小寫駝峰專有名詞保留"),
+        ("駝峰開發者專有名詞", "在 iPhone 上跑 TestFlight 測試", "大小寫駝峰專有名詞保留"),
         ("駝峰開發者專有名詞", "把 K8s 上面的 pod 重啟看看", "英數混排與自動空白還原"),
     ]
 
@@ -404,8 +417,8 @@ struct MainView: View {
                             .font(.title3)
                             .foregroundStyle(.white)
                         Text((model.isPiPArmed || model.isPiPActive)
-                             ? "↖ 畫中畫常駐已就緒！切回 Orca / LINE 自動縮成邊緣小窗，隨時按「說」零跳轉"
-                             : "↖ 麥克風已就緒！點左上角 ◀ 返回原本 App，接下來 10 分鐘原地按「說」零跳轉")
+                             ? "↖ 語音小窗已就緒！切回其他 App 會自動縮成邊緣小窗，隨時按「說」不用跳轉"
+                             : "↖ 麥克風已就緒！點左上角 ◀ 返回原本 App，接下來 10 分鐘原地按「說」不用跳轉")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.white)
                             .fixedSize(horizontal: false, vertical: true)
@@ -455,60 +468,15 @@ struct MainView: View {
                         }
                     }
 
-                    Qwen3ASRModelCardSection(manager: model.voiceModelManager)
-
-                    Section("畫中畫免跳轉模式（PiP，Typeless 風格）") {
-                        VoicePiPPreviewView(hostView: model.pipManager.hostView)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 84)
-                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                    .stroke(Color.primary.opacity(0.08), lineWidth: 1)
-                            )
-                            .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 8, trailing: 16))
-                            .accessibilityIdentifier("pipPreviewCard")
-
-                        if model.isPiPArmed || model.isPiPActive {
-                            Button(role: .destructive) {
-                                model.stopPiPStandby()
-                            } label: {
-                                Label("結束畫中畫常駐", systemImage: "pip.exit")
-                                    .font(.headline)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 4)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .tint(.red)
-                            .accessibilityIdentifier("pipStandbyButton")
-                        } else {
-                            Button {
-                                model.armAndStartPiP(startImmediately: true)
-                            } label: {
-                                Label("啟動畫中畫常駐", systemImage: "pip.enter")
-                                    .font(.headline)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 4)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(!model.isVoiceModelReady)
-                            .accessibilityIdentifier("pipStandbyButton")
+                    Section("啟用 Taipo 鍵盤（2 步驟）") {
+                        Label("前往「設定 → 一般 → 鍵盤 → 新增鍵盤 → Taipo」", systemImage: "1.circle")
+                        Button("前往系統設定") {
+                            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                         }
-
-                        if !model.isVoiceModelReady {
-                            Label("請先下載上方 Qwen3-ASR 0.6B 離線語音模型，再啟動畫中畫常駐。", systemImage: "info.circle")
-                                .font(.footnote)
-                                .foregroundStyle(.orange)
-                                .accessibilityIdentifier("pipNeedsModelHint")
-                        }
-
-                        Toggle("切出 App 時自動進入畫中畫", isOn: $model.pipEnabled)
-                            .disabled(!model.isVoiceModelReady)
-                            .accessibilityIdentifier("pipToggle")
-
-                        Text("開啟後切回 Orca / LINE 會自動縮成可藏於邊緣的小窗，隨時在鍵盤按「說」完全不跳轉；滑掉小窗即自動關閉麥克風。")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("openSystemSettingsButton")
+                        Label("一般打字與本地 AI 整句選字不需完整取用；使用語音輸入時再開啟「允許完整取用」。", systemImage: "2.circle")
+                        Text("本地 AI 完全在你的 iPhone 執行，零上傳保護隱私。")
+                            .font(.footnote).foregroundStyle(.secondary)
                     }
 
                 Section {
@@ -573,151 +541,132 @@ struct MainView: View {
                     }
                     .padding(.vertical, 4)
                 } header: {
-                    Text(model.isSoftKeyV3UI ? "試打區（測試 Key2Text v3 iOS 表現）" : "試打區（測試 Key2Text v2.0 iOS 表現）")
+                    Text("試打體驗區")
                 }
 
-                Section("雙語手感與鍵帽 A/B 模式") {
-                    Picker("鍵帽視覺模式", selection: $model.keycapLegendMode) {
+                Section("鍵盤手感與顯示") {
+                    Picker("鍵帽顯示模式", selection: $model.keycapLegendMode) {
                         ForEach(IOSKeycapLegendMode.allCases, id: \.self) { mode in
                             Text(mode.displayTitle).tag(mode)
                         }
                     }
                     .accessibilityIdentifier("keycapLegendModePicker")
 
-                    Toggle("隱形雙語觸控熱區補償", isOn: $model.invisibleTouchEnabled)
-                        .accessibilityIdentifier("invisibleTouchToggle")
+                    Toggle("按鍵觸覺回饋（震動）", isOn: $model.hapticsEnabled)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Toggle("定位鍵微震凸點（F ㄑ / J ㄨ）", isOn: $model.homingHapticsEnabled)
+                            .accessibilityIdentifier("homingHapticsToggle")
+                        Text("按 F（ㄑ）與 J（ㄨ）時多一下清脆震動，幫雙拇指盲打歸位。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .disabled(!model.hapticsEnabled)
 
-                    Text("鍵帽中心永遠不改判；僅在按鍵邊緣與間隙依注音／英文語言模型微調熱區，密碼欄自動關閉。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-
-                    Toggle("雙拇指握姿偏移自動校正", isOn: $model.gripCalibrationEnabled)
+                    Toggle("自動適應雙拇指握姿", isOn: $model.gripCalibrationEnabled)
                         .accessibilityIdentifier("gripCalibrationToggle")
 
-                    HStack {
-                        Text("左拇指偏移 (dx, dy)")
-                            .font(.subheadline)
-                        Spacer()
-                        Text(Self.formatGripOffset(
-                            dx: model.gripCalibrationSnapshot.leftDx,
-                            dy: model.gripCalibrationSnapshot.leftDy,
-                            count: model.gripCalibrationSnapshot.leftCount
-                        ))
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .accessibilityIdentifier("leftGripOffsetLabel")
+                    if showsDeveloper {
+                        HStack {
+                            Text("左拇指偏移 (dx, dy)")
+                                .font(.subheadline)
+                            Spacer()
+                            Text(Self.formatGripOffset(
+                                dx: model.gripCalibrationSnapshot.leftDx,
+                                dy: model.gripCalibrationSnapshot.leftDy,
+                                count: model.gripCalibrationSnapshot.leftCount
+                            ))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("leftGripOffsetLabel")
+                        }
+
+                        HStack {
+                            Text("右拇指偏移 (dx, dy)")
+                                .font(.subheadline)
+                            Spacer()
+                            Text(Self.formatGripOffset(
+                                dx: model.gripCalibrationSnapshot.rightDx,
+                                dy: model.gripCalibrationSnapshot.rightDy,
+                                count: model.gripCalibrationSnapshot.rightCount
+                            ))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("rightGripOffsetLabel")
+                        }
                     }
 
-                    HStack {
-                        Text("右拇指偏移 (dx, dy)")
-                            .font(.subheadline)
-                        Spacer()
-                        Text(Self.formatGripOffset(
-                            dx: model.gripCalibrationSnapshot.rightDx,
-                            dy: model.gripCalibrationSnapshot.rightDy,
-                            count: model.gripCalibrationSnapshot.rightCount
-                        ))
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .accessibilityIdentifier("rightGripOffsetLabel")
-                    }
-
-                    Button("重設握姿校正", role: .destructive) {
+                    Button("重設個人握姿", role: .destructive) {
                         model.resetGripCalibration()
                     }
                     .font(.subheadline)
                     .disabled(model.gripCalibrationSnapshot.leftCount == 0 && model.gripCalibrationSnapshot.rightCount == 0)
                     .accessibilityIdentifier("resetGripCalibrationButton")
 
-                    Text("僅儲存 4 組相對位移數字與次數，不記錄任何文字；密碼欄自動停用校正與學習。")
+                    Text("自動微調觸控落點以貼合你的握法，不記錄任何文字，密碼欄自動停用。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
 
-                Section(model.isSoftKeyV3UI ? "Key2Text v3 端到端模型（軟鍵容錯）" : "Key2Text v2.0 端到端模型") {
-                    Toggle(model.isSoftKeyV3UI ? "啟用 Key2Text v3 整句模型" : "啟用 Key2Text v2.0 整句模型", isOn: $model.key2TextEnabled)
-                        .accessibilityIdentifier("key2TextToggle")
-                    Picker("候選搜尋寬度", selection: $model.key2TextBeamSize) {
-                        Text("Beam=1 省記憶體（推薦）").tag(1)
-                        Text("Beam=2").tag(2)
-                    }
-                    .disabled(!model.key2TextEnabled)
-                    Toggle("按鍵觸覺回饋（Haptics）", isOn: $model.hapticsEnabled)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Toggle("定位鍵觸覺凸點（F ㄑ / J ㄨ）", isOn: $model.homingHapticsEnabled)
-                            .accessibilityIdentifier("homingHapticsToggle")
-                        Text("按下 F（ㄑ）與 J（ㄨ）時給予清脆微凸震動與鍵帽底線，幫雙拇指盲打歸位")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .disabled(!model.hapticsEnabled)
+                Qwen3ASRModelCardSection(manager: model.voiceModelManager, developerMode: showsDeveloper)
 
-                    HStack {
-                        Text("內建模型")
-                        Spacer()
-                        if let size = model.bundledModelSizeMiB {
-                            Text(String(format: "已內建（%.2f MiB）", size))
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
+                    Section("語音小窗（畫中畫）") {
+                        VoicePiPPreviewView(hostView: model.pipManager.hostView)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 84)
+                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+                            )
+                            .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 8, trailing: 16))
+                            .accessibilityIdentifier("pipPreviewCard")
+
+                        if model.isPiPArmed || model.isPiPActive {
+                            Button(role: .destructive) {
+                                model.stopPiPStandby()
+                            } label: {
+                                Label("結束畫中畫常駐", systemImage: "pip.exit")
+                                    .font(.headline)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 4)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(.red)
+                            .accessibilityIdentifier("pipStandbyButton")
                         } else {
-                            Text("未內建（規則備援）")
-                                .font(.caption)
-                                .foregroundStyle(.orange)
+                            Button {
+                                model.armAndStartPiP(startImmediately: true)
+                            } label: {
+                                Label("啟動畫中畫常駐", systemImage: "pip.enter")
+                                    .font(.headline)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 4)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(!model.isVoiceModelReady)
+                            .accessibilityIdentifier("pipStandbyButton")
                         }
-                    }
-                    HStack {
-                        Text("鍵盤引擎狀態")
-                        Spacer()
-                        Text(model.key2TextEnabled
-                             ? model.key2TextTelemetry.state.displayTitle(supportsSoftKeyMix: model.isSoftKeyV3UI)
-                             : IOSKey2TextEngineState.disabled.displayTitle)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    if model.isSoftKeyV3UI {
-                        HStack {
-                            Text("軟鍵混合輸入")
-                            Spacer()
-                            Text(model.key2TextTelemetry.supportsSoftKeyMix
-                                 ? "軟鍵已啟用 · 最近 \(model.key2TextTelemetry.lastSoftKeyCount) 鍵"
-                                 : "最近軟鍵送出：\(model.key2TextTelemetry.lastSoftKeyCount) 鍵")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                                .accessibilityIdentifier("softKeyCountLabel")
-                        }
-                    }
-                    HStack {
-                        Text("最近推論延遲")
-                        Spacer()
-                        Text(model.key2TextTelemetry.lastLatencyMs > 0
-                             ? String(format: "%.1f ms（Beam=%d）", model.key2TextTelemetry.lastLatencyMs, model.key2TextTelemetry.lastBeamSize)
-                             : "尚無紀錄")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                    HStack {
-                        Text("鍵盤記憶體（phys_footprint）")
-                        Spacer()
-                        Text(model.key2TextTelemetry.lastFootprintMB > 0
-                             ? String(format: "%.1f MiB", model.key2TextTelemetry.lastFootprintMB)
-                             : "尚無紀錄")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                    HStack {
-                        Text("隱形熱區校正次數：\(model.invisibleTouchRescueCount) 次")
-                            .font(.subheadline.monospacedDigit())
-                            .accessibilityIdentifier("invisibleTouchRescueCountLabel")
-                        Spacer()
-                        Button("重置") { model.resetInvisibleTouchRescueCount() }
-                            .font(.caption.weight(.semibold))
-                            .disabled(model.invisibleTouchRescueCount == 0)
-                            .accessibilityIdentifier("resetInvisibleTouchRescueCountButton")
-                    }
-                }
 
-                if !(model.isRecording || model.returnStatus == .manualReturn || model.s2Active) {
-                    Section("語音") {
+                        if !model.isVoiceModelReady {
+                            Label("請先下載上方的離線語音模型，再啟動畫中畫常駐。", systemImage: "info.circle")
+                                .font(.footnote)
+                                .foregroundStyle(.orange)
+                                .accessibilityIdentifier("pipNeedsModelHint")
+                        }
+
+                        Toggle("切出 App 時自動進入畫中畫", isOn: $model.pipEnabled)
+                            .disabled(!model.isVoiceModelReady)
+                            .accessibilityIdentifier("pipToggle")
+
+                        Text("切到其他 App 時縮成可藏在螢幕邊緣的小窗，隨時在鍵盤按「說」不用跳轉；滑掉小窗即關閉麥克風。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+
+
+                if showsDeveloper || model.code != .idle,
+                   !(model.isRecording || model.returnStatus == .manualReturn || model.s2Active) {
+                    Section("語音狀態") {
                         Text(statusText).accessibilityIdentifier("voiceStatus")
                     }
                 }
@@ -730,66 +679,160 @@ struct MainView: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
 
-                Section("錄音段落（S2，測試中）") {
-                    Toggle("返回後繼續錄音段落", isOn: $model.s2Enabled).accessibilityIdentifier("s2Toggle")
-                    Text("預設開啟。啟動一次後 10 分鐘內在任何 App 原地錄音免跳轉。").font(.footnote).foregroundStyle(.secondary)
-                }
+                if showsDeveloper {
+                    Section("開發者模式") {
+                        Toggle("開發者模式", isOn: $model.developerModeEnabled)
+                            .tint(.orange)
+                            .accessibilityIdentifier("developerModeToggle")
+                        Toggle(model.isSoftKeyV3UI ? "啟用 Key2Text v3 整句模型" : "啟用 Key2Text v2.0 整句模型", isOn: $model.key2TextEnabled)
+                            .accessibilityIdentifier("key2TextToggle")
+                        Picker("候選搜尋寬度", selection: $model.key2TextBeamSize) {
+                            Text("Beam=1 省記憶體（推薦）").tag(1)
+                            Text("Beam=2").tag(2)
+                        }
+                        .disabled(!model.key2TextEnabled)
 
-                Section("啟用 Taipo 鍵盤") {
-                    Label("設定 → 一般 → 鍵盤 → 鍵盤 → 新增鍵盤… → Taipo", systemImage: "1.circle")
-                    Label(model.isSoftKeyV3UI
-                          ? "打字與 Key2Text v3 不需要完整取用；語音才需要「允許完整取用」。"
-                          : "打字與 Key2Text v2.0 不需要完整取用；語音才需要「允許完整取用」。",
-                          systemImage: "2.circle")
-                    Text("模型與辨識全部在本機執行，不連網、不上傳。")
-                        .font(.footnote).foregroundStyle(.secondary)
+                        HStack {
+                            Text("內建模型")
+                            Spacer()
+                            if let size = model.bundledModelSizeMiB {
+                                Text(String(format: "已內建（%.2f MiB）", size))
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                Text("未內建（規則備援）")
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                            }
+                        }
+                        HStack {
+                            Text("鍵盤引擎狀態")
+                            Spacer()
+                            Text(model.key2TextEnabled
+                                 ? model.key2TextTelemetry.state.displayTitle(supportsSoftKeyMix: model.isSoftKeyV3UI)
+                                 : IOSKey2TextEngineState.disabled.displayTitle)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        if model.isSoftKeyV3UI {
+                            HStack {
+                                Text("軟鍵混合輸入")
+                                Spacer()
+                                Text(model.key2TextTelemetry.supportsSoftKeyMix
+                                     ? "軟鍵已啟用 · 最近 \(model.key2TextTelemetry.lastSoftKeyCount) 鍵"
+                                     : "最近軟鍵送出：\(model.key2TextTelemetry.lastSoftKeyCount) 鍵")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityIdentifier("softKeyCountLabel")
+                            }
+                        }
+                        HStack {
+                            Text("最近推論延遲")
+                            Spacer()
+                            Text(model.key2TextTelemetry.lastLatencyMs > 0
+                                 ? String(format: "%.1f ms（Beam=%d）", model.key2TextTelemetry.lastLatencyMs, model.key2TextTelemetry.lastBeamSize)
+                                 : "尚無紀錄")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        HStack {
+                            Text("鍵盤記憶體（phys_footprint）")
+                            Spacer()
+                            Text(model.key2TextTelemetry.lastFootprintMB > 0
+                                 ? String(format: "%.1f MiB", model.key2TextTelemetry.lastFootprintMB)
+                                 : "尚無紀錄")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        Toggle("隱形雙語觸控熱區補償", isOn: $model.invisibleTouchEnabled)
+                            .accessibilityIdentifier("invisibleTouchToggle")
+                        Text("鍵帽中心永遠不改判；僅在按鍵邊緣與間隙依注音／英文語言模型微調熱區，密碼欄自動關閉。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        HStack {
+                            Text("隱形熱區校正次數：\(model.invisibleTouchRescueCount) 次")
+                                .font(.subheadline.monospacedDigit())
+                                .accessibilityIdentifier("invisibleTouchRescueCountLabel")
+                            Spacer()
+                            Button("重置") { model.resetInvisibleTouchRescueCount() }
+                                .font(.caption.weight(.semibold))
+                                .disabled(model.invisibleTouchRescueCount == 0)
+                                .accessibilityIdentifier("resetInvisibleTouchRescueCountButton")
+                        }
+                    }
+
+                    Section("錄音段落（S2，測試中）") {
+                        Toggle("返回後繼續錄音段落", isOn: $model.s2Enabled).accessibilityIdentifier("s2Toggle")
+                        Text("預設開啟。啟動一次後 10 分鐘內在任何 App 原地錄音免跳轉。").font(.footnote).foregroundStyle(.secondary)
+                    }
+
+                    Section {
+                        HStack {
+                            Text("已採樣筆數")
+                            Spacer()
+                            Text("\(sandboxStore.sampleCount) 筆")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .accessibilityIdentifier("sandboxSampleCountLabel")
+                        }
+
+                        Button {
+                            showCalibrationSandbox = true
+                        } label: {
+                            Label("開啟手滑座標採樣沙盒", systemImage: "hand.tap")
+                        }
+                        .accessibilityIdentifier("openCalibrationSandboxButton")
+
+                        if sandboxStore.sampleCount > 0 {
+                            ShareLink(item: sandboxStore.fileURL) {
+                                Label("匯出 touch_cov_samples.jsonl", systemImage: "square.and.arrow.up")
+                            }
+                            .accessibilityIdentifier("exportSandboxSamplesButton")
+
+                            Button(role: .destructive) {
+                                sandboxStore.clear()
+                            } label: {
+                                Label("清除採樣資料", systemImage: "trash")
+                            }
+                            .accessibilityIdentifier("clearSandboxSamplesButton")
+                        }
+                    } header: {
+                        Text("手滑座標採樣沙盒（Tier 2/3 校準用，零聊天隱私）")
+                    } footer: {
+                        Text("僅在本 App 沙盒內針對 15 句內建公開練習句記錄匿名座標數值（intendedKey、normX、normY、dxRel、dyRel、thumbZone），絕不在其他 App 記錄，也不存任何自由打字內容。")
+                    }
+
+                #if TAIPO_UITEST
+                    TestSupportSection()
+                #endif
+
+                    Section("除錯（只有狀態代碼與數字）") {
+                        Text(String(format: "Host phys_footprint %.1f MB", model.footprint)).font(.caption.monospaced())
+                        ForEach(Array(model.debugLines.enumerated()), id: \.offset) { _, line in
+                            Text(line).font(.caption2.monospaced())
+                        }
+                    }
                 }
 
                 Section {
-                    HStack {
-                        Text("已採樣筆數")
+                    HStack(spacing: 8) {
                         Spacer()
-                        Text("\(sandboxStore.sampleCount) 筆")
+                        Text("Taipo iOS v\(model.appVersion)")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
-                            .accessibilityIdentifier("sandboxSampleCountLabel")
-                    }
-
-                    Button {
-                        showCalibrationSandbox = true
-                    } label: {
-                        Label("開啟手滑座標採樣沙盒", systemImage: "hand.tap")
-                    }
-                    .accessibilityIdentifier("openCalibrationSandboxButton")
-
-                    if sandboxStore.sampleCount > 0 {
-                        ShareLink(item: sandboxStore.fileURL) {
-                            Label("匯出 touch_cov_samples.jsonl", systemImage: "square.and.arrow.up")
+                            .contentShape(Rectangle())
+                            .onTapGesture { model.tapVersion() }
+                            .accessibilityIdentifier("versionFooter")
+                        if model.developerModeEnabled {
+                            Text("開發者模式")
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1)
+                                .background(Color.orange.opacity(0.2), in: Capsule())
                         }
-                        .accessibilityIdentifier("exportSandboxSamplesButton")
-
-                        Button(role: .destructive) {
-                            sandboxStore.clear()
-                        } label: {
-                            Label("清除採樣資料", systemImage: "trash")
-                        }
-                        .accessibilityIdentifier("clearSandboxSamplesButton")
+                        Spacer()
                     }
-                } header: {
-                    Text("手滑座標採樣沙盒（Tier 2/3 校準用，零聊天隱私）")
-                } footer: {
-                    Text("僅在本 App 沙盒內針對 15 句內建公開練習句記錄匿名座標數值（intendedKey、normX、normY、dxRel、dyRel、thumbZone），絕不在其他 App 記錄，也不存任何自由打字內容。")
-                }
-
-                #if TAIPO_UITEST
-                TestSupportSection()
-                #endif
-
-                Section("除錯（只有狀態代碼與數字）") {
-                    Text(String(format: "Host phys_footprint %.1f MB", model.footprint)).font(.caption.monospaced())
-                    ForEach(Array(model.debugLines.enumerated()), id: \.offset) { _, line in
-                        Text(line).font(.caption2.monospaced())
-                    }
+                    .listRowBackground(Color.clear)
                 }
                 }
             }
@@ -798,6 +841,16 @@ struct MainView: View {
                 TouchCalibrationSandboxSheet(store: sandboxStore)
             }
         }
+    }
+
+    /// Spec 050 Behavior 10: engineering sections. The UI-test app always shows them so its tests
+    /// keep reaching `s2Toggle` and `writeStaleState`.
+    private var showsDeveloper: Bool {
+        #if TAIPO_UITEST
+        true
+        #else
+        model.developerModeEnabled
+        #endif
     }
 
     private static func formatGripOffset(dx: Double, dy: Double, count: Int) -> String {
@@ -816,7 +869,7 @@ struct MainView: View {
         case .ready: "完成"
         case .micDenied: "麥克風權限被拒：設定 → Taipo → 麥克風"
         case .cannotStartInBackground: "請在鍵盤再按一次「說」"
-        case .modelUnavailable: "請先下載 Qwen3-ASR 語音模型"
+        case .modelUnavailable: "請先下載離線語音模型"
         case .interrupted: "錄音被中斷"
         case .empty: "沒有辨識到文字"
         case .tooShort: "錄音太短"
@@ -829,15 +882,17 @@ struct MainView: View {
 
 private struct Qwen3ASRModelCardSection: View {
     @ObservedObject var manager: IOSQwen3ASRModelManager
+    var developerMode = false
 
     var body: some View {
-        Section("離線語音模型（Qwen3-ASR 0.6B · Apache-2.0）") {
+        Section("本地語音輸入（選配）") {
+            Text("離線語音模型").font(.subheadline.weight(.semibold))
             switch manager.state {
             case .notInstalled:
                 Button {
                     manager.startDownload()
                 } label: {
-                    Label("下載 Qwen3-ASR 0.6B（~940 MB，一次性離線下載）", systemImage: "arrow.down.circle.fill")
+                    Label("下載離線語音模型（約 940 MB，一次性下載）", systemImage: "arrow.down.circle.fill")
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 4)
@@ -845,9 +900,14 @@ private struct Qwen3ASRModelCardSection: View {
                 .buttonStyle(.borderedProminent)
                 .accessibilityIdentifier("qwen3DownloadButton")
 
-                Text("官方 Apache-2.0 授權模型，純 CPU 本機離線辨識（背景畫中畫穩定不閃退），模型目錄已排除 iCloud 備份。")
+                Text("下載後不連網也能語音打字，不佔 iCloud 備份空間。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+                if developerMode {
+                    Text("Qwen3-ASR 0.6B · Apache-2.0 · 純 CPU · 6 檔 SHA-256")
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                }
 
             case let .downloading(progress, currentFile, completedBytes, totalBytes):
                 VStack(alignment: .leading, spacing: 8) {
@@ -865,11 +925,13 @@ private struct Qwen3ASRModelCardSection: View {
                     }
                     ProgressView(value: min(max(progress, 0), 1))
                         .progressViewStyle(.linear)
-                    Text("目前檔案：\(currentFile)")
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                    if developerMode {
+                        Text("目前檔案：\(currentFile)")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
                 }
                 .padding(.vertical, 2)
 
@@ -885,11 +947,13 @@ private struct Qwen3ASRModelCardSection: View {
                 HStack(spacing: 10) {
                     ProgressView()
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("正在驗證檔案完整性（SHA-256）")
+                        Text(developerMode ? "正在驗證檔案完整性（SHA-256）" : "正在檢查下載的檔案")
                             .font(.subheadline.weight(.semibold))
-                        Text(currentFile)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
+                        if developerMode {
+                            Text(currentFile)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
                 .padding(.vertical, 2)
@@ -908,10 +972,12 @@ private struct Qwen3ASRModelCardSection: View {
                         .font(.title3)
                         .foregroundStyle(.green)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Qwen3-ASR 0.6B 已就緒（Apache-2.0 · 離線）")
+                        Text(developerMode ? "Qwen3-ASR 0.6B 已就緒（Apache-2.0 · 離線）" : "離線語音模型已就緒")
                             .font(.subheadline.weight(.semibold))
                             .accessibilityIdentifier("qwen3ModelReadyLabel")
-                        Text(String(format: "已通過 6 檔 SHA-256 校驗 · 佔用 %.0f MB（不備份至 iCloud）", Double(totalBytes) / 1_048_576.0))
+                        Text(developerMode
+                             ? String(format: "已通過 6 檔 SHA-256 校驗 · 佔用 %.0f MB（不備份至 iCloud）", Double(totalBytes) / 1_048_576.0)
+                             : String(format: "佔用 %.0f MB，不佔 iCloud 備份空間", Double(totalBytes) / 1_048_576.0))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -937,7 +1003,7 @@ private struct Qwen3ASRModelCardSection: View {
                 Button {
                     manager.startDownload()
                 } label: {
-                    Label("重新下載 Qwen3-ASR 0.6B（~940 MB，自動續傳）", systemImage: "arrow.clockwise.circle.fill")
+                    Label("重新下載離線語音模型（約 940 MB，自動續傳）", systemImage: "arrow.clockwise.circle.fill")
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 4)

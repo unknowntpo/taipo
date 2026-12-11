@@ -37,19 +37,29 @@ private func makeToggleableSession(wholeSentence: Bool) throws -> (CompositionSe
 }
 
 @Suite struct Key2TextSessionTests {
-    @Test("KX9: the Key2Text switch defaults to off and round-trips through a preferences domain")
+    // Spec 050 MB2: v0.1.0-beta ships Key2Text inside the app, so the switch defaults to on (was off in Spec 043).
+    @Test("MB2: the Key2Text switch defaults to on; an explicit false stays off")
+    func switchDefaultsOn() throws {
+        let (defaults, suite) = try TestDefaults.make()
+        defer { TestDefaults.remove(suite) }
+        #expect(Key2TextSettings.isEnabled(in: defaults) == true)
+        defaults.set(false, forKey: Key2TextSettings.enabledKey)
+        #expect(Key2TextSettings.isEnabled(in: defaults) == false)
+    }
+
+    @Test("KX9: the Key2Text switch defaults to on (Spec 050) and round-trips through a preferences domain")
     func switchRoundTrip() throws {
         let (defaults, suite) = try TestDefaults.make()
         defer { TestDefaults.remove(suite) }
-        #expect(Key2TextSettings.isEnabled(in: defaults) == false)
+        #expect(Key2TextSettings.isEnabled(in: defaults) == true)
         Key2TextSettings.setEnabled(true, in: defaults)
         #expect(Key2TextSettings.isEnabled(in: defaults) == true)
         #expect(defaults.object(forKey: "typingExperimentalKey2Text") as? Bool == true)
         Key2TextSettings.setEnabled(false, in: defaults)
         #expect(Key2TextSettings.isEnabled(in: defaults) == false)
-        // A wrong type means the default.
+        // A wrong type means the default (on since v0.1.0-beta).
         defaults.set("yes", forKey: Key2TextSettings.enabledKey)
-        #expect(Key2TextSettings.isEnabled(in: defaults) == false)
+        #expect(Key2TextSettings.isEnabled(in: defaults) == true)
     }
 
     @Test("KX10: insertGenerated puts the text first as one generated segment over the buffer, infers .en for pure ASCII alnum and .zh otherwise, and Enter commits it")

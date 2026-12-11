@@ -665,6 +665,51 @@ private func scriptClient(_ body: String, firstTimeout: TimeInterval) throws -> 
             == "/tmp/home/Library/Application Support/Taipo/models/key2text-int4")
     }
 
+    /// Writes a complete (empty-file) model folder at `dir`.
+    private func fillModel(_ dir: URL) throws {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for name in Key2TextModelFiles.all { try Data().write(to: dir.appendingPathComponent(name)) }
+    }
+
+    @Test("MB1: resolveDirectory prefers a complete user folder, then the bundled copy, else the user folder")
+    func resolveDirectoryOrder() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("k2t-resolve-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let home = root.appendingPathComponent("home")
+        let app = root.appendingPathComponent("Taipo.app")
+        let user = Key2TextModelFiles.defaultDirectory(home: home)
+        let bundled = Key2TextModelFiles.bundledDirectory(appBundle: app)
+        #expect(bundled.path == app.path + "/Contents/Resources/models/key2text-int4")
+        // (c) neither complete: the user folder, so the missing-file message names it.
+        #expect(Key2TextModelFiles.resolveDirectory(home: home, appBundle: app) == user)
+        #expect(Key2TextModelFiles.resolveDirectory(home: home, appBundle: nil) == user)
+        // (b) only the bundled copy is complete.
+        try fillModel(bundled)
+        #expect(Key2TextModelFiles.resolveDirectory(home: home, appBundle: app) == bundled)
+        // (b) an incomplete user folder does not hide the bundled copy.
+        try FileManager.default.createDirectory(at: user, withIntermediateDirectories: true)
+        try Data().write(to: user.appendingPathComponent(Key2TextModelFiles.config))
+        #expect(Key2TextModelFiles.resolveDirectory(home: home, appBundle: app) == bundled)
+        // (a) a complete user folder wins over the bundled copy.
+        try fillModel(user)
+        #expect(Key2TextModelFiles.resolveDirectory(home: home, appBundle: app) == user)
+    }
+
+    @Test("MB1: resolveDirectory tries app bundles in order and skips incomplete ones")
+    func resolveDirectoryBundleOrder() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("k2t-resolve2-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let home = root.appendingPathComponent("home")
+        let installed = root.appendingPathComponent("Input Methods/Taipo.app")
+        let embedded = root.appendingPathComponent("Taipo.app/Contents/Resources/TaipoIME.app")
+        try fillModel(Key2TextModelFiles.bundledDirectory(appBundle: embedded))
+        #expect(Key2TextModelFiles.resolveDirectory(home: home, appBundles: [installed, embedded])
+            == Key2TextModelFiles.bundledDirectory(appBundle: embedded))
+        try fillModel(Key2TextModelFiles.bundledDirectory(appBundle: installed))
+        #expect(Key2TextModelFiles.resolveDirectory(home: home, appBundles: [installed, embedded])
+            == Key2TextModelFiles.bundledDirectory(appBundle: installed))
+    }
+
     @Test("KX42: convertSync returns the helper's response within timeout and coalesces with an identical in-flight request", .timeLimit(.minutes(1)))
     func convertSyncAndCoalesce() throws {
         let script = """

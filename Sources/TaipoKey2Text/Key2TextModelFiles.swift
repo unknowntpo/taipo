@@ -29,6 +29,25 @@ public enum Key2TextModelFiles {
             .appendingPathComponent(folderName, isDirectory: true)
     }
 
+    /// Spec 050 Behavior 1: `<app>/Contents/Resources/models/key2text-int4`, the copy shipped in the release.
+    public static func bundledDirectory(appBundle: URL) -> URL {
+        appBundle.appendingPathComponent("Contents/Resources/models", isDirectory: true)
+            .appendingPathComponent(folderName, isDirectory: true)
+    }
+
+    /// Spec 050 Behavior 1: the first complete model folder among the user folder (so a model the
+    /// user installs always wins) and the bundled copies of `appBundles`, in order. When none is
+    /// complete, the user folder, so missing-file messages name the folder the user can fill.
+    public static func resolveDirectory(home: URL? = nil, appBundles: [URL]) -> URL {
+        let user = defaultDirectory(home: home)
+        let candidates = [user] + appBundles.map(bundledDirectory(appBundle:))
+        return candidates.first { missing(in: $0).isEmpty } ?? user
+    }
+
+    public static func resolveDirectory(home: URL? = nil, appBundle: URL?) -> URL {
+        resolveDirectory(home: home, appBundles: appBundle.map { [$0] } ?? [])
+    }
+
     /// The names of the files missing from `directory`, in `all` order.
     public static func missing(in directory: URL) -> [String] {
         all.filter { !FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path) }

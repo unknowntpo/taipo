@@ -182,7 +182,7 @@ private struct LiveVoicePanelView: View {
                     ProgressView()
                         .controlSize(.small)
                         .tint(palette.accentForeground)
-                    Text("Qwen3-ASR 辨識中…")
+                    Text("本地語音辨識中…")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.primary)
                         .accessibilityIdentifier("voiceBanner")
@@ -225,7 +225,7 @@ private struct LiveVoicePanelView: View {
                             ProgressView()
                                 .controlSize(.regular)
                                 .tint(palette.accentForeground)
-                            Text("Qwen3-ASR 辨識中…")
+                            Text("本地語音辨識中…")
                                 .font(.system(size: 15.5, weight: .medium))
                                 .foregroundStyle(.secondary)
                         } else {
@@ -299,7 +299,7 @@ private struct LiveVoicePanelView: View {
                             ProgressView()
                                 .controlSize(.small)
                                 .tint(.white)
-                            Text("Qwen3-ASR 辨識中…")
+                            Text("本地語音辨識中…")
                                 .font(.system(size: 16, weight: .semibold))
                         } else {
                             Image(systemName: "stop.fill")
@@ -323,7 +323,7 @@ private struct LiveVoicePanelView: View {
                 }
                 .buttonStyle(CandidatePillButtonStyle())
                 .disabled(isRecognizing)
-                .accessibilityLabel(isRecognizing ? "Qwen3-ASR 辨識中" : "錄音中，按停完成並輸入")
+                .accessibilityLabel(isRecognizing ? "本地語音辨識中" : "錄音中，按停完成並輸入")
                 .accessibilityIdentifier("voiceKey")
             }
             .frame(height: 52)
@@ -448,16 +448,18 @@ private struct TopUtilityAndCandidateBar: View {
 
     @ViewBuilder
     private var utilityStrip: some View {
-        // Subtle Taipo v3/v2 badge -> taps toggle compact numeric-only telemetry pill (IV29).
+        // Subtle Taipo badge. Spec 050 Behavior 10: only in Developer Mode does a tap toggle the
+        // compact numeric-only telemetry pill (IV29); otherwise it is a plain label.
         Button { model.toggleTelemetryPill() } label: {
             HStack(spacing: 4) {
                 Circle()
                     .fill(statusDotColor)
                     .frame(width: 6, height: 6)
-                Text(model.showTelemetryPill
+                Text(model.developerModeEnabled && model.showTelemetryPill
                      ? model.telemetryCompactText
-                     : (model.isSecureInput ? "密碼安全" : (model.isSoftKeyV3UI ? "Taipo v3" : "Taipo v2")))
-                    .font(.system(size: 11.5, weight: .medium, design: model.showTelemetryPill ? .monospaced : .default))
+                     : (model.isSecureInput ? "密碼安全"
+                        : (model.developerModeEnabled ? (model.isSoftKeyV3UI ? "Taipo v3" : "Taipo v2") : "Taipo")))
+                    .font(.system(size: 11.5, weight: .medium, design: model.developerModeEnabled && model.showTelemetryPill ? .monospaced : .default))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
@@ -466,6 +468,7 @@ private struct TopUtilityAndCandidateBar: View {
             .background(palette.pillBackground, in: Capsule())
         }
         .buttonStyle(.plain)
+        .allowsHitTesting(model.developerModeEnabled)
         .accessibilityIdentifier("telemetryBadge")
 
         if !model.status.isEmpty {

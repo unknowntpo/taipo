@@ -64,6 +64,7 @@ bundle_resources "$APP"
 swift scripts/make-icon.swift "$APP/Contents/Resources/taipo.tiff"
 cp "$PRODUCTS/TaipoSettingsApp" "$SETTINGS/Contents/MacOS/Taipo"
 cp Packaging/Settings-Info.plist "$SETTINGS/Contents/Info.plist"
+scripts/make-app-icon.sh "$SETTINGS/Contents/Resources/AppIcon.icns"  # Spec 050 Behavior 6
 bundle_resources "$SETTINGS"
 for app in "$APP" "$SETTINGS"; do
   plutil -lint "$app/Contents/Info.plist" >/dev/null

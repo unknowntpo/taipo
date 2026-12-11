@@ -4,7 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Taipo | 全本機端到端中英混打與雙語語音輸入法</title>
-  <meta name="description" content="Taipo 是專為 macOS Apple Silicon 打造的端到端中英混打與本機雙語語音輸入法。大千注音與英文零切換，100% 離線，密碼欄作業系統層級零記錄。">
+  <meta name="description" content="Taipo macOS v0.1.0-beta 公測版開放下載：專為台灣打造的本地 AI 整句選字中英混打與離線雙語語音輸入法。大千注音與英文零切換，零上傳保護隱私，打字永久免費。">
+  <link rel="canonical" href="https://taipo.dev/">
   <link rel="icon" type="image/svg+xml" href="assets/taipo-mark.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -22,10 +23,11 @@
       </a>
 
       <nav class="site-nav" aria-label="Primary">
+        <a href="#download" data-i18n="nav_download">公測下載</a>
         <a href="#pillars" data-i18n="nav_pillars">核心設計</a>
         <a href="#metrics" data-i18n="nav_metrics">實測數據</a>
         <a href="#architecture" data-i18n="nav_arch">系統架構</a>
-        <a href="#install" data-i18n="nav_install">下載與常見問題</a>
+        <a href="#install" data-i18n="nav_install">原始碼與常見問題</a>
       </nav>
 
       <div class="header-actions">
@@ -44,7 +46,7 @@
           </svg>
         </button>
 
-        <a class="btn btn-primary btn-sm header-cta" href="https://github.com/unknowntpo/taipo" target="_blank" rel="noopener noreferrer" data-i18n="cta_primary">GitHub 搶先體驗</a>
+        <a class="btn btn-primary btn-sm header-cta" href="#download" data-i18n="cta_header">下載公測版</a>
       </div>
     </div>
   </header>
@@ -58,14 +60,15 @@
           <h1 class="hero-title"><span class="title-clause" data-i18n="hero_title_1">越用越懂你，</span><span class="title-clause" data-i18n="hero_title_2">資料永不離開電腦。</span></h1>
           <p class="hero-subtext" data-i18n="hero_subtext">專為台灣打造的端到端中英混打與本機雙語語音輸入法。大千注音與英文零切換，教一次就能記住，完全離線。</p>
           <div class="hero-actions">
-            <a class="btn btn-primary" href="https://github.com/unknowntpo/taipo" target="_blank" rel="noopener noreferrer">
-              <span data-i18n="cta_primary">GitHub 搶先體驗</span>
+            <a class="btn btn-primary" href="https://github.com/unknowntpo/taipo/releases/download/v0.1.0-beta/Taipo-0.1.0-beta-arm64.dmg">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M7 17L17 7M9 7h8v8"></path>
+                <path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 19h14"></path>
               </svg>
+              <span data-i18n="cta_download">下載 macOS 公測版</span>
             </a>
-            <a class="btn btn-secondary" href="#architecture" data-i18n="cta_secondary">架構亮點</a>
+            <a class="btn btn-secondary" href="#download" data-i18n="cta_install_steps">安裝說明</a>
           </div>
+          <p class="hero-beta-meta"><span class="beta-pill">v0.1.0-beta</span> <span data-i18n="hero_beta_meta">Apple Silicon · macOS 14+ · Apple 公證簽章 · 打字永久免費</span></p>
         </div>
 
         <!-- INTERACTIVE MACOS INPUT SHOWCASE -->
@@ -240,6 +243,110 @@
       </div>
     </section>
 
+    <!-- SECTION 1.5: MACOS v0.1.0-beta PUBLIC BETA DOWNLOAD & INSTALL -->
+    <section id="download" class="section section-download">
+      <div class="container">
+        <div class="section-head reveal">
+          <p class="eyebrow" data-i18n="dl_eyebrow">macOS v0.1.0-beta 公測</p>
+          <h2 class="section-title"><span class="title-clause" data-i18n="dl_title_1">macOS 公測版，</span><span class="title-clause" data-i18n="dl_title_2">現在就能下載。</span></h2>
+          <p class="section-lead" data-i18n="dl_lead">一個 .dmg 裝好輸入法與設定 App。內建本地 AI 整句選字預設開啟，零上傳保護隱私。</p>
+        </div>
+
+        <div class="download-grid reveal">
+          <div class="download-card">
+            <div class="download-card-head">
+              <span class="beta-pill">v0.1.0-beta</span>
+              <span class="download-file">Taipo-0.1.0-beta-arm64.dmg</span>
+            </div>
+            <ul class="download-meta" aria-label="Release metadata">
+              <li data-i18n="dl_meta_chip">Apple Silicon（M1–M4）</li>
+              <li>macOS 14+</li>
+              <li data-i18n="dl_meta_notarized">Apple 公證簽章</li>
+              <li>64.7 MB</li>
+            </ul>
+            <div class="download-actions">
+              <a class="btn btn-primary btn-lg" href="https://github.com/unknowntpo/taipo/releases/download/v0.1.0-beta/Taipo-0.1.0-beta-arm64.dmg">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 19h14"></path>
+                </svg>
+                <span data-i18n="cta_download_dmg">下載 .dmg（64.7 MB）</span>
+              </a>
+              <a class="text-link" href="https://github.com/unknowntpo/taipo/releases/tag/v0.1.0-beta" target="_blank" rel="noopener noreferrer">
+                <span data-i18n="dl_release_link">GitHub Release 頁面與更新說明</span>
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M7 17L17 7M9 7h8v8"></path>
+                </svg>
+              </a>
+            </div>
+            <div class="code-box code-box-sha">
+              <div class="code-box-head">
+                <span>SHA-256</span>
+                <button type="button" class="copy-btn" data-copy-target="dmgSha" data-i18n="copy_sha">複製</button>
+              </div>
+              <pre><code id="dmgSha">4268234aab67aca07e3a87b743dd059ada90bec2445cd69deaeb35b27137b13c</code></pre>
+            </div>
+            <p class="download-verify-hint"><span data-i18n="dl_verify_hint">下載後可在終端機核對：</span> <code>shasum -a 256 Taipo-0.1.0-beta-arm64.dmg</code></p>
+          </div>
+
+          <div class="download-steps">
+            <h3 class="download-steps-title" data-i18n="steps_title">三步完成安裝</h3>
+            <ol class="step-list">
+              <li class="step-item">
+                <span class="step-num" aria-hidden="true">1</span>
+                <div>
+                  <p class="step-head" data-i18n="step1_head">打開 .dmg，拖進「應用程式」</p>
+                  <p class="step-desc" data-i18n="step1_desc">下載並打開 Taipo-0.1.0-beta-arm64.dmg，將 Taipo.app 拖進「應用程式」資料夾。</p>
+                </div>
+              </li>
+              <li class="step-item">
+                <span class="step-num" aria-hidden="true">2</span>
+                <div>
+                  <p class="step-head" data-i18n="step2_head">開啟 Taipo，點「安裝 Taipo 輸入法」</p>
+                  <p class="step-desc" data-i18n="step2_desc">設定 App 會把輸入法裝到你的使用者帳號下，不需要終端機或系統管理員密碼。</p>
+                </div>
+              </li>
+              <li class="step-item">
+                <span class="step-num" aria-hidden="true">3</span>
+                <div>
+                  <p class="step-head" data-i18n="step3_head">在「系統設定 → 鍵盤 → 輸入方式」加入 Taipo</p>
+                  <p class="step-desc" data-i18n="step3_desc">按「+」，選「繁體中文」→「Taipo」。內建本地 AI 整句選字預設開啟；若要使用右 Shift 離線語音，在設定 App 的語音區按「下載模型」即可。</p>
+                </div>
+              </li>
+            </ol>
+          </div>
+        </div>
+
+        <div class="beta-terms reveal">
+          <div class="beta-term">
+            <h3 data-i18n="bt1_title">打字永久免費</h3>
+            <p data-i18n="bt1_desc">大千注音與英文混打、本地 AI 整句選字、基本個人學習與隱私保護，永遠免費。</p>
+          </div>
+          <div class="beta-term">
+            <h3 data-i18n="bt2_title">Beta 期間離線語音全功能免費</h3>
+            <p data-i18n="bt2_desc">公測期間，右 Shift 離線語音全功能免費開放體驗。未來正式版推出 Pro 訂閱方案時，會另行公告。</p>
+          </div>
+          <div class="beta-term">
+            <h3 data-i18n="bt3_title">零上傳保護隱私</h3>
+            <p data-i18n="bt3_desc">按鍵與音訊只在你的 Mac 上處理，不上傳任何伺服器。唯一的連網是你主動下載語音模型或檢查更新。</p>
+          </div>
+        </div>
+
+        <div class="beta-footnote reveal">
+          <p class="beta-ios"><span class="status-dot" aria-hidden="true"></span><span data-i18n="ios_status">iOS 版內測中，即將開放公測。</span></p>
+          <p class="beta-contact">
+            <span data-i18n="contact_label">聯絡與社群：</span>
+            <a href="mailto:hello@taipo.dev">hello@taipo.dev</a>
+            <span aria-hidden="true">·</span>
+            <a href="mailto:support@taipo.dev">support@taipo.dev</a>
+            <span aria-hidden="true">·</span>
+            <a href="https://www.threads.net/@taipo.dev" target="_blank" rel="noopener noreferrer">Threads @taipo.dev</a>
+            <span aria-hidden="true">·</span>
+            <a href="https://www.instagram.com/taipo.dev/" target="_blank" rel="noopener noreferrer">Instagram @taipo.dev</a>
+          </p>
+        </div>
+      </div>
+    </section>
+
     <!-- SECTION 2: THREE DIFFERENTIATING PILLARS (ASYMMETRIC 7+5 / 12 EDITORIAL GRID) -->
     <section id="pillars" class="section section-pillars">
       <div class="container">
@@ -363,14 +470,14 @@
         <div class="section-head reveal">
           <p class="eyebrow" data-i18n="arch_eyebrow">系統架構與隔離邊界</p>
           <h2 class="section-title"><span class="title-clause" data-i18n="arch_title_1">純 Swift 輸入法核心，</span><span class="title-clause"><span class="title-phrase" data-i18n="arch_title_2a">將模型推論</span><span class="title-phrase" data-i18n="arch_title_2b">完全隔離在程序之外。</span></span></h2>
-          <p class="section-lead" data-i18n="arch_lead">macOS 輸入法掛載在系統層級，穩定性與記憶體上限絕不能與大型推論引擎綁死。Taipo 將 ML 框架全數移出主程序，透過清晰邊界控管故障與隱私。</p>
+          <p class="section-lead" data-i18n="arch_lead">macOS 輸入法掛載在系統層級，穩定性與記憶體上限絕不能與大型推論引擎綁死。Taipo 將 CoreML 與 MLX 推論全數移出主程序，透過清晰邊界控管故障與隱私。</p>
         </div>
 
         <div class="arch-board reveal">
           <div class="arch-svg-wrap">
             <svg class="arch-svg" viewBox="0 0 1020 395" role="img" aria-labelledby="archSvgTitle archSvgDesc">
               <title id="archSvgTitle">Taipo macOS Process Isolation Architecture</title>
-              <desc id="archSvgDesc">macOS App connects to Pure Swift Taipo IME with zero ML framework linkage, communicating across a strict process boundary to isolated CoreML Key2Text Helper and MLX Voice Helper, alongside a Secure Input guarded Local Private Memory.</desc>
+              <desc id="archSvgDesc">macOS App connects to Pure Swift Taipo IME with zero CoreML or MLX linkage, communicating across a strict process boundary to isolated CoreML Key2Text Helper and MLX Voice Helper, alongside a Secure Input guarded Local Private Memory.</desc>
 
               <defs>
                 <marker id="arrowHead" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
@@ -435,7 +542,7 @@
 
           <div class="arch-notes">
             <div class="arch-note-item">
-              <h3 data-i18n="an1_title">主程序零 ML 依賴</h3>
+              <h3 data-i18n="an1_title">主程序隔離 CoreML / MLX</h3>
               <p data-i18n="an1_desc">Taipo 輸入法主程序以純 Swift 建置，不連結 CoreML 或 MLX。即使模型子程序重啟或記憶體回收，使用者打字與切換焦點依然穩定不卡死。</p>
             </div>
             <div class="arch-note-item">
@@ -444,7 +551,7 @@
             </div>
             <div class="arch-note-item">
               <h3 data-i18n="an3_title">跨平台務實路線</h3>
-              <p data-i18n="an3_desc">macOS 端已實裝完整本機打字與雙語語音；iOS 鍵盤目前開發中，從第一天就針對行動端嚴格記憶體上限規劃輕量架構。</p>
+              <p data-i18n="an3_desc">macOS 端已開放 v0.1.0-beta 公測，包含完整本機打字與雙語語音；iOS 版內測中，從第一天就針對行動端嚴格記憶體上限規劃輕量架構。</p>
             </div>
           </div>
         </div>
@@ -455,8 +562,8 @@
     <section id="install" class="section section-install">
       <div class="container install-grid">
         <div class="install-left reveal">
-          <h2 class="section-title"><span class="title-clause" data-i18n="install_title_1">在 Apple Silicon Mac 上</span><span class="title-clause" data-i18n="install_title_2">立即試用</span></h2>
-          <p class="section-lead" data-i18n="install_lead">Taipo 目前支援 Apple Silicon Mac（macOS 14 以上），開源客戶端可直接從原始碼建置安裝；iOS 鍵盤正持續開發中。</p>
+          <h2 class="section-title"><span class="title-clause" data-i18n="install_title_1">想自己審計？</span><span class="title-clause" data-i18n="install_title_2">從原始碼建置。</span></h2>
+          <p class="section-lead" data-i18n="install_lead">一般使用者請直接下載上方的公證版 .dmg。客戶端以 Apache-2.0 開源，也能自行從原始碼建置；自行建置版不含私有模型權重。</p>
 
           <dl class="req-list">
             <div>
@@ -469,14 +576,14 @@
             </div>
             <div>
               <dt data-i18n="req_status_label">平台進度</dt>
-              <dd data-i18n="req_status_val">macOS 搶先體驗中 / iOS 開發中</dd>
+              <dd data-i18n="req_status_val">macOS v0.1.0-beta 公測中 / iOS 內測中</dd>
             </div>
           </dl>
 
           <div class="code-box">
             <div class="code-box-head">
               <span>Terminal</span>
-              <button type="button" class="copy-btn" id="copyCmdBtn" data-i18n="copy_btn">複製指令</button>
+              <button type="button" class="copy-btn" data-copy-target="installCmd" data-i18n="copy_btn">複製指令</button>
             </div>
             <pre><code id="installCmd">git clone https://github.com/unknowntpo/taipo.git
 cd taipo
@@ -485,8 +592,8 @@ scripts/install-ime.sh</code></pre>
           </div>
 
           <div class="install-cta-row">
-            <a class="btn btn-primary" href="https://github.com/unknowntpo/taipo" target="_blank" rel="noopener noreferrer">
-              <span data-i18n="cta_primary">GitHub 搶先體驗</span>
+            <a class="btn btn-secondary" href="https://github.com/unknowntpo/taipo" target="_blank" rel="noopener noreferrer">
+              <span data-i18n="cta_primary">GitHub 原始碼</span>
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M7 17L17 7M9 7h8v8"></path>
               </svg>
@@ -516,7 +623,7 @@ scripts/install-ime.sh</code></pre>
                   <path d="M6 9l6 6 6-6"></path>
                 </svg>
               </summary>
-              <p data-i18n="a2">所有打字解碼、語音辨識與個人化紀錄都在你的 Mac 上完成，按鍵與音訊傳送至雲端的位元組數為 0 bytes。唯一的網路連線是你主動在設定 App 按下下載本機語音模型時發生。</p>
+              <p data-i18n="a2">所有整句選字、語音辨識與個人化紀錄都在你的 Mac 上完成，按鍵與音訊傳送至雲端的位元組數為 0 bytes。只有你主動在設定 App 按「下載模型」或「檢查更新」時才會連網。</p>
             </details>
 
             <details class="faq-item">
@@ -536,7 +643,7 @@ scripts/install-ime.sh</code></pre>
                   <path d="M6 9l6 6 6-6"></path>
                 </svg>
               </summary>
-              <p data-i18n="a4">目前正式支援 Apple Silicon Mac（macOS 14 以上），以善用統一記憶體與 CoreML / MLX 加速。iOS 鍵盤目前正在開發中，目標在行動端嚴格記憶體限制下提供同樣離線且具隱私保護的輸入體驗。</p>
+              <p data-i18n="a4">macOS 公測版支援 Apple Silicon Mac（M1–M4，macOS 14 以上），不支援 Intel Mac。iOS 版內測中，即將開放公測。</p>
             </details>
           </div>
         </div>
@@ -551,7 +658,11 @@ scripts/install-ime.sh</code></pre>
         <span class="footer-tagline" data-i18n="footer_tagline">Taipo · 專為台灣打造的純本機中英混打與語音輸入法</span>
       </div>
       <div class="footer-links">
+        <a href="https://github.com/unknowntpo/taipo/releases/tag/v0.1.0-beta" target="_blank" rel="noopener noreferrer">v0.1.0-beta</a>
         <a href="https://github.com/unknowntpo/taipo" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="mailto:hello@taipo.dev">hello@taipo.dev</a>
+        <a href="https://www.threads.net/@taipo.dev" target="_blank" rel="noopener noreferrer">Threads</a>
+        <a href="https://www.instagram.com/taipo.dev/" target="_blank" rel="noopener noreferrer">Instagram</a>
         <a href="https://github.com/unknowntpo/taipo/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Apache-2.0</a>
         <a href="#architecture" data-i18n="nav_arch">系統架構</a>
       </div>

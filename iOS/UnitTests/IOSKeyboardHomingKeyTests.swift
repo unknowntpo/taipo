@@ -89,4 +89,29 @@ final class IOSKeyboardHomingKeyTests: XCTestCase {
     private func kind(_ key: Character?, haptics: Bool, homing: Bool) -> IOSKeyHapticKind {
         IOSKeyboardHomingKey.hapticKind(for: key, hapticsEnabled: haptics, homingHapticsEnabled: homing)
     }
+
+    /// Spec 050 MB11: Developer Mode defaults off, persists, and leaves every other default unchanged.
+    func testDeveloperModeDefaultsOffAndPersists() throws {
+        let suiteName = "IOSDeveloperModeTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings = IOSKey2TextSettings(defaults: defaults)
+        XCTAssertEqual(IOSKey2TextSettings.Keys.developerModeEnabled, "ios.developerModeEnabled")
+        XCTAssertFalse(settings.developerModeEnabled)
+        defaults.set("yes", forKey: IOSKey2TextSettings.Keys.developerModeEnabled)
+        XCTAssertFalse(settings.developerModeEnabled)
+        settings.developerModeEnabled = true
+        XCTAssertTrue(IOSKey2TextSettings(defaults: defaults).developerModeEnabled)
+        settings.developerModeEnabled = false
+        XCTAssertFalse(IOSKey2TextSettings(defaults: defaults).developerModeEnabled)
+
+        XCTAssertTrue(settings.key2textEnabled)
+        XCTAssertEqual(settings.key2textBeamSize, 1)
+        XCTAssertTrue(settings.hapticsEnabled)
+        XCTAssertTrue(settings.homingHapticsEnabled)
+        XCTAssertEqual(settings.keycapLegendMode, .staticDualColor)
+        XCTAssertTrue(settings.invisibleTouchEnabled)
+        XCTAssertTrue(settings.gripCalibrationEnabled)
+    }
 }

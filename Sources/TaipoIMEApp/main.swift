@@ -63,7 +63,7 @@ enum Key2TextState {
             guard client == nil else { return }
             client = Key2TextHelperClient(configuration: .init(
                 executableURL: Key2TextSettings.bundledExecutableURL(appBundle: Bundle.main.bundleURL),
-                modelDirectory: Key2TextModelFiles.defaultDirectory()))
+                modelDirectory: Key2TextModelFiles.resolveDirectory(appBundle: Bundle.main.bundleURL)))
             log.notice("key2text on")
         } else if let current = client {
             current.shutdown()

@@ -933,7 +933,7 @@ private func makeFastLexicon(in dir: URL) throws -> Lexicon {
         let deinitBody = stripLineComments(try Self.extractBraceBody(in: settings, after: "deinit"))
         #expect(deinitBody.contains("removeObserver("), "SettingsModel.deinit must remove notification observers")
 
-        let learnSection = stripLineComments(try Self.extractBraceBody(in: settings, after: "Section(\"學習\")"))
+        let learnSection = stripLineComments(try Self.extractBraceBody(in: settings, after: "Section(\"個人常用詞\")"))
         let refreshButtonBody = try Self.extractBraceBody(in: learnSection, after: "Button(\"重新整理\")")
         #expect(refreshButtonBody.contains("model.refreshPersonalMemory()"), "Manual refresh button must call model.refreshPersonalMemory()")
     }
