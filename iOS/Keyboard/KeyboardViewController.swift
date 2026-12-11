@@ -103,15 +103,34 @@ final class KeyboardViewController: UIInputViewController {
 /// `UITextDocumentProxy` as Taipo's `TextTarget`.
 final class ProxyTarget: TextTarget {
     private let proxy: () -> UITextDocumentProxy
+    var onWillMutate: (() -> Void)?
+    var onDidMutate: (() -> Void)?
+
     init(proxy: @escaping () -> UITextDocumentProxy) { self.proxy = proxy }
 
-    func insert(_ string: String) { proxy().insertText(string) }
-    func setMarked(_ string: String) {
-        proxy().setMarkedText(string, selectedRange: NSRange(location: (string as NSString).length, length: 0))
+    private func performMutation(_ body: (UITextDocumentProxy) -> Void) {
+        onWillMutate?()
+        defer { onDidMutate?() }
+        body(proxy())
     }
-    func unmark() { proxy().unmarkText() }
-    func deleteBackward() { proxy().deleteBackward() }
-    func moveCursor(by offset: Int) { proxy().adjustTextPosition(byCharacterOffset: offset) }
+
+    func insert(_ string: String) {
+        performMutation { $0.insertText(string) }
+    }
+    func setMarked(_ string: String) {
+        performMutation {
+            $0.setMarkedText(string, selectedRange: NSRange(location: (string as NSString).length, length: 0))
+        }
+    }
+    func unmark() {
+        performMutation { $0.unmarkText() }
+    }
+    func deleteBackward() {
+        performMutation { $0.deleteBackward() }
+    }
+    func moveCursor(by offset: Int) {
+        performMutation { $0.adjustTextPosition(byCharacterOffset: offset) }
+    }
 }
 
 enum KeyboardPage: Equatable {
@@ -155,6 +174,8 @@ final class KeyboardModel: ObservableObject {
     @Published private(set) var invisibleTouchEnabled: Bool = true
     /// Tier 1 online two-thumb EWMA grip-offset calibration toggle (defaults to `true`).
     @Published private(set) var gripCalibrationEnabled: Bool = true
+    /// Mirrors `IOSKey2TextSettings.homingHapticsEnabled` (F ㄑ / J ㄨ bump + keycap ridge).
+    @Published private(set) var homingHapticsEnabled: Bool = true
     /// Scheme A+B visual-lead state on the Zhuyin mixed-input board (never interrupts Key2Text v2.0).
     @Published private(set) var keycapVisualLead: KeycapVisualLead = .zhuyin
     @Published private(set) var isEnglishLeadManual = false
@@ -163,6 +184,9 @@ final class KeyboardModel: ObservableObject {
     @Published private(set) var engineState: IOSKey2TextEngineState = .unloaded
     @Published private(set) var lastLatencyMs: Double = 0
     @Published private(set) var lastFootprintMiB: Double = 0
+    @Published private(set) var supportsSoftKeyMix: Bool = false
+    @Published private(set) var bundledSupportsSoftKeyMix: Bool = false
+    @Published private(set) var lastSoftKeyCount: Int = 0
     @Published private(set) var key2TextEnabled: Bool = true
     @Published private(set) var beamSize: Int = 1
 
@@ -175,23 +199,45 @@ final class KeyboardModel: ObservableObject {
     private var lastShiftTapTime: TimeInterval = 0
     private var pageBeforeSecureInput: KeyboardPage?
     private var lightHaptic: UIImpactFeedbackGenerator?
+    /// Crisp homing-bump generator for F (ㄑ) / J (ㄨ), kept prepared to avoid Taptic latency.
+    private var rigidHaptic: UIImpactFeedbackGenerator?
     /// Transient in-memory trailing ASCII letters typed on the 26-key English board for
     /// zero-IPC `InvisibleTouchResolver` (.englishOnly) context. Cleared on delimiter/page/host change
     /// and never populated or used in Secure Input.
     private var englishTypingPrefix = ""
     /// Tier 1 online two-thumb EWMA grip-offset calibrator (numeric floats only, zero user text).
     private var touchCalibrator = TouchOffsetCalibrator()
+    /// 1:1 synchronized layout-agnostic Top-3 soft key buffer for SoftKeyMix Key2Text models.
+    private var spatialTouchBuffer = SpatialTouchBuffer()
+    /// Suppresses self-triggered `textDidChange -> hostChanged()` callbacks caused by our own proxy writes.
+    private var hostChangeGuard = HostTextChangeGuard()
     private var unpersistedCalibrationUpdates = 0
     private var knownCalibrationResetGeneration = 0
+    /// Keystroke-driven settings refresh (at most once per 0.35 s) for instant Host App toggles.
+    private var settingsReloadThrottle = IOSSettingsReloadThrottle()
     private var voiceRecordingStartedAt: Date?
     private static let calibrationPersistStride = 5
 
     init(controller: KeyboardViewController, notifier: DarwinNotifier) {
         self.controller = controller
         target = ProxyTarget(proxy: { [unowned controller] in controller.textDocumentProxy })
+        bundledSupportsSoftKeyMix = IOSKey2TextEngine.bundledModelDeclaresSoftKeyMix()
         knownCalibrationResetGeneration = key2TextSettings.gripCalibrationResetGeneration
         touchCalibrator = TouchOffsetCalibrator(snapshot: key2TextSettings.readGripCalibrationSnapshot())
         reloadSettings()
+        target.onWillMutate = { [weak self] in
+            MainActor.assumeIsolated {
+                self?.hostChangeGuard.beginSelfMutation(now: ProcessInfo.processInfo.systemUptime)
+            }
+        }
+        target.onDidMutate = { [weak self] in
+            MainActor.assumeIsolated {
+                self?.hostChangeGuard.endSelfMutation(
+                    now: ProcessInfo.processInfo.systemUptime,
+                    buffer: self?.bridge?.session.buffer ?? ""
+                )
+            }
+        }
         do {
             let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             let lexicon: Lexicon
@@ -238,6 +284,7 @@ final class KeyboardModel: ObservableObject {
             commitComposition: { [weak self] in
                 self?.finishKey2TextBeforeCommitIfNeeded(for: .enter)
                 self?.bridge?.commitComposition()
+                self?.spatialTouchBuffer.clear()
                 self?.update()
             }),
             memory: KeyboardModel.voiceMemory)
@@ -260,16 +307,32 @@ final class KeyboardModel: ObservableObject {
             && !Self.key2TextEngine.isHeldByMemoryWarning
     }
 
+    /// True when a SoftKeyMix-capable Key2Text encoder is loaded and active for the current composition.
+    /// In this mode, `InvisibleTouchResolver` single-syllable prior rewriting is bypassed so
+    /// Key2Text receives the calibrated geometric nearest key paired 1:1 with its Top-3 soft key.
+    var isSoftKeyMixActive: Bool {
+        isKey2TextActive && Self.key2TextEngine.supportsSoftKeyMix
+    }
+
+    /// True when UI labels should reflect Key2Text v3 soft-key mode (confirmed load or bundled config).
+    /// Runtime soft-key dispatch still strictly uses `isSoftKeyMixActive` (confirmed load only).
+    var isSoftKeyV3UI: Bool {
+        supportsSoftKeyMix || bundledSupportsSoftKeyMix
+    }
+
     var telemetryCompactText: String {
         let mb = lastFootprintMiB > 0 ? lastFootprintMiB : iosPhysFootprintMiB()
+        let versionTag = isSoftKeyV3UI ? "v3" : "v2"
         if !key2TextEnabled {
             return String(format: "規則 · %.0fMB", mb)
         }
         switch engineState {
+        case .ready where lastLatencyMs > 0 && supportsSoftKeyMix:
+            return String(format: "%.0fms · %.0fMB · B%d · 軟%d", lastLatencyMs, mb, beamSize, lastSoftKeyCount)
         case .ready where lastLatencyMs > 0:
             return String(format: "%.0fms · %.0fMB · B%d", lastLatencyMs, mb, beamSize)
         case .ready:
-            return String(format: "v2就緒 · %.0fMB", mb)
+            return String(format: "%@就緒 · %.0fMB", versionTag, mb)
         case .loading:
             return "載入中…"
         case .memoryWarning:
@@ -277,7 +340,7 @@ final class KeyboardModel: ObservableObject {
         case .missingModel:
             return "規則備援"
         case .unloaded:
-            return String(format: "v2待命 · %.0fMB", mb)
+            return String(format: "%@待命 · %.0fMB", versionTag, mb)
         case .fallback, .disabled:
             return String(format: "規則 · %.0fMB", mb)
         }
@@ -286,8 +349,11 @@ final class KeyboardModel: ObservableObject {
     // MARK: - Key Input
 
     /// Resolves a coordinate touch `(x, y)` on the 4-row Zhuyin grid using Tier 1 grip-offset
-    /// compensation followed by Spatial-LM invisible touch-target resizing (both strictly bypassed
-    /// in Secure Input or when disabled).
+    /// compensation followed by either:
+    /// - SoftKeyMix mode (`isSoftKeyMixActive`): calibrated geometric nearest key + layout-agnostic
+    ///   Top-3 `Key2TextSoftKey` (bypassing `InvisibleTouchResolver` prior rewrite to prevent double override).
+    /// - Discrete v2.0 mode (`!isSoftKeyMixActive`): existing `InvisibleTouchResolver` unchanged.
+    /// Both adaptations are strictly bypassed in Secure Input.
     func resolveZhuyinTouch(
         x: Double,
         y: Double,
@@ -295,43 +361,22 @@ final class KeyboardModel: ObservableObject {
         keyboardWidth: Double
     ) -> TouchResolution? {
         syncSecureInputState()
-        let unitKeyWidth = keys.first?.frame.width ?? GboardZhuyinGeometry.unitKeyWidth(forKeyboardWidth: keyboardWidth)
-        let keyHeight = keys.first?.frame.height ?? GboardZhuyinGeometry.keyHeight
-        let effectivePoint: (x: Double, y: Double)
-        if gripCalibrationEnabled && !isSecureInput {
-            effectivePoint = touchCalibrator.compensatedPoint(
-                x: x,
-                y: y,
-                keyboardWidth: keyboardWidth,
-                unitKeyWidth: unitKeyWidth,
-                keyHeight: keyHeight,
-                isSecureInput: isSecureInput
-            )
-        } else {
-            effectivePoint = (x: x, y: y)
+        guard let resolved = SpatialTouchNormalizer.resolveZhuyinTouch(
+            x: x,
+            y: y,
+            keys: keys,
+            keyboardWidth: keyboardWidth,
+            rawBuffer: bridge?.session.buffer ?? "",
+            calibrator: touchCalibrator,
+            gripCalibrationEnabled: gripCalibrationEnabled,
+            resolver: Self.cachedTouchResolver,
+            invisibleTouchEnabled: invisibleTouchEnabled,
+            supportsSoftKeyMix: isSoftKeyMixActive,
+            isSecureInput: isSecureInput
+        ) else {
+            return nil
         }
 
-        let bypassAdaptation = isSecureInput || !invisibleTouchEnabled
-        let resolved: TouchResolution?
-        if let resolver = Self.cachedTouchResolver {
-            resolved = resolver.resolve(
-                x: effectivePoint.x,
-                y: effectivePoint.y,
-                keys: keys,
-                rawBuffer: bridge?.session.buffer ?? "",
-                isSecureInput: bypassAdaptation
-            )
-        } else if let nearest = keys.first(where: { $0.frame.contains(x: effectivePoint.x, y: effectivePoint.y) })
-                    ?? keys.min(by: {
-                        $0.frame.squaredDistanceToEdge(x: effectivePoint.x, y: effectivePoint.y)
-                            < $1.frame.squaredDistanceToEdge(x: effectivePoint.x, y: effectivePoint.y)
-                    }) {
-            resolved = TouchResolution(key: nearest.char, geometricKey: nearest.char, wasAdapted: false)
-        } else {
-            resolved = nil
-        }
-
-        guard let resolved else { return nil }
         return attachCalibrationObservation(
             to: resolved,
             rawX: x,
@@ -347,12 +392,15 @@ final class KeyboardModel: ObservableObject {
         if resolution.wasAdapted && invisibleTouchEnabled && !isSecureInput {
             key2TextSettings.incrementInvisibleTouchRescueCount()
         }
-        press(.char(resolution.key))
+        let softKey = (isSoftKeyMixActive && !isSecureInput) ? resolution.softKey : nil
+        press(.char(resolution.key), softKey: softKey)
     }
 
-    /// Resolves a coordinate touch `(x, y)` on the 3-row 26-key English QWERTY grid using Tier 1
-    /// grip-offset compensation followed by English-only Spatial-LM border rescue (both bypassed
-    /// in Secure Input or when disabled).
+    /// Resolves a coordinate touch `(x, y)` on the 4-row English + Number Row QWERTY grid using
+    /// Tier 1 grip-offset compensation followed by English-only Spatial-LM border rescue (bypassed
+    /// in Secure Input or when disabled). Standalone English page inserts directly into the host
+    /// text field without Key2Text composition, so `supportsSoftKeyMix` stays `false` here while
+    /// mixed English typed on the Zhuyin board feeds `Key2TextSoftKey` directly into Key2Text.
     func resolveEnglishTouch(
         x: Double,
         y: Double,
@@ -360,44 +408,23 @@ final class KeyboardModel: ObservableObject {
         keyboardWidth: Double
     ) -> TouchResolution? {
         syncSecureInputState()
-        let unitKeyWidth = keys.first?.frame.width ?? GboardEnglishGeometry.unitKeyWidth(forKeyboardWidth: keyboardWidth)
-        let keyHeight = keys.first?.frame.height ?? GboardEnglishGeometry.keyHeight
-        let effectivePoint: (x: Double, y: Double)
-        if gripCalibrationEnabled && !isSecureInput {
-            effectivePoint = touchCalibrator.compensatedPoint(
-                x: x,
-                y: y,
-                keyboardWidth: keyboardWidth,
-                unitKeyWidth: unitKeyWidth,
-                keyHeight: keyHeight,
-                isSecureInput: isSecureInput
-            )
-        } else {
-            effectivePoint = (x: x, y: y)
-        }
-
         let bypassAdaptation = isSecureInput || !invisibleTouchEnabled
-        let resolved: TouchResolution?
-        if let resolver = Self.cachedTouchResolver {
-            resolved = resolver.resolve(
-                x: effectivePoint.x,
-                y: effectivePoint.y,
-                keys: keys,
-                rawBuffer: bypassAdaptation ? "" : englishTypingPrefix,
-                isSecureInput: bypassAdaptation,
-                mode: .englishOnly
-            )
-        } else if let nearest = keys.first(where: { $0.frame.contains(x: effectivePoint.x, y: effectivePoint.y) })
-                    ?? keys.min(by: {
-                        $0.frame.squaredDistanceToEdge(x: effectivePoint.x, y: effectivePoint.y)
-                            < $1.frame.squaredDistanceToEdge(x: effectivePoint.x, y: effectivePoint.y)
-                    }) {
-            resolved = TouchResolution(key: nearest.char, geometricKey: nearest.char, wasAdapted: false)
-        } else {
-            resolved = nil
+        guard let resolved = SpatialTouchNormalizer.resolveEnglishTouch(
+            x: x,
+            y: y,
+            keys: keys,
+            keyboardWidth: keyboardWidth,
+            rawBuffer: bypassAdaptation ? "" : englishTypingPrefix,
+            calibrator: touchCalibrator,
+            gripCalibrationEnabled: gripCalibrationEnabled,
+            resolver: Self.cachedTouchResolver,
+            invisibleTouchEnabled: invisibleTouchEnabled,
+            supportsSoftKeyMix: false,
+            isSecureInput: isSecureInput
+        ) else {
+            return nil
         }
 
-        guard let resolved else { return nil }
         return attachCalibrationObservation(
             to: resolved,
             rawX: x,
@@ -420,8 +447,13 @@ final class KeyboardModel: ObservableObject {
         insertDirect(text, resetOneShotShift: true)
     }
 
-    func press(_ key: Key) {
-        triggerHaptic()
+    func press(_ key: Key, softKey: Key2TextSoftKey? = nil) {
+        reloadSettingsIfStale()
+        if case .char(let ch) = key {
+            triggerHaptic(for: ch)
+        } else {
+            triggerHaptic()
+        }
         syncSecureInputState()
 
         switch key {
@@ -435,19 +467,22 @@ final class KeyboardModel: ObservableObject {
             break
         }
 
-        // Secure Input red line: pure ASCII direct pass-through, never Key2Text or composition.
+        // Secure Input red line: pure ASCII direct pass-through, never Key2Text, soft keys, or composition.
         if isSecureInput {
             touchCalibrator.cancelPendingTap()
+            spatialTouchBuffer.clear()
             directPassThrough(key)
             return
         }
 
         guard let bridge else {
+            spatialTouchBuffer.clear()
             directPassThrough(key)
             return
         }
 
-        let wasEmpty = bridge.session.buffer.isEmpty
+        let bufferBefore = bridge.session.buffer
+        let wasEmpty = bufferBefore.isEmpty
         if wasEmpty {
             Self.key2TextEngine.clearMemoryWarningHoldForNextComposition()
         }
@@ -456,9 +491,16 @@ final class KeyboardModel: ObservableObject {
         finishKey2TextBeforeCommitIfNeeded(for: key)
 
         bridge.press(key)
+        spatialTouchBuffer.reconcile(
+            previousBuffer: bufferBefore,
+            currentBuffer: bridge.session.buffer,
+            appendedSoftKey: isSoftKeyMixActive ? softKey : nil,
+            isSecureInput: isSecureInput
+        )
         update()
 
         if bridge.session.buffer.isEmpty {
+            spatialTouchBuffer.clear()
             pauseWork?.cancel()
             Self.key2TextEngine.cancelPending()
             if key != .backspace {
@@ -476,13 +518,15 @@ final class KeyboardModel: ObservableObject {
     }
 
     func pressPunctuation(_ char: Character) {
-        triggerHaptic()
         syncSecureInputState()
         if isSecureInput || activePage != .zhuyin {
+            // Only the direct-insert branch fires here; `press(.punctuation)` fires its own haptic.
+            triggerHaptic()
             confirmPendingCalibrationTap(forcePersist: true)
             if isComposing {
                 finishKey2TextBeforeCommitIfNeeded(for: .enter)
                 bridge?.commitComposition()
+                spatialTouchBuffer.clear()
                 update()
             }
             target.insert(String(char))
@@ -493,11 +537,15 @@ final class KeyboardModel: ObservableObject {
 
     /// Direct character insertion for English QWERTY and Numbers/Symbols sub-layouts.
     func insertDirect(_ text: String, resetOneShotShift: Bool = false) {
-        triggerHaptic()
+        reloadSettingsIfStale()
+        // Homing bumps only exist on letter pages; Numbers/Symbols keep the standard click.
+        let isLetterPage = activePage == .english || activePage == .zhuyin
+        triggerHaptic(for: isLetterPage && text.count == 1 ? text.first : nil)
         syncSecureInputState()
         if isComposing {
             finishKey2TextBeforeCommitIfNeeded(for: .enter)
             bridge?.commitComposition()
+            spatialTouchBuffer.clear()
             update()
         }
         target.insert(text)
@@ -537,6 +585,7 @@ final class KeyboardModel: ObservableObject {
             if isComposing {
                 finishKey2TextBeforeCommitIfNeeded(for: .enter)
                 bridge?.commitComposition()
+                spatialTouchBuffer.clear()
                 update()
             }
             target.insert(" ")
@@ -553,6 +602,7 @@ final class KeyboardModel: ObservableObject {
             if isComposing {
                 finishKey2TextBeforeCommitIfNeeded(for: .enter)
                 bridge?.commitComposition()
+                spatialTouchBuffer.clear()
                 update()
             }
             target.insert("\n")
@@ -565,6 +615,7 @@ final class KeyboardModel: ObservableObject {
         pauseWork?.cancel()
         Self.key2TextEngine.cancelPending()
         bridge?.tapCandidate(index)
+        spatialTouchBuffer.trimLeading(toBuffer: bridge?.session.buffer ?? "", isSecureInput: isSecureInput)
         update()
     }
 
@@ -586,6 +637,7 @@ final class KeyboardModel: ObservableObject {
     // MARK: - Sub-layouts & Controls
 
     func switchPage(_ page: KeyboardPage) {
+        reloadSettingsIfStale()
         triggerHaptic()
         syncSecureInputState()
         confirmPendingCalibrationTap(forcePersist: true)
@@ -597,7 +649,10 @@ final class KeyboardModel: ObservableObject {
         if page != activePage, isComposing {
             finishKey2TextBeforeCommitIfNeeded(for: .enter)
             bridge?.commitComposition()
+            spatialTouchBuffer.clear()
             update()
+        } else if page != activePage {
+            spatialTouchBuffer.clear()
         }
         activePage = page
         if page != .english {
@@ -669,6 +724,7 @@ final class KeyboardModel: ObservableObject {
 
     func appeared() {
         reloadSettings()
+        prepareHaptics()
         syncSecureInputState()
         voice.viewWillAppear()
         voice.refreshStatus()
@@ -679,6 +735,8 @@ final class KeyboardModel: ObservableObject {
     func disappeared() {
         confirmPendingCalibrationTap(forcePersist: true)
         englishTypingPrefix = ""
+        spatialTouchBuffer.clear()
+        hostChangeGuard.reset()
         pauseWork?.cancel()
         Self.key2TextEngine.cancelPending()
         voice.viewDidDisappear()
@@ -695,10 +753,21 @@ final class KeyboardModel: ObservableObject {
     }
 
     func hostChanged() {
+        let secureBefore = isSecureInput
+        syncSecureInputState()
+        let secureChanged = isSecureInput != secureBefore
+        let currentBuffer = bridge?.session.buffer ?? ""
+        if hostChangeGuard.shouldIgnoreHostChange(
+            now: ProcessInfo.processInfo.systemUptime,
+            currentBuffer: currentBuffer,
+            secureInputChanged: secureChanged
+        ) {
+            return
+        }
         touchCalibrator.cancelPendingTap()
         persistCalibrationSnapshotIfNeeded(force: true)
         englishTypingPrefix = ""
-        syncSecureInputState()
+        spatialTouchBuffer.sync(toBuffer: currentBuffer, isSecureInput: isSecureInput)
     }
 
     func handleMemoryWarning() {
@@ -729,7 +798,14 @@ final class KeyboardModel: ObservableObject {
 
                 let input = session.key2TextInput
                 let currentBeam = self.beamSize
-                Self.key2TextEngine.convertAsync(keys: input, beamSize: currentBeam) { [weak self] result in
+                let softKeys = (self.isSoftKeyMixActive && !self.isSecureInput)
+                    ? self.spatialTouchBuffer.softKeys(forKey2TextInput: input, isSecureInput: self.isSecureInput)
+                    : nil
+                Self.key2TextEngine.convertAsync(
+                    keys: input,
+                    softKeys: softKeys,
+                    beamSize: currentBeam
+                ) { [weak self] result in
                     MainActor.assumeIsolated {
                         guard let self, let bridge = self.bridge else { return }
                         if case let .success(conversion) = result, !conversion.candidateTexts.isEmpty {
@@ -759,20 +835,44 @@ final class KeyboardModel: ObservableObject {
 
         pauseWork?.cancel()
         let input = session.key2TextInput
-        if let conversion = Self.key2TextEngine.convertSync(keys: input, beamSize: 1, timeout: 0.25),
+        let softKeys = (isSoftKeyMixActive && !isSecureInput)
+            ? spatialTouchBuffer.softKeys(forKey2TextInput: input, isSecureInput: isSecureInput)
+            : nil
+        if let conversion = Self.key2TextEngine.convertSync(
+            keys: input,
+            softKeys: softKeys,
+            beamSize: 1,
+            timeout: 0.25
+        ),
            !conversion.candidateTexts.isEmpty {
             _ = bridge.insertGenerated(conversion.candidateTexts, ifBuffer: input)
             syncTelemetry()
         }
     }
 
+    /// Cheap keystroke hook: re-reads App Group settings at most once per 0.35 s.
+    private func reloadSettingsIfStale() {
+        if settingsReloadThrottle.shouldReload(now: ProcessInfo.processInfo.systemUptime) {
+            applySettings()
+        }
+    }
+
     private func reloadSettings() {
+        settingsReloadThrottle.markReloaded(now: ProcessInfo.processInfo.systemUptime)
+        applySettings()
+    }
+
+    private func applySettings() {
         let enabled = key2TextSettings.key2textEnabled
         let beam = key2TextSettings.key2textBeamSize
         let legendMode = key2TextSettings.keycapLegendMode
         let invisibleTouch = key2TextSettings.invisibleTouchEnabled
         let gripCalibration = key2TextSettings.gripCalibrationEnabled
         let resetGen = key2TextSettings.gripCalibrationResetGeneration
+        let homingHaptics = key2TextSettings.homingHapticsEnabled
+        if homingHaptics != homingHapticsEnabled {
+            homingHapticsEnabled = homingHaptics
+        }
 
         if enabled != key2TextEnabled {
             key2TextEnabled = enabled
@@ -838,7 +938,8 @@ final class KeyboardModel: ObservableObject {
             key: resolution.key,
             geometricKey: resolution.geometricKey,
             wasAdapted: resolution.wasAdapted,
-            tapObservation: observation
+            tapObservation: observation,
+            softKey: resolution.softKey
         )
     }
 
@@ -885,6 +986,7 @@ final class KeyboardModel: ObservableObject {
         if secureNow {
             touchCalibrator.cancelPendingTap()
             englishTypingPrefix = ""
+            spatialTouchBuffer.clear()
             pauseWork?.cancel()
             Self.key2TextEngine.cancelPending()
             if isComposing {
@@ -906,6 +1008,8 @@ final class KeyboardModel: ObservableObject {
         engineState = snapshot.state
         lastLatencyMs = snapshot.lastLatencyMs
         lastFootprintMiB = snapshot.lastFootprintMB
+        supportsSoftKeyMix = snapshot.supportsSoftKeyMix
+        lastSoftKeyCount = snapshot.lastSoftKeyCount
     }
 
     private func directPassThrough(_ key: Key) {
@@ -920,11 +1024,39 @@ final class KeyboardModel: ObservableObject {
         }
     }
 
-    private func triggerHaptic() {
+    /// Fires exactly one impact per call: `.rigid` 0.95 for F/J homing keys, `.light` 0.55 otherwise.
+    private func triggerHaptic(for character: Character? = nil) {
+        let kind = IOSKeyboardHomingKey.hapticKind(
+            for: character,
+            hapticsEnabled: key2TextSettings.hapticsEnabled,
+            homingHapticsEnabled: key2TextSettings.homingHapticsEnabled
+        )
+        switch kind {
+        case .none:
+            return
+        case .standardLight:
+            let generator = lightHaptic ?? UIImpactFeedbackGenerator(style: .light)
+            lightHaptic = generator
+            generator.impactOccurred(intensity: IOSKeyboardHomingKey.standardIntensity)
+            generator.prepare()
+        case .homingRigid:
+            let generator = rigidHaptic ?? UIImpactFeedbackGenerator(style: .rigid)
+            rigidHaptic = generator
+            generator.impactOccurred(intensity: IOSKeyboardHomingKey.homingIntensity)
+            generator.prepare()
+        }
+    }
+
+    /// Warms both Taptic generators when the keyboard appears so the first tap has no latency.
+    private func prepareHaptics() {
         guard key2TextSettings.hapticsEnabled else { return }
-        let generator = lightHaptic ?? UIImpactFeedbackGenerator(style: .light)
-        lightHaptic = generator
-        generator.impactOccurred(intensity: 0.55)
+        let light = lightHaptic ?? UIImpactFeedbackGenerator(style: .light)
+        lightHaptic = light
+        light.prepare()
+        guard key2TextSettings.homingHapticsEnabled else { return }
+        let rigid = rigidHaptic ?? UIImpactFeedbackGenerator(style: .rigid)
+        rigidHaptic = rigid
+        rigid.prepare()
     }
 
     private func syncVoice() {

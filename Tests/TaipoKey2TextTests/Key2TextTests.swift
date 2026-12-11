@@ -113,6 +113,42 @@ private let repoRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent
         #expect(try converter.convert("su3") == "你")
     }
 
+    @Test("KB19: Beam=1 greedy decoding polls shouldCancel per step and throws .cancelled mid-decode")
+    func greedyCooperativeCancel() throws {
+        // No <eos>: without cancellation this would run all 96 steps.
+        let script = Script([], cacheLen: 96)
+        let converter = Key2TextConverter(network: script, tokenizer: tokenizer, decoder: ByteLevelDecoder(tokens: byteTokens))
+
+        // Flips to true once 3 decoder steps have run: exactly 3 steps are fed, then .cancelled.
+        #expect(throws: Key2TextError.cancelled) {
+            try converter.decodeIDs("su3", shouldCancel: { script.fed.count >= 3 })
+        }
+        #expect(script.fed.map(\.position) == [0, 1, 2])
+
+        // Already cancelled: aborts before the encoder pass, so zero decoder steps run.
+        script.fed.removeAll()
+        #expect(throws: Key2TextError.cancelled) {
+            try converter.decodeIDs("su3", shouldCancel: { true })
+        }
+        #expect(script.fed.isEmpty)
+
+        // convertTopK(beamSize: 1) and decodeBeamIDs(beamSize: 1) forward shouldCancel.
+        script.fed.removeAll()
+        #expect(throws: Key2TextError.cancelled) {
+            try converter.convertTopK("su3", options: Key2TextBeamOptions(beamSize: 1), shouldCancel: { script.fed.count >= 5 })
+        }
+        #expect(script.fed.count == 5)
+        script.fed.removeAll()
+        #expect(throws: Key2TextError.cancelled) {
+            try converter.decodeBeamIDs("su3", options: Key2TextBeamOptions(beamSize: 1), shouldCancel: { script.fed.count >= 2 })
+        }
+        #expect(script.fed.count == 2)
+
+        // Default shouldCancel keeps the old behavior: the full cache_len decode runs.
+        script.fed.removeAll()
+        #expect(try converter.decodeIDs("su3").count == 96)
+    }
+
     @Test("KX5: without <eos> decoding stops after cache_len steps")
     func greedyCap() throws {
         let script = Script([], cacheLen: 4)

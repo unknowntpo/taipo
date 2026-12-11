@@ -76,8 +76,8 @@ let package = Package(
         ),
         // Spec 043 & Spec 046: Key2Text units, Beam=4, the IME client against the real helper, and the IME boundary.
         .testTarget(name: "TaipoKey2TextTests", dependencies: ["TaipoKey2Text", "TaipoIME", "TaipoCore", "taipo-key2text-helper"], resources: [.copy("Cases")]),
-        // Spec 046: CoreML-specific unit & real-model tests (default .cpuOnly, gatherLanes, topKBatch, B4).
-        .testTarget(name: "TaipoKey2TextCoreMLTests", dependencies: ["TaipoKey2Text", "TaipoKey2TextCoreML"]),
+        // TaipoKey2TextCoreMLTests also imports TaipoIME for GboardZhuyinGeometry / SpatialTouchNormalizer in real-model spatial smoke tests.
+        .testTarget(name: "TaipoKey2TextCoreMLTests", dependencies: ["TaipoKey2Text", "TaipoKey2TextCoreML", "TaipoIME"]),
         // Spec 019: drives scripts/public-sync.sh and scripts/public_leak_gate.py against fixture git repos.
         .testTarget(name: "TaipoDevTests", dependencies: ["taipo-dev"]),
         .testTarget(name: "TaipoPromptEvalTests", dependencies: ["TaipoPromptEval"]),

@@ -11,7 +11,7 @@ public enum IOSAppGroup {
     }
 }
 
-/// Current status of the in-process iOS Key2Text v2.0 CoreML engine.
+/// Current status of the in-process iOS Key2Text CoreML engine.
 /// Privacy invariant (Spec 037 IV29): enum codes only, never typed or converted text.
 public enum IOSKey2TextEngineState: String, Sendable, Equatable {
     case unloaded
@@ -23,10 +23,14 @@ public enum IOSKey2TextEngineState: String, Sendable, Equatable {
     case disabled
 
     public var displayTitle: String {
+        displayTitle(supportsSoftKeyMix: false)
+    }
+
+    public func displayTitle(supportsSoftKeyMix: Bool) -> String {
         switch self {
-        case .ready: return "Key2Text v2.0 就緒"
-        case .loading: return "Key2Text v2.0 載入中"
-        case .unloaded: return "Key2Text v2.0 待命（懶載入）"
+        case .ready: return supportsSoftKeyMix ? "Key2Text v3 軟鍵就緒" : "Key2Text v2.0 就緒"
+        case .loading: return supportsSoftKeyMix ? "Key2Text v3 載入中" : "Key2Text v2.0 載入中"
+        case .unloaded: return supportsSoftKeyMix ? "Key2Text v3 待命（懶載入）" : "Key2Text v2.0 待命（懶載入）"
         case .fallback: return "規則備援"
         case .memoryWarning: return "規則備援（記憶體釋放）"
         case .missingModel: return "規則備援（未內建模型）"
@@ -43,6 +47,8 @@ public struct IOSKey2TextTelemetry: Equatable, Sendable {
     public var lastFootprintMB: Double
     public var lastBeamSize: Int
     public var lastCandidateCount: Int
+    public var supportsSoftKeyMix: Bool
+    public var lastSoftKeyCount: Int
     public var updatedAt: TimeInterval
 
     public init(
@@ -51,6 +57,8 @@ public struct IOSKey2TextTelemetry: Equatable, Sendable {
         lastFootprintMB: Double = 0,
         lastBeamSize: Int = 1,
         lastCandidateCount: Int = 0,
+        supportsSoftKeyMix: Bool = false,
+        lastSoftKeyCount: Int = 0,
         updatedAt: TimeInterval = 0
     ) {
         self.state = state
@@ -58,6 +66,8 @@ public struct IOSKey2TextTelemetry: Equatable, Sendable {
         self.lastFootprintMB = lastFootprintMB
         self.lastBeamSize = lastBeamSize
         self.lastCandidateCount = lastCandidateCount
+        self.supportsSoftKeyMix = supportsSoftKeyMix
+        self.lastSoftKeyCount = max(lastSoftKeyCount, 0)
         self.updatedAt = updatedAt
     }
 }
@@ -77,12 +87,98 @@ public enum IOSKeycapLegendMode: String, CaseIterable, Equatable, Sendable {
     }
 }
 
+/// Which Taptic feedback a key press should fire.
+public enum IOSKeyHapticKind: Equatable, Sendable {
+    /// Haptics disabled: silent.
+    case none
+    /// Regular keys: `.light` impact at intensity 0.55.
+    case standardLight
+    /// Homing anchor keys F (ㄑ) / J (ㄨ): crisp `.rigid` impact at intensity 0.95.
+    case homingRigid
+}
+
+/// Physical-keyboard style homing anchors (F / J) for two-thumb touch typing on glass.
+/// Stateless and text-free: it only classifies a single pressed key (Spec 037 IV29).
+public enum IOSKeyboardHomingKey {
+    public static let standardIntensity: Double = 0.55
+    public static let homingIntensity: Double = 0.95
+
+    /// `true` only for ASCII `f`, `F`, `j`, `J`.
+    public static func isHomingKey(_ character: Character) -> Bool {
+        switch character {
+        case "f", "F", "j", "J": return true
+        default: return false
+        }
+    }
+
+    /// `true` only when `text` is exactly one homing character.
+    public static func isHomingKey(_ text: String) -> Bool {
+        guard text.count == 1, let first = text.first else { return false }
+        return isHomingKey(first)
+    }
+
+    /// Pure haptic selection for a pressed key (`nil` = non-character key such as space or ⌫).
+    public static func hapticKind(
+        for key: Character?,
+        hapticsEnabled: Bool,
+        homingHapticsEnabled: Bool
+    ) -> IOSKeyHapticKind {
+        guard hapticsEnabled else { return .none }
+        if homingHapticsEnabled, let key, isHomingKey(key) {
+            return .homingRigid
+        }
+        return .standardLight
+    }
+
+    /// `String` convenience: only a single homing character selects `.homingRigid`.
+    public static func hapticKind(
+        for text: String,
+        hapticsEnabled: Bool,
+        homingHapticsEnabled: Bool
+    ) -> IOSKeyHapticKind {
+        hapticKind(
+            for: text.count == 1 ? text.first : nil,
+            hapticsEnabled: hapticsEnabled,
+            homingHapticsEnabled: homingHapticsEnabled
+        )
+    }
+}
+
+/// Throttle for re-reading App Group settings inside the keyboard extension on keystrokes,
+/// so Host App toggles apply on the next key press without re-reading defaults on every tap.
+public struct IOSSettingsReloadThrottle: Sendable {
+    public static let defaultMinInterval: TimeInterval = 0.35
+
+    public let minInterval: TimeInterval
+    public private(set) var lastReloadUptime: TimeInterval?
+
+    public init(minInterval: TimeInterval = IOSSettingsReloadThrottle.defaultMinInterval) {
+        self.minInterval = minInterval
+    }
+
+    /// Returns `true` (and records `now`) when at least `minInterval` passed since the last reload.
+    public mutating func shouldReload(now: TimeInterval) -> Bool {
+        if let last = lastReloadUptime, now - last < minInterval, now >= last {
+            return false
+        }
+        lastReloadUptime = now
+        return true
+    }
+
+    /// Records an unconditional reload (appear / status timer) so keystrokes right after it skip.
+    public mutating func markReloaded(now: TimeInterval) {
+        lastReloadUptime = now
+    }
+}
+
 /// User settings & numeric-only telemetry stored in `group.com.unknowntpo.taipo.ios`.
 public final class IOSKey2TextSettings {
     public enum Keys {
         public static let key2textEnabled = "ios.key2text.enabled"
         public static let key2textBeamSize = "ios.key2text.beamSize"
         public static let hapticsEnabled = "ios.keyboard.hapticsEnabled"
+        /// Crisp `.rigid` homing bump + bottom ridge on F (ㄑ) / J (ㄨ) (defaults to `true`).
+        public static let homingHapticsEnabled = "ios.keyboard.homingHapticsEnabled"
         public static let keycapLegendMode = "ios.keyboard.keycapLegendMode"
         public static let invisibleTouchEnabled = "ios.keyboard.invisibleTouchEnabled"
         /// Strictly numeric counter of invisible touch-target rescues (Spec 037 IV29: zero text/keys).
@@ -103,6 +199,8 @@ public final class IOSKey2TextSettings {
         public static let telemetryFootprintMB = "ios.key2text.telemetry.footprintMB"
         public static let telemetryBeamSize = "ios.key2text.telemetry.beamSize"
         public static let telemetryCandidateCount = "ios.key2text.telemetry.candidateCount"
+        public static let telemetrySupportsSoftKeyMix = "ios.key2text.telemetry.supportsSoftKeyMix"
+        public static let telemetryLastSoftKeyCount = "ios.key2text.telemetry.lastSoftKeyCount"
         public static let telemetryUpdatedAt = "ios.key2text.telemetry.updatedAt"
     }
 
@@ -112,7 +210,7 @@ public final class IOSKey2TextSettings {
         self.defaults = defaults
     }
 
-    /// Enable Key2Text v2.0 whole-sentence CoreML decoding (defaults to `true`).
+    /// Enable Key2Text whole-sentence CoreML decoding (defaults to `true`).
     public var key2textEnabled: Bool {
         get { defaults.object(forKey: Keys.key2textEnabled) as? Bool ?? true }
         set { defaults.set(newValue, forKey: Keys.key2textEnabled) }
@@ -133,6 +231,13 @@ public final class IOSKey2TextSettings {
     public var hapticsEnabled: Bool {
         get { defaults.object(forKey: Keys.hapticsEnabled) as? Bool ?? true }
         set { defaults.set(newValue, forKey: Keys.hapticsEnabled) }
+    }
+
+    /// Virtual homing bumps on F (ㄑ) / J (ㄨ): distinct `.rigid` Taptic click + keycap ridge
+    /// (defaults to `true`; only effective while `hapticsEnabled` is on for the haptic part).
+    public var homingHapticsEnabled: Bool {
+        get { defaults.object(forKey: Keys.homingHapticsEnabled) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: Keys.homingHapticsEnabled) }
     }
 
     /// Keycap visual legend A/B mode (defaults to `.staticDualColor`: zero flicker).
@@ -223,6 +328,8 @@ public final class IOSKey2TextSettings {
             lastFootprintMB: defaults.double(forKey: Keys.telemetryFootprintMB),
             lastBeamSize: min(max(beam, 1), 2),
             lastCandidateCount: defaults.integer(forKey: Keys.telemetryCandidateCount),
+            supportsSoftKeyMix: defaults.bool(forKey: Keys.telemetrySupportsSoftKeyMix),
+            lastSoftKeyCount: max(defaults.integer(forKey: Keys.telemetryLastSoftKeyCount), 0),
             updatedAt: defaults.double(forKey: Keys.telemetryUpdatedAt)
         )
     }
@@ -233,6 +340,8 @@ public final class IOSKey2TextSettings {
         defaults.set(snapshot.lastFootprintMB, forKey: Keys.telemetryFootprintMB)
         defaults.set(snapshot.lastBeamSize, forKey: Keys.telemetryBeamSize)
         defaults.set(snapshot.lastCandidateCount, forKey: Keys.telemetryCandidateCount)
+        defaults.set(snapshot.supportsSoftKeyMix, forKey: Keys.telemetrySupportsSoftKeyMix)
+        defaults.set(max(snapshot.lastSoftKeyCount, 0), forKey: Keys.telemetryLastSoftKeyCount)
         defaults.set(snapshot.updatedAt, forKey: Keys.telemetryUpdatedAt)
     }
 }

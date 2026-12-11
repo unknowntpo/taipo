@@ -9,28 +9,30 @@ public enum GboardKeyboardMetrics {
     /// Top candidate & utility bar height.
     public static let candidateBarHeight: CGFloat = 40
     /// Near-square Zhuyin / Symbols / Bottom-row key height.
-    public static let keyHeight: CGFloat = 38
+    public static let keyHeight: CGFloat = CGFloat(GboardZhuyinGeometry.keyHeight)
     /// Five key rows on the Zhuyin & Symbols boards.
     public static let keyRows: Int = 5
     /// Vertical gap between key rows.
-    public static let rowSpacing: CGFloat = 7
-    /// Horizontal gap between adjacent keys in Rows 1–4.
-    public static let keySpacing: CGFloat = 4.5
+    public static let rowSpacing: CGFloat = CGFloat(GboardZhuyinGeometry.rowSpacing)
+    /// Horizontal gap between adjacent keys in Rows 1–4 (bound to `GboardZhuyinGeometry` so the
+    /// drawn layout and touch hit-testing can never diverge).
+    public static let keySpacing: CGFloat = CGFloat(GboardZhuyinGeometry.keySpacing)
     /// Outer horizontal margin on the left and right edges (shared across Zhuyin & English so Row 5 aligns pixel-for-pixel).
-    public static let horizontalPadding: CGFloat = 3.5
+    public static let horizontalPadding: CGFloat = CGFloat(GboardZhuyinGeometry.horizontalPadding)
     /// Top and bottom padding around the 5-row key area.
     public static let topPadding: CGFloat = 5
     public static let bottomPadding: CGFloat = 7
 
     /// Row 2 (10 keys) inset fractions of one column pitch (`unitKeyWidth + keySpacing`).
-    public static let row2LeadingPitchFraction: CGFloat = 0.45
-    public static let row2TrailingPitchFraction: CGFloat = 0.55
+    public static let row2LeadingPitchFraction: CGFloat = CGFloat(GboardZhuyinGeometry.row2LeadingPitchFraction)
+    public static let row2TrailingPitchFraction: CGFloat = 1 - row2LeadingPitchFraction
 
     /// Row 3 (10 keys) QWERTY-staggered inset fractions of one column pitch.
-    public static let row3LeadingPitchFraction: CGFloat = 0.75
-    public static let row3TrailingPitchFraction: CGFloat = 0.25
+    public static let row3LeadingPitchFraction: CGFloat = CGFloat(GboardZhuyinGeometry.row3LeadingPitchFraction)
+    public static let row3TrailingPitchFraction: CGFloat = 1 - row3LeadingPitchFraction
 
-    /// 5-row Number-Row English QWERTY board metrics matching Zhuyin's 5 rows pixel-for-pixel (`ΔY = 0 pt`).
+    /// 4-row Gboard iOS giant-keycap English board metrics (3 letter rows + utility row); total height
+    /// equals the 5-row Zhuyin board (`ΔY = 0 pt`).
     public static let englishKeyHeight: CGFloat = CGFloat(GboardEnglishGeometry.keyHeight)
     public static let englishRowSpacing: CGFloat = CGFloat(GboardEnglishGeometry.rowSpacing)
     public static let englishKeySpacing: CGFloat = CGFloat(GboardEnglishGeometry.keySpacing)
@@ -48,11 +50,11 @@ public enum GboardKeyboardMetrics {
             + bottomPadding
     }
 
-    /// Total computed content height for the 5-row Number-Row English QWERTY board (exact 270 pt parity).
+    /// Total computed content height for the 4-row giant-keycap English board (exact 270 pt parity).
     public static var englishContentHeight: CGFloat {
         candidateBarHeight
-            + 5 * englishKeyHeight
-            + 4 * englishRowSpacing
+            + 4 * englishKeyHeight
+            + 3 * englishRowSpacing
             + englishTopPadding
             + englishBottomPadding
     }
@@ -87,39 +89,39 @@ public enum GboardKeyboardMetrics {
         GboardZhuyinGeometry.backspaceFrame(forKeyboardWidth: Double(width))
     }
 
-    // MARK: - 5-Row Number-Row English QWERTY Geometry (ΔY = 0 Parity with Zhuyin)
+    // MARK: - 4-Row Giant-Keycap English QWERTY Geometry (ΔY = 0 Parity with Zhuyin)
 
-    /// Exact height of the 4-row English character grid (`4 × 38 + 3 × 7 = 173 pt == fourRowGridHeight`).
-    public static var englishFourRowGridHeight: CGFloat {
-        CGFloat(GboardEnglishGeometry.fourRowGridHeight)
+    /// Exact height of the 3 English letter rows (`3 × 46.25 + 2 × 11 = 160.75 pt`).
+    public static var englishThreeRowGridHeight: CGFloat {
+        CGFloat(GboardEnglishGeometry.threeRowGridHeight)
     }
 
-    /// Uniform 10-column English key width shared across `1..0`, `Q..P`, `A..L`, and `Z..M`.
+    /// Uniform 10-column English key width shared across `Q..P`, `A..L`, and `Z..M`.
     public static func englishUnitKeyWidth(forKeyboardWidth width: CGFloat) -> CGFloat {
         CGFloat(GboardEnglishGeometry.unitKeyWidth(forKeyboardWidth: Double(width)))
     }
 
-    /// Leading and trailing inset of Row 3 (`A..L`) on the 5-row English board (`0.5 × pitch`).
-    public static func englishRow3Inset(forKeyboardWidth width: CGFloat) -> CGFloat {
-        CGFloat(GboardEnglishGeometry.row3Inset(forKeyboardWidth: Double(width)))
+    /// Leading and trailing inset of the home row (`A..L`) on the English board (`0.5 × pitch`).
+    public static func englishHomeRowInset(forKeyboardWidth width: CGFloat) -> CGFloat {
+        CGFloat(GboardEnglishGeometry.homeRowInset(forKeyboardWidth: Double(width)))
     }
 
-    /// Width of Shift (`⇧`) and Backspace (`⌫`) on Row 4 of the 5-row English board.
+    /// Width of Shift (`⇧`) and Backspace (`⌫`) on the `Z..M` row of the English board.
     public static func englishModifierWidth(forKeyboardWidth width: CGFloat) -> CGFloat {
         CGFloat(GboardEnglishGeometry.modifierWidth(forKeyboardWidth: Double(width)))
     }
 
-    /// Deterministic frames of all 36 English + Number Row keys in the 4-row English grid coordinate space.
+    /// Deterministic frames of all 26 English letter keys in the 3-letter-row grid coordinate space.
     public static func englishKeyGeometries(forKeyboardWidth width: CGFloat) -> [KeyGeometry] {
         GboardEnglishGeometry.makeKeys(keyboardWidth: Double(width))
     }
 
-    /// Deterministic frame of Row 4's Shift (`⇧`) key in the 4-row English grid coordinate space.
+    /// Deterministic frame of Shift (`⇧`) in the 3-letter-row English grid coordinate space.
     public static func englishShiftFrame(forKeyboardWidth width: CGFloat) -> PanelRect {
         GboardEnglishGeometry.shiftFrame(forKeyboardWidth: Double(width))
     }
 
-    /// Deterministic frame of Row 4's Backspace (`⌫`) key in the 4-row English grid coordinate space.
+    /// Deterministic frame of Backspace (`⌫`) in the 3-letter-row English grid coordinate space.
     public static func englishBackspaceFrame(forKeyboardWidth width: CGFloat) -> PanelRect {
         GboardEnglishGeometry.backspaceFrame(forKeyboardWidth: Double(width))
     }
@@ -153,6 +155,8 @@ public enum GboardKeyboardMetrics {
     ) -> Row5Layout {
         let usable = usableWidth(forKeyboardWidth: width)
         let spacing = keySpacing
+        // The spacebar takes exactly the remaining width so Row 5 never overflows `usable`
+        // (a fixed floor would overflow at 320 pt with the globe key and 6 pt gaps).
 
         if showGlobe {
             let symbols: CGFloat = 42
@@ -168,7 +172,7 @@ public enum GboardKeyboardMetrics {
                 commaWidth: comma,
                 periodWidth: period,
                 returnWidth: ret,
-                spacebarWidth: max(usable - fixed, 100)
+                spacebarWidth: max(usable - fixed, 0)
             )
         } else {
             let symbols: CGFloat = 46
@@ -183,7 +187,7 @@ public enum GboardKeyboardMetrics {
                 commaWidth: comma,
                 periodWidth: period,
                 returnWidth: ret,
-                spacebarWidth: max(usable - fixed, 100)
+                spacebarWidth: max(usable - fixed, 0)
             )
         }
     }

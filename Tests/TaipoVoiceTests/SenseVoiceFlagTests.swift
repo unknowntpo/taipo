@@ -1208,6 +1208,14 @@ func z4OpenCCTablesAndLongestMatch() throws {
     #expect(try OpenCCConverter.bundled().convert("这个软件", script: .traditionalTW) == "這個軟體")
 }
 
+@Test("OpenCC Taiwan phrase table keeps 優化 unchanged while preserving Taiwan technical vocabulary")
+func openCCPreservesYouhuaAndTaiwanTechnicalPhrases() throws {
+    let converter = try OpenCCConverter.loadBundled()
+    #expect(converter.convert("优化", script: .traditionalTW) == "優化")
+    #expect(converter.convert("效能优化", script: .traditionalTW) == "效能優化")
+    #expect(converter.convert("软件默认内存视频", script: .traditionalTW) == "軟體預設記憶體影片")
+}
+
 @Test("Z4: missing dictionaries make loadBundled throw instead of returning a converter (Z13 turns that into a fail-closed error)")
 func z4MissingDictionaryThrows() throws {
     let emptyDir = FileManager.default.temporaryDirectory.appendingPathComponent("taipo-z4-empty-\(UUID().uuidString)")

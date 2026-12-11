@@ -4,19 +4,36 @@ import TaipoIME
 import TaipoKey2Text
 import TaipoKey2TextCoreML
 
-/// Result of one in-process iOS Key2Text v2.0 conversion.
+/// Result of one in-process iOS Key2Text conversion.
 public struct IOSKey2TextConversion: Equatable, Sendable {
     public let keys: String
     public let candidates: [Key2TextCandidate]
     public let latencyMs: Double
     public let footprintMiB: Double
     public let beamSize: Int
+    public let softKeyCount: Int
+
+    public init(
+        keys: String,
+        candidates: [Key2TextCandidate],
+        latencyMs: Double,
+        footprintMiB: Double,
+        beamSize: Int,
+        softKeyCount: Int = 0
+    ) {
+        self.keys = keys
+        self.candidates = candidates
+        self.latencyMs = latencyMs
+        self.footprintMiB = footprintMiB
+        self.beamSize = beamSize
+        self.softKeyCount = max(softKeyCount, 0)
+    }
 
     public var candidateTexts: [String] { candidates.map(\.text) }
     public var text: String { candidates.first?.text ?? "" }
 }
 
-/// Thread-safe, memory-safe in-process Key2Text v2.0 CoreML engine for the iOS Keyboard Extension.
+/// Thread-safe, memory-safe in-process Key2Text CoreML engine for the iOS Keyboard Extension.
 ///
 /// Key iOS extension safety invariants:
 /// - Loads `CoreMLKey2TextNetwork(..., computeUnits: .cpuOnly)` lazily on a dedicated serial queue
@@ -29,7 +46,7 @@ public struct IOSKey2TextConversion: Equatable, Sendable {
 public final class IOSKey2TextEngine: @unchecked Sendable {
     public static let bundledFolderName = "key2text-v2"
 
-    /// Locates the single bundled 5-file Key2Text v2.0 subset inside `TaipoKey2TextCoreML.framework`.
+    /// Locates the single bundled 5-file Key2Text subset inside `TaipoKey2TextCoreML.framework`.
     /// Works in both the host app and the keyboard extension WITHOUT requiring Full Access.
     public static var bundledModelDirectory: URL? {
         let bundle = Bundle(for: CoreMLKey2TextNetwork.self)
@@ -40,7 +57,17 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
         return url
     }
 
-    /// Computes total byte size of the 5-file bundled Key2Text v2.0 directory (`nil` if missing).
+    /// Reads `coreml_config.json` from the bundled model directory to report whether the bundled
+    /// model declares `soft_key_input == true` (for initial UI labeling before the encoder loads).
+    /// Runtime soft-key dispatch still strictly requires confirmed encoder load (`supportsSoftKeyMix`).
+    public static func bundledModelDeclaresSoftKeyMix(directory: URL? = bundledModelDirectory) -> Bool {
+        guard let directory else { return false }
+        let configURL = directory.appendingPathComponent(Key2TextModelFiles.config)
+        guard let config = try? Key2TextConfig.load(configURL) else { return false }
+        return config.softKeyInput == true
+    }
+
+    /// Computes total byte size of the 5-file bundled Key2Text directory (`nil` if missing).
     public static func bundledModelSizeMiB(directory: URL? = bundledModelDirectory) -> Double? {
         guard let directory, Key2TextModelFiles.missing(in: directory).isEmpty else { return nil }
         let fm = FileManager.default
@@ -71,9 +98,11 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
     private var lastLatencyMs: Double = 0
     private var lastBeamSize: Int = 1
     private var lastCandidateCount: Int = 0
+    private var lastSoftKeyCount: Int = 0
     private var memoryWarningHold = false
-    private var cached: (keys: String, beamSize: Int, result: IOSKey2TextConversion)?
+    private var cached: (keys: String, softKeys: [Key2TextSoftKey]?, beamSize: Int, result: IOSKey2TextConversion)?
     private var modelLoaded = false
+    private var softKeyMixSupported = false
 
     // Accessed strictly on `worker`.
     private var converter: Key2TextConverter?
@@ -103,6 +132,11 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
         lock.withLock { modelLoaded }
     }
 
+    /// True only after the Key2Text CoreML encoder has loaded and confirmed validated `soft_key_ids` + `soft_key_probs` inputs.
+    public var supportsSoftKeyMix: Bool {
+        lock.withLock { softKeyMixSupported }
+    }
+
     public var currentState: IOSKey2TextEngineState {
         lock.withLock { state }
     }
@@ -119,6 +153,8 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
                 lastFootprintMB: iosPhysFootprintMiB(),
                 lastBeamSize: lastBeamSize,
                 lastCandidateCount: lastCandidateCount,
+                supportsSoftKeyMix: softKeyMixSupported,
+                lastSoftKeyCount: lastSoftKeyCount,
                 updatedAt: Date().timeIntervalSince1970
             )
         }
@@ -181,10 +217,11 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
         }
     }
 
-    /// Runs Key2Text v2.0 asynchronously with latest-wins cancellation.
+    /// Runs Key2Text asynchronously with latest-wins cancellation.
     /// `completion` is invoked on the main queue ONLY if this request is still the latest generation.
     public func convertAsync(
         keys: String,
+        softKeys: [Key2TextSoftKey]? = nil,
         beamSize: Int,
         completion: @escaping @Sendable (Result<IOSKey2TextConversion, Key2TextError>) -> Void
     ) {
@@ -201,7 +238,10 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
             if memoryWarningHold {
                 return (token, nil, true)
             }
-            if let cached, cached.keys == keys, cached.beamSize >= clampedBeam {
+            if let cached,
+               cached.keys == keys,
+               cached.softKeys == softKeys,
+               cached.beamSize >= clampedBeam {
                 return (token, cached.result, false)
             }
             return (token, nil, false)
@@ -221,7 +261,12 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
 
         worker.async { [weak self] in
             guard let self, self.isLatest(token) else { return }
-            let outcome = self.runDecodeOnWorker(keys: keys, beamSize: clampedBeam, generation: token)
+            let outcome = self.runDecodeOnWorker(
+                keys: keys,
+                softKeys: softKeys,
+                beamSize: clampedBeam,
+                generation: token
+            )
             guard self.isLatest(token) else { return }
             DispatchQueue.main.async {
                 guard self.isLatest(token) else { return }
@@ -235,6 +280,7 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
     /// and fails open (returns `nil`) if `timeout` elapses or the model is unloaded/held.
     public func convertSync(
         keys: String,
+        softKeys: [Key2TextSoftKey]? = nil,
         beamSize: Int = 1,
         timeout: TimeInterval = 0.25
     ) -> IOSKey2TextConversion? {
@@ -245,7 +291,10 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
             generation &+= 1
             let token = generation
             if memoryWarningHold { return (token, nil, false) }
-            if let cached, cached.keys == keys, cached.beamSize >= clampedBeam {
+            if let cached,
+               cached.keys == keys,
+               cached.softKeys == softKeys,
+               cached.beamSize >= clampedBeam {
                 return (token, cached.result, false)
             }
             return (token, nil, isModelBundled)
@@ -267,7 +316,12 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
             guard let self else { semaphore.signal(); return }
             defer { semaphore.signal() }
             guard self.isLatest(token) else { return }
-            if case let .success(conversion) = self.runDecodeOnWorker(keys: keys, beamSize: clampedBeam, generation: token) {
+            if case let .success(conversion) = self.runDecodeOnWorker(
+                keys: keys,
+                softKeys: softKeys,
+                beamSize: clampedBeam,
+                generation: token
+            ) {
                 box.set(conversion)
             }
         }
@@ -288,6 +342,8 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
             generation &+= 1
             cached = nil
             modelLoaded = false
+            softKeyMixSupported = false
+            lastSoftKeyCount = 0
             if dueToMemoryWarning {
                 memoryWarningHold = true
                 state = .memoryWarning
@@ -316,6 +372,7 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
         guard let directory = modelDirectory, Key2TextModelFiles.missing(in: directory).isEmpty else {
             lock.withLock {
                 modelLoaded = false
+                softKeyMixSupported = false
                 state = .missingModel
             }
             publishTelemetry()
@@ -334,9 +391,11 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
             let cancelledByWarning: Bool = lock.withLock {
                 if memoryWarningHold {
                     modelLoaded = false
+                    softKeyMixSupported = false
                     return true
                 }
                 modelLoaded = true
+                softKeyMixSupported = loaded.supportsSoftKeyMix
                 state = .ready
                 return false
             }
@@ -351,6 +410,7 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
         } catch {
             lock.withLock {
                 modelLoaded = false
+                softKeyMixSupported = false
                 state = .fallback
             }
             publishTelemetry()
@@ -360,6 +420,7 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
 
     private func runDecodeOnWorker(
         keys: String,
+        softKeys: [Key2TextSoftKey]?,
         beamSize: Int,
         generation token: UInt64
     ) -> Result<IOSKey2TextConversion, Key2TextError> {
@@ -369,6 +430,8 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
         }
         guard isLatest(token) else { return .failure(.cancelled) }
 
+        let effectiveSoftKeys = activeConverter.supportsSoftKeyMix ? softKeys : nil
+        let sentSoftKeyCount = effectiveSoftKeys?.reduce(0) { $0 + ($1.candidates.count > 1 ? 1 : 0) } ?? 0
         let started = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
         do {
             let options = Key2TextBeamOptions(
@@ -378,6 +441,7 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
             )
             let candidates = try activeConverter.convertTopK(
                 keys,
+                softKeys: effectiveSoftKeys,
                 options: options,
                 shouldCancel: { [weak self] in
                     guard let self else { return true }
@@ -391,15 +455,22 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
                 candidates: candidates,
                 latencyMs: elapsedMs,
                 footprintMiB: footprint,
-                beamSize: beamSize
+                beamSize: beamSize,
+                softKeyCount: sentSoftKeyCount
             )
             lock.withLock {
                 if self.generation == token, !memoryWarningHold {
-                    self.cached = (keys: keys, beamSize: beamSize, result: result)
+                    self.cached = (
+                        keys: keys,
+                        softKeys: softKeys,
+                        beamSize: beamSize,
+                        result: result
+                    )
                     self.state = .ready
                     self.lastLatencyMs = elapsedMs
                     self.lastBeamSize = beamSize
                     self.lastCandidateCount = candidates.count
+                    self.lastSoftKeyCount = sentSoftKeyCount
                 }
             }
             publishTelemetry()

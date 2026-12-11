@@ -219,34 +219,58 @@ func shiftAndRow5FlushPreserveOrder() {
     #expect(emitted == ["t"])
 }
 
-@Test("GboardEnglishGeometry: 5-row Number-Row QWERTY matches Zhuyin Y coordinates (ΔY=0), keeps M next to Backspace, and protects digits")
-func englishNumberRowGeometryAndEnglishOnlyRescue() throws {
+@Test("GboardEnglishGeometry: 1:1 Gboard iOS 26-key giant-keycap QWERTY keeps ΔY = 0 total height with Zhuyin and ⇧/⌫ on the Z..M row")
+func englishGiantKeycapGeometryAndEnglishOnlyRescue() throws {
     let keys = GboardEnglishGeometry.makeKeys(keyboardWidth: 402.0)
-    #expect(keys.count == 36)
-    #expect(Set(keys.map(\.char)).count == 36)
+    #expect(keys.count == 26)
+    #expect(Set(keys.map(\.char)) == Set("abcdefghijklmnopqrstuvwxyz"))
+    #expect(GboardEnglishGeometry.keyHeight == 46.25)
+    #expect(GboardEnglishGeometry.rowSpacing == 11.0)
+    #expect(GboardEnglishGeometry.keySpacing == 6.0)
+    #expect(GboardEnglishGeometry.modifierGap == 16.0)
+    #expect(GboardEnglishGeometry.horizontalPadding == GboardZhuyinGeometry.horizontalPadding)
+    #expect(abs(GboardEnglishGeometry.threeRowGridHeight - 160.75) < 1e-9)
 
-    // Exact ΔY = 0 vertical parity across all 4 character rows with Zhuyin
-    let zhKeys = GboardZhuyinGeometry.makeKeys(keyboardWidth: 402.0)
-    for ch in [Character("1"), Character("q"), Character("a"), Character("z")] {
-        let enFrame = try #require(keys.first(where: { $0.char == ch })?.frame)
-        let zhFrame = try #require(zhKeys.first(where: { $0.char == ch })?.frame)
-        #expect(abs(enFrame.minY - zhFrame.minY) < 0.001)
-        #expect(abs(enFrame.height - zhFrame.height) < 0.001)
+    // 3 letter rows + utility row == 5 Zhuyin rows (218 pt): switching 注 <-> EN never jumps.
+    let zhFiveRowHeight = 5.0 * GboardZhuyinGeometry.keyHeight + 4.0 * GboardZhuyinGeometry.rowSpacing
+    #expect(abs(GboardEnglishGeometry.fourRowBoardHeight - zhFiveRowHeight) < 1e-9)
+    #expect(abs(GboardEnglishGeometry.fourRowBoardHeight - 218.0) < 1e-9)
+
+    // Row Y origins and leading insets: Q..P at 0, A..L at 0.5 × pitch, Z..M at 1.5 × pitch.
+    let pitch = GboardEnglishGeometry.columnPitch(forKeyboardWidth: 402.0)
+    let rowPitch = GboardEnglishGeometry.keyHeight + GboardEnglishGeometry.rowSpacing
+    for (ch, x, y) in [(Character("q"), 0.0, 0.0), (Character("a"), 0.5 * pitch, rowPitch), (Character("z"), 1.5 * pitch, 2 * rowPitch)] {
+        let frame = try #require(keys.first(where: { $0.char == ch })?.frame)
+        #expect(abs(frame.minX - x) < 1e-9)
+        #expect(abs(frame.minY - y) < 1e-9)
+        #expect(abs(frame.height - 46.25) < 1e-9)
     }
 
-    let shift = GboardEnglishGeometry.shiftFrame(forKeyboardWidth: 402.0)
-    let backspace = GboardEnglishGeometry.backspaceFrame(forKeyboardWidth: 402.0)
-    let zhBackspace = GboardZhuyinGeometry.backspaceFrame(forKeyboardWidth: 402.0)
-    let zFrame = try #require(keys.first(where: { $0.char == "z" })?.frame)
-    let mFrame = try #require(keys.first(where: { $0.char == "m" })?.frame)
+    // Shift sits one modifierGap left of Z; M sits one modifierGap left of Backspace, all on the Z..M row.
+    for width in [320.0, 375.0, 390.0, 402.0, 420.0, 430.0] {
+        let wKeys = GboardEnglishGeometry.makeKeys(keyboardWidth: width)
+        let shift = GboardEnglishGeometry.shiftFrame(forKeyboardWidth: width)
+        let backspace = GboardEnglishGeometry.backspaceFrame(forKeyboardWidth: width)
+        let zFrame = try #require(wKeys.first(where: { $0.char == "z" })?.frame)
+        let mFrame = try #require(wKeys.first(where: { $0.char == "m" })?.frame)
+        let pFrame = try #require(wKeys.first(where: { $0.char == "p" })?.frame)
+        let usable = GboardEnglishGeometry.usableWidth(forKeyboardWidth: width)
+        let unitW = GboardEnglishGeometry.unitKeyWidth(forKeyboardWidth: width)
+        let modW = GboardEnglishGeometry.modifierWidth(forKeyboardWidth: width)
+        #expect(abs((shift.maxX + GboardEnglishGeometry.modifierGap) - zFrame.minX) < 0.001)
+        #expect(abs((mFrame.maxX + GboardEnglishGeometry.modifierGap) - backspace.minX) < 0.001)
+        #expect(abs(mFrame.minY - backspace.minY) < 0.001 && abs(zFrame.minY - shift.minY) < 0.001)
+        #expect(abs(backspace.maxX - usable) < 1e-6 && abs(pFrame.maxX - usable) < 1e-6)
+        #expect(modW >= unitW && modW > 0 && unitW > 20, "@\(width)")
+    }
 
-    // Shift sits directly left of Z; M sits directly left of Backspace; Backspace Y matches Zhuyin ⌫
-    #expect(abs((shift.maxX + GboardEnglishGeometry.modifierGap) - zFrame.minX) < 0.001)
-    #expect(abs((mFrame.maxX + GboardEnglishGeometry.modifierGap) - backspace.minX) < 0.001)
-    #expect(abs(mFrame.minY - backspace.minY) < 0.001)
-    #expect(abs(backspace.minY - zhBackspace.minY) < 0.001)
+    // Measured 420 pt Gboard reference: usable 414, unit 36, pitch 42, ⇧/⌫ 47 pt + 16 pt gap.
+    #expect(abs(GboardEnglishGeometry.usableWidth(forKeyboardWidth: 420) - 414) < 1e-9)
+    #expect(abs(GboardEnglishGeometry.unitKeyWidth(forKeyboardWidth: 420) - 36) < 1e-9)
+    #expect(abs(GboardEnglishGeometry.columnPitch(forKeyboardWidth: 420) - 42) < 1e-9)
+    #expect(abs(GboardEnglishGeometry.modifierWidth(forKeyboardWidth: 420) - 47) < 1e-9)
 
-    // English-only border rescue works on letters and never hijacks Number Row digits or Secure Input
+    // English-only border rescue works on letters and never in Secure Input
     let resolver = try InvisibleTouchResolver(lexicon: Lexicon.bundled())
     let iFrame = try #require(keys.first(where: { $0.char == "i" })?.frame)
     let slipTowardO = iFrame.midX + 0.42 * iFrame.width
@@ -261,18 +285,6 @@ func englishNumberRowGeometryAndEnglishOnlyRescue() throws {
     ))
     #expect(rescued.key == "o")
     #expect(rescued.wasAdapted)
-
-    let fiveFrame = try #require(keys.first(where: { $0.char == "5" })?.frame)
-    let digitEdge = try #require(resolver.resolve(
-        x: fiveFrame.midX,
-        y: fiveFrame.maxY - 1.0,
-        keys: keys,
-        rawBuffer: "tes",
-        isSecureInput: false,
-        mode: .englishOnly
-    ))
-    #expect(digitEdge.key == "5")
-    #expect(!digitEdge.wasAdapted)
 
     let secure = try #require(resolver.resolve(
         x: slipTowardO,

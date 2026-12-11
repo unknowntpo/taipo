@@ -95,14 +95,27 @@ public protocol Key2TextBatchedDecoding {
 
 public protocol Key2TextNetwork {
     var config: Key2TextConfig { get }
+    /// True when the encoder accepts Top-3 soft key embedding mixtures (`soft_key_ids` + `soft_key_probs`).
+    var supportsSoftKeyMix: Bool { get }
     /// Runs the encoder once for `keyIDs` (`<bos>` … `<eos>`, at most `config.encLen` ids).
     func start(keyIDs: [Int32]) throws -> any Key2TextDecoding
+    /// Runs the encoder once for `keyIDs` with optional 1:1 aligned `softKeys` (`keyIDs.count` entries).
+    func start(keyIDs: [Int32], softKeys: [Key2TextEncodedSoftKey]?) throws -> any Key2TextDecoding
     /// Optional batched beam pass (e.g. `SharedDecoderStepB4.mlmodelc`). Returns `nil` when absent.
     func startBatched(keyIDs: [Int32]) throws -> (any Key2TextBatchedDecoding)?
+    /// Optional batched beam pass with optional 1:1 aligned `softKeys` (`keyIDs.count` entries).
+    func startBatched(keyIDs: [Int32], softKeys: [Key2TextEncodedSoftKey]?) throws -> (any Key2TextBatchedDecoding)?
 }
 
 public extension Key2TextNetwork {
+    var supportsSoftKeyMix: Bool { false }
+    func start(keyIDs: [Int32], softKeys: [Key2TextEncodedSoftKey]?) throws -> any Key2TextDecoding {
+        try start(keyIDs: keyIDs)
+    }
     func startBatched(keyIDs: [Int32]) throws -> (any Key2TextBatchedDecoding)? { nil }
+    func startBatched(keyIDs: [Int32], softKeys: [Key2TextEncodedSoftKey]?) throws -> (any Key2TextBatchedDecoding)? {
+        try startBatched(keyIDs: keyIDs)
+    }
 }
 
 /// Spec 043 Behavior 2–4 & Spec 046 Behavior 3–5: keys in, greedy sentence or Beam=4 Top-K out.
@@ -111,23 +124,71 @@ public struct Key2TextConverter {
     public let tokenizer: KeyTokenizer
     public let decoder: ByteLevelDecoder
 
+    public var supportsSoftKeyMix: Bool { network.supportsSoftKeyMix }
+
     public init(network: any Key2TextNetwork, tokenizer: KeyTokenizer, decoder: ByteLevelDecoder) {
         self.network = network
         self.tokenizer = tokenizer
         self.decoder = decoder
     }
 
+    /// Encodes `keys` with optional raw-key-aligned `softKeys` into encoder `keyIDs` and
+    /// strictly 1:1 aligned `[BOS] + softKeys + [EOS]` tokenized Top-3 entries.
+    ///
+    /// Fail-safe alignment: if `softKeys` is non-nil and its length does not match `keys.count`
+    /// (or `keys` contains non-ASCII scalars incompatible with byte-level tone-space stripping),
+    /// falls back cleanly to `nil` (one-hot) rather than crashing or misaligning indices.
+    private func encodeKeysAndSoftKeys(
+        _ keys: String,
+        softKeys: [Key2TextSoftKey]?
+    ) throws -> (keyIDs: [Int32], encodedSoftKeys: [Key2TextEncodedSoftKey]?) {
+        let config = network.config
+        let validatedSoftKeys: [Key2TextSoftKey]?
+        if let rawSoftKeys = softKeys, rawSoftKeys.count == keys.count, keys.utf8.count == keys.count {
+            validatedSoftKeys = rawSoftKeys
+        } else {
+            validatedSoftKeys = nil
+        }
+
+        let normalized = Key2TextInputNormalizer.stripRedundantToneSpaces(
+            keys,
+            softKeys: validatedSoftKeys
+        )
+        let keyIDs = try tokenizer.encode(normalized.keys, encLen: config.encLen)
+
+        guard let strippedSoftKeys = normalized.softKeys,
+              strippedSoftKeys.count + 2 == keyIDs.count else {
+            return (keyIDs, nil)
+        }
+
+        var aligned: [Key2TextEncodedSoftKey] = []
+        aligned.reserveCapacity(keyIDs.count)
+        aligned.append(.oneHot(id: tokenizer.bos, padID: tokenizer.pad))
+        for i in 0 ..< strippedSoftKeys.count {
+            aligned.append(tokenizer.encodeSoftKey(strippedSoftKeys[i], fallbackID: keyIDs[i + 1]))
+        }
+        aligned.append(.oneHot(id: tokenizer.eos, padID: tokenizer.pad))
+        return (keyIDs, aligned)
+    }
+
     /// The raw greedy model output for `keys`, before `Key2TextOutputFilter` (Spec 043 Behavior 2).
     /// Always calls `next(token:position:)` directly with zero log-softmax/beam overhead (Spec 046 KB3).
-    public func decodeIDs(_ keys: String) throws -> [Int] {
+    /// `shouldCancel` is polled before the encoder pass and before every decoder step; when it returns
+    /// `true` the decode stops and throws `Key2TextError.cancelled`.
+    public func decodeIDs(
+        _ keys: String,
+        softKeys: [Key2TextSoftKey]? = nil,
+        shouldCancel: () -> Bool = { false }
+    ) throws -> [Int] {
         let config = network.config
-        let modelKeys = Key2TextInputNormalizer.stripRedundantToneSpaces(keys)
-        let keyIDs = try tokenizer.encode(modelKeys, encLen: config.encLen)
-        var pass = try network.start(keyIDs: keyIDs)
+        let (keyIDs, alignedSoftKeys) = try encodeKeysAndSoftKeys(keys, softKeys: softKeys)
+        if shouldCancel() { throw Key2TextError.cancelled }
+        var pass = try network.start(keyIDs: keyIDs, softKeys: alignedSoftKeys)
         var output: [Int] = []
         var token = Key2TextTokens.bos
         // Position 0 holds `<bos>`; each later position holds one generated token.
         for position in 0 ..< config.cacheLen {
+            if shouldCancel() { throw Key2TextError.cancelled }
             let next = try pass.next(token: token, position: position)
             if next == Key2TextTokens.eos { break }
             output.append(next)
@@ -141,25 +202,26 @@ public struct Key2TextConverter {
     /// cooperative cancellation (`shouldCancel`). `beamSize == 1` delegates directly to greedy `decodeIDs`.
     public func decodeBeamIDs(
         _ keys: String,
+        softKeys: [Key2TextSoftKey]? = nil,
         options: Key2TextBeamOptions = Key2TextBeamOptions(),
         shouldCancel: () -> Bool = { false }
     ) throws -> [(ids: [Int], score: Double)] {
         if options.beamSize <= 1 {
-            return [(try decodeIDs(keys), 0.0)]
+            return [(try decodeIDs(keys, softKeys: softKeys, shouldCancel: shouldCancel), 0.0)]
         }
 
         if shouldCancel() { throw Key2TextError.cancelled }
 
         let config = network.config
-        let modelKeys = Key2TextInputNormalizer.stripRedundantToneSpaces(keys)
-        let keyIDs = try tokenizer.encode(modelKeys, encLen: config.encLen)
+        let (keyIDs, alignedSoftKeys) = try encodeKeysAndSoftKeys(keys, softKeys: softKeys)
         let beamSize = options.beamSize
         let alpha = options.lengthPenaltyAlpha
 
         // Runtime fallback (Spec 046 KB18): if batched decoding fails with a non-cancellation error,
         // fall back cleanly to sequential `batch=1` decoding instead of failing the conversion.
         do {
-            if var batched = try network.startBatched(keyIDs: keyIDs), beamSize <= batched.batchSize {
+            if var batched = try network.startBatched(keyIDs: keyIDs, softKeys: alignedSoftKeys),
+               beamSize <= batched.batchSize {
                 return try decodeBeamIDsBatched(
                     batched: &batched,
                     config: config,
@@ -176,6 +238,7 @@ public struct Key2TextConverter {
 
         return try decodeBeamIDsSequential(
             keyIDs: keyIDs,
+            softKeys: alignedSoftKeys,
             config: config,
             beamSize: beamSize,
             alpha: alpha,
@@ -290,13 +353,14 @@ public struct Key2TextConverter {
 
     private func decodeBeamIDsSequential(
         keyIDs: [Int32],
+        softKeys: [Key2TextEncodedSoftKey]?,
         config: Key2TextConfig,
         beamSize: Int,
         alpha: Double,
         shouldCancel: () -> Bool
     ) throws -> [(ids: [Int], score: Double)] {
         if shouldCancel() { throw Key2TextError.cancelled }
-        let initialPass = try network.start(keyIDs: keyIDs)
+        let initialPass = try network.start(keyIDs: keyIDs, softKeys: softKeys)
         var active: [BeamHypothesis<any Key2TextDecoding>] = [
             BeamHypothesis(tokens: [], sumLogProb: 0.0, state: initialPass)
         ]
@@ -419,10 +483,17 @@ public struct Key2TextConverter {
     }
 
     /// The whole sentence runs inside one `autoreleasepool` (Spec 043 Behavior 6); only a Swift string leaves it.
-    public func convert(_ keys: String, restoreASCIISpaces: Bool = true) throws -> String {
+    public func convert(
+        _ keys: String,
+        softKeys: [Key2TextSoftKey]? = nil,
+        restoreASCIISpaces: Bool = true
+    ) throws -> String {
         try autoreleasepool {
-            Key2TextOutputFilter.apply(decoder.decode(try decodeIDs(keys)), keys: keys,
-                                       restoreASCIISpaces: restoreASCIISpaces)
+            Key2TextOutputFilter.apply(
+                decoder.decode(try decodeIDs(keys, softKeys: softKeys)),
+                keys: keys,
+                restoreASCIISpaces: restoreASCIISpaces
+            )
         }
     }
 
@@ -431,20 +502,26 @@ public struct Key2TextConverter {
     /// and keystroke-faithful ASCII word reranking.
     public func convertTopK(
         _ keys: String,
+        softKeys: [Key2TextSoftKey]? = nil,
         options: Key2TextBeamOptions = Key2TextBeamOptions(),
         shouldCancel: () -> Bool = { false }
     ) throws -> [Key2TextCandidate] {
         try autoreleasepool {
             if options.beamSize <= 1 {
                 let text = Key2TextOutputFilter.apply(
-                    decoder.decode(try decodeIDs(keys)),
+                    decoder.decode(try decodeIDs(keys, softKeys: softKeys, shouldCancel: shouldCancel)),
                     keys: keys,
                     restoreASCIISpaces: options.restoreASCIISpaces
                 )
                 return text.isEmpty ? [] : [Key2TextCandidate(text: text, score: 0)]
             }
 
-            let beams = try decodeBeamIDs(keys, options: options, shouldCancel: shouldCancel)
+            let beams = try decodeBeamIDs(
+                keys,
+                softKeys: softKeys,
+                options: options,
+                shouldCancel: shouldCancel
+            )
             var result: [Key2TextCandidate] = []
             var seen: Set<String> = []
             result.reserveCapacity(beams.count)
@@ -473,6 +550,7 @@ public struct Key2TextConverter {
 
     public func convertTopK(
         _ keys: String,
+        softKeys: [Key2TextSoftKey]? = nil,
         beamSize: Int,
         lengthPenaltyAlpha: Double = Key2TextBeamOptions.defaultLengthPenaltyAlpha,
         restoreASCIISpaces: Bool = true,
@@ -480,6 +558,7 @@ public struct Key2TextConverter {
     ) throws -> [Key2TextCandidate] {
         try convertTopK(
             keys,
+            softKeys: softKeys,
             options: Key2TextBeamOptions(
                 beamSize: beamSize,
                 maxCandidates: beamSize,
@@ -771,11 +850,28 @@ public enum Key2TextInputNormalizer {
     private static let excludedStandaloneASCII: Set<String> = ["mp3", "mp4"]
 
     public static func stripRedundantToneSpaces(_ keys: String) -> String {
+        stripRedundantToneSpaces(keys, softKeys: nil).keys
+    }
+
+    /// Strips redundant spaces immediately following an explicit Daqian tone key (`3`/`4`/`6`/`7`)
+    /// before an ASCII letter/digit while preserving exact 1:1 alignment of optional `softKeys`.
+    public static func stripRedundantToneSpaces(
+        _ keys: String,
+        softKeys: [Key2TextSoftKey]?
+    ) -> (keys: String, softKeys: [Key2TextSoftKey]?) {
         let bytes = Array(keys.utf8)
-        guard bytes.count >= 3, bytes.contains(0x20) else { return keys }
+        let alignedInput: [Key2TextSoftKey]? =
+            (softKeys != nil && softKeys!.count == bytes.count) ? softKeys : nil
+        guard bytes.count >= 3, bytes.contains(0x20) else {
+            return (keys, alignedInput)
+        }
 
         var out: [UInt8] = []
         out.reserveCapacity(bytes.count)
+        var outSoft: [Key2TextSoftKey] = []
+        if alignedInput != nil {
+            outSoft.reserveCapacity(bytes.count)
+        }
         var i = 0
         var changed = false
 
@@ -792,9 +888,15 @@ public enum Key2TextInputNormalizer {
                 }
             }
             out.append(b)
+            if let alignedInput {
+                outSoft.append(alignedInput[i])
+            }
             i += 1
         }
-        return changed ? String(decoding: out, as: UTF8.self) : keys
+        if !changed {
+            return (keys, alignedInput)
+        }
+        return (String(decoding: out, as: UTF8.self), alignedInput != nil ? outSoft : nil)
     }
 
     private static func endsWithValidDaqianToneToken(_ bytes: [UInt8]) -> Bool {

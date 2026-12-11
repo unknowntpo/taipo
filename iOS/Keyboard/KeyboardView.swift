@@ -448,13 +448,15 @@ private struct TopUtilityAndCandidateBar: View {
 
     @ViewBuilder
     private var utilityStrip: some View {
-        // Subtle Taipo v2 badge -> taps toggle compact numeric-only telemetry pill (IV29).
+        // Subtle Taipo v3/v2 badge -> taps toggle compact numeric-only telemetry pill (IV29).
         Button { model.toggleTelemetryPill() } label: {
             HStack(spacing: 4) {
                 Circle()
                     .fill(statusDotColor)
                     .frame(width: 6, height: 6)
-                Text(model.showTelemetryPill ? model.telemetryCompactText : (model.isSecureInput ? "密碼安全" : "Taipo v2"))
+                Text(model.showTelemetryPill
+                     ? model.telemetryCompactText
+                     : (model.isSecureInput ? "密碼安全" : (model.isSoftKeyV3UI ? "Taipo v3" : "Taipo v2")))
                     .font(.system(size: 11.5, weight: .medium, design: model.showTelemetryPill ? .monospaced : .default))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -645,7 +647,7 @@ private struct ZhuyinBoard: View {
                     )
                     .zIndex(activeRowIndex == 0 ? 50 : 1)
 
-                    // Row 2: 10 keys, uniform unitWidth, subtle inset (~0.45× left, ~0.55× right)
+                    // Row 2: 10 keys, uniform unitWidth, subtle inset (0.34× left, 0.66× right, measured 1:1 Gboard iOS)
                     HStack(spacing: 0) {
                         Spacer(minLength: 0)
                             .frame(width: pitch * GboardKeyboardMetrics.row2LeadingPitchFraction)
@@ -660,7 +662,7 @@ private struct ZhuyinBoard: View {
                     }
                     .zIndex(activeRowIndex == 1 ? 50 : 1)
 
-                    // Row 3: 10 keys, uniform unitWidth, QWERTY staircase (~0.75× left, ~0.25× right)
+                    // Row 3: 10 keys, uniform unitWidth, QWERTY staircase (0.66× left, 0.34× right, mirror of Row 2)
                     HStack(spacing: 0) {
                         Spacer(minLength: 0)
                             .frame(width: pitch * GboardKeyboardMetrics.row3LeadingPitchFraction)
@@ -685,7 +687,8 @@ private struct ZhuyinBoard: View {
                                 animateVisualLead: isDynamicAutoSwap,
                                 isPressed: activeResolution?.key == key,
                                 palette: palette,
-                                height: keyHeight
+                                height: keyHeight,
+                                showHomingIndicator: model.homingHapticsEnabled
                             ) {
                                 model.press(.char(key))
                             }
@@ -825,7 +828,8 @@ private struct ZhuyinBoard: View {
                     animateVisualLead: animateVisualLead,
                     isPressed: activeResolution?.key == key,
                     palette: palette,
-                    height: keyHeight
+                    height: keyHeight,
+                    showHomingIndicator: model.homingHapticsEnabled
                 ) {
                     model.press(.char(key))
                 }
@@ -868,9 +872,9 @@ private struct EnglishBoard: View {
         GeometryReader { geo in
             let usableWidth = GboardKeyboardMetrics.usableWidth(forKeyboardWidth: geo.size.width)
             let unitWidth = GboardKeyboardMetrics.englishUnitKeyWidth(forKeyboardWidth: geo.size.width)
-            let row3Inset = GboardKeyboardMetrics.englishRow3Inset(forKeyboardWidth: geo.size.width)
+            let homeRowInset = GboardKeyboardMetrics.englishHomeRowInset(forKeyboardWidth: geo.size.width)
             let modifierWidth = GboardKeyboardMetrics.englishModifierWidth(forKeyboardWidth: geo.size.width)
-            let fourRowHeight = GboardKeyboardMetrics.englishFourRowGridHeight
+            let letterGridHeight = GboardKeyboardMetrics.englishThreeRowGridHeight
             let keyGeometries = GboardKeyboardMetrics.englishKeyGeometries(forKeyboardWidth: geo.size.width)
             let shiftFrame = GboardKeyboardMetrics.englishShiftFrame(forKeyboardWidth: geo.size.width)
             let backspaceFrame = GboardKeyboardMetrics.englishBackspaceFrame(forKeyboardWidth: geo.size.width)
@@ -880,38 +884,30 @@ private struct EnglishBoard: View {
             )
 
             VStack(spacing: rowSpacing) {
-                // 4-row Number-Row English grid (`1..0`, `Q..P`, centered `A..L`, `⇧ Z..M ⌫`):
-                // exact 38 pt height + 7 pt row spacing parity (ΔY = 0 pt) with the 5-row Zhuyin board.
+                // Gboard iOS 1:1 giant-keycap letter grid (`Q..P`, centered `A..L`, `⇧ Z..M ⌫`):
+                // 46.25 pt keys + 11 pt row gaps; with the utility row the board is exactly as tall as Zhuyin (ΔY = 0).
                 VStack(spacing: rowSpacing) {
-                    // Row 1: 1 2 3 4 5 6 7 8 9 0 (aligned Y=0 with Zhuyin Row 1)
+                    // Row 1: Q W E R T Y U I O P (subtle 1..0 digit hints; digits are typed on ?123)
                     HStack(spacing: keySpacing) {
                         ForEach(GboardEnglishGeometry.rows[0], id: \.self) { ch in
-                            englishKeyCap(ch, unitWidth: unitWidth)
+                            englishKeyCap(ch, unitWidth: unitWidth, digitHint: Self.digitHints[ch])
                         }
                     }
                     .zIndex(activeRowIndex == 0 ? 50 : 1)
 
-                    // Row 2: Q W E R T Y U I O P (aligned Y=45 with Zhuyin Row 2)
-                    HStack(spacing: keySpacing) {
-                        ForEach(GboardEnglishGeometry.rows[1], id: \.self) { ch in
-                            englishKeyCap(ch, unitWidth: unitWidth)
-                        }
-                    }
-                    .zIndex(activeRowIndex == 1 ? 50 : 1)
-
-                    // Row 3: A S D F G H J K L (9 uniform keys, aligned Y=90 with Zhuyin Row 3)
+                    // Row 2: A S D F G H J K L (9 uniform keys, centered by 0.5 × pitch)
                     HStack(spacing: 0) {
-                        Spacer(minLength: 0).frame(width: row3Inset)
+                        Spacer(minLength: 0).frame(width: homeRowInset)
                         HStack(spacing: keySpacing) {
-                            ForEach(GboardEnglishGeometry.rows[2], id: \.self) { ch in
+                            ForEach(GboardEnglishGeometry.rows[1], id: \.self) { ch in
                                 englishKeyCap(ch, unitWidth: unitWidth)
                             }
                         }
-                        Spacer(minLength: 0).frame(width: row3Inset)
+                        Spacer(minLength: 0).frame(width: homeRowInset)
                     }
-                    .zIndex(activeRowIndex == 2 ? 50 : 1)
+                    .zIndex(activeRowIndex == 1 ? 50 : 1)
 
-                    // Row 4: ⇧ + Z X C V B N M + ⌫ (aligned Y=135 with Zhuyin Row 4 & ⌫)
+                    // Row 3: ⇧ + Z X C V B N M + ⌫ (16 pt anti-misclick gaps next to ⇧ and ⌫)
                     HStack(spacing: 0) {
                         ShiftKeyCap(
                             state: model.shiftState,
@@ -927,7 +923,7 @@ private struct EnglishBoard: View {
                         Spacer(minLength: 0).frame(width: modifierGap)
 
                         HStack(spacing: keySpacing) {
-                            ForEach(GboardEnglishGeometry.rows[3], id: \.self) { ch in
+                            ForEach(GboardEnglishGeometry.rows[2], id: \.self) { ch in
                                 englishKeyCap(ch, unitWidth: unitWidth)
                             }
                         }
@@ -944,10 +940,10 @@ private struct EnglishBoard: View {
                         .frame(width: modifierWidth)
                         .accessibilityIdentifier("backspaceKey")
                     }
-                    .zIndex(activeRowIndex == 3 ? 50 : 1)
+                    .zIndex(activeRowIndex == 2 ? 50 : 1)
                 }
                 .allowsHitTesting(false)
-                .frame(width: usableWidth, height: fourRowHeight, alignment: .topLeading)
+                .frame(width: usableWidth, height: letterGridHeight, alignment: .topLeading)
                 .overlay {
                     MultiTouchTouchCaptureView(
                         backspaceFrame: backspaceFrame,
@@ -980,12 +976,12 @@ private struct EnglishBoard: View {
                             isShiftPressed = pressed
                         }
                     )
-                    .frame(width: usableWidth, height: fourRowHeight)
+                    .frame(width: usableWidth, height: letterGridHeight)
                 }
                 .zIndex(activeResolution != nil ? 50 : 1)
 
-                // Row 5: `[?123] [,] [🌐?] [        space        ] [.] [↵]`
-                // Mirrors Zhuyin Row 5 pixel-for-pixel while `EN / 注` stays pinned in the top-right bar.
+                // Row 4: `[?123] [,] [🌐?] [        space        ] [.] [↵]` at the giant 46.25 pt key height.
+                // Same widths as Zhuyin Row 5 while `EN / 注` stays pinned in the top-right bar.
                 HStack(spacing: row5.spacing) {
                     FunctionalActionKey(label: "?123", fontSize: 13.5, palette: palette, height: keyHeight) {
                         flusher.flushPendingCharTouches()
@@ -1052,13 +1048,20 @@ private struct EnglishBoard: View {
         }
     }
 
-    private func englishKeyCap(_ ch: Character, unitWidth: CGFloat) -> some View {
+    /// Gboard-style top-right digit cues on the `Q..P` row (visual only; digits are typed on `?123`).
+    private static let digitHints: [Character: String] = [
+        "q": "1", "w": "2", "e": "3", "r": "4", "t": "5", "y": "6", "u": "7", "i": "8", "o": "9", "p": "0",
+    ]
+
+    private func englishKeyCap(_ ch: Character, unitWidth: CGFloat, digitHint: String? = nil) -> some View {
         let display = isUppercase ? String(ch).uppercased() : String(ch)
         return EnglishKeyCap(
             label: display,
             isPressed: activeResolution?.key == ch,
             palette: palette,
-            height: keyHeight
+            height: keyHeight,
+            showHomingIndicator: model.homingHapticsEnabled && IOSKeyboardHomingKey.isHomingKey(ch),
+            digitHint: digitHint
         ) {
             model.insertDirect(display, resetOneShotShift: true)
         }
@@ -1253,9 +1256,12 @@ private struct ZhuyinKeyCap: View {
     let isPressed: Bool
     let palette: GboardPalette
     let height: CGFloat
+    /// Draw the subtle F (ㄑ) / J (ㄨ) homing ridge when homing feedback is on.
+    let showHomingIndicator: Bool
     let onAccessibilityTap: () -> Void
 
     private var isEnglishLetter: Bool { key.isASCII && key.isLetter }
+    private var hasHomingRidge: Bool { showHomingIndicator && IOSKeyboardHomingKey.isHomingKey(key) }
     private var uppercaseLetter: String { String(key).uppercased() }
     private var isEnglishProminent: Bool { visualLead == .english && isEnglishLetter }
     private var previewText: String { isEnglishProminent ? uppercaseLetter : zhuyin }
@@ -1315,6 +1321,18 @@ private struct ZhuyinKeyCap: View {
             in: RoundedRectangle(cornerRadius: 6, style: .continuous)
         )
         .shadow(color: palette.keyShadow, radius: 0.5, x: 0, y: 1)
+        .overlay(alignment: .bottom) {
+            // Physical-keyboard homing bar: centered below the glyphs (the Zhuyin glyph sits
+            // bottom-leading with 3pt padding, so a 1.5pt inset keeps the 10pt bar clear of it).
+            if hasHomingRidge {
+                Capsule()
+                    .fill(palette.zhuyinPrimary.opacity(0.45))
+                    .frame(width: 10, height: 1.5)
+                    .padding(.bottom, 1.5)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
         .overlay(alignment: .top) {
             if isPressed {
                 Text(previewText)
@@ -1345,6 +1363,10 @@ private struct EnglishKeyCap: View {
     let isPressed: Bool
     let palette: GboardPalette
     let height: CGFloat
+    /// Draw the subtle F / J homing ridge (caller decides; label may be upper- or lowercase).
+    let showHomingIndicator: Bool
+    /// Optional muted top-right digit cue (`Q→1` … `P→0`), purely visual.
+    var digitHint: String? = nil
     let onAccessibilityTap: () -> Void
 
     var body: some View {
@@ -1360,6 +1382,28 @@ private struct EnglishKeyCap: View {
                 in: RoundedRectangle(cornerRadius: 6, style: .continuous)
             )
             .shadow(color: palette.keyShadow, radius: 0.5, x: 0, y: 1)
+            .overlay(alignment: .topTrailing) {
+                if let digitHint {
+                    Text(digitHint)
+                        .font(.system(size: 9.5, weight: .regular))
+                        .foregroundStyle(palette.mutedHint)
+                        .padding(.top, 2.5)
+                        .padding(.trailing, 3)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                // Centered homing bar below the vertically centered F / J glyph.
+                if showHomingIndicator {
+                    Capsule()
+                        .fill(Color.primary.opacity(0.38))
+                        .frame(width: 10, height: 1.5)
+                        .padding(.bottom, 3)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
             .overlay(alignment: .top) {
                 if isPressed {
                     Text(label)

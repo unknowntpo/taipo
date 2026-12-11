@@ -13,6 +13,9 @@ public struct Key2TextConfig: Equatable, Sendable, Decodable {
     /// Optional Spec 046 batch=4 decoder metadata (omitted in 5-file v1/v2 folders).
     public let beamBatchSize: Int?
     public let decoderB4File: String?
+    /// Optional layout-agnostic Top-K soft key embedding mixture metadata (omitted in v2 folders).
+    public let softKeyInput: Bool?
+    public let softKeyK: Int?
 
     public var headDim: Int { dModel / nHeads }
 
@@ -25,7 +28,9 @@ public struct Key2TextConfig: Equatable, Sendable, Decodable {
         outVocabSize: Int,
         variant: String,
         beamBatchSize: Int? = nil,
-        decoderB4File: String? = nil
+        decoderB4File: String? = nil,
+        softKeyInput: Bool? = nil,
+        softKeyK: Int? = nil
     ) {
         self.encLen = encLen
         self.cacheLen = cacheLen
@@ -36,6 +41,8 @@ public struct Key2TextConfig: Equatable, Sendable, Decodable {
         self.variant = variant
         self.beamBatchSize = beamBatchSize
         self.decoderB4File = decoderB4File
+        self.softKeyInput = softKeyInput
+        self.softKeyK = softKeyK
     }
 
     enum CodingKeys: String, CodingKey {
@@ -48,6 +55,8 @@ public struct Key2TextConfig: Equatable, Sendable, Decodable {
         case variant
         case beamBatchSize = "beam_batch_size"
         case decoderB4File = "decoder_b4_file"
+        case softKeyInput = "soft_key_input"
+        case softKeyK = "soft_key_k"
     }
 
     public static func load(_ url: URL) throws -> Key2TextConfig {

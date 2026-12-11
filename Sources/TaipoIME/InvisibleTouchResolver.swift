@@ -1,5 +1,6 @@
 import Foundation
 import TaipoCore
+import TaipoKey2Text
 
 /// Touch hit-testing helpers on `PanelRect` (defined in `CandidatePanelLayout.swift`).
 extension PanelRect {
@@ -52,17 +53,21 @@ public struct TouchResolution: Equatable, Sendable {
     public let wasAdapted: Bool
     /// Optional numeric-only raw coordinate metadata for Tier 1 grip-offset calibration (never contains text).
     public let tapObservation: TouchOffsetCalibrator.PendingTap?
+    /// Optional layout-agnostic Top-3 soft key probability distribution around the calibrated touch point.
+    public let softKey: Key2TextSoftKey?
 
     public init(
         key: Character,
         geometricKey: Character,
         wasAdapted: Bool,
-        tapObservation: TouchOffsetCalibrator.PendingTap? = nil
+        tapObservation: TouchOffsetCalibrator.PendingTap? = nil,
+        softKey: Key2TextSoftKey? = nil
     ) {
         self.key = key
         self.geometricKey = geometricKey
         self.wasAdapted = wasAdapted
         self.tapObservation = tapObservation
+        self.softKey = softKey
     }
 
     public static func == (lhs: TouchResolution, rhs: TouchResolution) -> Bool {
@@ -111,10 +116,14 @@ public struct InvisibleTouchConfig: Equatable, Sendable {
 public enum GboardZhuyinGeometry {
     public static let keyHeight: Double = 38.0
     public static let rowSpacing: Double = 7.0
-    public static let keySpacing: Double = 4.5
-    public static let horizontalPadding: Double = 3.5
-    public static let row2LeadingPitchFraction: Double = 0.45
-    public static let row3LeadingPitchFraction: Double = 0.75
+    /// Measured 1:1 from native Gboard iOS (iPhone Air, 420 pt @3x): 6 pt inter-key gap.
+    public static let keySpacing: Double = 6.0
+    /// Measured 1:1 from native Gboard iOS: 3 pt outer edge margin.
+    public static let horizontalPadding: Double = 3.0
+    /// Row 2 / Row 3 stagger insets (fractions of one column pitch); mirror-symmetric
+    /// (`row2Leading == 1 - row3Leading`), measured 1:1 from native Gboard iOS.
+    public static let row2LeadingPitchFraction: Double = 0.34
+    public static let row3LeadingPitchFraction: Double = 0.66
 
     public static var fourRowGridHeight: Double {
         4.0 * keyHeight + 3.0 * rowSpacing
@@ -173,27 +182,33 @@ public enum GboardZhuyinGeometry {
     }
 }
 
-/// Pure-Swift deterministic generator for the 36-key 4-row iPhone English QWERTY + Number Row grid
-/// (`1..0` 10 digits, `Q..P` 10 keys, `A..L` 9 centered keys, `⇧ Z..M ⌫` 7 letters + Shift + Backspace).
-/// Uses the EXACT same `keyHeight` (38 pt) and `rowSpacing` (7 pt) as `GboardZhuyinGeometry` so switching
-/// `注 <-> EN` produces zero vertical layout jump (`ΔY = 0.0 pt` across all 5 rows).
-/// Origin `(0, 0)` is top-left of Row 1 inside outer horizontal/top padding.
+/// Pure-Swift deterministic generator for the 26-key 3-letter-row Gboard iOS English QWERTY grid
+/// (`Q..P` 10 keys, `A..L` 9 centered keys, `⇧ Z..M ⌫` 7 letters + Shift + Backspace), measured 1:1 from
+/// native Gboard iOS (420 pt @3x): giant 46.25 pt keycaps, 11 pt row gaps, 6 pt key gaps, 16 pt modifier gaps.
+/// With the bottom utility row the English board has 4 rows whose total height equals the 5-row Zhuyin
+/// board exactly (`4 × 46.25 + 3 × 11 = 218 pt == 5 × 38 + 4 × 7`), so `注 <-> EN` never jumps (`ΔY = 0`).
+/// Origin `(0, 0)` is top-left of the `Q..P` row inside outer horizontal/top padding.
 public enum GboardEnglishGeometry {
     public static let rows: [[Character]] = [
-        Array("1234567890"),
         Array("qwertyuiop"),
         Array("asdfghjkl"),
         Array("zxcvbnm"),
     ]
 
-    public static let keyHeight: Double = GboardZhuyinGeometry.keyHeight
-    public static let rowSpacing: Double = GboardZhuyinGeometry.rowSpacing
-    public static let keySpacing: Double = 5.0
+    public static let keyHeight: Double = 46.25
+    public static let rowSpacing: Double = 11.0
+    public static let keySpacing: Double = 6.0
     public static let horizontalPadding: Double = GboardZhuyinGeometry.horizontalPadding
-    /// Slightly wider visual gap between `⇧`/`Z` and `M`/`⌫` matching standard iPhone QWERTY.
-    public static let modifierGap: Double = 10.0
+    /// Anti-misclick gap between `⇧`/`Z` and `M`/`⌫` (Gboard iOS measures ~16–17 pt).
+    public static let modifierGap: Double = 16.0
 
-    public static var fourRowGridHeight: Double {
+    /// Height of the 3 letter rows (`3 × 46.25 + 2 × 11 = 160.75 pt`).
+    public static var threeRowGridHeight: Double {
+        3.0 * keyHeight + 2.0 * rowSpacing
+    }
+
+    /// Height of the full 4-row board including the bottom utility row (`218 pt`, equal to 5-row Zhuyin).
+    public static var fourRowBoardHeight: Double {
         4.0 * keyHeight + 3.0 * rowSpacing
     }
 
@@ -209,18 +224,18 @@ public enum GboardEnglishGeometry {
         unitKeyWidth(forKeyboardWidth: width) + keySpacing
     }
 
-    /// Leading and trailing inset of centered Row 3 (`A..L`): exactly `0.5 * pitch`.
-    public static func row3Inset(forKeyboardWidth width: Double) -> Double {
+    /// Leading and trailing inset of the centered home row (`A..L`): exactly `0.5 * pitch`.
+    public static func homeRowInset(forKeyboardWidth width: Double) -> Double {
         0.5 * columnPitch(forKeyboardWidth: width)
     }
 
-    /// Width of Shift (`⇧`) and Backspace (`⌫`) on Row 4 (`1.5 * pitch - modifierGap`),
-    /// placing `Z..M` directly centered under `S..K` and `M` right next to `⌫`.
+    /// Width of Shift (`⇧`) and Backspace (`⌫`) (`1.5 * pitch - modifierGap`), placing `Z..M`
+    /// directly centered under `S..K` and `M` one `modifierGap` away from `⌫`.
     public static func modifierWidth(forKeyboardWidth width: Double) -> Double {
         max(1.5 * columnPitch(forKeyboardWidth: width) - modifierGap, unitKeyWidth(forKeyboardWidth: width))
     }
 
-    /// Exact deterministic frames of all 36 English + Number Row keys in Rows 1–4 for `keyboardWidth`.
+    /// Exact deterministic frames of all 26 letter keys in the 3 letter rows for `keyboardWidth`.
     public static func makeKeys(keyboardWidth: Double = 402.0) -> [KeyGeometry] {
         let unitWidth = unitKeyWidth(forKeyboardWidth: keyboardWidth)
         let pitch = columnPitch(forKeyboardWidth: keyboardWidth)
@@ -228,13 +243,12 @@ public enum GboardEnglishGeometry {
 
         let rowLeading: [Double] = [
             0.0,
-            0.0,
             0.5 * pitch,
             1.5 * pitch,
         ]
 
         var result: [KeyGeometry] = []
-        result.reserveCapacity(36)
+        result.reserveCapacity(26)
 
         for (rowIndex, chars) in rows.enumerated() {
             let y = Double(rowIndex) * rowPitch
@@ -252,18 +266,18 @@ public enum GboardEnglishGeometry {
         return result
     }
 
-    /// Frame of Row 4's Shift (`⇧`) key in the 4-row English grid coordinate space (`y == Zhuyin Row 4`).
+    /// Frame of Shift (`⇧`) on the `Z..M` row in the 3-letter-row grid coordinate space.
     public static func shiftFrame(forKeyboardWidth keyboardWidth: Double = 402.0) -> PanelRect {
         let rowPitch = keyHeight + rowSpacing
-        return PanelRect(x: 0.0, y: 3.0 * rowPitch, width: modifierWidth(forKeyboardWidth: keyboardWidth), height: keyHeight)
+        return PanelRect(x: 0.0, y: 2.0 * rowPitch, width: modifierWidth(forKeyboardWidth: keyboardWidth), height: keyHeight)
     }
 
-    /// Frame of Row 4's Backspace (`⌫`) key in the 4-row English grid coordinate space (`y == Zhuyin ⌫`).
+    /// Frame of Backspace (`⌫`) on the `Z..M` row in the 3-letter-row grid coordinate space.
     public static func backspaceFrame(forKeyboardWidth keyboardWidth: Double = 402.0) -> PanelRect {
         let usable = usableWidth(forKeyboardWidth: keyboardWidth)
         let width = modifierWidth(forKeyboardWidth: keyboardWidth)
         let rowPitch = keyHeight + rowSpacing
-        return PanelRect(x: usable - width, y: 3.0 * rowPitch, width: width, height: keyHeight)
+        return PanelRect(x: usable - width, y: 2.0 * rowPitch, width: width, height: keyHeight)
     }
 }
 
@@ -600,7 +614,7 @@ public final class InvisibleTouchResolver: Sendable {
             return TouchResolution(key: geometric.char, geometricKey: geometric.char, wasAdapted: false)
         }
 
-        // Rule 1b: On the 5-row English Number-Row board, never hijack a digit tap into an English letter.
+        // Rule 1b: In English-only mode never hijack a digit tap into a letter (defensive: digit keys may share a grid).
         if mode == .englishOnly, geometric.char.isNumber {
             return TouchResolution(key: geometric.char, geometricKey: geometric.char, wasAdapted: false)
         }
@@ -664,6 +678,11 @@ public final class InvisibleTouchResolver: Sendable {
 
     /// Finds the literal geometric key containing `(x, y)`, or the nearest key if `(x, y)` lands in a gap.
     public func geometricKey(atX x: Double, y: Double, keys: [KeyGeometry]) -> KeyGeometry? {
+        Self.geometricKey(atX: x, y: y, keys: keys)
+    }
+
+    /// Pure static literal geometric hit-test matching `GboardZhuyinGeometry` / touch grid coordinates.
+    public static func geometricKey(atX x: Double, y: Double, keys: [KeyGeometry]) -> KeyGeometry? {
         guard !keys.isEmpty else { return nil }
 
         // Fast exact hit test first.

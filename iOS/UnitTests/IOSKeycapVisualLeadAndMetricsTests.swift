@@ -13,9 +13,11 @@ final class IOSKeycapVisualLeadAndMetricsTests: XCTestCase {
         XCTAssertEqual(GboardKeyboardMetrics.candidateBarHeight, 40)
         XCTAssertEqual(GboardKeyboardMetrics.keyHeight, 38)
         XCTAssertEqual(GboardKeyboardMetrics.rowSpacing, 7)
-        XCTAssertEqual(GboardKeyboardMetrics.keySpacing, 4.5)
+        XCTAssertEqual(GboardKeyboardMetrics.keySpacing, 6)
+        XCTAssertEqual(GboardKeyboardMetrics.horizontalPadding, 3)
         XCTAssertEqual(GboardKeyboardMetrics.englishContentHeight, GboardKeyboardMetrics.height)
-        XCTAssertEqual(GboardKeyboardMetrics.englishFourRowGridHeight, GboardKeyboardMetrics.fourRowGridHeight)
+        XCTAssertEqual(GboardKeyboardMetrics.englishContentHeight, 270)
+        XCTAssertEqual(GboardKeyboardMetrics.englishThreeRowGridHeight, 160.75, accuracy: 1e-9)
 
         // Spec 037 KeyboardMetrics stays untouched so macOS IV36 tests stay 100% green.
         XCTAssertEqual(KeyboardMetrics.height, 330)
@@ -31,13 +33,13 @@ final class IOSKeycapVisualLeadAndMetricsTests: XCTestCase {
         let row1Width = 11 * unit + 10 * GboardKeyboardMetrics.keySpacing
         XCTAssertEqual(row1Width, usable, accuracy: 0.001)
 
-        // Row 2 (10 keys + 0.45× left + 0.55× right pitch insets) matches usable width exactly.
+        // Row 2 (10 keys + 0.34× left + 0.66× right pitch insets) matches usable width exactly.
         let row2Width = pitch * GboardKeyboardMetrics.row2LeadingPitchFraction
             + (10 * unit + 9 * GboardKeyboardMetrics.keySpacing)
             + pitch * GboardKeyboardMetrics.row2TrailingPitchFraction
         XCTAssertEqual(row2Width, usable, accuracy: 0.001)
 
-        // Row 3 (10 keys + 0.75× left + 0.25× right pitch insets) matches usable width exactly.
+        // Row 3 (10 keys + 0.66× left + 0.34× right pitch insets) matches usable width exactly.
         let row3Width = pitch * GboardKeyboardMetrics.row3LeadingPitchFraction
             + (10 * unit + 9 * GboardKeyboardMetrics.keySpacing)
             + pitch * GboardKeyboardMetrics.row3TrailingPitchFraction
@@ -48,6 +50,82 @@ final class IOSKeycapVisualLeadAndMetricsTests: XCTestCase {
             GboardKeyboardMetrics.row3LeadingPitchFraction,
             GboardKeyboardMetrics.row2LeadingPitchFraction
         )
+    }
+
+    func testMeasured1To1GboardIOSZhuyinConstantsAndGeometryParity() throws {
+        let m = GboardKeyboardMetrics.self
+        XCTAssertEqual(m.horizontalPadding, 3.0)
+        XCTAssertEqual(m.keySpacing, 6.0)
+        XCTAssertEqual(m.keyHeight, 38.0)
+        XCTAssertEqual(m.rowSpacing, 7.0)
+        XCTAssertEqual(m.row2LeadingPitchFraction, 0.34, accuracy: 1e-9)
+        XCTAssertEqual(m.row2TrailingPitchFraction, 0.66, accuracy: 1e-9)
+        XCTAssertEqual(m.row3LeadingPitchFraction, 0.66, accuracy: 1e-9)
+        XCTAssertEqual(m.row3TrailingPitchFraction, 0.34, accuracy: 1e-9)
+        // Row 2 / Row 3 stagger is mirror-symmetric.
+        XCTAssertEqual(m.row2LeadingPitchFraction, m.row3TrailingPitchFraction, accuracy: 1e-9)
+        XCTAssertEqual(m.row2TrailingPitchFraction, m.row3LeadingPitchFraction, accuracy: 1e-9)
+
+        // Single source of truth: UI metrics == touch hit-test geometry.
+        XCTAssertEqual(Double(m.keySpacing), GboardZhuyinGeometry.keySpacing)
+        XCTAssertEqual(Double(m.horizontalPadding), GboardZhuyinGeometry.horizontalPadding)
+        XCTAssertEqual(Double(m.keyHeight), GboardZhuyinGeometry.keyHeight)
+        XCTAssertEqual(Double(m.rowSpacing), GboardZhuyinGeometry.rowSpacing)
+        XCTAssertEqual(Double(m.row2LeadingPitchFraction), GboardZhuyinGeometry.row2LeadingPitchFraction)
+        XCTAssertEqual(Double(m.row3LeadingPitchFraction), GboardZhuyinGeometry.row3LeadingPitchFraction)
+        XCTAssertEqual(m.contentHeight, 270)
+
+        // English keeps its own gaps but shares padding and row metrics (Row 5 edge-to-edge, ΔY = 0).
+        XCTAssertEqual(GboardEnglishGeometry.keySpacing, 6.0)
+        XCTAssertEqual(GboardEnglishGeometry.modifierGap, 16.0)
+        XCTAssertEqual(GboardEnglishGeometry.horizontalPadding, GboardZhuyinGeometry.horizontalPadding)
+        XCTAssertEqual(GboardEnglishGeometry.keyHeight, 46.25)
+        XCTAssertEqual(GboardEnglishGeometry.rowSpacing, 11.0)
+
+        for width: CGFloat in [320, 375, 390, 393, 402, 420, 430, 440] {
+            let usable = m.usableWidth(forKeyboardWidth: width)
+            let unit = m.unitKeyWidth(forKeyboardWidth: width)
+            let pitch = m.columnPitch(forKeyboardWidth: width)
+            XCTAssertEqual(usable, width - 6, accuracy: 1e-9)
+
+            // Exact usable-width sum across all 4 rows.
+            let full = 11 * unit + 10 * m.keySpacing
+            let inner = 10 * unit + 9 * m.keySpacing
+            XCTAssertEqual(full, usable, accuracy: 1e-6, "Row 1/4 @\(width)")
+            XCTAssertEqual(pitch * m.row2LeadingPitchFraction + inner + pitch * m.row2TrailingPitchFraction,
+                           usable, accuracy: 1e-6, "Row 2 @\(width)")
+            XCTAssertEqual(pitch * m.row3LeadingPitchFraction + inner + pitch * m.row3TrailingPitchFraction,
+                           usable, accuracy: 1e-6, "Row 3 @\(width)")
+
+            // Drawn frames == hit-test frames from GboardZhuyinGeometry.
+            let keys = m.zhuyinKeyGeometries(forKeyboardWidth: width)
+            XCTAssertEqual(keys.count, 41)
+            let rowStarts: [Character: CGFloat] = [
+                "1": 0, "q": pitch * m.row2LeadingPitchFraction, "a": pitch * m.row3LeadingPitchFraction, "z": 0,
+            ]
+            for (ch, x) in rowStarts {
+                let frame = try XCTUnwrap(keys.first(where: { $0.char == ch })?.frame)
+                XCTAssertEqual(frame.minX, Double(x), accuracy: 1e-9)
+                XCTAssertEqual(frame.width, Double(unit), accuracy: 1e-9)
+            }
+            let lastRow2 = try XCTUnwrap(keys.first(where: { $0.char == "p" })?.frame)
+            let lastRow3 = try XCTUnwrap(keys.first(where: { $0.char == ";" })?.frame)
+            XCTAssertEqual(lastRow2.maxX + Double(pitch * m.row2TrailingPitchFraction), Double(usable), accuracy: 1e-6)
+            XCTAssertEqual(lastRow3.maxX + Double(pitch * m.row3TrailingPitchFraction), Double(usable), accuracy: 1e-6)
+            let backspace = m.backspaceFrame(forKeyboardWidth: width)
+            XCTAssertEqual(backspace.maxX, Double(usable), accuracy: 1e-6)
+
+            // Row 5 always fits inside the usable width, with a generous spacebar.
+            for showGlobe in [false, true] {
+                let r5 = m.row5Layout(forKeyboardWidth: width, showGlobe: showGlobe)
+                let gaps = r5.spacing * (showGlobe ? 5 : 4)
+                let total = r5.symbolsWidth + r5.commaWidth + r5.globeWidth + r5.periodWidth
+                    + r5.returnWidth + r5.spacebarWidth + gaps
+                XCTAssertEqual(r5.spacing, 6)
+                XCTAssertEqual(total, usable, accuracy: 1e-6, "Row 5 @\(width) globe=\(showGlobe)")
+                XCTAssertGreaterThanOrEqual(r5.spacebarWidth, width >= 375 ? 125 : 90, "Row 5 @\(width) globe=\(showGlobe)")
+            }
+        }
     }
 
     func testRow5SpacebarWidthAndTopRightLanguageSwitchTarget() {
@@ -96,29 +174,51 @@ final class IOSKeycapVisualLeadAndMetricsTests: XCTestCase {
         }
     }
 
-    func testEnglishNumberRowProportionsZeroVerticalJumpAndRolloverTracker() throws {
-        let iPhoneAirWidth: CGFloat = 402
-        let keys = GboardKeyboardMetrics.englishKeyGeometries(forKeyboardWidth: iPhoneAirWidth)
-        XCTAssertEqual(keys.count, 36)
+    func testEnglishGiantKeycapProportionsZeroVerticalJumpAndRolloverTracker() throws {
+        let m = GboardKeyboardMetrics.self
+        XCTAssertEqual(m.englishKeyHeight, 46.25)
+        XCTAssertEqual(m.englishRowSpacing, 11)
+        XCTAssertEqual(m.englishKeySpacing, 6)
+        XCTAssertEqual(m.englishModifierGap, 16)
+        XCTAssertEqual(m.englishContentHeight, m.height)
+        // 4 English rows (3 letter rows + utility row) == 5 Zhuyin rows: ΔY = 0 on 注 <-> EN.
+        XCTAssertEqual(4 * m.englishKeyHeight + 3 * m.englishRowSpacing, 5 * m.keyHeight + 4 * m.rowSpacing, accuracy: 1e-9)
 
-        // Exact ΔY = 0 vertical parity with Zhuyin across all 4 rows
-        let zhKeys = GboardKeyboardMetrics.zhuyinKeyGeometries(forKeyboardWidth: iPhoneAirWidth)
-        for ch in [Character("1"), Character("q"), Character("a"), Character("z")] {
-            let enFrame = try XCTUnwrap(keys.first(where: { $0.char == ch })?.frame)
-            let zhFrame = try XCTUnwrap(zhKeys.first(where: { $0.char == ch })?.frame)
-            XCTAssertEqual(enFrame.minY, zhFrame.minY, accuracy: 0.001)
-            XCTAssertEqual(enFrame.height, zhFrame.height, accuracy: 0.001)
+        for width: CGFloat in [320, 375, 390, 402, 420, 430] {
+            let keys = m.englishKeyGeometries(forKeyboardWidth: width)
+            XCTAssertEqual(keys.count, 26)
+            XCTAssertFalse(keys.contains(where: { $0.char.isNumber }), "digits live on ?123 @\(width)")
+
+            let shift = m.englishShiftFrame(forKeyboardWidth: width)
+            let backspace = m.englishBackspaceFrame(forKeyboardWidth: width)
+            let zFrame = try XCTUnwrap(keys.first(where: { $0.char == "z" })?.frame)
+            let mFrame = try XCTUnwrap(keys.first(where: { $0.char == "m" })?.frame)
+            let unit = Double(m.englishUnitKeyWidth(forKeyboardWidth: width))
+            let modW = Double(m.englishModifierWidth(forKeyboardWidth: width))
+
+            // Shift -> 16 pt gap -> Z..M -> 16 pt gap -> Backspace, all on the Z..M row; row fills usable width.
+            XCTAssertEqual(shift.maxX + Double(m.englishModifierGap), zFrame.minX, accuracy: 0.001)
+            XCTAssertEqual(mFrame.maxX + Double(m.englishModifierGap), backspace.minX, accuracy: 0.001)
+            XCTAssertEqual(mFrame.minY, backspace.minY, accuracy: 0.001)
+            XCTAssertEqual(shift.minY, 2 * Double(m.englishKeyHeight + m.englishRowSpacing), accuracy: 1e-9)
+            XCTAssertEqual(backspace.maxX, Double(m.usableWidth(forKeyboardWidth: width)), accuracy: 1e-6)
+            XCTAssertEqual(backspace.maxY, Double(m.englishThreeRowGridHeight), accuracy: 1e-9)
+            XCTAssertGreaterThanOrEqual(modW, unit)
+            XCTAssertGreaterThan(unit, 20)
+
+            // Grid touches resolve to the key under the finger across widths (SpatialTouchNormalizer path).
+            for ch in [Character("q"), Character("p"), Character("a"), Character("l"), Character("z"), Character("m")] {
+                let frame = try XCTUnwrap(keys.first(where: { $0.char == ch })?.frame)
+                let sk = try XCTUnwrap(SpatialTouchNormalizer.computeTopKSoftKeys(
+                    x: frame.midX, y: frame.midY, keys: keys, unitKeyWidth: unit, keyHeight: GboardEnglishGeometry.keyHeight
+                ))
+                XCTAssertEqual(sk.keys.first, ch, "@\(width)")
+            }
         }
 
-        let shift = GboardKeyboardMetrics.englishShiftFrame(forKeyboardWidth: iPhoneAirWidth)
-        let backspace = GboardKeyboardMetrics.englishBackspaceFrame(forKeyboardWidth: iPhoneAirWidth)
-        let zFrame = try XCTUnwrap(keys.first(where: { $0.char == "z" })?.frame)
-        let mFrame = try XCTUnwrap(keys.first(where: { $0.char == "m" })?.frame)
-
-        // Exact iPhone English QWERTY alignment: Shift -> Z..M -> Backspace with M right next to ⌫
-        XCTAssertEqual(shift.maxX + Double(GboardKeyboardMetrics.englishModifierGap), zFrame.minX, accuracy: 0.001)
-        XCTAssertEqual(mFrame.maxX + Double(GboardKeyboardMetrics.englishModifierGap), backspace.minX, accuracy: 0.001)
-        XCTAssertEqual(mFrame.minY, backspace.minY, accuracy: 0.001)
+        // Measured 420 pt Gboard reference: ⇧ / ⌫ 47 pt wide with 16 pt gaps, keys 36 pt wide.
+        XCTAssertEqual(m.englishUnitKeyWidth(forKeyboardWidth: 420), 36, accuracy: 1e-9)
+        XCTAssertEqual(m.englishModifierWidth(forKeyboardWidth: 420), 47, accuracy: 1e-9)
 
         // Two-thumb rollover emits "test" with zero dropped keys
         var tracker = MultiTouchRolloverTracker()
@@ -140,6 +240,22 @@ final class IOSKeycapVisualLeadAndMetricsTests: XCTestCase {
         drain(tracker.touchEnded(id: 3, resolution: s))
         drain(tracker.touchEnded(id: 4, resolution: t))
         XCTAssertEqual(typed, "test")
+    }
+
+    func testSettingsReloadThrottleAllowsAtMostOneReloadPer350ms() {
+        var throttle = IOSSettingsReloadThrottle()
+        XCTAssertEqual(throttle.minInterval, 0.35)
+        XCTAssertTrue(throttle.shouldReload(now: 100.0))      // first keystroke always reloads
+        XCTAssertFalse(throttle.shouldReload(now: 100.10))
+        XCTAssertFalse(throttle.shouldReload(now: 100.349))
+        XCTAssertTrue(throttle.shouldReload(now: 100.36))
+        XCTAssertFalse(throttle.shouldReload(now: 100.5))
+        // An unconditional reload (appear / 1 s status timer) restarts the window.
+        throttle.markReloaded(now: 101.0)
+        XCTAssertFalse(throttle.shouldReload(now: 101.2))
+        XCTAssertTrue(throttle.shouldReload(now: 101.4))
+        // A clock that goes backwards never blocks reloads.
+        XCTAssertTrue(throttle.shouldReload(now: 50.0))
     }
 
     func testSchemeBVisualLeadDetectorCoreCases() {

@@ -40,6 +40,7 @@ final class AppModel: ObservableObject {
     @Published var key2TextEnabled: Bool { didSet { key2TextSettings.key2textEnabled = key2TextEnabled } }
     @Published var key2TextBeamSize: Int { didSet { key2TextSettings.key2textBeamSize = key2TextBeamSize } }
     @Published var hapticsEnabled: Bool { didSet { key2TextSettings.hapticsEnabled = hapticsEnabled } }
+    @Published var homingHapticsEnabled: Bool { didSet { key2TextSettings.homingHapticsEnabled = homingHapticsEnabled } }
     @Published var keycapLegendMode: IOSKeycapLegendMode { didSet { key2TextSettings.keycapLegendMode = keycapLegendMode } }
     @Published var invisibleTouchEnabled: Bool { didSet { key2TextSettings.invisibleTouchEnabled = invisibleTouchEnabled } }
     @Published private(set) var invisibleTouchRescueCount: Int = 0
@@ -47,6 +48,12 @@ final class AppModel: ObservableObject {
     @Published private(set) var gripCalibrationSnapshot: TouchOffsetCalibrator.Snapshot = .zero
     @Published private(set) var key2TextTelemetry: IOSKey2TextTelemetry = IOSKey2TextTelemetry()
     @Published private(set) var bundledModelSizeMiB: Double?
+    @Published private(set) var bundledSupportsSoftKeyMix: Bool = false
+
+    /// True when UI labels should reflect Key2Text v3 soft-key mode (confirmed load or bundled config).
+    var isSoftKeyV3UI: Bool {
+        key2TextTelemetry.supportsSoftKeyMix || bundledSupportsSoftKeyMix
+    }
 
     @Published var returnChoice: ReturnChoice { didSet { settings.returnChoice = returnChoice } }
     @Published var s2Enabled: Bool {
@@ -95,12 +102,14 @@ final class AppModel: ObservableObject {
         key2TextEnabled = key2TextSettings.key2textEnabled
         key2TextBeamSize = key2TextSettings.key2textBeamSize
         hapticsEnabled = key2TextSettings.hapticsEnabled
+        homingHapticsEnabled = key2TextSettings.homingHapticsEnabled
         keycapLegendMode = key2TextSettings.keycapLegendMode
         invisibleTouchEnabled = key2TextSettings.invisibleTouchEnabled
         invisibleTouchRescueCount = key2TextSettings.invisibleTouchRescueCount
         gripCalibrationEnabled = key2TextSettings.gripCalibrationEnabled
         gripCalibrationSnapshot = key2TextSettings.readGripCalibrationSnapshot()
         bundledModelSizeMiB = IOSKey2TextEngine.bundledModelSizeMiB()
+        bundledSupportsSoftKeyMix = IOSKey2TextEngine.bundledModelDeclaresSoftKeyMix()
         key2TextTelemetry = key2TextSettings.readTelemetry()
 
         #if TAIPO_UITEST
@@ -372,10 +381,18 @@ struct MainView: View {
     @State private var showCalibrationSandbox = false
 
     private static let tryoutPhrases: [(category: String, phrase: String, note: String)] = [
-        ("純中文同音", "我已經寄出這份設計檔案了", "整句注音連打不用切字"),
-        ("中英混打", "我們今天要部署 api 到 prod", "注音頁直接輸入英文，免切換"),
-        ("中英混打", "give me 試打 md file", "中英夾雜空白還原測試"),
-        ("同格覆寫", "現在", "可試打「現走愛」測試連打容錯"),
+        ("純中文長句同音", "我已經寄出這份設計檔案了", "整句注音連打不用切字"),
+        ("純中文長句同音", "這台筆電的電池續航力真的很驚人", "長句連續同音自動選字"),
+        ("台灣日常口語輕聲", "不好意思等一下我再確認看看", "口語連打與常見輕聲詞"),
+        ("台灣日常口語輕聲", "週末要不要一起去吃那家新開的拉麵", "日常對話自然斷詞"),
+        ("41 鍵快打手滑挑戰", "下禮拜五之前要完成所有測試項目", "故意壓鍵帽邊緣測軟鍵容錯"),
+        ("41 鍵快打手滑挑戰", "謝謝你幫忙審查這次的修改幫我省下很多時間", "長句快打雙拇指連打測試"),
+        ("免切鍵盤中英混打", "我們今天要部署 api 到 prod", "注音頁直接輸入英文，免切換"),
+        ("免切鍵盤中英混打", "這個 bug 應該是 race condition", "中英夾雜手滑容錯測試"),
+        ("免切鍵盤中英混打", "先把 docker 關掉再重新 build", "多段英文關鍵字自然夾雜"),
+        ("駝峰開發者專有名詞", "請幫我把 branch 合併到 main", "工程師日常 git 術語"),
+        ("駝峰開發者專有名詞", "在 iPhone 上跑 Key2Text 測試", "大小寫駝峰專有名詞保留"),
+        ("駝峰開發者專有名詞", "把 K8s 上面的 pod 重啟看看", "英數混排與自動空白還原"),
     ]
 
     var body: some View {
@@ -518,30 +535,45 @@ struct MainView: View {
                             .disabled(draft.isEmpty)
                     }
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("推薦試打範例")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        ForEach(Array(Self.tryoutPhrases.enumerated()), id: \.offset) { _, item in
-                            VStack(alignment: .leading, spacing: 1) {
-                                HStack(spacing: 6) {
-                                    Text(item.category)
-                                        .font(.caption2.weight(.semibold))
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(Color.accentColor.opacity(0.14), in: Capsule())
-                                        .foregroundStyle(Color.accentColor)
-                                    Text(item.phrase)
-                                        .font(.subheadline.weight(.medium))
-                                }
-                                Text(item.note)
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
+                        HStack {
+                            Text("推薦試打範例（\(Self.tryoutPhrases.count) 句）")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Text("上下捲動瀏覽")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
                         }
+                        ScrollView(.vertical, showsIndicators: true) {
+                            LazyVStack(alignment: .leading, spacing: 8) {
+                                ForEach(Array(Self.tryoutPhrases.enumerated()), id: \.offset) { _, item in
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                            Text(item.category)
+                                                .font(.caption2.weight(.semibold))
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(Color.accentColor.opacity(0.14), in: Capsule())
+                                                .foregroundStyle(Color.accentColor)
+                                                .fixedSize()
+                                            Text(item.phrase)
+                                                .font(.subheadline.weight(.medium))
+                                                .fixedSize(horizontal: false, vertical: true)
+                                        }
+                                        Text(item.note)
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                            }
+                            .padding(.trailing, 4)
+                        }
+                        .frame(height: 220)
                     }
                     .padding(.vertical, 4)
                 } header: {
-                    Text("試打區（測試 Key2Text v2.0 iOS 表現）")
+                    Text(model.isSoftKeyV3UI ? "試打區（測試 Key2Text v3 iOS 表現）" : "試打區（測試 Key2Text v2.0 iOS 表現）")
                 }
 
                 Section("雙語手感與鍵帽 A/B 模式") {
@@ -602,8 +634,8 @@ struct MainView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                Section("Key2Text v2.0 端到端模型") {
-                    Toggle("啟用 Key2Text v2.0 整句模型", isOn: $model.key2TextEnabled)
+                Section(model.isSoftKeyV3UI ? "Key2Text v3 端到端模型（軟鍵容錯）" : "Key2Text v2.0 端到端模型") {
+                    Toggle(model.isSoftKeyV3UI ? "啟用 Key2Text v3 整句模型" : "啟用 Key2Text v2.0 整句模型", isOn: $model.key2TextEnabled)
                         .accessibilityIdentifier("key2TextToggle")
                     Picker("候選搜尋寬度", selection: $model.key2TextBeamSize) {
                         Text("Beam=1 省記憶體（推薦）").tag(1)
@@ -611,6 +643,14 @@ struct MainView: View {
                     }
                     .disabled(!model.key2TextEnabled)
                     Toggle("按鍵觸覺回饋（Haptics）", isOn: $model.hapticsEnabled)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Toggle("定位鍵觸覺凸點（F ㄑ / J ㄨ）", isOn: $model.homingHapticsEnabled)
+                            .accessibilityIdentifier("homingHapticsToggle")
+                        Text("按下 F（ㄑ）與 J（ㄨ）時給予清脆微凸震動與鍵帽底線，幫雙拇指盲打歸位")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .disabled(!model.hapticsEnabled)
 
                     HStack {
                         Text("內建模型")
@@ -628,9 +668,23 @@ struct MainView: View {
                     HStack {
                         Text("鍵盤引擎狀態")
                         Spacer()
-                        Text(model.key2TextEnabled ? model.key2TextTelemetry.state.displayTitle : IOSKey2TextEngineState.disabled.displayTitle)
+                        Text(model.key2TextEnabled
+                             ? model.key2TextTelemetry.state.displayTitle(supportsSoftKeyMix: model.isSoftKeyV3UI)
+                             : IOSKey2TextEngineState.disabled.displayTitle)
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                    }
+                    if model.isSoftKeyV3UI {
+                        HStack {
+                            Text("軟鍵混合輸入")
+                            Spacer()
+                            Text(model.key2TextTelemetry.supportsSoftKeyMix
+                                 ? "軟鍵已啟用 · 最近 \(model.key2TextTelemetry.lastSoftKeyCount) 鍵"
+                                 : "最近軟鍵送出：\(model.key2TextTelemetry.lastSoftKeyCount) 鍵")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .accessibilityIdentifier("softKeyCountLabel")
+                        }
                     }
                     HStack {
                         Text("最近推論延遲")
@@ -683,7 +737,10 @@ struct MainView: View {
 
                 Section("啟用 Taipo 鍵盤") {
                     Label("設定 → 一般 → 鍵盤 → 鍵盤 → 新增鍵盤… → Taipo", systemImage: "1.circle")
-                    Label("打字與 Key2Text v2.0 不需要完整取用；語音才需要「允許完整取用」。", systemImage: "2.circle")
+                    Label(model.isSoftKeyV3UI
+                          ? "打字與 Key2Text v3 不需要完整取用；語音才需要「允許完整取用」。"
+                          : "打字與 Key2Text v2.0 不需要完整取用；語音才需要「允許完整取用」。",
+                          systemImage: "2.circle")
                     Text("模型與辨識全部在本機執行，不連網、不上傳。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }

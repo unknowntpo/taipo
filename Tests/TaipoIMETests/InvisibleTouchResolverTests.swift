@@ -13,7 +13,7 @@ private func keyFrame(_ ch: Character) -> PanelRect {
     airKeys.first(where: { $0.char == ch })!.frame
 }
 
-/// Point right in the 4.5 pt gap midpoint between two horizontally adjacent keys on the same row.
+/// Point right in the inter-key gap midpoint (`GboardZhuyinGeometry.keySpacing`) between two horizontally adjacent keys on the same row.
 private func horizontalSeamMidpoint(_ left: Character, _ right: Character) -> (x: Double, y: Double) {
     let a = keyFrame(left)
     let b = keyFrame(right)
@@ -101,7 +101,7 @@ func englishBorderAndGapRescue() throws {
     #expect(iSlipRes.geometricKey == "i")
     #expect(iSlipRes.wasAdapted)
 
-    // 2. After "depl", 4.5 pt gap between 'o' and 'p' AND slip on 'p' -> snaps to 'o' ("deploy")
+    // 2. After "depl", inter-key gap between 'o' and 'p' AND slip on 'p' -> snaps to 'o' ("deploy")
     let opSeam = horizontalSeamMidpoint("o", "p")
     let opRes = try #require(resolver.resolve(x: opSeam.x, y: opSeam.y, keys: airKeys, rawBuffer: "depl", isSecureInput: false))
     #expect(opRes.key == "o")

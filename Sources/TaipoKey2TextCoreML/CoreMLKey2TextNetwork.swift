@@ -32,10 +32,14 @@ public final class CoreMLKey2TextNetwork: Key2TextNetwork {
     /// and validated at load time; false falls back seamlessly to sequential `batch=1` steps.
     public var supportsBatchedBeam: Bool { decoderB4 != nil }
     public let batchedBeamSize: Int
+    /// True when `KeyEncoder` declares validated `[1, encLen, 3]` `soft_key_ids` and `soft_key_probs` inputs.
+    public let supportsSoftKeyMix: Bool
 
     let encoder: MLModel
     let decoder: MLModel
     let decoderB4: MLModel?
+    let softKeyProbsDataType: MLMultiArrayDataType?
+    let encoderAcceptsKeyIDs: Bool
     let writeMasks: [MLMultiArray]
     let selfBiases: [MLMultiArray]
 
@@ -48,7 +52,7 @@ public final class CoreMLKey2TextNetwork: Key2TextNetwork {
         self.computeUnits = computeUnits
         let mlConfig = MLModelConfiguration()
         mlConfig.computeUnits = computeUnits.coreML
-        let (loadedEncoder, loadedDecoder, loadedB4, detectedBatch): (MLModel, MLModel, MLModel?, Int) = try autoreleasepool {
+        let (loadedEncoder, loadedDecoder, loadedB4, detectedBatch, detectedSoftKeyType, acceptsKeyIDs): (MLModel, MLModel, MLModel?, Int, MLMultiArrayDataType?, Bool) = try autoreleasepool {
             let enc: MLModel
             let dec: MLModel
             do {
@@ -69,12 +73,18 @@ public final class CoreMLKey2TextNetwork: Key2TextNetwork {
                 b4Model = candidate
                 b4Batch = detected
             }
-            return (enc, dec, b4Model, b4Batch)
+
+            let softKeyType = Self.validatedSoftKeyMixProbsDataType(for: enc, config: config)
+            let hasKeyIDs = enc.modelDescription.inputDescriptionsByName["key_ids"] != nil
+            return (enc, dec, b4Model, b4Batch, softKeyType, hasKeyIDs)
         }
         encoder = loadedEncoder
         decoder = loadedDecoder
         decoderB4 = loadedB4
         batchedBeamSize = detectedBatch
+        softKeyProbsDataType = detectedSoftKeyType
+        encoderAcceptsKeyIDs = acceptsKeyIDs
+        supportsSoftKeyMix = detectedSoftKeyType != nil
 
         var masks: [MLMultiArray] = []
         var biases: [MLMultiArray] = []
@@ -92,26 +102,49 @@ public final class CoreMLKey2TextNetwork: Key2TextNetwork {
         selfBiases = biases
     }
 
-    private func encode(keyIDs: [Int32]) throws -> (crossK: MLMultiArray, crossV: MLMultiArray, crossBias: MLMultiArray) {
+    private func encode(
+        keyIDs: [Int32],
+        softKeys: [Key2TextEncodedSoftKey]?
+    ) throws -> (crossK: MLMultiArray, crossV: MLMultiArray, crossBias: MLMultiArray) {
         let n = config.encLen
         guard keyIDs.count <= n else { throw Key2TextError.tooManyKeys(keyIDs.count) }
-        let ids = try Self.array([1, n], .int32, fill: 0)
         let valid = try Self.array([1, n], .float16, fill: 0)
         let bias = try Self.array([1, 1, 1, n], .float16, fill: -10000)
-        let pIDs = ids.dataPointer.assumingMemoryBound(to: Int32.self)
         let pValid = valid.dataPointer.assumingMemoryBound(to: Float16.self)
         let pBias = bias.dataPointer.assumingMemoryBound(to: Float16.self)
-        for (i, id) in keyIDs.enumerated() {
-            pIDs[i] = id
+        for i in 0 ..< keyIDs.count {
             pValid[i] = 1
             pBias[i] = 0
         }
         let (crossK, crossV): (MLMultiArray, MLMultiArray) = try autoreleasepool {
-            let input = try MLDictionaryFeatureProvider(dictionary: [
-                "key_ids": MLFeatureValue(multiArray: ids),
+            var inputs: [String: Any] = [
                 "key_valid_mask": MLFeatureValue(multiArray: valid),
                 "enc_attn_bias": MLFeatureValue(multiArray: bias),
-            ])
+            ]
+            if let probsDataType = softKeyProbsDataType {
+                let softIDs = try Self.array([1, n, Key2TextEncodedSoftKey.slots], .int32, fill: 0)
+                let softProbs = try Self.array([1, n, Key2TextEncodedSoftKey.slots], probsDataType, fill: 0)
+                try Self.fillSoftKeyInputs(
+                    idsArray: softIDs,
+                    probsArray: softProbs,
+                    keyIDs: keyIDs,
+                    softKeys: softKeys
+                )
+                inputs["soft_key_ids"] = MLFeatureValue(multiArray: softIDs)
+                inputs["soft_key_probs"] = MLFeatureValue(multiArray: softProbs)
+                if encoderAcceptsKeyIDs {
+                    let ids = try Self.array([1, n], .int32, fill: 0)
+                    let pIDs = ids.dataPointer.assumingMemoryBound(to: Int32.self)
+                    for (i, id) in keyIDs.enumerated() { pIDs[i] = id }
+                    inputs["key_ids"] = MLFeatureValue(multiArray: ids)
+                }
+            } else {
+                let ids = try Self.array([1, n], .int32, fill: 0)
+                let pIDs = ids.dataPointer.assumingMemoryBound(to: Int32.self)
+                for (i, id) in keyIDs.enumerated() { pIDs[i] = id }
+                inputs["key_ids"] = MLFeatureValue(multiArray: ids)
+            }
+            let input = try MLDictionaryFeatureProvider(dictionary: inputs)
             let out = try Self.predict(encoder, input)
             guard let k = out.featureValue(for: "cross_k")?.multiArrayValue,
                   let v = out.featureValue(for: "cross_v")?.multiArrayValue else { throw Key2TextError.inferenceFailed }
@@ -121,7 +154,11 @@ public final class CoreMLKey2TextNetwork: Key2TextNetwork {
     }
 
     public func start(keyIDs: [Int32]) throws -> any Key2TextDecoding {
-        let (crossK, crossV, bias) = try encode(keyIDs: keyIDs)
+        try start(keyIDs: keyIDs, softKeys: nil)
+    }
+
+    public func start(keyIDs: [Int32], softKeys: [Key2TextEncodedSoftKey]?) throws -> any Key2TextDecoding {
+        let (crossK, crossV, bias) = try encode(keyIDs: keyIDs, softKeys: softKeys)
         let kvShape = [config.decLayers, config.nHeads, config.cacheLen, config.headDim]
         return Pass(
             network: self, crossK: crossK, crossV: crossV, crossBias: bias,
@@ -131,8 +168,15 @@ public final class CoreMLKey2TextNetwork: Key2TextNetwork {
     }
 
     public func startBatched(keyIDs: [Int32]) throws -> (any Key2TextBatchedDecoding)? {
+        try startBatched(keyIDs: keyIDs, softKeys: nil)
+    }
+
+    public func startBatched(
+        keyIDs: [Int32],
+        softKeys: [Key2TextEncodedSoftKey]?
+    ) throws -> (any Key2TextBatchedDecoding)? {
         guard let decoderB4, batchedBeamSize >= 2 else { return nil }
-        let (crossK, crossV, bias) = try encode(keyIDs: keyIDs)
+        let (crossK, crossV, bias) = try encode(keyIDs: keyIDs, softKeys: softKeys)
         let kvShape = [batchedBeamSize, config.decLayers, config.nHeads, config.cacheLen, config.headDim]
         return BatchedPass(
             network: self,
@@ -298,6 +342,111 @@ public final class CoreMLKey2TextNetwork: Key2TextNetwork {
         }
     }
 
+    static func validatedSoftKeyMixProbsDataType(
+        for encoder: MLModel,
+        config: Key2TextConfig
+    ) -> MLMultiArrayDataType? {
+        guard let idsDesc = encoder.modelDescription.inputDescriptionsByName["soft_key_ids"],
+              idsDesc.type == .multiArray,
+              let idsConstraint = idsDesc.multiArrayConstraint,
+              idsConstraint.dataType == .int32,
+              let probsDesc = encoder.modelDescription.inputDescriptionsByName["soft_key_probs"],
+              probsDesc.type == .multiArray,
+              let probsConstraint = probsDesc.multiArrayConstraint,
+              probsConstraint.dataType == .float16 || probsConstraint.dataType == .float32 else {
+            return nil
+        }
+        let expectedShape = [1, config.encLen, Key2TextEncodedSoftKey.slots]
+        guard idsConstraint.shape.map(\.intValue) == expectedShape,
+              probsConstraint.shape.map(\.intValue) == expectedShape else {
+            return nil
+        }
+        return probsConstraint.dataType
+    }
+
+    static func fillSoftKeyInputs(
+        idsArray: MLMultiArray,
+        probsArray: MLMultiArray,
+        keyIDs: [Int32],
+        softKeys: [Key2TextEncodedSoftKey]?
+    ) throws {
+        let slots = Key2TextEncodedSoftKey.slots
+        guard idsArray.shape.count == 3,
+              probsArray.shape.count == 3,
+              idsArray.shape[0].intValue == 1,
+              probsArray.shape[0].intValue == 1,
+              idsArray.shape[1].intValue == probsArray.shape[1].intValue,
+              idsArray.shape[2].intValue == slots,
+              probsArray.shape[2].intValue == slots,
+              idsArray.dataType == .int32,
+              probsArray.dataType == .float16 || probsArray.dataType == .float32 else {
+            throw Key2TextError.inferenceFailed
+        }
+
+        let encLen = idsArray.shape[1].intValue
+        guard keyIDs.count <= encLen else {
+            throw Key2TextError.tooManyKeys(keyIDs.count)
+        }
+
+        let validSoftKeys: [Key2TextEncodedSoftKey]? =
+            (softKeys != nil && softKeys!.count == keyIDs.count) ? softKeys : nil
+
+        let idStrideT = idsArray.strides[1].intValue
+        let idStrideK = idsArray.strides[2].intValue
+        let probStrideT = probsArray.strides[1].intValue
+        let probStrideK = probsArray.strides[2].intValue
+
+        let idPtr = idsArray.dataPointer.assumingMemoryBound(to: Int32.self)
+        switch probsArray.dataType {
+        case .float16:
+            let probPtr = probsArray.dataPointer.assumingMemoryBound(to: Float16.self)
+            for i in 0 ..< keyIDs.count {
+                let idBase = i * idStrideT
+                let probBase = i * probStrideT
+                if let validSoftKeys {
+                    let s = validSoftKeys[i]
+                    idPtr[idBase] = s.id0
+                    idPtr[idBase + idStrideK] = s.id1
+                    idPtr[idBase + 2 * idStrideK] = s.id2
+                    probPtr[probBase] = Float16(s.prob0)
+                    probPtr[probBase + probStrideK] = Float16(s.prob1)
+                    probPtr[probBase + 2 * probStrideK] = Float16(s.prob2)
+                } else {
+                    idPtr[idBase] = keyIDs[i]
+                    idPtr[idBase + idStrideK] = 0
+                    idPtr[idBase + 2 * idStrideK] = 0
+                    probPtr[probBase] = 1
+                    probPtr[probBase + probStrideK] = 0
+                    probPtr[probBase + 2 * probStrideK] = 0
+                }
+            }
+        case .float32:
+            let probPtr = probsArray.dataPointer.assumingMemoryBound(to: Float.self)
+            for i in 0 ..< keyIDs.count {
+                let idBase = i * idStrideT
+                let probBase = i * probStrideT
+                if let validSoftKeys {
+                    let s = validSoftKeys[i]
+                    idPtr[idBase] = s.id0
+                    idPtr[idBase + idStrideK] = s.id1
+                    idPtr[idBase + 2 * idStrideK] = s.id2
+                    probPtr[probBase] = s.prob0
+                    probPtr[probBase + probStrideK] = s.prob1
+                    probPtr[probBase + 2 * probStrideK] = s.prob2
+                } else {
+                    idPtr[idBase] = keyIDs[i]
+                    idPtr[idBase + idStrideK] = 0
+                    idPtr[idBase + 2 * idStrideK] = 0
+                    probPtr[probBase] = 1.0
+                    probPtr[probBase + probStrideK] = 0.0
+                    probPtr[probBase + 2 * probStrideK] = 0.0
+                }
+            }
+        default:
+            throw Key2TextError.inferenceFailed
+        }
+    }
+
     static func validatedBatchSize(for model: MLModel, config: Key2TextConfig) -> Int? {
         guard let tokShape = model.modelDescription.inputDescriptionsByName["token_id"]?.multiArrayConstraint?.shape,
               tokShape.count == 2,
@@ -451,6 +600,9 @@ public final class CoreMLKey2TextNetwork: Key2TextNetwork {
         case .int32:
             let p = array.dataPointer.assumingMemoryBound(to: Int32.self)
             for i in 0 ..< array.count { p[i] = Int32(fill) }
+        case .float32:
+            let p = array.dataPointer.assumingMemoryBound(to: Float.self)
+            for i in 0 ..< array.count { p[i] = fill }
         default:
             let p = array.dataPointer.assumingMemoryBound(to: Float16.self)
             for i in 0 ..< array.count { p[i] = Float16(fill) }

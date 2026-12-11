@@ -1,6 +1,7 @@
 import CoreML
 import Foundation
 import Testing
+import TaipoIME
 import TaipoKey2Text
 @testable import TaipoKey2TextCoreML
 
@@ -22,6 +23,13 @@ private let localB4ModelDir: URL = {
         return sibling
     }
     return default5FileModelDir
+}()
+
+private let localSoftKeyMixModelDir: URL = {
+    if let env = ProcessInfo.processInfo.environment["TAIPO_KEY2TEXT_SOFTKEY_DIR"], !env.isEmpty {
+        return URL(fileURLWithPath: env, isDirectory: true)
+    }
+    return URL(fileURLWithPath: "/tmp/spatial-key2text-stage2b-coreml/soft_key_mix/int4_mixed", isDirectory: true)
 }()
 
 @Suite(.serialized) struct CoreMLKey2TextTests {
@@ -170,5 +178,225 @@ private let localB4ModelDir: URL = {
             let out = try converter.convertTopK(control, beamSize: 4).first?.text
             #expect(out == control, "control '\(control)' must remain intact, got \(out ?? "nil")")
         }
+    }
+
+    @Test("Soft-key tensor packing writes [1, encLen, 3] IDs/probs for Float16/Float32, one-hot falls back on nil or mismatch, and keeps padding zeroed")
+    func coreMLSoftKeyPacking() throws {
+        let keyIDs: [Int32] = [1, 73, 86, 2] // <bos>, 'e', 'r', <eos>
+        let s1 = Key2TextEncodedSoftKey(id0: 73, id1: 86, id2: 72, prob0: 0.69, prob1: 0.30, prob2: 0.01)
+        let s2 = Key2TextEncodedSoftKey(id0: 86, id1: 73, id2: 88, prob0: 0.55, prob1: 0.40, prob2: 0.05)
+        let aligned: [Key2TextEncodedSoftKey] = [.oneHot(id: 1), s1, s2, .oneHot(id: 2)]
+
+        for dtype: MLMultiArrayDataType in [.float16, .float32] {
+            let idsArr = try CoreMLKey2TextNetwork.array([1, 8, 3], .int32, fill: 0)
+            let probsArr = try CoreMLKey2TextNetwork.array([1, 8, 3], dtype, fill: 0)
+            try CoreMLKey2TextNetwork.fillSoftKeyInputs(
+                idsArray: idsArr,
+                probsArray: probsArr,
+                keyIDs: keyIDs,
+                softKeys: aligned
+            )
+
+            func readID(_ arr: MLMultiArray, _ t: Int, _ k: Int) -> Int32 {
+                let idx = t * arr.strides[1].intValue + k * arr.strides[2].intValue
+                return arr.dataPointer.assumingMemoryBound(to: Int32.self)[idx]
+            }
+            func readProb(_ arr: MLMultiArray, _ t: Int, _ k: Int) -> Float {
+                let idx = t * arr.strides[1].intValue + k * arr.strides[2].intValue
+                if dtype == .float16 {
+                    return Float(arr.dataPointer.assumingMemoryBound(to: Float16.self)[idx])
+                }
+                return arr.dataPointer.assumingMemoryBound(to: Float.self)[idx]
+            }
+
+            let tol: Float = dtype == .float16 ? 1e-3 : 1e-6
+            // BOS (t=0) and EOS (t=3) are one-hot [bos/eos, 0, 0] with [1.0, 0.0, 0.0]
+            #expect(readID(idsArr, 0, 0) == 1 && readID(idsArr, 0, 1) == 0 && readID(idsArr, 0, 2) == 0)
+            #expect(readProb(probsArr, 0, 0) == 1.0 && readProb(probsArr, 0, 1) == 0.0 && readProb(probsArr, 0, 2) == 0.0)
+            #expect(readID(idsArr, 3, 0) == 2 && readID(idsArr, 3, 1) == 0 && readID(idsArr, 3, 2) == 0)
+            #expect(readProb(probsArr, 3, 0) == 1.0 && readProb(probsArr, 3, 1) == 0.0 && readProb(probsArr, 3, 2) == 0.0)
+
+            // Valid inner positions t=1 and t=2 match s1 and s2
+            #expect(readID(idsArr, 1, 0) == 73 && readID(idsArr, 1, 1) == 86 && readID(idsArr, 1, 2) == 72)
+            #expect(abs(readProb(probsArr, 1, 0) - 0.69) < tol)
+            #expect(abs(readProb(probsArr, 1, 1) - 0.30) < tol)
+            #expect(abs(readProb(probsArr, 1, 2) - 0.01) < tol)
+
+            #expect(readID(idsArr, 2, 0) == 86 && readID(idsArr, 2, 1) == 73 && readID(idsArr, 2, 2) == 88)
+            #expect(abs(readProb(probsArr, 2, 0) - 0.55) < tol)
+            #expect(abs(readProb(probsArr, 2, 1) - 0.40) < tol)
+            #expect(abs(readProb(probsArr, 2, 2) - 0.05) < tol)
+
+            // PAD positions (t=4..7) are strictly [0, 0, 0] and [0.0, 0.0, 0.0]
+            for t in 4 ..< 8 {
+                for k in 0 ..< 3 {
+                    #expect(readID(idsArr, t, k) == 0)
+                    #expect(readProb(probsArr, t, k) == 0.0)
+                }
+            }
+
+            // Both nil and mismatched lengths fail closed to exact one-hot on keyIDs + zero padding
+            let fallbackInputs: [[Key2TextEncodedSoftKey]?] = [nil, [s1, s2], [.oneHot(id: 1), s1, s2, .oneHot(id: 2), s1]]
+            for candidateSoft in fallbackInputs {
+                let fbIDs = try CoreMLKey2TextNetwork.array([1, 8, 3], .int32, fill: 0)
+                let fbProbs = try CoreMLKey2TextNetwork.array([1, 8, 3], dtype, fill: 0)
+                try CoreMLKey2TextNetwork.fillSoftKeyInputs(
+                    idsArray: fbIDs,
+                    probsArray: fbProbs,
+                    keyIDs: keyIDs,
+                    softKeys: candidateSoft
+                )
+                for (t, expectedID) in keyIDs.enumerated() {
+                    #expect(readID(fbIDs, t, 0) == expectedID)
+                    #expect(readID(fbIDs, t, 1) == 0 && readID(fbIDs, t, 2) == 0)
+                    #expect(readProb(fbProbs, t, 0) == 1.0)
+                    #expect(readProb(fbProbs, t, 1) == 0.0 && readProb(fbProbs, t, 2) == 0.0)
+                }
+                for t in keyIDs.count ..< 8 {
+                    for k in 0 ..< 3 {
+                        #expect(readID(fbIDs, t, k) == 0)
+                        #expect(readProb(fbProbs, t, k) == 0.0)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test("Real CoreML SoftKeyMix model auto-detects soft_key_ids/probs, preserves Mac clean parity, and rescues both 41-key Zhuyin and 26-key English border slips (skipped when absent)",
+          .enabled(if: Key2TextModelFiles.missing(in: localSoftKeyMixModelDir).isEmpty))
+    func realCoreMLSoftKeyMixEndToEnd() throws {
+        // Positive control: discrete v2.0 model (when installed locally) must report supportsSoftKeyMix == false.
+        if Key2TextModelFiles.missing(in: default5FileModelDir).isEmpty {
+            let v2Converter = try Key2TextConverter.load(directory: default5FileModelDir)
+            let v2Net = try #require(v2Converter.network as? CoreMLKey2TextNetwork)
+            #expect(!v2Net.supportsSoftKeyMix)
+        }
+
+        let converter = try Key2TextConverter.load(directory: localSoftKeyMixModelDir)
+        let net = try #require(converter.network as? CoreMLKey2TextNetwork)
+        #expect(net.computeUnits == .cpuOnly)
+        #expect(net.supportsSoftKeyMix)
+        #expect(converter.supportsSoftKeyMix)
+
+        // 1. Mac clean parity: softKeys == nil must equal explicit all-.oneHot bit-for-bit.
+        let cleanKeys = "u b06d83y94"
+        let nilIDs = try converter.decodeIDs(cleanKeys, softKeys: nil)
+        let oneHotSoft = cleanKeys.map { Key2TextSoftKey.oneHot($0) }
+        let oneHotIDs = try converter.decodeIDs(cleanKeys, softKeys: oneHotSoft)
+        #expect(nilIDs == oneHotIDs)
+        let nilText = try converter.convert(cleanKeys, softKeys: nil)
+        let oneHotText = try converter.convert(cleanKeys, softKeys: oneHotSoft)
+        #expect(nilText == oneHotText)
+        #expect(!nilText.isEmpty)
+
+        // Helper to simulate exact border-slip taps on either 41-key Zhuyin or 26-key English geometry.
+        let width = 402.0
+        let zhKeys = GboardZhuyinGeometry.makeKeys(keyboardWidth: width)
+        let zhUnitW = GboardZhuyinGeometry.unitKeyWidth(forKeyboardWidth: width)
+        let zhKeyH = GboardZhuyinGeometry.keyHeight
+        let zhByChar = Dictionary(uniqueKeysWithValues: zhKeys.map { ($0.char, $0) })
+
+        let enKeys = GboardEnglishGeometry.makeKeys(keyboardWidth: width)
+        let enUnitW = GboardEnglishGeometry.unitKeyWidth(forKeyboardWidth: width)
+        let enKeyH = GboardEnglishGeometry.keyHeight
+        let enByChar = Dictionary(uniqueKeysWithValues: enKeys.map { ($0.char, $0) })
+
+        func simulateSequence(
+            intended: String,
+            englishIndices: Set<Int>,
+            slips: [Int: Character]
+        ) throws -> (obsKeys: String, softKeys: [Key2TextSoftKey]) {
+            var obsChars: [Character] = []
+            var softList: [Key2TextSoftKey] = []
+            for (idx, ch) in intended.enumerated() {
+                if ch == " " {
+                    obsChars.append(" ")
+                    softList.append(.oneHot(" "))
+                    continue
+                }
+                let isEn = englishIndices.contains(idx)
+                let grid = isEn ? enKeys : zhKeys
+                let map = isEn ? enByChar : zhByChar
+                let unitW = isEn ? enUnitW : zhUnitW
+                let keyH = isEn ? enKeyH : zhKeyH
+                let lower = Character(String(ch).lowercased())
+                guard let src = map[lower] else {
+                    obsChars.append(ch)
+                    softList.append(.oneHot(ch))
+                    continue
+                }
+                let tx: Double
+                let ty: Double
+                if let nbrChar = slips[idx], let nbr = map[nbrChar] {
+                    tx = src.frame.midX + 0.58 * (nbr.frame.midX - src.frame.midX)
+                    ty = src.frame.midY + 0.58 * (nbr.frame.midY - src.frame.midY)
+                } else {
+                    tx = src.frame.midX
+                    ty = src.frame.midY
+                }
+                let nearest = try #require(InvisibleTouchResolver.geometricKey(atX: tx, y: ty, keys: grid))
+                var sk = try #require(SpatialTouchNormalizer.computeTopKSoftKeys(
+                    x: tx, y: ty, keys: grid, unitKeyWidth: unitW, keyHeight: keyH
+                ))
+                if ch.isUppercase && nearest.char.isLetter {
+                    obsChars.append(Character(String(nearest.char).uppercased()))
+                    sk = sk.uppercasedLetters()
+                } else {
+                    obsChars.append(nearest.char)
+                }
+                softList.append(sk)
+            }
+            return (String(obsChars), softList)
+        }
+
+        // 2a. 41-key Zhuyin border-slip rescue
+        let zhProbes: [(name: String, intended: String, slips: [Int: Character])] = [
+            ("zh_taipei_weather", "w961o3wu0 fu4cp3cl3", [0: "e", 1: "8", 3: "2"]),
+            ("zh_gege_vs_keke", "ek ek ", [0: "d", 3: "d"]),
+        ]
+        var zhRescued = 0
+        for probe in zhProbes {
+            let sim = try simulateSequence(intended: probe.intended, englishIndices: [], slips: probe.slips)
+            let cleanDecoded = try converter.convert(probe.intended, softKeys: nil)
+            let nilDecoded = try converter.convert(sim.obsKeys, softKeys: nil)
+            let softDecoded = try converter.convert(sim.obsKeys, softKeys: sim.softKeys)
+            let softBeam = try converter.convertTopK(sim.obsKeys, softKeys: sim.softKeys, beamSize: 2)
+            #expect(!softBeam.isEmpty)
+            if softDecoded == cleanDecoded && softDecoded != nilDecoded {
+                zhRescued += 1
+            }
+            print("[SOFTKEY_SMOKE] case=\(probe.name) clean=\(cleanDecoded) obs=\(sim.obsKeys) nil=\(nilDecoded) soft=\(softDecoded)")
+        }
+        #expect(zhRescued == zhProbes.count, "SoftKeyMix must rescue all 41-key Zhuyin border-slip probes vs nil")
+
+        // 2b. 26-key English border-slip rescue in mixed Taiwan zh-TW + EN sentences
+        let enSentence1 = "5k4ek7 bug u/ d9 g4 race condition"
+        let enIndices1 = Set(enSentence1.enumerated().compactMap { idx, _ -> Int? in
+            // "bug" (7..9), "race" (20..23), "condition" (25..33)
+            ((7...9).contains(idx) || (20...23).contains(idx) || (25...33).contains(idx)) ? idx : nil
+        })
+        let simEn1 = try simulateSequence(
+            intended: enSentence1,
+            englishIndices: enIndices1,
+            slips: [22: "f", 31: "u"] // race->rafe, condition->condituon
+        )
+        let en1Nil = try converter.convert(simEn1.obsKeys, softKeys: nil)
+        let en1Soft = try converter.convert(simEn1.obsKeys, softKeys: simEn1.softKeys)
+        print("[SOFTKEY_SMOKE] case=en_race_condition obs=\(simEn1.obsKeys) nil=\(en1Nil) soft=\(en1Soft)")
+
+        let enSentence2 = "vu0 1j4gj3 staging"
+        let enIndices2 = Set(11 ..< enSentence2.count) // "staging"
+        let simEn2 = try simulateSequence(
+            intended: enSentence2,
+            englishIndices: enIndices2,
+            slips: [13: "s", 16: "b"] // staging -> stsgibg (a->s, n->b)
+        )
+        let en2Nil = try converter.convert(simEn2.obsKeys, softKeys: nil)
+        let en2Soft = try converter.convert(simEn2.obsKeys, softKeys: simEn2.softKeys)
+        print("[SOFTKEY_SMOKE] case=en_staging obs=\(simEn2.obsKeys) nil=\(en2Nil) soft=\(en2Soft)")
+
+        let en1Correct = en1Soft.contains("race condition")
+        let en2Correct = en2Soft.contains("staging")
+        #expect(en1Correct && en2Correct, "SoftKeyMix must decode 26-key English border-slip probes accurately (en1=\(en1Soft), en2=\(en2Soft))")
     }
 }
