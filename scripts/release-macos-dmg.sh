@@ -75,7 +75,8 @@ mkdir -p "$IME/Contents/MacOS" "$IME/Contents/Resources" "$IME/Contents/Framewor
          "$APP/Contents/MacOS" "$APP/Contents/Resources"
 bundle_resources() {  # $1 = .app path
   cp -R "$PRODUCTS"/*.bundle "$1/Contents/Resources/"
-  cp Sources/TaipoCore/Resources/zh.tsv Sources/TaipoCore/Resources/en.tsv THIRD_PARTY_NOTICES.md "$1/Contents/Resources/"
+  cp Sources/TaipoCore/Resources/zh.tsv Sources/TaipoCore/Resources/en.tsv THIRD_PARTY_NOTICES.md \
+     LICENSE NOTICE MODEL_LICENSE.md "$1/Contents/Resources/"
 }
 set_version() {  # $1 = Info.plist
   /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" -c "Set :CFBundleVersion $BUILD_NUMBER" "$1"

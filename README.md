@@ -64,4 +64,8 @@ swift run taipo-dev render-test-plan --check
 
 ## 授權
 
-Taipo 以 [Apache License 2.0](LICENSE) 授權。詞庫、語音模型與其他第三方元件的授權見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+Taipo 的授權分為三部分：
+
+- **客戶端原始碼**：本儲存庫的原始碼以 [Apache License 2.0](LICENSE) 授權。
+- **內附的 Taipo Key2Text 模型權重，以及未公開的訓練資料集與訓練配方**：專有資產，保留所有權利（All Rights Reserved），見 [MODEL_LICENSE.md](MODEL_LICENSE.md)。它們**不**適用 Apache License 2.0。訓練資料集與配方不隨 App 發佈。你可以在官方未修改的 Taipo App 內使用內附的模型權重打字，但不得擷取、散布或用來訓練其他模型。
+- **第三方詞庫、語音模型與其他元件**：依各自的授權條款，見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

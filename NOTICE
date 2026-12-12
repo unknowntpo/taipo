@@ -1,9 +1,19 @@
 Taipo
-Copyright 2026 Eric Chang
+Copyright 2026 Chen-Chien (Eric) Chang
 
-This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+The Apache License, Version 2.0 (see LICENSE) applies to everything in this
+repository except the Proprietary Model Assets (see MODEL_LICENSE.md) and
+third-party components.
 
-This product includes data and software derived from third-party works,
-including McBopomofo (MIT), libtabe (BSD), the English Speller Database / SCOWL,
-whisper.cpp (MIT), and Handy (MIT). See THIRD_PARTY_NOTICES.md for their
-copyright notices and license terms.
+The Apache License 2.0 does NOT apply to:
+
+- Taipo proprietary model weights and training assets: the Taipo-trained
+  Key2Text model weights (*.mlmodelc, *.mlpackage, *.safetensors), any Taipo-trained
+  binary model artifact bundled inside official Taipo release installers or apps, and
+  Taipo's proprietary training datasets, recipes and pipelines. These are
+  All Rights Reserved. See MODEL_LICENSE.md.
+- Third-party components. This product includes data and software derived from
+  third-party works, including McBopomofo (MIT), libtabe (BSD), the English
+  Speller Database / SCOWL, whisper.cpp (MIT), and Handy (MIT). They keep their
+  own licenses. See THIRD_PARTY_NOTICES.md for their copyright notices and
+  license terms.

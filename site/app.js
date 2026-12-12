@@ -140,7 +140,7 @@
 
       install_title_1: "想自己審計？",
       install_title_2: "從原始碼建置。",
-      install_lead: "一般使用者請直接下載上方的公證版 .dmg。客戶端以 Apache-2.0 開源，也能自行從原始碼建置；自行建置版不含私有模型權重。",
+      install_lead: "一般使用者請直接下載上方的公證版 .dmg。客戶端原始碼以 Apache-2.0 開源供隱私審計，也能自行建置；.dmg 內附的 Key2Text 模型權重為專有資產，不適用 Apache-2.0，自行建置版也不含這些權重。",
       req_hw_label: "硬體需求",
       req_os_label: "系統與工具",
       req_status_label: "平台進度",
@@ -295,7 +295,7 @@
 
       install_title_1: "Want to audit it? ",
       install_title_2: "Build from source.",
-      install_lead: "Most people should download the notarized .dmg above. The client is open source under Apache-2.0 and can be built from source; source builds do not include the private model weights.",
+      install_lead: "Most people should download the notarized .dmg above. The client source code is open source under Apache-2.0 for privacy audits and can be built from source. The Key2Text model weights bundled in the .dmg are proprietary and not under Apache-2.0; source builds do not include them.",
       req_hw_label: "Hardware",
       req_os_label: "OS & Toolchain",
       req_status_label: "Platform status",
