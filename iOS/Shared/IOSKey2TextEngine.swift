@@ -335,6 +335,82 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
         return box.get()
     }
 
+    // MARK: - Spec 051 Behavior 12: prefix-constrained tail regeneration
+
+    /// Runs the encoder for `keys` on the worker and keeps its output, so the first tail
+    /// regeneration after the segment panel opens only pays for decoder steps. Never under
+    /// Secure Input; does not cancel or replace other work.
+    public func prepareForcedPrefix(keys: String, softKeys: [Key2TextSoftKey]?, isSecureInput: Bool) {
+        guard !isSecureInput, !keys.isEmpty, keys.utf8.count <= Key2TextFrame.maxKeysBytes,
+              !isHeldByMemoryWarning, isModelBundled else { return }
+        worker.async { [weak self] in
+            guard let self, let converter = self.ensureLoadedOnWorker() else { return }
+            autoreleasepool {
+                try? converter.prepareForcedPrefix(keys: keys,
+                                                   softKeys: converter.supportsSoftKeyMix ? softKeys : nil)
+            }
+        }
+    }
+
+    /// Frees the forced-prefix encoder pass and output encoder tables on the worker (the segment
+    /// panel closed). Pending regenerations are cancelled first.
+    public func releaseForcedPrefixResources() {
+        _ = cancelPending()
+        worker.async { [weak self] in
+            guard let self else { return }
+            autoreleasepool { self.converter?.releaseForcedPrefixResources() }
+        }
+    }
+
+    /// Greedy Key2Text for `keys` with `forcedPrefix` fixed as the start of the sentence; latest
+    /// wins. `completion` runs on the main queue with the generated suffix (nil on no-op, failure,
+    /// cancellation, or Secure Input) and the decode latency in ms. A stale request never calls it.
+    public func regenerateAfterPrefixAsync(
+        keys: String,
+        softKeys: [Key2TextSoftKey]?,
+        forcedPrefix: String,
+        isSecureInput: Bool,
+        completion: @escaping @Sendable (Key2TextPrefixedSentence?, Double) -> Void
+    ) {
+        guard !isSecureInput, !keys.isEmpty, !forcedPrefix.isEmpty,
+              keys.utf8.count <= Key2TextFrame.maxKeysBytes else {
+            DispatchQueue.main.async { completion(nil, 0) }
+            return
+        }
+        let (token, held): (UInt64, Bool) = lock.withLock {
+            generation &+= 1
+            return (generation, memoryWarningHold)
+        }
+        guard !held else {
+            DispatchQueue.main.async { completion(nil, 0) }
+            return
+        }
+        worker.async { [weak self] in
+            guard let self, self.isLatest(token), let converter = self.ensureLoadedOnWorker() else { return }
+            let started = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+            let sentence: Key2TextPrefixedSentence? = autoreleasepool {
+                try? converter.convertWithForcedPrefix(
+                    keys: keys,
+                    softKeys: converter.supportsSoftKeyMix ? softKeys : nil,
+                    forcedPrefixText: forcedPrefix,
+                    shouldCancel: { [weak self] in
+                        guard let self else { return true }
+                        return !self.isLatest(token)
+                    }
+                )
+            }
+            let elapsedMs = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - started) / 1e6
+            lock.withLock {
+                if self.generation == token, sentence != nil { self.lastLatencyMs = elapsedMs }
+            }
+            guard self.isLatest(token) else { return }
+            DispatchQueue.main.async {
+                guard self.isLatest(token) else { return }
+                completion(sentence, elapsedMs)
+            }
+        }
+    }
+
     /// Immediately releases the loaded `CoreMLKey2TextNetwork` and frees malloc zones.
     /// Called from `UIInputViewController.didReceiveMemoryWarning()` and on disable.
     public func unload(dueToMemoryWarning: Bool = false) {

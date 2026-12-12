@@ -6,8 +6,9 @@ public enum Language: String, Codable, Sendable {
 
 public struct Candidate: Sendable, Equatable {
     /// `mixed`: Chinese and English segments (Spec 003); `partial`: ends in an unfinished tail;
-    /// `generated`: the Key2Text model's text for the whole buffer (Spec 043 Behavior 10).
-    public enum Source: String, Sendable { case lexicon, user, learned, literal, mixed, partial, generated }
+    /// `generated`: the Key2Text model's text for the whole buffer (Spec 043 Behavior 10);
+    /// `zhuyin`: the keys as literal Zhuyin symbols (注音文, Spec 052), never learned.
+    public enum Source: String, Sendable { case lexicon, user, learned, literal, mixed, partial, generated, zhuyin }
 
     public struct Segment: Sendable, Equatable {
         public let text: String
@@ -315,6 +316,15 @@ public final class Decoder {
             }
         }
         return out
+    }
+
+    /// Spec 051 Behavior 3a: built on first use (the segment panel), not at launch.
+    private var characterReadings: [Character: [String]]?
+
+    /// Dachen key readings of one Chinese character from the bundled lexicon, most frequent first.
+    public func zhuyinReadings(of character: Character) -> [String] {
+        if characterReadings == nil { characterReadings = lexicon.singleCharacterReadings() }
+        return characterReadings?[character] ?? []
     }
 
     /// Spec 010 / Spec 048 OD-3: clears auto-learned choices and words in memory while preserving manual entries and tombstones.

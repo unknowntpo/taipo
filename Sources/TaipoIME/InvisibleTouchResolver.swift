@@ -116,14 +116,15 @@ public struct InvisibleTouchConfig: Equatable, Sendable {
 public enum GboardZhuyinGeometry {
     public static let keyHeight: Double = 38.0
     public static let rowSpacing: Double = 7.0
-    /// Measured 1:1 from native Gboard iOS (iPhone Air, 420 pt @3x): 6 pt inter-key gap.
-    public static let keySpacing: Double = 6.0
-    /// Measured 1:1 from native Gboard iOS: 3 pt outer edge margin.
+    /// Item #160: 4 pt inter-key gap, measured from Apple's built-in Zhuyin keyboard (iPhone Air,
+    /// 420 pt @3x): `unitKeyWidth` is 34.0 pt at 420 pt (32.2 pt with the old 6 pt gap).
+    public static let keySpacing: Double = 4.0
+    /// 3 pt outer edge margin.
     public static let horizontalPadding: Double = 3.0
-    /// Row 2 / Row 3 stagger insets (fractions of one column pitch); mirror-symmetric
-    /// (`row2Leading == 1 - row3Leading`), measured 1:1 from native Gboard iOS.
-    public static let row2LeadingPitchFraction: Double = 0.34
-    public static let row3LeadingPitchFraction: Double = 0.66
+    /// Item #160: Row 2 (`ㄆ..ㄣ`) and Row 3 (`ㄇ..ㄤ`) both hold 10 keys centered under the 11-key
+    /// rows: half a column pitch on each side, as Apple's Zhuyin keyboard draws them.
+    public static let row2LeadingPitchFraction: Double = 0.50
+    public static let row3LeadingPitchFraction: Double = 0.50
 
     public static var fourRowGridHeight: Double {
         4.0 * keyHeight + 3.0 * rowSpacing

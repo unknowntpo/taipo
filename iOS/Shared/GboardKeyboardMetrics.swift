@@ -156,7 +156,7 @@ public enum GboardKeyboardMetrics {
         let usable = usableWidth(forKeyboardWidth: width)
         let spacing = keySpacing
         // The spacebar takes exactly the remaining width so Row 5 never overflows `usable`
-        // (a fixed floor would overflow at 320 pt with the globe key and 6 pt gaps).
+        // (a fixed floor would overflow at 320 pt with the globe key).
 
         if showGlobe {
             let symbols: CGFloat = 42

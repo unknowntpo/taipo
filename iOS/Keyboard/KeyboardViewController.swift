@@ -190,7 +190,15 @@ final class KeyboardModel: ObservableObject {
     @Published private(set) var bundledSupportsSoftKeyMix: Bool = false
     @Published private(set) var lastSoftKeyCount: Int = 0
     @Published private(set) var key2TextEnabled: Bool = true
+    /// Developer Mode A/B switch: `false` sends discrete top-1 keys while Key2Text stays active.
+    @Published private(set) var softKeyMixEnabled: Bool = true
     @Published private(set) var beamSize: Int = 1
+    /// Spec 051: the segment-tap correction panel (Scheme B).
+    @Published private(set) var isSegmentEditing = false
+    @Published private(set) var segmentChips: [String] = []
+    @Published private(set) var selectedSegmentIndex = 0
+    @Published private(set) var replacementChips: [String] = []
+    @Published private(set) var segmentEditText = ""
 
     private weak var controller: KeyboardViewController?
     private var bridge: KeyboardBridge?
@@ -203,6 +211,8 @@ final class KeyboardModel: ObservableObject {
     private var lightHaptic: UIImpactFeedbackGenerator?
     /// Crisp homing-bump generator for F (ㄑ) / J (ㄨ), kept prepared to avoid Taptic latency.
     private var rigidHaptic: UIImpactFeedbackGenerator?
+    /// Spec 051 Behavior 11: one tick per segment crossed while scrubbing the segment strip.
+    private var selectionHaptic: UISelectionFeedbackGenerator?
     /// Transient in-memory trailing ASCII letters typed on the 26-key English board for
     /// zero-IPC `InvisibleTouchResolver` (.englishOnly) context. Cleared on delimiter/page/host change
     /// and never populated or used in Secure Input.
@@ -213,6 +223,11 @@ final class KeyboardModel: ObservableObject {
     private var spatialTouchBuffer = SpatialTouchBuffer()
     /// Suppresses self-triggered `textDidChange -> hostChanged()` callbacks caused by our own proxy writes.
     private var hostChangeGuard = HostTextChangeGuard()
+    private let segmentEdit = SegmentEditController()
+    private var segmentLexicon: SegmentCorrectionLexicon?
+    /// Spec 051 Behavior 12: the keys (and soft keys) of the Key2Text sentence the panel opened on;
+    /// `nil` when the composition is not one whole Key2Text sentence or Key2Text is off.
+    private var segmentRedecodeInput: (keys: String, softKeys: [Key2TextSoftKey]?)?
     private var unpersistedCalibrationUpdates = 0
     private var knownCalibrationResetGeneration = 0
     /// Keystroke-driven settings refresh (at most once per 0.35 s) for instant Host App toggles.
@@ -266,6 +281,7 @@ final class KeyboardModel: ObservableObject {
                 }
             )
             bridge = KeyboardBridge(session: session, target: target)
+            segmentLexicon = decoder
         } catch {
             status = "詞庫載入失敗"
         }
@@ -284,6 +300,7 @@ final class KeyboardModel: ObservableObject {
             notifier: notifier,
             insert: { [weak self] text in self?.target.insert(text) },
             commitComposition: { [weak self] in
+                self?.exitSegmentEditIfNeeded()
                 self?.finishKey2TextBeforeCommitIfNeeded(for: .enter)
                 self?.bridge?.commitComposition()
                 self?.spatialTouchBuffer.clear()
@@ -313,7 +330,7 @@ final class KeyboardModel: ObservableObject {
     /// In this mode, `InvisibleTouchResolver` single-syllable prior rewriting is bypassed so
     /// Key2Text receives the calibrated geometric nearest key paired 1:1 with its Top-3 soft key.
     var isSoftKeyMixActive: Bool {
-        isKey2TextActive && Self.key2TextEngine.supportsSoftKeyMix
+        isKey2TextActive && softKeyMixEnabled && Self.key2TextEngine.supportsSoftKeyMix
     }
 
     /// True when UI labels should reflect Key2Text v3 soft-key mode (confirmed load or bundled config).
@@ -450,6 +467,7 @@ final class KeyboardModel: ObservableObject {
     }
 
     func press(_ key: Key, softKey: Key2TextSoftKey? = nil) {
+        exitSegmentEditIfNeeded()
         reloadSettingsIfStale()
         if case .char(let ch) = key {
             triggerHaptic(for: ch)
@@ -520,6 +538,7 @@ final class KeyboardModel: ObservableObject {
     }
 
     func pressPunctuation(_ char: Character) {
+        exitSegmentEditIfNeeded()
         syncSecureInputState()
         if isSecureInput || activePage != .zhuyin {
             // Only the direct-insert branch fires here; `press(.punctuation)` fires its own haptic.
@@ -539,6 +558,7 @@ final class KeyboardModel: ObservableObject {
 
     /// Direct character insertion for English QWERTY and Numbers/Symbols sub-layouts.
     func insertDirect(_ text: String, resetOneShotShift: Bool = false) {
+        exitSegmentEditIfNeeded()
         reloadSettingsIfStale()
         // Homing bumps only exist on letter pages; Numbers/Symbols keep the standard click.
         let isLetterPage = activePage == .english || activePage == .zhuyin
@@ -565,6 +585,7 @@ final class KeyboardModel: ObservableObject {
     }
 
     func pressDirectBackspace() {
+        exitSegmentEditIfNeeded()
         triggerHaptic()
         touchCalibrator.cancelPendingTap()
         if isComposing {
@@ -578,6 +599,7 @@ final class KeyboardModel: ObservableObject {
     }
 
     func pressDirectSpace() {
+        exitSegmentEditIfNeeded()
         triggerHaptic()
         englishTypingPrefix = ""
         if activePage == .zhuyin && !isSecureInput {
@@ -595,6 +617,7 @@ final class KeyboardModel: ObservableObject {
     }
 
     func pressDirectReturn() {
+        exitSegmentEditIfNeeded()
         triggerHaptic()
         englishTypingPrefix = ""
         if activePage == .zhuyin && !isSecureInput {
@@ -612,6 +635,7 @@ final class KeyboardModel: ObservableObject {
     }
 
     func tap(_ index: Int) {
+        exitSegmentEditIfNeeded()
         triggerHaptic()
         confirmPendingCalibrationTap(forcePersist: true)
         pauseWork?.cancel()
@@ -624,6 +648,7 @@ final class KeyboardModel: ObservableObject {
     /// Gboard spacebar horizontal drag cursor glide.
     func glideCursor(by offset: Int) {
         guard offset != 0 else { return }
+        exitSegmentEditIfNeeded()
         englishTypingPrefix = ""
         if isComposing, activePage == .zhuyin, !isSecureInput {
             let key: Key = offset < 0 ? .left : .right
@@ -636,9 +661,189 @@ final class KeyboardModel: ObservableObject {
         }
     }
 
+    /// Spec 051 Behavior 10: a candidate tap resolved against the list the finger started on.
+    func tapCandidate(snapshotIndex: Int, text: String) {
+        switch CandidateTapResolver.resolve(tappedText: text, snapshotIndex: snapshotIndex, current: candidates) {
+        case let .index(index):
+            tap(index)
+        case let .literal(literal):
+            guard let session = bridge?.session,
+                  let text = CandidateTapResolver.literalCommitText(
+                      shown: session.markedText,
+                      currentTail: session.currentDisplayCandidates.indices.contains(session.currentIndex)
+                          ? session.currentDisplayCandidates[session.currentIndex] : session.markedText,
+                      tapped: literal
+                  ) else { return }
+            triggerHaptic()
+            confirmPendingCalibrationTap(forcePersist: true)
+            pauseWork?.cancel()
+            Self.key2TextEngine.cancelPending()
+            bridge?.commitEdited(text)
+            spatialTouchBuffer.clear()
+            update()
+        case .ignore:
+            break
+        }
+    }
+
+    // MARK: - Spec 051 Segment-Tap Correction Panel (Scheme B)
+
+    /// `改字` shows only with a composition, outside Secure Input and the voice panel.
+    var canBeginSegmentEdit: Bool {
+        isComposing && !isSecureInput && !isVoicePanelActive && bridge != nil
+    }
+
+    func beginSegmentEdit() {
+        syncSecureInputState()
+        guard canBeginSegmentEdit, let bridge else { return }
+        triggerHaptic()
+        confirmPendingCalibrationTap(forcePersist: true)
+        finishKey2TextBeforeCommitIfNeeded(for: .enter)
+        pauseWork?.cancel()
+        Self.key2TextEngine.cancelPending()
+        update()
+        guard segmentEdit.begin(
+            snapshot: bridge.session.segmentEditSnapshot(),
+            isSecureInput: isSecureInput,
+            lexicon: segmentLexicon
+        ) else { return }
+        segmentRedecodeInput = nil
+        if isKey2TextActive, !isSecureInput, let keys = bridge.session.key2TextKeysForWholeComposition {
+            let softKeys = isSoftKeyMixActive
+                ? spatialTouchBuffer.softKeys(forKey2TextInput: keys, isSecureInput: isSecureInput)
+                : nil
+            segmentRedecodeInput = (keys, softKeys)
+            Self.key2TextEngine.prepareForcedPrefix(keys: keys, softKeys: softKeys, isSecureInput: isSecureInput)
+        }
+        // Behavior 5: write the composition again so the host shows it while the panel is open,
+        // even when the host dropped its marked text since our last write.
+        bridge.reassertMarked()
+        syncSegmentEdit()
+        prepareSelectionHaptic()
+    }
+
+    /// Spec 051 Behavior 11: the finger scrubbed onto another segment chip.
+    func scrubSegment(snapshotIndex: Int, text: String) {
+        guard segmentEdit.isActive,
+              case let .index(index) = CandidateTapResolver.resolve(tappedText: text, snapshotIndex: snapshotIndex,
+                                                                    current: segmentChips),
+              index != segmentEdit.selectedIndex else { return }
+        segmentEdit.select(index)
+        syncSegmentEdit()
+        if key2TextSettings.hapticsEnabled {
+            let generator = selectionHaptic ?? UISelectionFeedbackGenerator()
+            selectionHaptic = generator
+            generator.selectionChanged()
+            generator.prepare()
+        }
+    }
+
+    private func prepareSelectionHaptic() {
+        guard key2TextSettings.hapticsEnabled else { return }
+        let generator = selectionHaptic ?? UISelectionFeedbackGenerator()
+        selectionHaptic = generator
+        generator.prepare()
+    }
+
+    /// Panel chip taps resolve by index and text, so a second thumb changing the list never redirects them.
+    func selectSegment(snapshotIndex: Int, text: String) {
+        guard segmentEdit.isActive,
+              case let .index(index) = CandidateTapResolver.resolve(tappedText: text, snapshotIndex: snapshotIndex,
+                                                                    current: segmentChips) else { return }
+        triggerHaptic()
+        segmentEdit.select(index)
+        syncSegmentEdit()
+    }
+
+    func applySegmentReplacement(snapshotIndex: Int, text: String) {
+        guard case let .index(index) = CandidateTapResolver.resolve(tappedText: text, snapshotIndex: snapshotIndex,
+                                                                    current: replacementChips),
+              segmentEdit.applyReplacement(index) else { return }
+        triggerHaptic()
+        bridge?.previewMarked(segmentEdit.text)
+        syncSegmentEdit()
+        regenerateSegmentTailIfNeeded()
+    }
+
+    /// Spec 051 Behavior 12: after a replacement, Key2Text regenerates the unedited segments after
+    /// it with the edited prefix forced, off the main thread. The result applies only if the panel
+    /// is still open and nothing changed since (`SegmentEditController.applyRedecode`).
+    private func regenerateSegmentTailIfNeeded() {
+        guard let request = segmentEdit.redecodeRequest, let input = segmentRedecodeInput,
+              isKey2TextActive, !isSecureInput else { return }
+        Self.key2TextEngine.regenerateAfterPrefixAsync(
+            keys: input.keys,
+            softKeys: input.softKeys,
+            forcedPrefix: request.prefix,
+            isSecureInput: isSecureInput
+        ) { [weak self] sentence, latencyMs in
+            MainActor.assumeIsolated {
+                guard let self, self.segmentEdit.isActive, !self.isSecureInput,
+                      self.segmentEdit.applyRedecode(request, suffix: sentence?.suffix) else { return }
+                self.lastLatencyMs = latencyMs
+                self.bridge?.previewMarked(self.segmentEdit.text)
+                self.syncSegmentEdit()
+            }
+        }
+    }
+
+    func deleteSelectedSegment() {
+        guard segmentEdit.deleteSelected() else { return }
+        triggerHaptic()
+        bridge?.previewMarked(segmentEdit.text)
+        syncSegmentEdit()
+    }
+
+    /// `返回鍵盤`: drops the edit and shows the composition as it was (Spec 051 OD1).
+    func cancelSegmentEdit() {
+        guard segmentEdit.isActive else { return }
+        triggerHaptic()
+        exitSegmentEditIfNeeded()
+    }
+
+    /// `確認送出`: commits the edited sentence with `insertText` through the guarded target.
+    func commitSegmentEdit() {
+        guard let text = segmentEdit.commit() else { return }
+        triggerHaptic()
+        pauseWork?.cancel()
+        Self.key2TextEngine.cancelPending()
+        bridge?.commitEdited(text)
+        spatialTouchBuffer.clear()
+        update()
+        syncSegmentEdit()
+    }
+
+    /// Spec 051 Behavior 9: every other action first closes the panel and restores the composition.
+    private func exitSegmentEditIfNeeded() {
+        guard segmentEdit.isActive else { return }
+        segmentEdit.cancel()
+        bridge?.syncMarkedText()
+        syncSegmentEdit()
+    }
+
+    /// Closes the panel without writing to the host (host change, Secure Input flip, keyboard gone).
+    private func closeSegmentEditWithoutWriting() {
+        guard segmentEdit.isActive else { return }
+        segmentEdit.cancel()
+        syncSegmentEdit()
+    }
+
+    private func syncSegmentEdit() {
+        if !segmentEdit.isActive, segmentRedecodeInput != nil {
+            segmentRedecodeInput = nil
+            Self.key2TextEngine.releaseForcedPrefixResources()
+        }
+        isSegmentEditing = segmentEdit.isActive
+        segmentChips = segmentEdit.segments.map(\.text)
+        selectedSegmentIndex = segmentEdit.selectedIndex
+        replacementChips = segmentEdit.replacements.map(\.text)
+        segmentEditText = segmentEdit.text
+    }
+
     // MARK: - Sub-layouts & Controls
 
     func switchPage(_ page: KeyboardPage) {
+        exitSegmentEditIfNeeded()
         reloadSettingsIfStale()
         triggerHaptic()
         syncSecureInputState()
@@ -719,7 +924,7 @@ final class KeyboardModel: ObservableObject {
 
     // MARK: - Voice & Lifecycle
 
-    func voiceKey() { triggerHaptic(); voice.voiceKeyTapped(); syncVoice() }
+    func voiceKey() { exitSegmentEditIfNeeded(); triggerHaptic(); voice.voiceKeyTapped(); syncVoice() }
     func finishVoice() { voiceKey() }
     func cancelVoice() { triggerHaptic(); voice.cancelVoiceTapped(); syncVoice() }
     func insertResult() { triggerHaptic(); voice.insertButtonTapped(); syncVoice() }
@@ -736,6 +941,7 @@ final class KeyboardModel: ObservableObject {
     }
 
     func disappeared() {
+        closeSegmentEditWithoutWriting()
         confirmPendingCalibrationTap(forcePersist: true)
         englishTypingPrefix = ""
         spatialTouchBuffer.clear()
@@ -767,6 +973,17 @@ final class KeyboardModel: ObservableObject {
         ) {
             return
         }
+        // Spec 051 Behavior 9: a real host change closes the panel without writing to the host;
+        // the composition itself is handled exactly as before. A late echo of our own preview
+        // (the text before the caret still ends with it) keeps the panel open.
+        if segmentEdit.isActive {
+            let before = controller?.textDocumentProxy.documentContextBeforeInput
+            if let before, !before.hasSuffix(segmentEdit.text) {
+                closeSegmentEditWithoutWriting()
+            } else {
+                return
+            }
+        }
         touchCalibrator.cancelPendingTap()
         persistCalibrationSnapshotIfNeeded(force: true)
         englishTypingPrefix = ""
@@ -785,7 +1002,7 @@ final class KeyboardModel: ObservableObject {
         pauseWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, let bridge = self.bridge else { return }
+                guard let self, let bridge = self.bridge, !self.segmentEdit.isActive else { return }
                 let session = bridge.session
                 guard !session.buffer.isEmpty else { return }
 
@@ -811,7 +1028,8 @@ final class KeyboardModel: ObservableObject {
                 ) { [weak self] result in
                     MainActor.assumeIsolated {
                         guard let self, let bridge = self.bridge else { return }
-                        if case let .success(conversion) = result, !conversion.candidateTexts.isEmpty {
+                        // Spec 051 Behavior 5: never rewrite the composition under the open panel.
+                        if case let .success(conversion) = result, !self.segmentEdit.isActive, !conversion.candidateTexts.isEmpty {
                             _ = bridge.insertGenerated(conversion.candidateTexts, ifBuffer: input)
                             self.update()
                         }
@@ -874,6 +1092,10 @@ final class KeyboardModel: ObservableObject {
         let resetGen = key2TextSettings.gripCalibrationResetGeneration
         let homingHaptics = key2TextSettings.homingHapticsEnabled
         let developerMode = key2TextSettings.developerModeEnabled
+        let softKeyMix = key2TextSettings.softKeyMixEnabled
+        if softKeyMix != softKeyMixEnabled {
+            softKeyMixEnabled = softKeyMix
+        }
         if developerMode != developerModeEnabled {
             developerModeEnabled = developerMode
             if !developerMode { showTelemetryPill = false }
@@ -991,6 +1213,7 @@ final class KeyboardModel: ObservableObject {
         let secureNow = controller?.textDocumentProxy.isSecureTextEntry == true
         guard secureNow != isSecureInput else { return }
         isSecureInput = secureNow
+        closeSegmentEditWithoutWriting()
         if secureNow {
             touchCalibrator.cancelPendingTap()
             englishTypingPrefix = ""

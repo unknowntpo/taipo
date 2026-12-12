@@ -399,4 +399,134 @@ private let localSoftKeyMixModelDir: URL = {
         let en2Correct = en2Soft.contains("staging")
         #expect(en1Correct && en2Correct, "SoftKeyMix must decode 26-key English border-slip probes accurately (en1=\(en1Soft), en2=\(en2Soft))")
     }
+
+    /// `phys_footprint` is process-wide, so this ~2-minute stress test runs only when
+    /// `TAIPO_KEY2TEXT_SOFTKEY_DIR` is set (`swift test --filter CoreMLKey2TextTests`), never inside
+    /// the parallel full `swift test` run where other suites move the number and starve timing tests.
+    @Test("Item #157: 100 sustained raw decodes (greedy decodeIDs, Beam=2 decodeBeamIDs) on a serial GCD worker with no caller autoreleasepool keep phys_footprint flat (needs TAIPO_KEY2TEXT_SOFTKEY_DIR)",
+          .enabled(if: ProcessInfo.processInfo.environment["TAIPO_KEY2TEXT_SOFTKEY_DIR"] != nil
+              && Key2TextModelFiles.missing(in: localSoftKeyMixModelDir).isEmpty))
+    func sustainedDecodeMemoryStability() throws {
+        let baseline = macPhysFootprintMiB()
+        let worker = DispatchQueue(label: "test.key2text.sustained", qos: .userInitiated)
+        let converter: Key2TextConverter = try worker.sync {
+            try autoreleasepool { try Key2TextConverter.load(directory: localSoftKeyMixModelDir) }
+        }
+        let afterLoad = macPhysFootprintMiB()
+        // Longest sentence first, so decode #5 already covers the worst-case shape.
+        let sentences = [
+            "ji3u3ru/ ru4tj 5k4zp4gk4ru42;304xk7",
+            "ji3ap7rup wu0 ul41j4gj3 api 2l4 prod",
+            "consumer group u b06d83y94",
+            "w961o3wu0 fu4cp3cl3",
+            "ru8 g;4 rate limit",
+            "u b06d83y94",
+        ]
+        // Deliberately no autoreleasepool around the calls: the converter must drain its own.
+        let b1 = sustained(count: 100) { i in
+            let keys = sentences[i % sentences.count]
+            worker.sync {
+                _ = try? converter.decodeIDs(keys, softKeys: i % 2 == 0 ? keys.map { Key2TextSoftKey.oneHot($0) } : nil)
+            }
+        }
+        let b2 = sustained(count: 100) { i in
+            let keys = sentences[i % sentences.count]
+            var steps = 0
+            let cancelAfter = i % 7 == 6 ? 3 : Int.max
+            worker.sync {
+                _ = try? converter.decodeBeamIDs(
+                    keys,
+                    options: Key2TextBeamOptions(beamSize: 2, maxCandidates: 2),
+                    shouldCancel: { steps += 1; return steps > cancelAfter }
+                )
+            }
+        }
+        print(String(format: "[MAC_MEM_AUDIT] baseline_mb=%.2f after_load_mb=%.2f after_1_decode_mb=%.2f",
+                     baseline, afterLoad, b1.after1))
+        for (name, r) in [("B1", b1), ("B2", b2)] {
+            print(String(format: "[MAC_MEM_AUDIT] %@ after_5_decodes_mb=%.2f after_50_decodes_mb=%.2f after_100_decodes_mb=%.2f peak_mb=%.2f delta_5_to_100_mb=%.2f median_6_15_mb=%.2f median_91_100_mb=%.2f",
+                         name, r.after5, r.after50, r.after100, r.peak, r.after100 - r.after5,
+                         r.median(r.window6to15), r.median(r.window91to100)))
+        }
+        for r in [b1, b2] {
+            #expect(r.median(r.window91to100) - r.median(r.window6to15) < 5.0, "phys_footprint grew during sustained decoding")
+        }
+    }
+
+    private struct SustainedReport {
+        var after1 = 0.0, after5 = 0.0, after50 = 0.0, after100 = 0.0, peak = 0.0
+        var window6to15: [Double] = [], window91to100: [Double] = []
+        func median(_ v: [Double]) -> Double { let s = v.sorted(); return s.isEmpty ? 0 : s[s.count / 2] }
+    }
+
+    private func sustained(count: Int, _ decode: (Int) -> Void) -> SustainedReport {
+        var report = SustainedReport()
+        for i in 0 ..< count {
+            decode(i)
+            let now = macPhysFootprintMiB()
+            report.peak = max(report.peak, now)
+            switch i + 1 {
+            case 1: report.after1 = now
+            case 5: report.after5 = now
+            case 50: report.after50 = now
+            case 100: report.after100 = now
+            default: break
+            }
+            if (6 ... 15).contains(i + 1) { report.window6to15.append(now) }
+            if (91 ... 100).contains(i + 1) { report.window91to100.append(now) }
+        }
+        return report
+    }
+}
+
+/// Current process `phys_footprint` in MiB.
+private func macPhysFootprintMiB() -> Double {
+    var info = task_vm_info_data_t()
+    var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+    let kr = withUnsafeMutablePointer(to: &info) {
+        $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+            task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+        }
+    }
+    return kr == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : -1
+}
+
+// Spec 051 Behavior 12 (SE28): prefix-constrained re-decoding against the real v3.1 model.
+private let v3p1ModelDir: URL = {
+    if let env = ProcessInfo.processInfo.environment["TAIPO_KEY2TEXT_V3P1_DIR"], !env.isEmpty {
+        return URL(fileURLWithPath: env, isDirectory: true)
+    }
+    return Key2TextModelFiles.defaultDirectory().deletingLastPathComponent()
+        .appendingPathComponent("key2text-v3p1-softkey-int4", isDirectory: true)
+}()
+
+@Suite(.serialized) struct CoreMLPrefixRedecodeTests {
+    @Test("SE28: real v3.1 — xuvu0mup greedy is 立顯語音; forcing 離 regenerates 線語音 (離線語音), forcing 離線 gives 語音, and a warm forced decode stays under 100 ms",
+          .enabled(if: Key2TextModelFiles.missing(in: v3p1ModelDir).isEmpty))
+    func realPrefixRedecode() throws {
+        let k2t = try Key2TextConverter.load(directory: v3p1ModelDir)
+        #expect(try k2t.convert("xuvu0mup") == "立顯語音")
+        try k2t.prepareForcedPrefix(keys: "xuvu0mup")
+        #expect(try k2t.convertWithForcedPrefix(keys: "xuvu0mup", forcedPrefixText: "離")?.suffix == "線語音")
+        #expect(try k2t.convertWithForcedPrefix(keys: "xuvu0mup", forcedPrefixText: "離線")?.suffix == "語音")
+        #expect(try k2t.convertWithForcedPrefix(keys: "xuvu0mup", forcedPrefixText: "立")?.suffix == "顯語音")
+        // The spec-literal keys: greedy splits into single characters; 離線 still regenerates 語音.
+        #expect(try k2t.convertWithForcedPrefix(keys: "xuv0mup", forcedPrefixText: "離線")?.suffix == "語音")
+        // Mixed text: the shown prefix keeps no space before English; the model continues it.
+        #expect(try k2t.convert("ji3ul4 meeting") == "我要meeting")
+        #expect(try k2t.convertWithForcedPrefix(keys: "ji3ul4 meeting", forcedPrefixText: "我")?.suffix == "要meeting")
+
+        // The cache holds one key string; warm it again for the measured keys.
+        try k2t.prepareForcedPrefix(keys: "xuvu0mup")
+        var samples: [Double] = []
+        for _ in 0 ..< 10 {
+            let t0 = DispatchTime.now().uptimeNanoseconds
+            _ = try k2t.convertWithForcedPrefix(keys: "xuvu0mup", forcedPrefixText: "離")
+            samples.append(Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6)
+        }
+        let median = samples.sorted()[samples.count / 2]
+        print(String(format: "Spec 051 SE29 warm forced-prefix decode median %.1f ms (max %.1f ms, Mac cpuOnly)",
+                     median, samples.max() ?? 0))
+        #expect(median < 100)
+    }
 }

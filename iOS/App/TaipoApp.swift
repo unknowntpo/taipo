@@ -38,6 +38,7 @@ final class AppModel: ObservableObject {
 
     // Key2Text v2.0 & keyboard feel controls (stored in App Group UserDefaults, shared with TaipoKeyboard).
     @Published var key2TextEnabled: Bool { didSet { key2TextSettings.key2textEnabled = key2TextEnabled } }
+    @Published var softKeyMixEnabled: Bool { didSet { key2TextSettings.softKeyMixEnabled = softKeyMixEnabled } }
     @Published var key2TextBeamSize: Int { didSet { key2TextSettings.key2textBeamSize = key2TextBeamSize } }
     @Published var hapticsEnabled: Bool { didSet { key2TextSettings.hapticsEnabled = hapticsEnabled } }
     @Published var homingHapticsEnabled: Bool { didSet { key2TextSettings.homingHapticsEnabled = homingHapticsEnabled } }
@@ -108,10 +109,14 @@ final class AppModel: ObservableObject {
     private var modelStateCancellable: AnyCancellable?
 
     init() {
-        returnChoice = settings.returnChoice
+        // The return-target picker was removed from the host UI; pin the choice to
+        // .off so an older persisted value (e.g. .notes) cannot stay stuck.
+        returnChoice = .off
+        settings.returnChoice = .off
         s2Enabled = settings.s2Enabled
         pipEnabled = settings.pipEnabled
         key2TextEnabled = key2TextSettings.key2textEnabled
+        softKeyMixEnabled = key2TextSettings.softKeyMixEnabled
         key2TextBeamSize = key2TextSettings.key2textBeamSize
         hapticsEnabled = key2TextSettings.hapticsEnabled
         homingHapticsEnabled = key2TextSettings.homingHapticsEnabled
@@ -394,18 +399,20 @@ struct MainView: View {
     @State private var showCalibrationSandbox = false
 
     private static let tryoutPhrases: [(category: String, phrase: String, note: String)] = [
-        ("純中文長句同音", "我已經寄出這份設計檔案了", "整句注音連打不用切字"),
-        ("純中文長句同音", "這台筆電的電池續航力真的很驚人", "長句連續同音自動選字"),
-        ("台灣日常口語輕聲", "不好意思等一下我再確認看看", "口語連打與常見輕聲詞"),
-        ("台灣日常口語輕聲", "週末要不要一起去吃那家新開的拉麵", "日常對話自然斷詞"),
-        ("41 鍵快打手滑挑戰", "下禮拜五之前要完成所有測試項目", "故意壓鍵帽邊緣測軟鍵容錯"),
-        ("41 鍵快打手滑挑戰", "謝謝你幫忙審查這次的修改幫我省下很多時間", "長句快打雙拇指連打測試"),
-        ("免切鍵盤中英混打", "我們今天要部署 api 到 prod", "注音頁直接輸入英文，免切換"),
-        ("免切鍵盤中英混打", "這個 bug 應該是 race condition", "中英夾雜手滑容錯測試"),
-        ("免切鍵盤中英混打", "先把 docker 關掉再重新 build", "多段英文關鍵字自然夾雜"),
-        ("駝峰開發者專有名詞", "請幫我把 branch 合併到 main", "工程師日常 git 術語"),
-        ("駝峰開發者專有名詞", "在 iPhone 上跑 TestFlight 測試", "大小寫駝峰專有名詞保留"),
-        ("駝峰開發者專有名詞", "把 K8s 上面的 pod 重啟看看", "英數混排與自動空白還原"),
+        ("脆上日常＆中英混打", "剛剛滑 Threads 看到這個笑死", "免切鍵盤直接出大寫 Threads"),
+        ("脆上日常＆中英混打", "今天真的超 chill 下班直接去喝咖啡", "日常口語＋英文零切換"),
+        ("脆上日常＆中英混打", "這個 weekend 終於可以好好放空了", "注音頁直接輸入英文單字"),
+        ("脆上日常＆中英混打", "下班前要開個 meeting 好想直接回家", "職場中英夾雜連打免切換"),
+        ("脆上日常＆中英混打", "我晚點傳 IG 連結給你", "社群常用英文縮寫自然夾雜"),
+        ("脆上日常＆中英混打", "等一下傳 LINE 跟你說地點", "日常聯絡中英混打"),
+        ("台灣口語＆懶人免聲調", "買完這杯珍奶我明天開始減肥", "試試整句少打或不打聲調"),
+        ("台灣口語＆懶人免聲調", "昨天熬夜追劇今天整個大睡過頭", "口語長句整句自然斷詞"),
+        ("台灣口語＆懶人免聲調", "今天天氣這麼好超想請假出去玩", "日常口語連打自動選字"),
+        ("台灣口語＆懶人免聲調", "剛剛在路上遇到一個超可愛的柴犬", "長句同音字自動判斷"),
+        ("41 鍵快打手滑挑戰", "謝謝你幫忙處理這件事真的幫大忙了", "故意壓鍵帽邊緣測軟鍵容錯"),
+        ("41 鍵快打手滑挑戰", "下班要不要順路去吃那家新開的拉麵", "雙拇指快打連打測試"),
+        ("工程師日常", "請幫我把 branch 合併到 main", "常用 git 術語免切換"),
+        ("工程師日常", "在 iPhone 上跑 TestFlight 測試", "大小寫駝峰專有名詞保留"),
     ]
 
     var body: some View {
@@ -501,6 +508,16 @@ struct MainView: View {
                         Button("清除") { draft = "" }
                             .font(.caption.weight(.semibold))
                             .disabled(draft.isEmpty)
+                    }
+                    // Spec 050 Behavior 11: compare soft-key mixing ON vs OFF while trying phrases.
+                    if model.isSoftKeyV3UI && model.key2TextEnabled {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Toggle("AI 手滑容錯", isOn: $model.softKeyMixEnabled)
+                                .accessibilityIdentifier("tryoutSoftKeyMixToggle")
+                            Text("開啟＝手滑按歪隔壁鍵自動救回；關閉＝純單鍵模式（可立即比較手感）")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
@@ -671,14 +688,6 @@ struct MainView: View {
                     }
                 }
 
-                Section("說完後回到") {
-                    Picker("目標 App", selection: $model.returnChoice) {
-                        ForEach(ReturnChoice.allCases, id: \.self) { Text($0.title).tag($0) }
-                    }
-                    Text("在其他 App 用語音時，選「不自動返回」，或按左上角「◀」返回。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-
                 if showsDeveloper {
                     Section("開發者模式") {
                         Toggle("開發者模式", isOn: $model.developerModeEnabled)
@@ -686,6 +695,15 @@ struct MainView: View {
                             .accessibilityIdentifier("developerModeToggle")
                         Toggle(model.isSoftKeyV3UI ? "啟用 Key2Text v3 整句模型" : "啟用 Key2Text v2.0 整句模型", isOn: $model.key2TextEnabled)
                             .accessibilityIdentifier("key2TextToggle")
+                        // Spec 050 Behavior 11: the switch lives in 試打體驗區; this row is status only.
+                        HStack {
+                            Text("AI 手滑容錯（軟鍵混合）")
+                            Spacer()
+                            Text(model.softKeyMixEnabled ? "開（於試打體驗區切換）" : "關（於試打體驗區切換）")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .accessibilityIdentifier("softKeyMixStatus")
                         Picker("候選搜尋寬度", selection: $model.key2TextBeamSize) {
                             Text("Beam=1 省記憶體（推薦）").tag(1)
                             Text("Beam=2").tag(2)

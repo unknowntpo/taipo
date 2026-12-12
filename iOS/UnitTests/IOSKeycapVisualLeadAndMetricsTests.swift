@@ -13,7 +13,7 @@ final class IOSKeycapVisualLeadAndMetricsTests: XCTestCase {
         XCTAssertEqual(GboardKeyboardMetrics.candidateBarHeight, 40)
         XCTAssertEqual(GboardKeyboardMetrics.keyHeight, 38)
         XCTAssertEqual(GboardKeyboardMetrics.rowSpacing, 7)
-        XCTAssertEqual(GboardKeyboardMetrics.keySpacing, 6)
+        XCTAssertEqual(GboardKeyboardMetrics.keySpacing, 4)
         XCTAssertEqual(GboardKeyboardMetrics.horizontalPadding, 3)
         XCTAssertEqual(GboardKeyboardMetrics.englishContentHeight, GboardKeyboardMetrics.height)
         XCTAssertEqual(GboardKeyboardMetrics.englishContentHeight, 270)
@@ -21,6 +21,17 @@ final class IOSKeycapVisualLeadAndMetricsTests: XCTestCase {
 
         // Spec 037 KeyboardMetrics stays untouched so macOS IV36 tests stay 100% green.
         XCTAssertEqual(KeyboardMetrics.height, 330)
+    }
+
+    /// Item #160: Apple-width keys at 420 pt (iPhone Air), centered Row 2 / Row 3, height unchanged.
+    func testAppleWidthZhuyinKeysAt420Points() {
+        XCTAssertEqual(GboardKeyboardMetrics.unitKeyWidth(forKeyboardWidth: 420), 34.0, accuracy: 1e-9)
+        XCTAssertEqual(GboardKeyboardMetrics.row2LeadingPitchFraction, 0.50)
+        XCTAssertEqual(GboardKeyboardMetrics.row2TrailingPitchFraction, 0.50)
+        XCTAssertEqual(GboardKeyboardMetrics.row3LeadingPitchFraction, 0.50)
+        XCTAssertEqual(GboardKeyboardMetrics.row3TrailingPitchFraction, 0.50)
+        XCTAssertEqual(GboardKeyboardMetrics.contentHeight, 270)
+        XCTAssertEqual(GboardKeyboardMetrics.englishContentHeight, 270)
     }
 
     func testUniform11ColumnWidthAndRowStaggerMath() {
@@ -33,35 +44,32 @@ final class IOSKeycapVisualLeadAndMetricsTests: XCTestCase {
         let row1Width = 11 * unit + 10 * GboardKeyboardMetrics.keySpacing
         XCTAssertEqual(row1Width, usable, accuracy: 0.001)
 
-        // Row 2 (10 keys + 0.34× left + 0.66× right pitch insets) matches usable width exactly.
+        // Row 2 (10 keys + 0.5× left + 0.5× right pitch insets) matches usable width exactly.
         let row2Width = pitch * GboardKeyboardMetrics.row2LeadingPitchFraction
             + (10 * unit + 9 * GboardKeyboardMetrics.keySpacing)
             + pitch * GboardKeyboardMetrics.row2TrailingPitchFraction
         XCTAssertEqual(row2Width, usable, accuracy: 0.001)
 
-        // Row 3 (10 keys + 0.66× left + 0.34× right pitch insets) matches usable width exactly.
+        // Row 3 (10 keys + 0.5× left + 0.5× right pitch insets) matches usable width exactly.
         let row3Width = pitch * GboardKeyboardMetrics.row3LeadingPitchFraction
             + (10 * unit + 9 * GboardKeyboardMetrics.keySpacing)
             + pitch * GboardKeyboardMetrics.row3TrailingPitchFraction
         XCTAssertEqual(row3Width, usable, accuracy: 0.001)
 
-        // Row 3 is visibly staggered further right than Row 2 (QWERTY staircase).
-        XCTAssertGreaterThan(
-            GboardKeyboardMetrics.row3LeadingPitchFraction,
-            GboardKeyboardMetrics.row2LeadingPitchFraction
-        )
+        // Item #160: Row 2 and Row 3 are both centered (Apple Zhuyin), so they line up vertically.
+        XCTAssertEqual(GboardKeyboardMetrics.row3LeadingPitchFraction, GboardKeyboardMetrics.row2LeadingPitchFraction)
     }
 
     func testMeasured1To1GboardIOSZhuyinConstantsAndGeometryParity() throws {
         let m = GboardKeyboardMetrics.self
         XCTAssertEqual(m.horizontalPadding, 3.0)
-        XCTAssertEqual(m.keySpacing, 6.0)
+        XCTAssertEqual(m.keySpacing, 4.0)
         XCTAssertEqual(m.keyHeight, 38.0)
         XCTAssertEqual(m.rowSpacing, 7.0)
-        XCTAssertEqual(m.row2LeadingPitchFraction, 0.34, accuracy: 1e-9)
-        XCTAssertEqual(m.row2TrailingPitchFraction, 0.66, accuracy: 1e-9)
-        XCTAssertEqual(m.row3LeadingPitchFraction, 0.66, accuracy: 1e-9)
-        XCTAssertEqual(m.row3TrailingPitchFraction, 0.34, accuracy: 1e-9)
+        XCTAssertEqual(m.row2LeadingPitchFraction, 0.50, accuracy: 1e-9)
+        XCTAssertEqual(m.row2TrailingPitchFraction, 0.50, accuracy: 1e-9)
+        XCTAssertEqual(m.row3LeadingPitchFraction, 0.50, accuracy: 1e-9)
+        XCTAssertEqual(m.row3TrailingPitchFraction, 0.50, accuracy: 1e-9)
         // Row 2 / Row 3 stagger is mirror-symmetric.
         XCTAssertEqual(m.row2LeadingPitchFraction, m.row3TrailingPitchFraction, accuracy: 1e-9)
         XCTAssertEqual(m.row2TrailingPitchFraction, m.row3LeadingPitchFraction, accuracy: 1e-9)
@@ -121,7 +129,7 @@ final class IOSKeycapVisualLeadAndMetricsTests: XCTestCase {
                 let gaps = r5.spacing * (showGlobe ? 5 : 4)
                 let total = r5.symbolsWidth + r5.commaWidth + r5.globeWidth + r5.periodWidth
                     + r5.returnWidth + r5.spacebarWidth + gaps
-                XCTAssertEqual(r5.spacing, 6)
+                XCTAssertEqual(r5.spacing, 4, "Row 5 shares the Zhuyin 4 pt key gap (Item #160)")
                 XCTAssertEqual(total, usable, accuracy: 1e-6, "Row 5 @\(width) globe=\(showGlobe)")
                 XCTAssertGreaterThanOrEqual(r5.spacebarWidth, width >= 375 ? 125 : 90, "Row 5 @\(width) globe=\(showGlobe)")
             }

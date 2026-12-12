@@ -62,6 +62,34 @@ public final class KeyboardBridge {
         refreshMarked()
     }
 
+    /// Spec 051 Behavior 6: shows the segment panel's edited sentence as the marked text.
+    public func previewMarked(_ text: String) {
+        guard text != shownMarked else { return }
+        target.setMarked(text)
+        shownMarked = text
+    }
+
+    /// Spec 051 Behavior 5: writes the composition to the host again, skipping the "already shown"
+    /// check. The dedupe trusts that the host still holds what was last written; a host that
+    /// dropped its marked text (e.g. a re-render of a SwiftUI `TextEditor`) would otherwise show
+    /// nothing while the panel is open.
+    public func reassertMarked() {
+        let marked = session.markedText
+        guard !marked.isEmpty else { return }
+        target.setMarked(marked)
+        shownMarked = marked
+    }
+
+    /// Spec 051 Behavior 7: commits the edited sentence with `insertText` (clear marked, unmark,
+    /// insert) so search and URL fields that dislike marked text still get the final string.
+    public func commitEdited(_ text: String) {
+        let final = session.finishWithEditedText(text)
+        target.setMarked("")
+        target.unmark()
+        if !final.isEmpty { target.insert(final) }
+        shownMarked = ""
+    }
+
     /// Drops an active composition after an external cursor or field change in the host app.
     public func discardComposition() {
         _ = session.handle(.escape)

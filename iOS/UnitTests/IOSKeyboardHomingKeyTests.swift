@@ -91,6 +91,22 @@ final class IOSKeyboardHomingKeyTests: XCTestCase {
     }
 
     /// Spec 050 MB11: Developer Mode defaults off, persists, and leaves every other default unchanged.
+    func testSoftKeyMixDefaultsOnAndPersists() throws {
+        let suiteName = "IOSSoftKeyMixTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings = IOSKey2TextSettings(defaults: defaults)
+        XCTAssertEqual(IOSKey2TextSettings.Keys.softKeyMixEnabled, "ios.key2text.softKeyMixEnabled")
+        XCTAssertTrue(settings.softKeyMixEnabled)
+        defaults.set("no", forKey: IOSKey2TextSettings.Keys.softKeyMixEnabled)
+        XCTAssertTrue(settings.softKeyMixEnabled)
+        settings.softKeyMixEnabled = false
+        XCTAssertFalse(IOSKey2TextSettings(defaults: defaults).softKeyMixEnabled)
+        settings.softKeyMixEnabled = true
+        XCTAssertTrue(IOSKey2TextSettings(defaults: defaults).softKeyMixEnabled)
+    }
+
     func testDeveloperModeDefaultsOffAndPersists() throws {
         let suiteName = "IOSDeveloperModeTests-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))

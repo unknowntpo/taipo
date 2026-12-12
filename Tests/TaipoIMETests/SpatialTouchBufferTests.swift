@@ -129,13 +129,13 @@ private enum PythonReferenceGeometry {
         #expect(SpatialTouchNormalizer.computeTopKSoftKeys(x: 10, y: 10, keys: [], unitKeyWidth: zhUnitW, keyHeight: zhKeyH) == nil)
     }
 
-    @Test("Live 1:1 Gboard iOS Zhuyin grid constants and Top-3 soft-key border-slip rescue at 375–430 pt")
+    @Test("Live Item #160 Apple-width Zhuyin grid constants and Top-3 soft-key border-slip rescue at 375–430 pt")
     func liveGboardGeometryBorderSlipRescue() throws {
         // The frozen reference must equal what GboardZhuyinGeometry produced before the 1:1 change.
-        #expect(GboardZhuyinGeometry.keySpacing == 6.0)
+        #expect(GboardZhuyinGeometry.keySpacing == 4.0)
         #expect(GboardZhuyinGeometry.horizontalPadding == 3.0)
-        #expect(GboardZhuyinGeometry.row2LeadingPitchFraction == 0.34)
-        #expect(GboardZhuyinGeometry.row3LeadingPitchFraction == 0.66)
+        #expect(GboardZhuyinGeometry.row2LeadingPitchFraction == 0.50)
+        #expect(GboardZhuyinGeometry.row3LeadingPitchFraction == 0.50)
         #expect(GboardZhuyinGeometry.keyHeight == PythonReferenceGeometry.keyHeight)
         #expect(GboardZhuyinGeometry.rowSpacing == PythonReferenceGeometry.rowSpacing)
         #expect(GboardEnglishGeometry.horizontalPadding == GboardZhuyinGeometry.horizontalPadding)
@@ -170,6 +170,29 @@ private enum PythonReferenceGeometry {
                 #expect(sk.keys.contains(Character(src)), "\(src)->\(dst) @\(width)")
                 #expect(abs(sk.probabilities.reduce(0, +) - 1) < 1e-5)
             }
+        }
+    }
+
+    @Test("Item #160: 420 pt gives 34.0 pt keys; Row 2 and Row 3 sit half a pitch in on both sides; grid height unchanged")
+    func appleWidthZhuyinGeometry() throws {
+        #expect(GboardZhuyinGeometry.unitKeyWidth(forKeyboardWidth: 420) == 34.0)
+        #expect(GboardZhuyinGeometry.keyHeight == 38.0)
+        #expect(GboardZhuyinGeometry.rowSpacing == 7.0)
+        #expect(GboardZhuyinGeometry.fourRowGridHeight == 173.0)
+        for width in [375.0, 402.0, 420.0] {
+            let keys = GboardZhuyinGeometry.makeKeys(keyboardWidth: width)
+            let pitch = GboardZhuyinGeometry.columnPitch(forKeyboardWidth: width)
+            let usable = GboardZhuyinGeometry.usableWidth(forKeyboardWidth: width)
+            for row in [1, 2] {
+                let rowKeys = Array(keys.filter { Int(($0.frame.y / (38.0 + 7.0)).rounded()) == row })
+                #expect(rowKeys.count == 10)
+                let first = try #require(rowKeys.first), last = try #require(rowKeys.last)
+                #expect(abs(first.frame.x - 0.5 * pitch) < 1e-9, "row \(row) leading @\(width)")
+                #expect(abs((usable - last.frame.maxX) - 0.5 * pitch) < 1e-9, "row \(row) trailing @\(width)")
+            }
+            // Row 2 and Row 3 keys line up vertically (`ㄆ` over `ㄇ`).
+            let q = try #require(keys.first { $0.char == "q" }), a = try #require(keys.first { $0.char == "a" })
+            #expect(q.frame.x == a.frame.x)
         }
     }
 

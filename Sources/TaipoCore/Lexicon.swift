@@ -117,6 +117,31 @@ public final class Lexicon: Sendable {
         return result
     }
 
+    /// Spec 051 Behavior 3a: each single Chinese character → its Dachen key readings (tone key
+    /// included), most frequent first. Single characters only live on single-syllable keys.
+    public func singleCharacterReadings() -> [Character: [String]] {
+        var found: [Character: [(keys: String, logp: Float)]] = [:]
+        found.reserveCapacity(16_000)
+        var path: [UInt8] = []
+        func walk(_ node: Int32, depth: Int) {
+            guard depth < 4 else { return }
+            zh.forEachChild(of: node) { child, byte in
+                path.append(byte)
+                if byte == 32 || byte == 51 || byte == 52 || byte == 54 || byte == 55 { // ' ', '3', '4', '6', '7'
+                    let keys = String(decoding: path, as: UTF8.self)
+                    for entry in zh.entries(at: child) where entry.text.unicodeScalars.count == 1 {
+                        found[entry.text.first!, default: []].append((keys, entry.logp))
+                    }
+                } else {
+                    walk(child, depth: depth + 1)
+                }
+                path.removeLast()
+            }
+        }
+        walk(Trie.root, depth: 0)
+        return found.mapValues { readings in readings.sorted { $0.logp > $1.logp }.map(\.keys) }
+    }
+
     typealias Field = UnsafeBufferPointer<UInt8>
 
     /// Single pass: each row yields (key, text, weight); log-probabilities are

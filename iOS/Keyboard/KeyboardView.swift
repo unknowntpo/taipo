@@ -6,36 +6,38 @@ import TaipoVoiceIPC
 import UIKit
 
 /// Gboard-inspired color palette for Light & Dark Mode.
-private struct GboardPalette {
+struct GboardPalette {
     let colorScheme: ColorScheme
 
+    /// Item #160 dark mode: Apple-style `#1C1C1E` tray under `#545456` character keys and
+    /// `#343436` functional keys, so keys stand out from the tray.
     var canvas: Color {
         colorScheme == .dark
-            ? Color(red: 0x1B / 255, green: 0x1C / 255, blue: 0x1F / 255)
+            ? Color(red: 0x1C / 255, green: 0x1C / 255, blue: 0x1E / 255)
             : Color(red: 0xEC / 255, green: 0xEF / 255, blue: 0xF1 / 255)
     }
 
     var keyBackground: Color {
         colorScheme == .dark
-            ? Color(red: 0x2D / 255, green: 0x2F / 255, blue: 0x34 / 255)
+            ? Color(red: 0x54 / 255, green: 0x54 / 255, blue: 0x56 / 255)
             : Color.white
     }
 
     var keyPressedBackground: Color {
         colorScheme == .dark
-            ? Color(red: 0x44 / 255, green: 0x47 / 255, blue: 0x4E / 255)
+            ? Color(red: 0x6C / 255, green: 0x6C / 255, blue: 0x70 / 255)
             : Color(red: 0xDC / 255, green: 0xE1 / 255, blue: 0xE6 / 255)
     }
 
     var functionalKey: Color {
         colorScheme == .dark
-            ? Color(red: 0x23 / 255, green: 0x25 / 255, blue: 0x2A / 255)
+            ? Color(red: 0x34 / 255, green: 0x34 / 255, blue: 0x36 / 255)
             : Color(red: 0xCF / 255, green: 0xD8 / 255, blue: 0xDC / 255)
     }
 
     var functionalKeyPressed: Color {
         colorScheme == .dark
-            ? Color(red: 0x38 / 255, green: 0x3B / 255, blue: 0x42 / 255)
+            ? Color(red: 0x54 / 255, green: 0x54 / 255, blue: 0x56 / 255)
             : Color(red: 0xB8 / 255, green: 0xC4 / 255, blue: 0xCA / 255)
     }
 
@@ -52,12 +54,12 @@ private struct GboardPalette {
     }
 
     var keyShadow: Color {
-        colorScheme == .dark ? Color.black.opacity(0.45) : Color.black.opacity(0.22)
+        colorScheme == .dark ? Color.black.opacity(0.6) : Color.black.opacity(0.22)
     }
 
     var popupBackground: Color {
         colorScheme == .dark
-            ? Color(red: 0x3B / 255, green: 0x3E / 255, blue: 0x45 / 255)
+            ? Color(red: 0x6C / 255, green: 0x6C / 255, blue: 0x70 / 255)
             : Color.white
     }
 
@@ -96,7 +98,7 @@ private struct GboardPalette {
     /// Scheme A+B: neutral muted gray (~55% opacity) for digits/punctuation hints & secondary Zhuyin.
     var mutedHint: Color {
         colorScheme == .dark
-            ? Color.white.opacity(0.48)
+            ? Color.white.opacity(0.6)
             : Color(red: 0x4B / 255, green: 0x55 / 255, blue: 0x63 / 255).opacity(0.55)
     }
 
@@ -115,7 +117,7 @@ private struct GboardPalette {
 
     var globeUIColor: UIColor {
         colorScheme == .dark
-            ? UIColor(red: 0x23 / 255, green: 0x25 / 255, blue: 0x2A / 255, alpha: 1)
+            ? UIColor(red: 0x34 / 255, green: 0x34 / 255, blue: 0x36 / 255, alpha: 1)
             : UIColor(red: 0xCF / 255, green: 0xD8 / 255, blue: 0xDC / 255, alpha: 1)
     }
 }
@@ -133,6 +135,8 @@ struct KeyboardView: View {
         Group {
             if model.isVoicePanelActive {
                 LiveVoicePanelView(model: model, palette: palette)
+            } else if model.isSegmentEditing {
+                SegmentEditPanel(model: model, palette: palette)
             } else {
                 VStack(spacing: 0) {
                     TopUtilityAndCandidateBar(model: model, palette: palette)
@@ -155,6 +159,21 @@ struct KeyboardView: View {
         .frame(height: GboardKeyboardMetrics.height)
         .background(palette.canvas)
         .animation(.easeInOut(duration: 0.16), value: model.isVoicePanelActive)
+    }
+}
+
+extension GboardPalette {
+    /// UIKit colors for `ReliableChipStrip` (Spec 051 Behavior 10).
+    var chipColors: ChipColors {
+        ChipColors(
+            accentBackground: UIColor(accentPillBackground),
+            accentForeground: UIColor(accentForeground),
+            accentBorder: UIColor(accentForeground.opacity(0.35)),
+            normalBackground: UIColor(pillBackground.opacity(0.75)),
+            normalForeground: UIColor.label,
+            normalBorder: UIColor(Color.primary.opacity(0.08)),
+            subtleForeground: UIColor.secondaryLabel
+        )
     }
 }
 
@@ -402,42 +421,27 @@ private struct TopUtilityAndCandidateBar: View {
 
     @ViewBuilder
     private var candidateStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                if !model.status.isEmpty {
-                    Text(model.status).font(.caption).foregroundStyle(.red)
-                }
-                if let text = model.bannerText {
-                    Text(text).font(.caption).foregroundStyle(.orange).lineLimit(1)
-                        .accessibilityIdentifier("voiceBanner")
-                }
-                ForEach(Array(model.candidates.enumerated()), id: \.offset) { index, text in
-                    Button { model.tap(index) } label: {
-                        Text(text)
-                            .font(.system(size: 17.5, weight: index == 0 ? .semibold : .regular))
-                            .foregroundStyle(index == 0 ? palette.accentForeground : .primary)
-                            .padding(.horizontal, 12)
-                            .frame(minWidth: 44, minHeight: 34)
-                            .background(
-                                index == 0 ? palette.accentPillBackground : palette.pillBackground.opacity(0.75),
-                                in: Capsule()
-                            )
-                            .overlay(
-                                Capsule()
-                                    .strokeBorder(
-                                        index == 0 ? palette.accentForeground.opacity(0.35) : Color.primary.opacity(0.08),
-                                        lineWidth: 0.75
-                                    )
-                            )
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(CandidatePillButtonStyle())
-                    .accessibilityIdentifier("candidate-\(index)")
-                }
-            }
-            .padding(.vertical, 3)
+        if !model.status.isEmpty {
+            Text(model.status).font(.caption).foregroundStyle(.red).lineLimit(1)
         }
-        .scrollBounceBehavior(.basedOnSize)
+        if let text = model.bannerText {
+            Text(text).font(.caption).foregroundStyle(.orange).lineLimit(1)
+                .accessibilityIdentifier("voiceBanner")
+        }
+        // Spec 051 Behavior 10: UIKit strip so quick or slightly wobbly taps are never dropped.
+        ReliableChipStrip(
+            items: model.candidates.enumerated().map { index, text in
+                ChipItem(text: text, style: index == 0 ? .accent : .normal, accessibilityID: "candidate-\(index)")
+            },
+            colors: palette.chipColors,
+            onTap: { index, text in model.tapCandidate(snapshotIndex: index, text: text) }
+        )
+        .frame(maxWidth: .infinity)
+        .frame(height: GboardKeyboardMetrics.candidateBarHeight)
+
+        if model.canBeginSegmentEdit {
+            segmentEditPill
+        }
 
         if model.recordingLive || model.banner == .recording {
             voicePillButton
@@ -550,6 +554,24 @@ private struct TopUtilityAndCandidateBar: View {
         .disabled(disabled)
         .accessibilityLabel(onEnglish ? "切換注音鍵盤" : "切換英文鍵盤")
         .accessibilityIdentifier(onEnglish ? "zhuyinSwitchKey" : "englishSwitchKey")
+    }
+
+    /// Spec 051 Behavior 5: the entry to the segment-tap correction panel.
+    private var segmentEditPill: some View {
+        Button { model.beginSegmentEdit() } label: {
+            Text("改字")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(palette.accentForeground)
+                .padding(.horizontal, 12)
+                .frame(minWidth: 52, minHeight: 34)
+                .background(palette.pillBackground, in: Capsule())
+                .overlay(Capsule().strokeBorder(palette.accentForeground.opacity(0.35), lineWidth: 0.85))
+                .frame(height: GboardKeyboardMetrics.candidateBarHeight)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(CandidatePillButtonStyle())
+        .accessibilityLabel("改字")
+        .accessibilityIdentifier("segmentEditKey")
     }
 
     private var voicePillButton: some View {
@@ -1294,7 +1316,7 @@ private struct ZhuyinKeyCap: View {
             } else {
                 // Static dual-color / Zhuyin-Lead (also preserves clear tones/punctuation during English-Lead)
                 Text(zhuyin)
-                    .font(.system(size: visualLead == .english ? 16.5 : 17.5, weight: .semibold))
+                    .font(.system(size: visualLead == .english ? 17 : 18.5, weight: .semibold))
                     .foregroundStyle(visualLead == .english ? palette.zhuyinPrimary.opacity(0.82) : palette.zhuyinPrimary)
                     .minimumScaleFactor(0.75)
                     .lineLimit(1)

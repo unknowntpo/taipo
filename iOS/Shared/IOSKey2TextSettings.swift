@@ -195,6 +195,8 @@ public final class IOSKey2TextSettings {
         public static let gripCalibrationResetGeneration = "ios.keyboard.gripCalibration.resetGeneration"
         /// Spec 050 Behavior 10: reveals engineering sections and the keyboard telemetry pill (defaults to `false`).
         public static let developerModeEnabled = "ios.developerModeEnabled"
+        /// Developer Mode A/B switch for 2D touch-slip tolerance (Key2Text v3 soft keys; defaults to `true`).
+        public static let softKeyMixEnabled = "ios.key2text.softKeyMixEnabled"
 
         public static let telemetryState = "ios.key2text.telemetry.state"
         public static let telemetryLatencyMs = "ios.key2text.telemetry.latencyMs"
@@ -222,6 +224,13 @@ public final class IOSKey2TextSettings {
     public var developerModeEnabled: Bool {
         get { defaults.object(forKey: Keys.developerModeEnabled) as? Bool ?? false }
         set { defaults.set(newValue, forKey: Keys.developerModeEnabled) }
+    }
+
+    /// 2D touch-slip tolerance: send Top-3 soft keys to a SoftKeyMix-capable Key2Text model (defaults to `true`).
+    /// When `false`, the keyboard keeps Key2Text active but sends discrete top-1 keys only.
+    public var softKeyMixEnabled: Bool {
+        get { defaults.object(forKey: Keys.softKeyMixEnabled) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: Keys.softKeyMixEnabled) }
     }
 
     /// Beam search width on iOS: `1` (Greedy, default, ~22.5 MiB peak) or `2` (opt-in).

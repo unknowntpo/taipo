@@ -621,6 +621,7 @@ public extension Key2TextConverter {
         let decoder = try ByteLevelDecoder.load(directory.appendingPathComponent(Key2TextModelFiles.outputTokenizer),
                                                 vocabSize: config.outVocabSize)
         let network = try CoreMLKey2TextNetwork(directory: directory, config: config, computeUnits: computeUnits)
-        return Key2TextConverter(network: network, tokenizer: tokenizer, decoder: decoder)
+        return Key2TextConverter(network: network, tokenizer: tokenizer, decoder: decoder,
+                                 outputTokenizerURL: directory.appendingPathComponent(Key2TextModelFiles.outputTokenizer))
     }
 }

@@ -124,12 +124,29 @@ public struct Key2TextConverter {
     public let tokenizer: KeyTokenizer
     public let decoder: ByteLevelDecoder
 
+    /// Spec 051 Behavior 12: output text encoder for forced prefixes, loaded on first use.
+    let outputEncoderSource: Key2TextOutputEncoderSource?
+    /// Spec 051 Behavior 12: the last encoder pass of a forced-prefix decode, reused when keys match.
+    let prefixPassCache = Key2TextEncoderPassCache()
+
     public var supportsSoftKeyMix: Bool { network.supportsSoftKeyMix }
 
-    public init(network: any Key2TextNetwork, tokenizer: KeyTokenizer, decoder: ByteLevelDecoder) {
+    public init(network: any Key2TextNetwork, tokenizer: KeyTokenizer, decoder: ByteLevelDecoder,
+                outputEncoder: ByteLevelBPEEncoder? = nil) {
         self.network = network
         self.tokenizer = tokenizer
         self.decoder = decoder
+        outputEncoderSource = outputEncoder.map(Key2TextOutputEncoderSource.init(encoder:))
+    }
+
+    /// Like `init(network:tokenizer:decoder:)`; the output encoder loads from `outputTokenizerURL`
+    /// the first time a forced prefix is encoded, so plain typing never pays for its tables.
+    public init(network: any Key2TextNetwork, tokenizer: KeyTokenizer, decoder: ByteLevelDecoder,
+                outputTokenizerURL: URL) {
+        self.network = network
+        self.tokenizer = tokenizer
+        self.decoder = decoder
+        outputEncoderSource = Key2TextOutputEncoderSource(url: outputTokenizerURL)
     }
 
     /// Encodes `keys` with optional raw-key-aligned `softKeys` into encoder `keyIDs` and
@@ -180,21 +197,145 @@ public struct Key2TextConverter {
         softKeys: [Key2TextSoftKey]? = nil,
         shouldCancel: () -> Bool = { false }
     ) throws -> [Int] {
-        let config = network.config
-        let (keyIDs, alignedSoftKeys) = try encodeKeysAndSoftKeys(keys, softKeys: softKeys)
-        if shouldCancel() { throw Key2TextError.cancelled }
-        var pass = try network.start(keyIDs: keyIDs, softKeys: alignedSoftKeys)
-        var output: [Int] = []
-        var token = Key2TextTokens.bos
-        // Position 0 holds `<bos>`; each later position holds one generated token.
-        for position in 0 ..< config.cacheLen {
+        // Item #157: some CoreML objects are autoreleased outside the per-step pools (the exact
+        // objects were not isolated; candidates are the encoder inputs and the zeroed KV cache
+        // from `start`). Without this pool, a caller whose
+        // thread never drains kept about 0.6 MiB per greedy decode and 17 MiB per Beam=2 decode
+        // (`CoreMLKey2TextTests.sustainedDecodeMemoryStability`).
+        try autoreleasepool {
+            let config = network.config
+            let (keyIDs, alignedSoftKeys) = try encodeKeysAndSoftKeys(keys, softKeys: softKeys)
             if shouldCancel() { throw Key2TextError.cancelled }
-            let next = try pass.next(token: token, position: position)
-            if next == Key2TextTokens.eos { break }
-            output.append(next)
-            token = next
+            var pass = try network.start(keyIDs: keyIDs, softKeys: alignedSoftKeys)
+            var output: [Int] = []
+            var token = Key2TextTokens.bos
+            // Position 0 holds `<bos>`; each later position holds one generated token.
+            for position in 0 ..< config.cacheLen {
+                if shouldCancel() { throw Key2TextError.cancelled }
+                let next = try pass.next(token: token, position: position)
+                if next == Key2TextTokens.eos { break }
+                output.append(next)
+                token = next
+            }
+            return output
         }
-        return output
+    }
+
+    // MARK: - Spec 051 Behavior 12: prefix-constrained re-decoding
+
+    /// The model-native form of a shown prefix: spaces next to a CJK character are dropped, because
+    /// the model writes `我要meeting` where the panel shows `我要 meeting`. `nil` when the prefix is
+    /// empty or still has a space between ASCII words (the model's own spacing there is unknown).
+    public static func modelNativePrefix(_ text: String) -> String? {
+        let chars = Array(text)
+        var out = ""
+        for (i, ch) in chars.enumerated() where !ch.isWhitespace {
+            if i > 0, chars[i - 1].isWhitespace {
+                var j = i - 1
+                while j > 0, chars[j - 1].isWhitespace { j -= 1 }
+                let before = j > 0 ? chars[j - 1] : nil
+                if let before, !Self.isCJKCharacter(before), !Self.isCJKCharacter(ch) { return nil }
+            }
+            out.append(ch)
+        }
+        return out.isEmpty ? nil : out
+    }
+
+    static func isCJKCharacter(_ ch: Character) -> Bool {
+        ch.unicodeScalars.contains { scalar in
+            switch scalar.value {
+            case 0x3000...0x303F, 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF, 0xFF00...0xFFEF, 0x20000...0x2FA1F: true
+            default: false
+            }
+        }
+    }
+
+    /// Output token ids of a forced prefix. `nil` when no output encoder is available, the prefix is
+    /// empty, a piece has no vocabulary entry, an id is special, the ids do not decode back to the
+    /// same text, or the prefix leaves no room to generate.
+    public func encodeForcedPrefix(_ text: String) -> [Int]? {
+        guard let native = Self.modelNativePrefix(text),
+              let encoder = outputEncoderSource?.encoder,
+              let ids = encoder.encode(native),
+              ids.count < network.config.cacheLen - 1,
+              !ids.contains(where: { $0 == Key2TextTokens.eos || Key2TextTokens.banned.contains($0) }),
+              decoder.decode(ids) == native else { return nil }
+        return ids
+    }
+
+    /// Spec 051 Behavior 12: greedy decoding with `forcedPrefixIDs` fed step by step after `<bos>`,
+    /// so the KV cache holds the user's chosen prefix. Returns only the generated ids after the
+    /// prefix. The encoder pass is reused when `keys` and `softKeys` match the previous call.
+    public func decodeContinuationIDs(
+        _ keys: String,
+        softKeys: [Key2TextSoftKey]? = nil,
+        forcedPrefixIDs: [Int],
+        shouldCancel: () -> Bool = { false }
+    ) throws -> [Int] {
+        try autoreleasepool {
+            let config = network.config
+            guard !forcedPrefixIDs.isEmpty, forcedPrefixIDs.count < config.cacheLen - 1 else { return [] }
+            let (keyIDs, alignedSoftKeys) = try encodeKeysAndSoftKeys(keys, softKeys: softKeys)
+            if shouldCancel() { throw Key2TextError.cancelled }
+            var pass = try cachedPrefixPass(keyIDs: keyIDs, softKeys: alignedSoftKeys)
+            var output: [Int] = []
+            var token = Key2TextTokens.bos
+            for position in 0 ..< config.cacheLen {
+                if shouldCancel() { throw Key2TextError.cancelled }
+                let next = try pass.next(token: token, position: position)
+                if position < forcedPrefixIDs.count {
+                    token = forcedPrefixIDs[position]
+                    continue
+                }
+                if next == Key2TextTokens.eos { break }
+                output.append(next)
+                token = next
+            }
+            return output
+        }
+    }
+
+    private func cachedPrefixPass(keyIDs: [Int32], softKeys: [Key2TextEncodedSoftKey]?) throws -> any Key2TextDecoding {
+        if let cached = prefixPassCache.pass(keyIDs: keyIDs, softKeys: softKeys) { return cached }
+        let started = try network.start(keyIDs: keyIDs, softKeys: softKeys)
+        prefixPassCache.store(keyIDs: keyIDs, softKeys: softKeys, pass: started)
+        return started
+    }
+
+    /// Spec 051 Behavior 12: runs the encoder for `keys` now and loads the output encoder, so the
+    /// first forced-prefix decode after a panel opens only pays for decoder steps.
+    public func prepareForcedPrefix(keys: String, softKeys: [Key2TextSoftKey]? = nil) throws {
+        try autoreleasepool {
+            guard !keys.isEmpty, outputEncoderSource?.encoder != nil else { return }
+            let (keyIDs, alignedSoftKeys) = try encodeKeysAndSoftKeys(keys, softKeys: softKeys)
+            _ = try cachedPrefixPass(keyIDs: keyIDs, softKeys: alignedSoftKeys)
+        }
+    }
+
+    /// Spec 051 Behavior 12: drops the cached encoder pass and the lazily loaded output encoder
+    /// tables (an encoder passed to `init` stays). Called when the segment panel closes.
+    public func releaseForcedPrefixResources() {
+        prefixPassCache.clear()
+        outputEncoderSource?.unload()
+    }
+
+    /// Spec 051 Behavior 12: the sentence for `keys` that starts with `forcedPrefixText`.
+    /// `nil` when the prefix cannot be encoded cleanly or the model adds nothing after it.
+    public func convertWithForcedPrefix(
+        keys: String,
+        softKeys: [Key2TextSoftKey]? = nil,
+        forcedPrefixText: String,
+        shouldCancel: () -> Bool = { false }
+    ) throws -> Key2TextPrefixedSentence? {
+        try autoreleasepool {
+            guard !keys.isEmpty, let prefixIDs = encodeForcedPrefix(forcedPrefixText) else { return nil }
+            let ids = try decodeContinuationIDs(keys, softKeys: softKeys, forcedPrefixIDs: prefixIDs,
+                                                shouldCancel: shouldCancel)
+            var suffix = decoder.decode(ids).trimmingCharacters(in: .whitespacesAndNewlines)
+            suffix = Key2TextOutputFilter.restoreASCIISpaces(suffix, keys: keys)
+            guard !suffix.isEmpty, !suffix.contains("\u{FFFD}") else { return nil }
+            return Key2TextPrefixedSentence(prefix: forcedPrefixText, suffix: suffix)
+        }
     }
 
     /// Spec 046 Behavior 4 & FB3: pure-Swift Beam search (`beamSize` 1...4) with length normalization,
@@ -211,7 +352,18 @@ public struct Key2TextConverter {
         }
 
         if shouldCancel() { throw Key2TextError.cancelled }
+        // Item #157: same reason as `decodeIDs`.
+        return try autoreleasepool {
+            try decodeBeamIDsPooled(keys, softKeys: softKeys, options: options, shouldCancel: shouldCancel)
+        }
+    }
 
+    private func decodeBeamIDsPooled(
+        _ keys: String,
+        softKeys: [Key2TextSoftKey]?,
+        options: Key2TextBeamOptions,
+        shouldCancel: () -> Bool
+    ) throws -> [(ids: [Int], score: Double)] {
         let config = network.config
         let (keyIDs, alignedSoftKeys) = try encodeKeysAndSoftKeys(keys, softKeys: softKeys)
         let beamSize = options.beamSize
@@ -1080,5 +1232,84 @@ public enum Key2TextArgmax {
         }
         let logZ = maxValue + log(sumExp)
         return top.map { Key2TextTokenScore(id: $0.id, logProb: $0.value - logZ) }
+    }
+}
+
+/// Spec 051 Behavior 12: a sentence decoded after a forced prefix.
+public struct Key2TextPrefixedSentence: Equatable, Sendable {
+    /// The prefix exactly as the caller passed it.
+    public let prefix: String
+    /// The text the model generated after the prefix (trimmed, ASCII spaces restored from the keys).
+    public let suffix: String
+
+    public init(prefix: String, suffix: String) {
+        self.prefix = prefix
+        self.suffix = suffix
+    }
+}
+
+/// Loads `ByteLevelBPEEncoder` once, on first use; thread-safe.
+final class Key2TextOutputEncoderSource: @unchecked Sendable {
+    private let lock = NSLock()
+    private let url: URL?
+    private var loaded: ByteLevelBPEEncoder?
+    private var failed = false
+
+    init(encoder: ByteLevelBPEEncoder) {
+        url = nil
+        loaded = encoder
+    }
+
+    init(url: URL) {
+        self.url = url
+    }
+
+    var encoder: ByteLevelBPEEncoder? {
+        lock.lock()
+        defer { lock.unlock() }
+        if let loaded { return loaded }
+        guard !failed, let url else { return nil }
+        loaded = try? autoreleasepool { try ByteLevelBPEEncoder.load(url) }
+        failed = loaded == nil
+        return loaded
+    }
+
+    /// Frees tables loaded from `url`; they load again on the next use.
+    func unload() {
+        lock.lock()
+        defer { lock.unlock() }
+        if url != nil { loaded = nil }
+    }
+}
+
+/// The last encoder pass of a forced-prefix decode. Decoder states have value semantics, so a
+/// cached pass can start any number of decodes. Thread-safe.
+final class Key2TextEncoderPassCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var keyIDs: [Int32] = []
+    private var softKeys: [Key2TextEncodedSoftKey]?
+    private var cached: (any Key2TextDecoding)?
+
+    func pass(keyIDs: [Int32], softKeys: [Key2TextEncodedSoftKey]?) -> (any Key2TextDecoding)? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let cached, self.keyIDs == keyIDs, self.softKeys == softKeys else { return nil }
+        return cached
+    }
+
+    func clear() {
+        lock.lock()
+        defer { lock.unlock() }
+        keyIDs = []
+        softKeys = nil
+        cached = nil
+    }
+
+    func store(keyIDs: [Int32], softKeys: [Key2TextEncodedSoftKey]?, pass: any Key2TextDecoding) {
+        lock.lock()
+        defer { lock.unlock() }
+        self.keyIDs = keyIDs
+        self.softKeys = softKeys
+        cached = pass
     }
 }

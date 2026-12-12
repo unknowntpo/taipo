@@ -158,7 +158,11 @@ public final class CompositionSession {
     private let decoder: Decoder
     public private(set) var buffer = ""
     /// The tail's candidates (the whole buffer's when nothing is locked).
-    public private(set) var candidates: [Candidate] = []
+    /// Spec 052: every assignment passes through `withZhuyinLiteral`, the one place both macOS and
+    /// iOS get the literal Zhuyin candidate.
+    public private(set) var candidates: [Candidate] = [] {
+        didSet { candidates = withZhuyinLiteral(candidates) }
+    }
     /// The selected tail candidate.
     public private(set) var selectedIndex = 0
     public private(set) var previousLanguage: Language?
@@ -276,6 +280,54 @@ public final class CompositionSession {
         wholeSentenceKey2Text() && canConvertActiveTail
             && lastGenerated?.fixedCount == fixed.count
             && lastGenerated?.tailKeys == tailKeys
+    }
+
+    // MARK: - Spec 052: literal Zhuyin candidate
+
+    /// Spec 052 Behavior 2: the literal never sits later than this index, so it stays on the
+    /// first iOS candidate bar (12) and the first macOS page.
+    public static let zhuyinLiteralMaxPosition = 5
+    /// Spec 052 Behavior 3: 注音文 is short; longer buffers (whole sentences) get no literal.
+    public static let zhuyinLiteralMaxKeys = 16
+
+    /// Spec 052 Behaviors 2–3: `list` with the literal Zhuyin of `tailKeys` added after the leading
+    /// Chinese candidates (index 1…`zhuyinLiteralMaxPosition`). Unchanged when the list is empty or
+    /// already has it, the keys are not all Dachen keys, the text duplicates a candidate, the
+    /// composition is in English mode, a segment cursor or retype is active, the keys are longer
+    /// than `zhuyinLiteralMaxKeys`, or the keys are longer than 2 and read as English (the top or
+    /// the rule engine's top is pure ASCII).
+    private func withZhuyinLiteral(_ list: [Candidate]) -> [Candidate] {
+        guard let top = list.first, !list.contains(where: { $0.source == .zhuyin }),
+              !isEnglishMode, retype == nil, cursor == nil else { return list }
+        let keys = tailKeys
+        guard let literal = Layout.bopomofoLiteral(forKeys: keys),
+              !list.contains(where: { $0.text == literal }) else { return list }
+        let keyCount = keys.filter { $0 != " " }.count
+        guard keyCount <= Self.zhuyinLiteralMaxKeys else { return list }
+        // A pure-ASCII top means the keys are English, not 注音文; 1–2 keys (`i`, `cc`, `11`) always
+        // get it. A Key2Text result at #1 does not hide the rule engine's own reading (`hello world`).
+        let ruleTop = list.first { $0.source != .generated } ?? top
+        if keyCount > 2, [top, ruleTop].contains(where: { $0.text.unicodeScalars.allSatisfy(\.isASCII) }) {
+            return list
+        }
+        var position = 1
+        while position < min(list.count, Self.zhuyinLiteralMaxPosition), list[position].language == .zh,
+              list[position].source != .literal {
+            position += 1
+        }
+        var out = list
+        out.insert(Candidate(text: literal, language: .zh, edits: [], score: -.infinity, source: .zhuyin,
+                             segments: [Candidate.Segment(text: literal, language: .zh, isTail: false, end: keys.utf8.count)]),
+                   at: position)
+        return out
+    }
+
+    /// Spec 051 Behavior 12: the keys of the Key2Text sentence when it is the whole shown
+    /// composition (no fixed clause before it); `nil` otherwise, so tail regeneration never
+    /// conditions the model on keys that do not match the panel's text.
+    public var key2TextKeysForWholeComposition: String? {
+        guard fixed.isEmpty, hasGeneratedForCurrentBuffer, !tailKeys.isEmpty else { return nil }
+        return tailKeys
     }
 
     /// All pieces currently shown in the composition area (including non-overlapping suffix pieces during in-place retype).
@@ -547,7 +599,7 @@ public final class CompositionSession {
             // explains every key without edits. This is not the user's choice, so nothing is learned.
             var learn = true
             if candidates.indices.contains(selectedIndex), candidates[selectedIndex].source == .partial,
-               let complete = candidates.firstIndex(where: { $0.edits.isEmpty && $0.source != .partial && $0.source != .literal }) {
+               let complete = candidates.firstIndex(where: { $0.edits.isEmpty && $0.source != .partial && $0.source != .literal && $0.source != .zhuyin }) {
                 selectedIndex = complete
                 syncTail()
                 learn = false
@@ -795,9 +847,12 @@ public final class CompositionSession {
     @discardableResult
     public func promote(_ index: Int, ifBuffer expected: String) -> Bool {
         guard !isSelecting, fixed.isEmpty, cursor == nil, buffer == expected,
-              candidates.indices.contains(index), index != 0 else { return false }
-        let chosen = candidates.remove(at: index)
-        candidates.insert(chosen, at: 0)
+              candidates.indices.contains(index), index != 0,
+              candidates[index].source != .zhuyin else { return false }
+        // One assignment, so `withZhuyinLiteral` sees the finished list (Spec 052 Behavior 2).
+        var list = candidates
+        list.insert(list.remove(at: index), at: 0)
+        candidates = list
         selectedIndex = 0
         syncTail()
         return true
@@ -855,7 +910,8 @@ public final class CompositionSession {
         guard !isSelecting, fixed.isEmpty, cursor == nil, !buffer.isEmpty, buffer != deepenedBuffer,
               !hasGeneratedForCurrentBuffer, Decoder.canDeepen(buffer) else { return false }
         deepenedBuffer = buffer
-        let deeper = decoder.decode(buffer, previousLanguage: previousLanguage, precedingText: compositionPrecedingText, deep: true).candidates
+        let deeper = withZhuyinLiteral(decoder.decode(buffer, previousLanguage: previousLanguage,
+                                                      precedingText: compositionPrecedingText, deep: true).candidates)
         guard deeper.map(\.text) != candidates.map(\.text) else { return false }
         candidates = deeper
         selectedIndex = 0
@@ -1352,6 +1408,52 @@ public final class CompositionSession {
         if !beamTexts.isEmpty {
             attachBeamAlternatives(from: beamTexts)
         }
+    }
+
+    /// Spec 051 Behavior 1: a read-only view of the shown segments for the iOS segment-tap panel.
+    /// Splits a monolithic Key2Text clause the same way `Tab` review does, reads the pieces, then
+    /// restores `tail`, so the session and `markedText` are unchanged. Nil while retyping, under
+    /// Secure Input, or without a composition.
+    public func segmentEditSnapshot() -> SegmentEditSnapshot? {
+        guard !buffer.isEmpty, retype == nil, !isSecureInput(), !bufferTaintedBySecureInput else { return nil }
+        let shown = markedText
+        let savedTail = tail
+        let savedFixed = fixed
+        defer {
+            tail = savedTail
+            fixed = savedFixed
+        }
+        if cursor == nil, !isSelecting { prepareSegmentsForReview() }
+        var display = displayPieces
+        if Self.join(display).text != shown {
+            tail = savedTail
+            display = displayPieces
+        }
+        let bytes = Array(buffer.utf8)
+        let pieces = display.map { piece -> SegmentEditPiece in
+            let lo = min(max(piece.start, 0), bytes.count)
+            let hi = min(max(piece.end, lo), bytes.count)
+            return SegmentEditPiece(
+                text: piece.text,
+                keys: String(decoding: bytes[lo..<hi], as: UTF8.self),
+                language: piece.language,
+                isPunctuation: piece.isPunctuation,
+                isTail: piece.isTail,
+                beamAlternatives: piece.beamAlternatives
+            )
+        }
+        // Spec 052 Behavior 5: the literal Zhuyin candidate is not a sentence alternative.
+        let zhuyin = Set(currentList.filter { $0.source == .zhuyin }.map(\.text))
+        return SegmentEditSnapshot(text: shown, pieces: pieces,
+                                   sentenceAlternatives: currentDisplayCandidates.filter { !zhuyin.contains($0) })
+    }
+
+    /// Spec 051 Behavior 7: ends the composition with text the user edited in the segment panel.
+    /// Never learns (the edit is not a candidate choice); returns `text` for the bridge to insert.
+    public func finishWithEditedText(_ text: String) -> String {
+        if !text.isEmpty { previousLanguage = Self.inferredLanguage(for: text) }
+        clear()
+        return text
     }
 
     /// Strips an inter-word space absorbed after an explicit Zhuyin tone key (`3`/`4`/`6`/`7`),
@@ -2196,7 +2298,8 @@ public final class CompositionSession {
             if learnLocked {
                 for (i, piece) in fixed.enumerated() where piece.isLocked {
                     let segKeys = String(decoding: buffer.utf8.dropFirst(piece.start).prefix(piece.end - piece.start), as: UTF8.self)
-                    guard Self.isShortAutoLearnableTail(keys: segKeys, text: piece.text) else { continue }
+                    guard Self.isShortAutoLearnableTail(keys: segKeys, text: piece.text),
+                          piece.text != Layout.bopomofoLiteral(forKeys: segKeys) else { continue }
                     let piecePreceding = i == 0
                         ? compositionPrecedingText
                         : (compositionPrecedingText + Self.join(Array(fixed[..<i])).text)
@@ -2206,7 +2309,9 @@ public final class CompositionSession {
             if learnTail, selectedIndex != 0, candidates.indices.contains(selectedIndex),
                candidates[selectedIndex].source != .generated {
                 let chosen = candidates[selectedIndex]
-                if Self.isShortAutoLearnableTail(keys: tailKeys, text: chosen.text) {
+                if chosen.source == .zhuyin {
+                    // Spec 052 Behavior 4: the literal Zhuyin candidate is never learned.
+                } else if Self.isShortAutoLearnableTail(keys: tailKeys, text: chosen.text) {
                     learn(tailKeys, chosen.text, precedingText: tailPrecedingText)
                 } else if let top = candidates.first {
                     learnChangedTailSegmentIfAligned(top: top, chosen: chosen, blockBareASCII: blockBareASCII)

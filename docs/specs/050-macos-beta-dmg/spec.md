@@ -56,6 +56,8 @@ Supersedes: Spec 043 Behavior 12 的預設值（預設關閉 → 預設開啟）
    - 開發者模式另外顯示：Key2Text 開關與 Beam、內建模型大小、引擎狀態、軟鍵數、推論延遲、`phys_footprint`、隱形熱區開關與次數、握姿 dx／dy、S2 開關、手滑座標採樣沙盒、除錯紀錄、語音模型的技術細節。UI 測試 App（`TAIPO_UITEST`）視同開發者模式開啟，以保留 `s2Toggle` 與 `writeStaleState`。
    - 鍵盤候選列左側的狀態標籤在關閉時只顯示「Taipo」（密碼欄顯示「密碼安全」），點擊無作用；開啟時才可點開 `ms / MB / B / 軟` 數字。
 
+11. **iOS 試打區的 AI 手滑容錯開關**（2026-12-12 Owner 回報：要點 5 次進開發者模式才能比較 softKeyMix 開／關，太麻煩）：Key2Text v3 軟鍵模型（`isSoftKeyV3UI`）且 Key2Text 開啟時，「試打體驗區」在字數／清除列下方、「推薦試打範例」上方顯示 `Toggle("AI 手滑容錯")`（`accessibilityIdentifier("tryoutSoftKeyMixToggle")`），下方一行註解「開啟＝手滑按歪隔壁鍵自動救回；關閉＝純單鍵模式（可立即比較手感）」。開關寫入 `IOSKey2TextSettings.softKeyMixEnabled`（預設仍是開啟），鍵盤以按鍵觸發的設定重讀（最多 0.35 秒一次）立即套用。開發者模式不再有第二個同名開關，只顯示唯讀狀態（`softKeyMixStatus`）。
+
 ## Acceptance
 
 ### Behavior
@@ -68,6 +70,8 @@ Supersedes: Spec 043 Behavior 12 的預設值（預設關閉 → 預設開啟）
 - MB9: 開發者模式預設關閉；非布林值視為關閉；明確寫入的 `true` 保持開啟。
 - MB10: 5 次快速點擊切換開發者模式；4 次或中間有一次慢點擊不切換；切換後重新計數。
 - MB11: [measure] iOS `xcodebuild test` 的 `IOSKeyboardHomingKeyTests.testDeveloperModeDefaultsOffAndPersists` 通過：`developerModeEnabled` 預設關閉、可寫入、其他設定預設值不變。
+- MB13: [manual] 實機：v3 模型且 Key2Text 開啟時，試打體驗區在字數列下方有「AI 手滑容錯」開關與一行註解；關掉後馬上在同一輸入框打手滑字，候選不再救回隔壁鍵，打開後又救回；開發者模式只有唯讀狀態列，沒有第二個開關；Key2Text 關閉時試打區不顯示此開關。
+- MB14: [measure] iOS `xcodebuild test` 的 `IOSKeyboardHomingKeyTests` 通過：`softKeyMixEnabled` 預設開啟、非布林值視為開啟、寫入 `false`／`true` 會保存。
 - MB12: [manual] 預設畫面（macOS 設定 App、iOS Host App、iOS 鍵盤候選列）沒有檔案路徑、引擎名稱與遙測數字；頁尾點 5 次後出現，再點 5 次或按「關閉開發者模式」後消失。
 - MB7: [manual] 在乾淨帳號下打開 `Taipo.app`，按「安裝 Taipo 輸入法」後輸入法出現在系統設定可加入的清單，加入後直接以 Key2Text 打字。
 

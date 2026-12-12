@@ -37,6 +37,18 @@ public enum Layout {
         return Dictionary(uniqueKeysWithValues: zip(keys, symbols))
     }()
 
+    /// Spec 052 Behavior 1: the literal Zhuyin (注音文) of Dachen `keys`: each key becomes its
+    /// symbol or tone mark (`6` ˊ, `3` ˇ, `4` ˋ, `7` ˙); spaces are separators and are dropped.
+    /// `nil` when a non-space key is not a Dachen key or no symbol remains.
+    public static func bopomofoLiteral(forKeys keys: String) -> String? {
+        var out = ""
+        for key in keys where key != " " {
+            guard let symbol = dachenSymbols[key] else { return nil }
+            out += symbol
+        }
+        return out.isEmpty ? nil : out
+    }
+
     /// Keys that carry a Zhuyin symbol or tone in the Dachen layout; space is tone 1.
     static let zhuyinKeys = Set("1qaz2wsxedcrfv5tgbyhnujm8ik,9ol.0p;/-6347 ".utf8)
 }

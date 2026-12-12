@@ -225,4 +225,144 @@ final class IOSKey2TextSmokeTests: XCTestCase {
         let reloaded = try XCTUnwrap(engine.convertSync(keys: "u b06d83y94", beamSize: 1, timeout: 15.0))
         XCTAssertEqual(reloaded.text, "依然卡在")
     }
+
+    /// Item #157: sustained typing through `IOSKey2TextEngine` (the keyboard's real path) must keep
+    /// `phys_footprint` flat after warmup. Each composition types a growing prefix with rapid
+    /// `convertAsync` calls (latest-wins cancellation), then commits with `convertSync`.
+    /// Named `test0…` so XCTest runs it first and `empty_baseline_mb` is measured before any test
+    /// in this process has loaded a Key2Text model.
+    func test0SustainedTypingMemoryStability() throws {
+        let emptyBaseline = iosPhysFootprintMiB()
+        let engine = IOSKey2TextEngine(settings: nil)
+        XCTAssertTrue(engine.isModelBundled)
+        let first = try XCTUnwrap(engine.convertSync(keys: "ji3", beamSize: 1, timeout: 15.0))
+        XCTAssertFalse(first.text.isEmpty)
+        let afterLoad = iosPhysFootprintMiB()
+        let width = 402.0
+        let gridKeys = GboardZhuyinGeometry.makeKeys(keyboardWidth: width)
+        let unitW = GboardZhuyinGeometry.unitKeyWidth(forKeyboardWidth: width)
+        let byChar = Dictionary(uniqueKeysWithValues: gridKeys.map { ($0.char, $0) })
+        func softKeys(_ keys: String) -> [Key2TextSoftKey] {
+            keys.map { ch in
+                guard let key = byChar[ch],
+                      let sk = SpatialTouchNormalizer.computeTopKSoftKeys(
+                          x: key.frame.midX + 0.3 * key.frame.width, y: key.frame.midY, keys: gridKeys,
+                          unitKeyWidth: unitW, keyHeight: GboardZhuyinGeometry.keyHeight) else { return .oneHot(ch) }
+                return sk
+            }
+        }
+        // Longest sentence first so decode #5 already covers the worst-case shape.
+        let sentences = [
+            "ji3u3ru/ ru4tj 5k4zp4gk4ru42;304xk7",
+            "ji3ap7rup wu0 ul41j4gj3 api 2l4 prod",
+            "consumer group u b06d83y94",
+            "w961o3wu0 fu4cp3cl3",
+            "ru8 g;4 rate limit",
+            "u b06d83y94",
+        ]
+        func runComposition(_ sentence: String, beam: Int, index: Int) {
+            let chars = Array(sentence)
+            let soft = engine.supportsSoftKeyMix && index % 2 == 0
+            // Rapid prefix conversions: earlier ones are cancelled by later ones (latest wins).
+            for end in stride(from: 4, to: chars.count, by: 6) {
+                let prefix = String(chars[0 ..< end])
+                engine.convertAsync(keys: prefix, softKeys: soft ? softKeys(prefix) : nil, beamSize: beam) { _ in }
+            }
+            let full = String(chars)
+            _ = engine.convertSync(keys: full, softKeys: soft ? softKeys(full) : nil, beamSize: beam, timeout: 10.0)
+        }
+
+        struct Phase { var after1 = 0.0, after5 = 0.0, after50 = 0.0, after100 = 0.0, peak = 0.0, window6to15: [Double] = [], window91to100: [Double] = [] }
+        func median(_ v: [Double]) -> Double { let s = v.sorted(); return s.isEmpty ? 0 : s[s.count / 2] }
+        func sustained(beam: Int) -> Phase {
+            var phase = Phase()
+            for i in 0 ..< 100 {
+                autoreleasepool { runComposition(sentences[i % sentences.count], beam: beam, index: i) }
+                let now = iosPhysFootprintMiB()
+                phase.peak = max(phase.peak, now)
+                switch i + 1 {
+                case 1: phase.after1 = now
+                case 5: phase.after5 = now
+                case 50: phase.after50 = now
+                case 100: phase.after100 = now
+                default: break
+                }
+                if (6 ... 15).contains(i + 1) { phase.window6to15.append(now) }
+                if (91 ... 100).contains(i + 1) { phase.window91to100.append(now) }
+            }
+            return phase
+        }
+
+        let b1 = sustained(beam: 1)
+        let b2 = sustained(beam: 2)
+        var reloadFootprints: [Double] = []
+        for _ in 0 ..< 10 {
+            engine.unload(dueToMemoryWarning: true)
+            engine.clearMemoryWarningHoldForNextComposition()
+            _ = engine.convertSync(keys: "u b06d83y94", beamSize: 1, timeout: 15.0)
+            reloadFootprints.append(iosPhysFootprintMiB())
+        }
+        print(String(format: "[IOS_MEM_AUDIT] empty_baseline_mb=%.2f after_load_mb=%.2f after_1_decode_mb=%.2f soft_key=%@",
+                     emptyBaseline, afterLoad, b1.after1, engine.supportsSoftKeyMix ? "true" : "false"))
+        for (name, p) in [("B1", b1), ("B2", b2)] {
+            print(String(format: "[IOS_MEM_AUDIT] %@ after_1_mb=%.2f after_5_mb=%.2f after_50_mb=%.2f after_100_mb=%.2f peak_mb=%.2f delta_5_to_100_mb=%.2f median_6_15_mb=%.2f median_91_100_mb=%.2f",
+                         name, p.after1, p.after5, p.after50, p.after100, p.peak, p.after100 - p.after5,
+                         median(p.window6to15), median(p.window91to100)))
+        }
+        print("[IOS_MEM_AUDIT] reload_cycles_mb=" + reloadFootprints.map { String(format: "%.1f", $0) }.joined(separator: ","))
+
+        for p in [b1, b2] {
+            XCTAssertLessThan(median(p.window91to100) - median(p.window6to15), 5.0, "sustained typing grew phys_footprint")
+            XCTAssertLessThan(p.peak, 80.0, "phys_footprint peak above 80 MiB")
+        }
+        XCTAssertLessThan((reloadFootprints.last ?? 0) - (reloadFootprints.first ?? 0), 5.0, "unload/reload cycles grew phys_footprint")
+    }
+}
+
+/// Spec 051 Behavior 12 (SE28 on iOS): forced-prefix tail regeneration through the keyboard engine.
+final class IOSKey2TextPrefixRedecodeTests: XCTestCase {
+    func testForcedPrefixRegenerationLatencyAndMemory() throws {
+        let engine = IOSKey2TextEngine(settings: nil)
+        XCTAssertTrue(engine.isModelBundled)
+        XCTAssertNotNil(engine.convertSync(keys: "xuvu0mup", beamSize: 1, timeout: 15.0))
+        let beforePrepare = iosPhysFootprintMiB()
+        engine.prepareForcedPrefix(keys: "xuvu0mup", softKeys: nil, isSecureInput: false)
+
+        func regenerate(_ prefix: String, secure: Bool = false) -> (Key2TextPrefixedSentence?, Double) {
+            let done = expectation(description: "regenerate \(prefix)")
+            final class Box: @unchecked Sendable { var value: (Key2TextPrefixedSentence?, Double) = (nil, 0) }
+            let box = Box()
+            engine.regenerateAfterPrefixAsync(keys: "xuvu0mup", softKeys: nil, forcedPrefix: prefix,
+                                              isSecureInput: secure) { sentence, ms in
+                box.value = (sentence, ms)
+                done.fulfill()
+            }
+            wait(for: [done], timeout: 15)
+            return box.value
+        }
+
+        XCTAssertEqual(regenerate("離").0?.suffix, "線語音")
+        XCTAssertNil(regenerate("離", secure: true).0, "Secure Input never regenerates")
+        let afterFirst = iosPhysFootprintMiB()
+        var samples: [Double] = []
+        var footprints: [Double] = []
+        for i in 0 ..< 150 {
+            let (sentence, ms) = regenerate(i % 2 == 0 ? "離" : "離線")
+            XCTAssertNotNil(sentence)
+            samples.append(ms)
+            footprints.append(iosPhysFootprintMiB())
+        }
+        let sorted = samples.sorted()
+        let median = sorted[sorted.count / 2]
+        func mean(_ r: ArraySlice<Double>) -> Double { r.reduce(0, +) / Double(r.count) }
+        let early = mean(footprints[..<10]), mid = mean(footprints[50 ..< 60]), late = mean(footprints[140...])
+        print(String(format: "[IOS_PREFIX] median_ms=%.1f p90_ms=%.1f resident_after_first_mib=%.2f mean_1_10=%.2f mean_51_60=%.2f mean_141_150=%.2f",
+                     median, sorted[sorted.count * 9 / 10], afterFirst - beforePrepare, early, mid, late))
+        print("[IOS_PREFIX] trajectory=" + stride(from: 0, to: 150, by: 10).map { String(format: "%.1f", footprints[$0]) }.joined(separator: ","))
+        XCTAssertLessThan(median, 100, "simulator median for a warm forced-prefix decode")
+        XCTAssertLessThan(late - mid, 2.0, "regenerations 51–150 must not keep growing phys_footprint")
+
+        engine.releaseForcedPrefixResources()
+        XCTAssertEqual(regenerate("離").0?.suffix, "線語音", "resources reload after release")
+    }
 }
