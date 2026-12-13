@@ -724,8 +724,8 @@ public struct Key2TextConverter {
 
 /// Spec 043 Behavior 4 + Spec 046 Behavior 5.
 public enum Key2TextOutputFilter {
-    /// Phase 1 weights sometimes start a sentence with a list marker `- ` learned from FineWeb2.
-    /// Remove this rule when the Stage 2 (3M clean corpus) weights replace them.
+    /// Early weights sometimes start a sentence with a list-marker artifact `- `.
+    /// Remove this rule once no shipped weights produce it.
     public static let phase1ListMarker = "- "
 
     public static func apply(_ text: String, keys: String, restoreASCIISpaces: Bool = true) -> String {
@@ -993,9 +993,9 @@ public enum Key2TextOutputFilter {
 /// before a following ASCII letter or digit (e.g. `g;4 rate` -> `g;4rate`, `2k7 memory` -> `2k7memory`,
 /// `j06 conflict` -> `j06conflict`, `ej/4 100` -> `ej/4100`).
 ///
-/// Key2Text's training corpus concatenates explicit-tone Zhuyin syllables directly onto following
-/// English words / numbers without an intervening space; keeping that space causes the model to
-/// emit BOTH the Chinese character and a leaked literal `3`/`4`/`6`/`7` digit.
+/// The model expects explicit-tone Zhuyin syllables to be followed directly by English words /
+/// numbers without an intervening space; keeping that space causes the model to emit BOTH the
+/// Chinese character and a leaked literal `3`/`4`/`6`/`7` digit.
 /// Pure English tokens with digits (`v4 test`, `HTTP 404`, `2026 100`, `gpt4 model`, `mp3 player`,
 /// `S3 bucket`, `504 gateway`) are untouched.
 public enum Key2TextInputNormalizer {

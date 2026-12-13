@@ -377,7 +377,7 @@ private func makeToggleableSession(wholeSentence: Bool) throws -> (CompositionSe
         for raw in [
             String(repeating: "a", count: 40),
             String(repeating: "a", count: 20) + "3" + String(repeating: "a", count: 19),
-            "//github.com/unknowntpo/taipo-private",
+            "//github.com/unknowntpo/taipo-example",
             "abcdefghijklmnopqrstuvwxyzabcdefghsu3cl3",
             String(repeating: "a", count: 36) + "j3",
         ] {
@@ -388,7 +388,7 @@ private func makeToggleableSession(wholeSentence: Bool) throws -> (CompositionSe
         }
         // Long URL followed by Space + Zhuyin keeps URL verbatim and still decodes Zhuyin after Space.
         let urlThenZh = try makeSession("", wholeSentence: true)
-        let url = "//github.com/unknowntpo/taipo-private"
+        let url = "//github.com/unknowntpo/taipo-example"
         for c in url { _ = urlThenZh.handle(.char(c)) }
         _ = urlThenZh.handle(.space)
         for c in "su3cl3" { _ = urlThenZh.handle(.char(c)) }
@@ -475,7 +475,7 @@ private func makeToggleableSession(wholeSentence: Bool) throws -> (CompositionSe
         //    origin/main (including when a tone key '3' sits inside the first 32 keys).
         let toneInsideLiteral = "internationalizationsu3andlocalizationabcdefg"
         for literalCase in [
-            "//github.com/unknowntpo/taipo-private",
+            "//github.com/unknowntpo/taipo-example",
             "internationalizationandlocalizationsu3",
             toneInsideLiteral,
         ] {

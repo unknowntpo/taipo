@@ -13,7 +13,7 @@
     "D4"
   ],
   "total_items": 252,
-  "model_summary": "Taipo Key2Text v1 (CoreML int4_mixed_per_block32, 6+6 Transformer, d_model=384, batched Beam=4, --space-fix, cpuOnly)",
+  "model_summary": "Taipo Key2Text v1 (CoreML, Beam=4)",
   "fairness_card": {
     "track": "A_headless_cli",
     "network_access": "offline_only",

@@ -76,7 +76,7 @@ Builds on: `docs/pm/pm-voice-pattern-language.md`（§6–9、Owner Q1–Q9）�
 | **FC3 實作架構真實性（F8, `SherpaBridge`）** | 必須將 `SherpaBridge.swift` 抽離為共用 `TaipoSherpa` target，以同一份 11-struct C ABI `diff == 0` Swift 實作執行 100 ms 串流分塊與 `modified_beam_search` + `hotwords`。 |
 | **FC4 休止符與延遲體感（F5, Q2-B）** | 休止符 `rule2` 預設 `0.6 s`（可調 `0.5–0.7 s`）；獨立量測 `first_token_ms`、`endpoint_latency_ms` 與 RTF（對照實驗期 `p50 ≤ 300 / p95 ≤ 500 ms`）。 |
 | **FC5 實驗期 Option A 記憶體護欄（F2, Q1-B）** | 驗證符合十進位 `≤ 430 / ≤ 450 / ≤ 1,050 MB` 上限；`B3 greedy` 與 `B4 beam` / `beam+hotwords` 並陳比較延遲與準度取捨。 |
-| **FC6 線上產品零侵入** | 實驗 1 僅改 `Package.swift`、`TaipoSherpa`、`TaipoSpeech`、`taipo-asr` 與測試，不改動 `TaipoIMEApp`、`MicrophoneRecorder.swift`、`Voice.swift`、`Spec 012 W5` 與 `pm/taipo`。 |
+| **FC6 線上產品零侵入** | 實驗 1 僅改 `Package.swift`、`TaipoSherpa`、`TaipoSpeech`、`taipo-asr` 與測試，不改動 `TaipoIMEApp`、`MicrophoneRecorder.swift`、`Voice.swift`與 `Spec 012 W5`。 |
 
 ---
 

@@ -7,7 +7,7 @@ Builds on: Spec 011（評測語料與 `taipo-asr`）、Spec 019（私有 → 公
 
 ## Intent
 
-使用者希望台灣在開源世界有一席之地，所以 Taipo 改為公開開發。公開 repo `unknowntpo/taipo`（Apache-2.0）成為主線：之後所有 PR、issue 與 CI 都在公開 repo 進行。私有 repo `unknowntpo/taipo-private` 只保存私有資料（`private/`：評測語料、私人比對清單）。
+使用者希望台灣在開源世界有一席之地，所以 Taipo 改為公開開發。公開 repo `unknowntpo/taipo`（Apache-2.0）成為主線：之後所有 PR、issue 與 CI 都在公開 repo 進行。私有 repo 只保存私有資料（`private/`：評測語料、私人比對清單）。
 
 切換之後必須仍然成立：
 
@@ -33,7 +33,7 @@ README、CONTRIBUTING、安全回報、issue 與 PR 範本說明怎麼參與。�
 
 ### 現況
 
-| 項目 | 私有 `unknowntpo/taipo-private` | 公開 `unknowntpo/taipo` |
+| 項目 | 私有 repo | 公開 `unknowntpo/taipo` |
 | --- | --- | --- |
 | main HEAD | c4b4ad1（Merge PR #30） | ba689b5（`Sync from private main`，`Synced-From: c4b4ad1…`） |
 | Root commit | 5b89bda | 9de17d6 |
@@ -64,8 +64,8 @@ README、CONTRIBUTING、安全回報、issue 與 PR 範本說明怎麼參與。�
 | 事情 | 切換前 | 切換後 |
 | --- | --- | --- |
 | 開 PR、issue | 私有 repo | 公開 repo |
-| 主要的本機 clone | `~/repo/unknowntpo/taipo`（私有） | `~/repo/unknowntpo/taipo-public`（公開）；worktree 從這裡建立 |
-| 私有資料 | 私有 repo 的 `private/` | 同一個私有 clone 的 `private/`；本機以 `TAIPO_PRIVATE_DIR=~/repo/unknowntpo/taipo/private` 指向它 |
+| 主要的本機 clone | `<private-clone>`（私有） | `<public-clone>`（公開）；worktree 從這裡建立 |
+| 私有資料 | 私有 repo 的 `private/` | 同一個私有 clone 的 `private/`；本機以 `TAIPO_PRIVATE_DIR=<private-clone>/private` 指向它 |
 | CI | `macbook` | GitHub-hosted `macos-26`（`core`）與 `ubuntu-latest`（`leak-gate`） |
 | Leak gate 的私有規則（私有語料、私人身分） | 私有 CI 的 `public-sync-dry-run` | 擁有者本機的 pre-push hook（阻擋）＋私有 repo 每日的 `public-watch`（偵測） |
 | Leak gate 的公開規則（路徑、音檔、家目錄、金鑰…） | 同上 | 公開 CI 的 `leak-gate` job，每個 PR 都跑 |
@@ -87,7 +87,7 @@ gate: ok
 ## Behavior
 
 1. **切換前提**：以下全部成立，使用者才執行一次性切換（見「一次性切換」）。
-   - 每個 open 的私有 PR 都已在私有 repo merge 或關閉（決定 D1；2026-11-18 為 Example 列出的 15 個，加上本 PR #34）。Merge 的內容已由 Spec 019 同步到公開 repo。`gh pr list -R unknowntpo/taipo-private --state open` 為空。
+   - 每個 open 的私有 PR 都已在私有 repo merge 或關閉（決定 D1；2026-11-18 為 Example 列出的 15 個，加上本 PR #34）。Merge 的內容已由 Spec 019 同步到公開 repo。`gh pr list -R <owner>/<private-repo> --state open` 為空。
    - 本 PR 以外只含 spec 的 PR 關閉。若還要做，切換後在公開 repo 開新 PR（內容須通過 `--rules full`）。
    - #13（Spec 011 真人錄音結果）關閉。需要保存的內容放進私有 repo 的 `private/asr-eval/`。
    - 私有 PR 一律不移植到公開 repo。
@@ -141,14 +141,14 @@ gate: ok
 
 ### 一次性切換（Behavior 1 成立後，由使用者執行）
 
-1. 停用同步：`gh variable set PUBLIC_SYNC_ENABLED --repo unknowntpo/taipo-private --body false`。
+1. 停用同步：`gh variable set PUBLIC_SYNC_ENABLED --repo <owner>/<private-repo> --body false`。
 2. 移除公開 repo 的 deploy key `taipo-public-sync`（`gh repo deploy-key list --repo unknowntpo/taipo` 取得 ID，再 `gh repo deploy-key delete <id> --repo unknowntpo/taipo`）；刪除私有 repo 的 environment `public-sync`（含 secret `PUBLIC_DEPLOY_KEY`）。
 3. 確認公開 repo 沒有 self-hosted runner：`gh api repos/unknowntpo/taipo/actions/runners -q .total_count` 為 `0`。`macbook` 不做任何變更（決定 D3）。
 4. 開啟公開 repo 的 private vulnerability reporting：`gh api -X PUT repos/unknowntpo/taipo/private-vulnerability-reporting`。
 5. 設定 Behavior 14 的 branch protection（在 `leak-gate` job 第一次執行之後，才能把它選為必要檢查）。設定 merge 方式：`gh repo edit unknowntpo/taipo --enable-squash-merge --enable-merge-commit=false --enable-rebase-merge=false --delete-branch-on-merge`。
 6. 在 GitHub 帳號的 email 設定開啟「Block command line pushes that expose my email」。
-7. 擁有者的公開 clone：`git -C ~/repo/unknowntpo/taipo-public config core.hooksPath scripts/git-hooks`；在 shell 設定 `TAIPO_PRIVATE_DIR=~/repo/unknowntpo/taipo/private`。
-8. 私有 clone 的舊 worktree（`~/repo/unknowntpo/taipo-0NN`）在 PR 都處理完後移到垃圾桶；之後的 worktree 從公開 clone 建立。
+7. 擁有者的公開 clone：`git -C <public-clone> config core.hooksPath scripts/git-hooks`；在 shell 設定 `TAIPO_PRIVATE_DIR=<private-clone>/private`。
+8. 私有 clone 的舊 worktree（`<private-clone>-0NN`）在 PR 都處理完後移到垃圾桶；之後的 worktree 從公開 clone 建立。
 
 ### 遷移順序
 
@@ -174,7 +174,7 @@ gate: ok
 - K9：[manual] 擁有者在公開 checkout 執行 Example 的 `taipo-asr score` 指令並得到分數；之後 `git status --porcelain` 為空（沒有新檔案進入公開 checkout）。
 - K10：[deploy] 私有 repo 的 `public-watch` 第一次 `workflow_dispatch` 通過，summary 列出每條規則的命中數（全為 0）、掃描的 commit 數、PR 與 issue 文字數。
 - K11：[measure] 貢獻者文件 PR merge 後，`gh api repos/unknowntpo/taipo/community/profile` 的 `files.contributing`、`files.issue_template`、`files.pull_request_template` 都不是 null。`files.code_of_conduct` 維持 null（決定 D5）。
-- K12：[manual] 遷移完成後：`gh pr list -R unknowntpo/taipo-private --state open` 為空；私有 main 只有 `private/`、`README.md`、`.github/workflows/public-watch.yml`；公開 main 的 root commit 仍是 9de17d6。
+- K12：[manual] 遷移完成後：`gh pr list -R <owner>/<private-repo> --state open` 為空；私有 main 只有 `private/`、`README.md`、`.github/workflows/public-watch.yml`；公開 main 的 root commit 仍是 9de17d6。
 
 ### Failure and retry
 - K13：具名測試：`--rules public` 對 `private/x.tsv`、`.wav` 檔、家目錄路徑、執行時拼出的假金鑰各自失敗，輸出 `路徑:行號 規則名稱`。正向對照：同一 fixture 移除該檔通過。

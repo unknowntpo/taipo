@@ -7,7 +7,7 @@ Builds on: Spec 011（評測語料 `sentences.tsv`）、Spec 012（語音輸入�
 
 ## Intent
 
-開發在私有 repo `unknowntpo/taipo-private` 進行（完整歷史、PR、評測資料）。公開 repo `unknowntpo/taipo`（Apache-2.0）在 2026-10-28 由私有 `origin/main` 660654c 的清理快照建立，之後只靠手動更新。
+開發在私有 repo 進行（完整歷史、PR、評測資料）。公開 repo `unknowntpo/taipo`（Apache-2.0）在 2026-10-28 由私有 `origin/main` 660654c 的清理快照建立，之後只靠手動更新。
 
 使用者在私有 main merge 一個 PR 之後，公開 repo 自動收到同一份程式碼，且私有資料（評測語料原文、本機路徑、私人 email、錄音、模型權重、金鑰）一定不會出現在公開 repo。任何一條檢查不通過，就不 push（fail closed）。
 
@@ -16,7 +16,7 @@ Builds on: Spec 011（評測語料 `sentences.tsv`）、Spec 012（語音輸入�
 - 2026-10-28 建立公開 repo 時，需要手動改 17 個路徑（見 Example）。手動重做這些修改容易漏，漏一次就把私有語料公開。
 - 私有 `Data/asr-eval/sentences.tsv` 是使用者的 30 句真人評測語料（每句 9–36 字元）。其中幾句原文也寫進了測試與 spec；私有 main 有 6 個檔案含完整原句（測試 3 個、spec 2 個、fail-first 紀錄 1 個）。
 - 草稿分支 `spec/016-vocab-feedback` 的 spec 含 4 句完整原句。它 merge 後若不處理，下一次同步就會公開。
-- 私有 CI 跑在自架 runner `macbook`，只註冊在 `taipo-private`。使用者規則：自架 runner 不可指向公開 repo（公開 repo 的 PR 可在 runner 上執行任意程式碼）。
+- 私有 CI 跑在自架 runner `macbook`，只註冊在私有 repo。使用者規則：自架 runner 不可指向公開 repo（公開 repo 的 PR 可在 runner 上執行任意程式碼）。
 - 私有 main 推送頻率：2026-10-14 到 10-28 共 16 次 first-parent commit，單日最多 7 次。
 
 ## Example
@@ -128,12 +128,12 @@ Synced-From: <私有 main 的 40 字元 SHA>
 
 1. 產生金鑰（不設密碼）：`ssh-keygen -t ed25519 -N "" -C "taipo-public-sync" -f taipo_public_sync`。
 2. 把公鑰加成公開 repo 的 deploy key，勾選寫入權限：`gh repo deploy-key add taipo_public_sync.pub --repo unknowntpo/taipo --title taipo-public-sync --allow-write`。
-3. 建立私有 repo 的 environment `public-sync`，只允許 `main` 分支部署：`echo '{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}' | gh api -X PUT repos/unknowntpo/taipo-private/environments/public-sync --input -`；再 `gh api -X POST repos/unknowntpo/taipo-private/environments/public-sync/deployment-branch-policies -f name=main -f type=branch`。
-4. 把私鑰存成該 environment 的 secret：`gh secret set PUBLIC_DEPLOY_KEY --repo unknowntpo/taipo-private --env public-sync < taipo_public_sync`。
+3. 建立私有 repo 的 environment `public-sync`，只允許 `main` 分支部署：`echo '{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}' | gh api -X PUT repos/<owner>/<private-repo>/environments/public-sync --input -`；再 `gh api -X POST repos/<owner>/<private-repo>/environments/public-sync/deployment-branch-policies -f name=main -f type=branch`。
+4. 把私鑰存成該 environment 的 secret：`gh secret set PUBLIC_DEPLOY_KEY --repo <owner>/<private-repo> --env public-sync < taipo_public_sync`。
 5. 刪掉本機的私鑰檔（移到垃圾桶）。之後只存在 GitHub secret 裡。
 6. 在 Actions 手動執行 `public-sync`，`dry_run=true`，檢查差異清單與 gate 結果。
 7. 再手動執行一次，`dry_run=false`。確認公開 main 多一個 commit、公開 CI 在 `macos-26` 通過。
-8. 開啟 push 觸發：`gh variable set PUBLIC_SYNC_ENABLED --repo unknowntpo/taipo-private --body true`。
+8. 開啟 push 觸發：`gh variable set PUBLIC_SYNC_ENABLED --repo <owner>/<private-repo> --body true`。
 
 ## Acceptance
 

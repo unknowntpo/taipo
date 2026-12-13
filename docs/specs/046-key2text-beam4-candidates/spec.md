@@ -17,15 +17,15 @@ Builds on: Spec 043（CoreML Key2Text 整句模式與子程序）、Spec 002（`
 
 ## Evidence
 
-基準量測來源（`colab-ft` 線 `stage2_3m/eval_v2/`，`coreml_v2/int4_mixed`，MacBookPro18,3 M1 Pro）：
+基準量測來源（私有評測紀錄，CoreML 4-bit 模型，MacBookPro18,3 M1 Pro）：
 
 1. **`.cpuOnly` 全面優於 `.cpuAndNeuralEngine`**（`swift_bench_coreml_v2.json`，【實測】）：
    - 載入時間：`69.5 ms` vs `1,484.2 ms`（快 `21×`）。
    - 峰值記憶體：`19.50 MB` vs `59.03 MB`（省 `3.0×`）。
    - 單句延遲：p50 `20.93 ms` vs `22.45 ms`，p95 `26.62 ms` vs `31.77 ms`。
    - 準確率：完全一致（strict `82/120`、loose `88/120`）。
-2. **Beam=4 Top-4 Oracle 潛力**（`stage2_mlx4bit_beam4.json`，【實測】）：MLX 4-bit Beam=4 達 `95/120`（`79.2%`）strict Oracle，較 Greedy 多救回 `14–15` 句。
-3. **黏連英文空白佔 100%（`6/6`）的 loose-vs-strict 落差**（`stage2_coreml_v2_int4_mixed_ne.json`，【實測】）：所有 6 句 loose 對但 strict 錯的樣本（`KT027`、`KT042`、`KT050`、`KT054`、`KT055`、`KT081`）皆為 `tok_err == 2` 且 `en_intact` 少 2 詞，屬於使用者已按空白但模型輸出黏連的相鄰英文詞。
+2. **Beam=4 Top-4 Oracle 潛力**（MLX 4-bit Beam=4 評測紀錄，【實測】）：MLX 4-bit Beam=4 達 `95/120`（`79.2%`）strict Oracle，較 Greedy 多救回 `14–15` 句。
+3. **黏連英文空白佔 100%（`6/6`）的 loose-vs-strict 落差**（CoreML 4-bit 評測紀錄，【實測】）：所有 6 句 loose 對但 strict 錯的樣本（`KT027`、`KT042`、`KT050`、`KT054`、`KT055`、`KT081`）皆為 `tok_err == 2` 且 `en_intact` 少 2 詞，屬於使用者已按空白但模型輸出黏連的相鄰英文詞。
 
 （本分支 `taipo-key2text` 本地實測數據見下方 Budget 節與實測紀錄。）
 

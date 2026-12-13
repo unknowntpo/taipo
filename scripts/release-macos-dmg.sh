@@ -55,18 +55,29 @@ for f in KeyEncoder.mlmodelc SharedDecoderStep.mlmodelc SharedDecoderStepB4.mlmo
 done
 
 # 2. Build (the same commands as scripts/install-ime.sh), arm64 Release.
+#    C/C++ dependencies (mlx-swift, mlx-c, fmt) compile __FILE__ into the binary. The prefix maps
+#    rewrite the checkout root to "." so no local workspace path ships; check_path_leaks enforces it.
+PREFIX_MAP=()
+for root in "$PWD" "$(pwd -P)"; do
+  [[ "$root" != *[[:space:]]* ]] || { echo "build path must not contain whitespace: $root" >&2; exit 1; }
+  PREFIX_MAP+=("-ffile-prefix-map=$root=." "-fmacro-prefix-map=$root=.")
+done
+XC_PREFIX_MAP=("OTHER_CFLAGS=\$(inherited) ${PREFIX_MAP[*]}" "OTHER_CPLUSPLUSFLAGS=\$(inherited) ${PREFIX_MAP[*]}")
+SPM_PREFIX_MAP=()
+for flag in "${PREFIX_MAP[@]}"; do SPM_PREFIX_MAP+=(-Xcc "$flag" -Xcxx "$flag"); done
 step "build"
 for scheme in TaipoIMEApp TaipoSettingsApp; do
   xcodebuild -scheme "$scheme" -configuration Release -destination 'platform=macOS,arch=arm64' \
-    -derivedDataPath .build/xcode -skipPackagePluginValidation -skipMacroValidation -quiet build
+    -derivedDataPath .build/xcode -skipPackagePluginValidation -skipMacroValidation -quiet build \
+    "${XC_PREFIX_MAP[@]}"
 done
 for product in taipo-voice-helper taipo-key2text-helper taipo-key2text-smoke; do
-  swift build -c release --arch arm64 --product "$product"
+  swift build -c release --arch arm64 --product "$product" "${SPM_PREFIX_MAP[@]}"
 done
 BIN="$(swift build -c release --arch arm64 --show-bin-path)"
 (cd Packages/TaipoQwenHelper && xcodebuild -scheme TaipoQwenHelper -configuration Release \
   -destination 'platform=macOS,arch=arm64' -derivedDataPath ../../.build/xcode-qwen \
-  -skipPackagePluginValidation -skipMacroValidation -quiet build)
+  -skipPackagePluginValidation -skipMacroValidation -quiet build "${XC_PREFIX_MAP[@]}")
 
 # 3. Assemble TaipoIME.app (the input method) and Taipo.app (the desktop app that carries it).
 step "assemble"
@@ -103,6 +114,24 @@ scripts/make-app-icon.sh "$APP/Contents/Resources/AppIcon.icns"
 set_version "$APP/Contents/Info.plist"
 plutil -lint "$IME/Contents/Info.plist" "$APP/Contents/Info.plist" >/dev/null
 xattr -cr "$IME" "$APP"
+
+# Path-leak gate: no shipped Mach-O may embed a local home-directory path such as
+# /Users/<name>/... . whisper.framework is a third-party prebuilt binary and is excluded.
+check_path_leaks() {  # $@ = bundles to scan
+  local f hits leaks=0
+  while IFS= read -r -d '' f; do
+    file -b "$f" | grep -q 'Mach-O' || continue
+    hits="$(strings -a "$f" | grep -E '/Users/[A-Za-z0-9._-]+/' || true)"
+    if [[ -n "$hits" ]]; then
+      echo "local path leak in $f ($(printf '%s\n' "$hits" | wc -l | tr -d ' ') strings):" >&2
+      printf '%s\n' "$hits" | head -5 >&2
+      leaks=1
+    fi
+  done < <(find "$@" -type f -perm +111 -not -path '*/whisper.framework/*' -print0)
+  [[ "$leaks" == 0 ]] || exit 1
+}
+step "path-leak check"
+check_path_leaks "$IME" "$APP"
 
 # Notarization (only --notarize): the API key is read once, into a private temporary folder.
 auth=()

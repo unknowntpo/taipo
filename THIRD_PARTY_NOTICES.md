@@ -287,3 +287,150 @@ SOFTWARE.
 ## OpenCC (Apache-2.0)
 
 `Sources/TaipoVoice/Resources/opencc/*.tsv` (`STPhrases.tsv`, `STPhrases_GeneratedFromRegionalPhrases.tsv`, `STCharacters.tsv`, `TWPhrases.tsv`, `TWVariantsPhrases.tsv`, `TWVariants.tsv`) are exported verbatim in plain-text form via `opencc_dict` from the Open Chinese Convert (OpenCC) `1.4.2` distribution (https://github.com/BYVoid/OpenCC), licensed under the Apache License, Version 2.0.
+
+## TaipoQwenHelper components
+
+The optional Qwen voice helper (`TaipoQwenHelper`, built from `Packages/TaipoQwenHelper`) statically links the packages below. Versions are pinned in `Packages/TaipoQwenHelper/Package.resolved`.
+
+### MLX: mlx-swift, mlx, mlx-c (MIT)
+
+`mlx-swift` `0.33.0` (https://github.com/ml-explore/mlx-swift) vendors MLX (https://github.com/ml-explore/mlx) and mlx-c (https://github.com/ml-explore/mlx-c). All three use the MIT License with these copyright notices:
+
+- mlx-swift: Copyright (c) 2023 ml-explore
+- mlx: Copyright © 2023 Apple Inc.
+- mlx-c: Copyright (c) 2023 ml-explore
+
+```
+MIT License
+
+Copyright (c) 2023 ml-explore
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### fmt (MIT)
+
+`mlx-swift` vendors {fmt} (https://github.com/fmtlib/fmt).
+
+```
+Copyright (c) 2012 - present, Victor Zverovich and {fmt} contributors
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+--- Optional exception to the license ---
+
+As an exception, if, as a result of your compiling your source code, portions
+of this Software are embedded into a machine-executable object form of such
+source code, you may redistribute such embedded portions in such object form
+without including the above copyright and permission notices.
+```
+
+### mlx-audio-swift (MIT)
+
+`mlx-audio-swift` `0.2.1` (https://github.com/Blaizzy/mlx-audio-swift).
+
+```
+MIT License
+
+Copyright (c) 2025 Prince Canuma
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### swift-transformers (Apache-2.0)
+
+`swift-transformers` `1.4.0` (https://github.com/huggingface/swift-transformers), Copyright 2022 Hugging Face SAS, licensed under the Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0).
+
+### Other resolved dependencies
+
+- Apache License 2.0: metal-cpp (vendored in mlx-swift), swift-huggingface `1.0.1`, swift-jinja `3.2.1`, swift-numerics `1.1.1`, swift-collections `1.7.6`, swift-crypto `4.5.2`, swift-asn1 `1.7.5`.
+- MIT License: nlohmann/json (vendored in mlx-swift, Copyright (c) 2013-2022 Niels Lohmann), yyjson `0.13.0` (Copyright (c) 2020 YaoYuan), EventSource `1.6.0` (Copyright 2025 Mattt).
+- BSD License: Zstandard `1.6.0` (Copyright (c) Meta Platforms, Inc. and affiliates).
+
+The MIT-licensed packages above are distributed under the MIT License terms reproduced in the MLX section, with their own copyright notices. Zstandard is distributed under these terms:
+
+```
+BSD License
+
+For Zstandard software
+
+Copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+ * Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+ * Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+ * Neither the name Facebook, nor Meta, nor the names of its contributors may
+   be used to endorse or promote products derived from this software without
+   specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+## Qwen3-ASR speech model (Apache-2.0)
+
+The optional Qwen voice engine (Spec 034) loads Qwen3-ASR weights (Qwen team, Alibaba Cloud, Apache License 2.0; MLX conversions such as `mlx-community/Qwen3-ASR-0.6B-4bit`) that the user obtains separately and places in `~/Library/Application Support/Taipo/models/`. The weights are not part of this repository or of the app bundle.

@@ -12,7 +12,7 @@ Builds on: Spec 012（語音輸入 MVP）、Spec 029（串流與離線 ASR 評�
 
 ## Evidence
 
-1. **Exp 2 公開 Tier 1 評測（[vcore-exp2-candidates-report-2026-11-23.md](../../../vcore-exp2-candidates-report-2026-11-23.md)，commit `55a9fe5` 重計分）**：`sensevoice-int8-zh`（`sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09`，`language = "zh"`，`model.int8.onnx` 約 237.1 MB + `tokens.txt` 約 315.9 KB，CPU 4 執行緒，`s2twp + FillerFilter` 後處理）與基準引擎 `Breeze-ASR-25 q5_0` 比較：
+1. **Exp 2 公開 Tier 1 評測（`vcore-exp2-candidates-report-2026-11-23.md`，commit `55a9fe5` 重計分）**：`sensevoice-int8-zh`（`sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09`，`language = "zh"`，`model.int8.onnx` 約 237.1 MB + `tokens.txt` 約 315.9 KB，CPU 4 執行緒，`s2twp + FillerFilter` 後處理）與基準引擎 `Breeze-ASR-25 q5_0` 比較：
    - `common_voice_zh_tw`（`n=300`）：MER `8.88%`（基準 `8.44%`，`Δ = -0.44 pp`，`P(better) = 0.295`，`PASS_PROMOTE`）、RTF `0.0269`、總時間 `34.65 s`、峰值記憶體 `683.48 MB`（`maxrss 703.81 MB`）。
    - `ascend_test`（`n=350`）：MER `17.35%`（基準 `16.63%`，`Δ = -0.72 pp`，`P(better) = 0.218`，統計平手）、RTF `0.0188`、總時間 `16.88 s`、峰值記憶體 `659.66 MB`（`maxrss 680.77 MB`）。
    - `ascend_mixed`（`n=350`）：MER `15.69%`（基準 `15.63%`，`Δ = -0.06 pp`，`P(better) = 0.465`，統計平手）、RTF `0.0171`、總時間 `25.57 s`、峰值記憶體 `656.25 MB`（`maxrss 679.13 MB`）。

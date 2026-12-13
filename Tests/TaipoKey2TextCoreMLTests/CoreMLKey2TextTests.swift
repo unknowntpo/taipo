@@ -13,15 +13,6 @@ private let localB4ModelDir: URL = {
     if let env = ProcessInfo.processInfo.environment["TAIPO_KEY2TEXT_B4_DIR"], !env.isEmpty {
         return URL(fileURLWithPath: env, isDirectory: true)
     }
-    let sibling = URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent()
-        .deletingLastPathComponent()
-        .deletingLastPathComponent()
-        .deletingLastPathComponent()
-        .appendingPathComponent("colab-ft/private/training/typing/runs/stage2_3m/coreml_v2/int4_mixed_b4", isDirectory: true)
-    if FileManager.default.fileExists(atPath: sibling.appendingPathComponent(Key2TextModelFiles.decoderB4).path) {
-        return sibling
-    }
     return default5FileModelDir
 }()
 
@@ -29,7 +20,7 @@ private let localSoftKeyMixModelDir: URL = {
     if let env = ProcessInfo.processInfo.environment["TAIPO_KEY2TEXT_SOFTKEY_DIR"], !env.isEmpty {
         return URL(fileURLWithPath: env, isDirectory: true)
     }
-    return URL(fileURLWithPath: "/tmp/spatial-key2text-stage2b-coreml/soft_key_mix/int4_mixed", isDirectory: true)
+    return FileManager.default.temporaryDirectory.appendingPathComponent("taipo-key2text-softkey", isDirectory: true)
 }()
 
 @Suite(.serialized) struct CoreMLKey2TextTests {

@@ -58,7 +58,7 @@
         <div class="hero-copy">
           <p class="eyebrow" data-i18n="hero_eyebrow">Mac / iPhone 離線中文輸入法</p>
           <h1 class="hero-title"><span class="title-clause" data-i18n="hero_title_1">中英一起打，</span><span class="title-clause" data-i18n="hero_title_2">手滑不用改。</span></h1>
-          <p class="hero-subtext" data-i18n="hero_subtext">專為台灣打造的大千注音 × 英文免切換輸入法。不打聲調、手滑按偏隔壁鍵自動救回，26 MB 輕量本機模型完全離線，資料永不離開你的裝置。</p>
+          <p class="hero-subtext" data-i18n="hero_subtext">專為台灣打造的大千注音 × 英文免切換輸入法。不打聲調、手滑按偏隔壁鍵自動救回，輕量本機端到端模型（iPhone 約 26 MB／Mac 約 41 MB）完全離線，資料永不離開你的裝置。</p>
           <div class="hero-actions">
             <a class="btn btn-primary" href="https://github.com/unknowntpo/taipo/releases/download/v0.1.0-beta/Taipo-0.1.0-beta-arm64.dmg">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -68,22 +68,11 @@
             </a>
             <a class="btn btn-secondary" href="#download" data-i18n="cta_install_steps">安裝說明</a>
           </div>
-          <p class="hero-beta-meta"><span class="beta-pill">v0.1.0-beta</span> <span data-i18n="hero_beta_meta">僅支援 Apple Silicon（M1–M4，不支援 Intel Mac）· macOS 14+ · Apple 公證簽章 · 打字永久免費</span></p>
+          <p class="hero-beta-meta"><span class="beta-pill">v0.1.0-beta</span> <span data-i18n="hero_beta_meta">目前僅支援 M 系列晶片（不支援 Intel Mac）· macOS 14+ · Apple 公證簽章 · 打字永久免費</span></p>
         </div>
 
         <!-- INTERACTIVE MACOS INPUT SHOWCASE -->
         <div class="showcase-shell" aria-label="Interactive macOS Input Showcase">
-          <!--
-            OPTIONAL SCREEN RECORDING SWAP-IN SLOT:
-            To replace or augment the live simulator with a real macOS capture later,
-            uncomment the block below and drop your MP4/WebM recording into site/assets/:
-
-            <div class="showcase-video-slot">
-              <video autoplay muted loop playsinline poster="assets/demo-poster.webp">
-                <source src="assets/taipo-demo.mp4" type="video/mp4">
-              </video>
-            </div>
-          -->
           <div class="mac-window">
             <div class="mac-titlebar">
               <div class="mac-lights" aria-hidden="true">
@@ -259,7 +248,7 @@
               <span class="download-file">Taipo-0.1.0-beta-arm64.dmg</span>
             </div>
             <ul class="download-meta" aria-label="Release metadata">
-              <li data-i18n="dl_meta_chip">僅支援 Apple Silicon（M1–M4，不支援 Intel Mac）</li>
+              <li data-i18n="dl_meta_chip">目前僅支援 M 系列晶片（不支援 Intel Mac）</li>
               <li>macOS 14+</li>
               <li data-i18n="dl_meta_notarized">Apple 公證簽章</li>
               <li>64.7 MB</li>
@@ -366,7 +355,7 @@
                 </svg>
               </div>
               <h3><span class="title-clause" data-i18n="p1_title_1">零切換中英混打，</span><span class="title-clause" data-i18n="p1_title_2">手滑也能直接對</span></h3>
-              <p data-i18n="p1_desc">不用反覆按中英切換鍵。26 MB 輕量本機端到端模型（Key2Text）一次看完整串按鍵，直接判讀整句大千注音與英文技術名詞，容忍鄰鍵誤按、漏鍵與漏聲調，並提供多個候選。</p>
+              <p data-i18n="p1_desc">不用反覆按中英切換鍵。輕量本機端到端模型（Key2Text，iPhone 約 26 MB／Mac 約 41 MB）一次看完整串按鍵，直接判讀整句大千注音與英文技術名詞，容忍鄰鍵誤按、漏鍵與漏聲調，並提供多個候選。</p>
             </div>
             <div class="pillar-specimen" aria-hidden="true">
               <div class="specimen-row">
@@ -440,7 +429,7 @@
           <div class="metric-cell">
             <div class="metric-value">67.6<span class="metric-unit">ms</span></div>
             <div class="metric-label" data-i18n="m1_label">Key2Text 打字推論 p50</div>
-            <p class="metric-note" data-i18n="m1_note">p95 延遲 88.5 ms，Apple Silicon 本機實測，採用 26 MB 輕量本機端到端模型。</p>
+            <p class="metric-note" data-i18n="m1_note">p95 延遲 88.5 ms，M 系列晶片 Mac 本機實測，採用 Mac 版約 41 MB 本機端到端模型（含 Beam=4 加速）。</p>
           </div>
 
           <div class="metric-cell">
@@ -527,7 +516,7 @@
               <!-- Helper 1: CoreML Key2Text Helper -->
               <rect x="630" y="66" width="346" height="128" rx="10" fill="var(--surface)" stroke="var(--border-strong)" stroke-width="1.2"/>
               <text x="650" y="96" class="svg-node-title">CoreML Key2Text Helper</text>
-              <text x="650" y="119" class="svg-node-sub" data-svg-i18n="svg_h1_1">26 MB 輕量本機端到端模型</text>
+              <text x="650" y="119" class="svg-node-sub" data-svg-i18n="svg_h1_1">輕量本機模型（iPhone 26 MB／Mac 41 MB）</text>
               <text x="650" y="140" class="svg-node-sub" data-svg-i18n="svg_h1_2">整句大千注音與英文混打、多候選</text>
               <text x="650" y="168" class="svg-node-mono">67.6 ms p50 / 88.5 ms p95 / 28-87 MB</text>
 
@@ -568,7 +557,7 @@
           <dl class="req-list">
             <div>
               <dt data-i18n="req_hw_label">硬體需求</dt>
-              <dd>Apple Silicon Mac (M1 / M2 / M3 / M4)</dd>
+              <dd data-i18n="req_hw_value">目前僅支援 M 系列晶片的 Mac</dd>
             </div>
             <div>
               <dt data-i18n="req_os_label">系統與工具</dt>
@@ -613,7 +602,7 @@ scripts/install-ime.sh</code></pre>
                   <path d="M6 9l6 6 6-6"></path>
                 </svg>
               </summary>
-              <p data-i18n="a1">輸入法會接觸密碼、私訊與機密程式碼。依據 ADR-006 Option B，Taipo 將 macOS 客戶端完整開源於 GitHub，讓任何人都能獨立審計網路零連線與隱私保護邏輯；同時將資料管線、訓練配方與自訓模型權重保留為私有資產，兼顧信任透明度與長期投入。</p>
+              <p data-i18n="a1">輸入法會接觸密碼、私訊與機密程式碼。所以 Taipo 把客戶端 App、核心解碼器與評測框架以 Apache-2.0 開源在 GitHub，任何人都能自己檢查它的網路行為與隱私保護邏輯；訓練好的 AI 模型權重與訓練配方則保留為專有資產。</p>
             </details>
 
             <details class="faq-item">
@@ -643,7 +632,7 @@ scripts/install-ime.sh</code></pre>
                   <path d="M6 9l6 6 6-6"></path>
                 </svg>
               </summary>
-              <p data-i18n="a4">macOS 公測版支援 Apple Silicon Mac（M1–M4，macOS 14 以上），不支援 Intel Mac。iOS 版 TestFlight 公測準備中。</p>
+              <p data-i18n="a4">macOS 公測版目前僅支援 M 系列晶片的 Mac（macOS 14 以上），不支援 Intel Mac。iOS 版 TestFlight 公測準備中。</p>
             </details>
           </div>
         </div>
