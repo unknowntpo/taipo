@@ -18,7 +18,12 @@ let package = Package(
         .executable(name: "taipo-voice-helper", targets: ["taipo-voice-helper"]),
     ],
     targets: [
-        .target(name: "TaipoCore", resources: [.copy("Resources/zh.tsv"), .copy("Resources/en.tsv")]),
+        .target(name: "TaipoCore", resources: [
+            .copy("Resources/zh.tsv"),
+            .copy("Resources/en.tsv"),
+            .copy("Resources/zh.tlex"),
+            .copy("Resources/en.tlex"),
+        ]),
         .executableTarget(name: "taipo", dependencies: ["TaipoCore"]),
         .target(name: "TaipoIME", dependencies: ["TaipoCore", "TaipoVoiceHelperProtocol", "TaipoKey2Text"]),
         .executableTarget(name: "TaipoSettingsApp", dependencies: ["TaipoCore", "TaipoIME", "TaipoKey2Text"]),

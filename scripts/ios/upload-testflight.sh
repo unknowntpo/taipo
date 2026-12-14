@@ -145,7 +145,7 @@ fi
 
 echo "==> [Pre-flight] Checking iOS/Vendor assets and AppIcon source..."
 [ -d "$VENDOR_DIR/SherpaOnnxC.xcframework" ] || fail "missing $VENDOR_DIR/SherpaOnnxC.xcframework (run scripts/ios/prepare-assets.sh)"
-[ -d "$VENDOR_DIR/key2text-v2" ] || fail "missing $VENDOR_DIR/key2text-v2 (run scripts/ios/prepare-assets.sh)"
+[ -d "$VENDOR_DIR/key2text-v4" ] || fail "missing $VENDOR_DIR/key2text-v4 (run scripts/ios/prepare-assets.sh --key2text-v4-dir DIR)"
 
 K2T_REQUIRED=(
   "KeyEncoder.mlmodelc"
@@ -154,12 +154,29 @@ K2T_REQUIRED=(
   "key_tokenizer.json"
   "output_tokenizer.json"
 )
-for item in "${K2T_REQUIRED[@]}"; do
-  [ -e "$VENDOR_DIR/key2text-v2/$item" ] || fail "missing $VENDOR_DIR/key2text-v2/$item"
-done
-if [ -e "$VENDOR_DIR/key2text-v2/SharedDecoderStepB4.mlmodelc" ]; then
-  fail "unexpected desktop-only SharedDecoderStepB4.mlmodelc in $VENDOR_DIR/key2text-v2"
-fi
+K2T_MAX_BYTES=$((27 * 1024 * 1024))
+K2T_V4_CONFIG_SHA="2513b14ff4f613949520ce7f1eeb844061237aa1d222faa1f4b4c7833b02b60e"
+K2T_V4_ENCODER_WEIGHT_SHA="11d36f392b52de13eb7d711965eea7fb43c7b2ef13c74a7ee413973dd02a3244"
+
+# iOS 1.0.0 ships Key2Text v4 exclusively: 5 required items, pinned v4 SHA-256 fingerprints,
+# no SharedDecoderStepB4.mlmodelc, no .mlpackage sources, and <= 27 MiB.
+check_k2t_dir() {  # check_k2t_dir LABEL DIR
+  local label="$1" dir="$2" item bytes cfg_sha enc_sha
+  for item in "${K2T_REQUIRED[@]}"; do
+    [ -e "$dir/$item" ] || fail "$label missing $item in $dir"
+  done
+  [ ! -e "$dir/SharedDecoderStepB4.mlmodelc" ] || fail "$label unexpected desktop-only SharedDecoderStepB4.mlmodelc in $dir"
+  [ -z "$(find "$dir" -name '*.mlpackage' -print -quit)" ] || fail "$label unexpected .mlpackage in $dir"
+  cfg_sha="$(shasum -a 256 "$dir/coreml_config.json" | awk '{print $1}')"
+  [ "$cfg_sha" = "$K2T_V4_CONFIG_SHA" ] || fail "$label coreml_config.json sha256 mismatch in $dir (got $cfg_sha, want $K2T_V4_CONFIG_SHA)"
+  enc_sha="$(shasum -a 256 "$dir/KeyEncoder.mlmodelc/weights/weight.bin" | awk '{print $1}')"
+  [ "$enc_sha" = "$K2T_V4_ENCODER_WEIGHT_SHA" ] || fail "$label KeyEncoder weight.bin sha256 mismatch in $dir (got $enc_sha, want $K2T_V4_ENCODER_WEIGHT_SHA — stale v3.1?)"
+  bytes="$(find "$dir" -type f -exec stat -f %z {} + | awk '{s+=$1} END {print s+0}')"
+  [ "$bytes" -le "$K2T_MAX_BYTES" ] || fail "$label $dir is $bytes bytes (> 27 MiB limit)"
+  K2T_LAST_BYTES="$bytes"
+}
+
+check_k2t_dir "[Pre-flight]" "$VENDOR_DIR/key2text-v4"
 
 [ -f "$ICON_SOURCE" ] || fail "missing AppIcon source at $ICON_SOURCE"
 ICON_W="$(sips -g pixelWidth "$ICON_SOURCE" 2>/dev/null | awk '/pixelWidth:/{print $2}')"
@@ -194,60 +211,74 @@ APP_PATH="$ARCHIVE_PATH/Products/Applications/Taipo.app"
 APP_PLIST="$APP_PATH/Info.plist"
 EXT_PATH="$APP_PATH/PlugIns/TaipoKeyboard.appex"
 EXT_PLIST="$EXT_PATH/Info.plist"
-K2T_FW_DIR="$APP_PATH/Frameworks/TaipoKey2TextCoreML.framework/key2text-v2"
+K2T_V4_FW_DIR="$APP_PATH/Frameworks/TaipoKey2TextCoreML.framework/key2text-v4"
+K2T_LEGACY_FW_DIR="$APP_PATH/Frameworks/TaipoKey2TextCoreML.framework/key2text-v2"
 
 [ -d "$APP_PATH" ] || fail "missing Taipo.app inside archive: $APP_PATH"
 [ -f "$APP_PLIST" ] || fail "missing Taipo.app/Info.plist"
 [ -d "$EXT_PATH" ] || fail "missing TaipoKeyboard.appex inside archive: $EXT_PATH"
 [ -f "$EXT_PLIST" ] || fail "missing TaipoKeyboard.appex/Info.plist"
 
-echo "==> [Verify] Running 6 archive integrity checks..."
+echo "==> [Verify] Running 8 archive integrity checks..."
 
 # Check 1: AppIcon compiled & present in Taipo.app
 ICON_NAME="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName' "$APP_PLIST" 2>/dev/null || true)"
-[ "$ICON_NAME" = "AppIcon" ] || fail "[1/6] CFBundleIconName expected 'AppIcon', got '${ICON_NAME:-<missing>}'"
-[ -f "$APP_PATH/Assets.car" ] || fail "[1/6] compiled Assets.car missing from Taipo.app"
+[ "$ICON_NAME" = "AppIcon" ] || fail "[1/8] CFBundleIconName expected 'AppIcon', got '${ICON_NAME:-<missing>}'"
+[ -f "$APP_PATH/Assets.car" ] || fail "[1/8] compiled Assets.car missing from Taipo.app"
 COMPILED_ICONS="$(find "$APP_PATH" -maxdepth 1 -name 'AppIcon*.png' | wc -l | tr -d ' ')"
-[ "$COMPILED_ICONS" -ge 1 ] || fail "[1/6] no compiled AppIcon*.png files found in Taipo.app"
-echo "    [1/6] PASS: AppIcon compiled (CFBundleIconName=$ICON_NAME, Assets.car present, ${COMPILED_ICONS} AppIcon*.png, source 1024x1024 opaque)"
+[ "$COMPILED_ICONS" -ge 1 ] || fail "[1/8] no compiled AppIcon*.png files found in Taipo.app"
+echo "    [1/8] PASS: AppIcon compiled (CFBundleIconName=$ICON_NAME, Assets.car present, ${COMPILED_ICONS} AppIcon*.png, source 1024x1024 opaque)"
 
 # Check 2: ITSAppUsesNonExemptEncryption == false
 NON_EXEMPT="$(/usr/libexec/PlistBuddy -c 'Print :ITSAppUsesNonExemptEncryption' "$APP_PLIST" 2>/dev/null || true)"
-[ "$NON_EXEMPT" = "false" ] || fail "[2/6] ITSAppUsesNonExemptEncryption expected 'false', got '${NON_EXEMPT:-<missing>}'"
-echo "    [2/6] PASS: ITSAppUsesNonExemptEncryption == $NON_EXEMPT"
+[ "$NON_EXEMPT" = "false" ] || fail "[2/8] ITSAppUsesNonExemptEncryption expected 'false', got '${NON_EXEMPT:-<missing>}'"
+echo "    [2/8] PASS: ITSAppUsesNonExemptEncryption == $NON_EXEMPT"
 
 # Check 3: Host app & Keyboard extension CFBundleVersion and CFBundleShortVersionString match
 APP_VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP_PLIST" 2>/dev/null || true)"
 EXT_VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$EXT_PLIST" 2>/dev/null || true)"
 APP_SHORT="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_PLIST" 2>/dev/null || true)"
 EXT_SHORT="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$EXT_PLIST" 2>/dev/null || true)"
-[ "$APP_VER" = "$BUILD_NUMBER" ] || fail "[3/6] Taipo.app CFBundleVersion ($APP_VER) != requested ($BUILD_NUMBER)"
-[ "$EXT_VER" = "$APP_VER" ] || fail "[3/6] CFBundleVersion mismatch: Taipo.app=$APP_VER vs TaipoKeyboard.appex=$EXT_VER"
-[ -n "$APP_SHORT" ] && [ "$EXT_SHORT" = "$APP_SHORT" ] || fail "[3/6] CFBundleShortVersionString mismatch: Taipo.app=$APP_SHORT vs TaipoKeyboard.appex=$EXT_SHORT"
-echo "    [3/6] PASS: Version sync verified (CFBundleShortVersionString=$APP_SHORT, CFBundleVersion=$APP_VER on host app + keyboard extension)"
+[ "$APP_VER" = "$BUILD_NUMBER" ] || fail "[3/8] Taipo.app CFBundleVersion ($APP_VER) != requested ($BUILD_NUMBER)"
+[ "$EXT_VER" = "$APP_VER" ] || fail "[3/8] CFBundleVersion mismatch: Taipo.app=$APP_VER vs TaipoKeyboard.appex=$EXT_VER"
+[ -n "$APP_SHORT" ] && [ "$EXT_SHORT" = "$APP_SHORT" ] || fail "[3/8] CFBundleShortVersionString mismatch: Taipo.app=$APP_SHORT vs TaipoKeyboard.appex=$EXT_SHORT"
+echo "    [3/8] PASS: Version sync verified (CFBundleShortVersionString=$APP_SHORT, CFBundleVersion=$APP_VER on host app + keyboard extension)"
 
-# Check 4: TaipoKey2TextCoreML.framework contains 5-file key2text-v2 subset and NOT SharedDecoderStepB4.mlmodelc
-[ -d "$K2T_FW_DIR" ] || fail "[4/6] missing $K2T_FW_DIR in archive"
-for item in "${K2T_REQUIRED[@]}"; do
-  [ -e "$K2T_FW_DIR/$item" ] || fail "[4/6] missing $item in $K2T_FW_DIR"
-done
-if [ -e "$K2T_FW_DIR/SharedDecoderStepB4.mlmodelc" ]; then
-  fail "[4/6] unexpected desktop-only SharedDecoderStepB4.mlmodelc found in $K2T_FW_DIR"
-fi
-K2T_COUNT="$(find "$K2T_FW_DIR" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')"
-echo "    [4/6] PASS: TaipoKey2TextCoreML.framework/key2text-v2 verified (${K2T_COUNT} entries, all 5 required present, SharedDecoderStepB4.mlmodelc absent)"
+# Check 4: TaipoKey2TextCoreML.framework contains ONLY key2text-v4 (legacy key2text-v2 MUST be absent)
+[ -d "$K2T_V4_FW_DIR" ] || fail "[4/8] missing $K2T_V4_FW_DIR in archive"
+[ ! -e "$K2T_LEGACY_FW_DIR" ] || fail "[4/8] legacy v3.1 folder key2text-v2 must not be bundled in archive: $K2T_LEGACY_FW_DIR"
+check_k2t_dir "[4/8]" "$K2T_V4_FW_DIR"
+K2T_COUNT="$(find "$K2T_V4_FW_DIR" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')"
+echo "    [4/8] PASS: TaipoKey2TextCoreML.framework/key2text-v4 verified as sole model (${K2T_COUNT} entries, legacy key2text-v2 absent, ${K2T_LAST_BYTES} bytes <= 27 MiB)"
 
 # Check 5: SenseVoice weights (model.int8.onnx) MUST be absent from shipping Taipo.app (Apache-2.0 clean; Qwen3-ASR downloads on demand)
 SENSEVOICE_HITS="$(find "$APP_PATH" -name 'model.int8.onnx' -print)"
 if [ -n "$SENSEVOICE_HITS" ] || [ -e "$APP_PATH/model/model.int8.onnx" ]; then
-  fail "[5/6] unexpected SenseVoice weight model.int8.onnx bundled in shipping Taipo.app: $SENSEVOICE_HITS"
+  fail "[5/8] unexpected SenseVoice weight model.int8.onnx bundled in shipping Taipo.app: $SENSEVOICE_HITS"
 fi
-echo "    [5/6] PASS: SenseVoice model.int8.onnx absent from shipping Taipo.app (100% Apache-2.0 clean)"
+echo "    [5/8] PASS: SenseVoice model.int8.onnx absent from shipping Taipo.app (100% Apache-2.0 clean)"
 
-# Check 6: codesign --verify passes cleanly
+# Check 6: Solution B — Taipo.app declares UIBackgroundModes = [audio] ONLY; TaipoKeyboard.appex has none
+BG_MODES="$(/usr/libexec/PlistBuddy -c 'Print :UIBackgroundModes' "$APP_PLIST" 2>/dev/null | awk 'NR>1 && !/^\}/ {gsub(/^[[:space:]]+|[[:space:]]+$/, ""); print}' | tr '\n' ',' | sed 's/,$//')"
+[ "$BG_MODES" = "audio" ] || fail "[6/8] Taipo.app UIBackgroundModes expected 'audio' only, got '${BG_MODES:-<missing>}'"
+EXT_BG_MODES="$(/usr/libexec/PlistBuddy -c 'Print :UIBackgroundModes' "$EXT_PLIST" 2>/dev/null || true)"
+[ -z "$EXT_BG_MODES" ] || fail "[6/8] TaipoKeyboard.appex must not declare UIBackgroundModes"
+echo "    [6/8] PASS: UIBackgroundModes == [audio] only on Taipo.app (none on TaipoKeyboard.appex)"
+
+# Check 7: PrivacyInfo.xcprivacy & THIRD_PARTY_NOTICES.md present & valid
+[ -f "$APP_PATH/PrivacyInfo.xcprivacy" ] || fail "[7/8] missing Taipo.app/PrivacyInfo.xcprivacy"
+[ -f "$EXT_PATH/PrivacyInfo.xcprivacy" ] || fail "[7/8] missing TaipoKeyboard.appex/PrivacyInfo.xcprivacy"
+plutil -lint "$APP_PATH/PrivacyInfo.xcprivacy" >/dev/null || fail "[7/8] invalid plist: Taipo.app/PrivacyInfo.xcprivacy"
+plutil -lint "$EXT_PATH/PrivacyInfo.xcprivacy" >/dev/null || fail "[7/8] invalid plist: TaipoKeyboard.appex/PrivacyInfo.xcprivacy"
+[ -f "$APP_PATH/THIRD_PARTY_NOTICES.md" ] || fail "[7/8] missing bundled Taipo.app/THIRD_PARTY_NOTICES.md"
+grep -q "sherpa-onnx" "$APP_PATH/THIRD_PARTY_NOTICES.md" || fail "[7/8] bundled THIRD_PARTY_NOTICES.md missing sherpa-onnx"
+grep -q "ONNX Runtime" "$APP_PATH/THIRD_PARTY_NOTICES.md" || fail "[7/8] bundled THIRD_PARTY_NOTICES.md missing ONNX Runtime"
+echo "    [7/8] PASS: PrivacyInfo.xcprivacy (app + appex) and bundled THIRD_PARTY_NOTICES.md verified"
+
+# Check 8: codesign --verify passes cleanly
 codesign --verify --deep --strict --verbose=2 "$APP_PATH"
 codesign --verify --strict --verbose=2 "$EXT_PATH"
-echo "    [6/6] PASS: codesign --verify --deep --strict succeeded for Taipo.app and TaipoKeyboard.appex"
+echo "    [8/8] PASS: codesign --verify --deep --strict succeeded for Taipo.app and TaipoKeyboard.appex"
 
 ARCHIVE_SIZE="$(du -sh "$ARCHIVE_PATH" | awk '{print $1}')"
 echo ""

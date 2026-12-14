@@ -41,6 +41,7 @@ public final class VoiceSettings {
     static let returnChoiceKey = "voice.returnChoice"
     static let s2EnabledKey = "voice.s2Enabled"
     static let pipEnabledKey = "voice.pipEnabled"
+    static let s2DefaultRestoredKey = "voice.s2DefaultRestored.v1"
     private let defaults: UserDefaults
     public init(defaults: UserDefaults) { self.defaults = defaults }
 
@@ -54,6 +55,15 @@ public final class VoiceSettings {
     public var s2Enabled: Bool {
         get { defaults.object(forKey: Self.s2EnabledKey) as? Bool ?? true }
         set { defaults.set(newValue, forKey: Self.s2EnabledKey) }
+    }
+
+    /// Item #170: iOS builds 65aca42 / 4b172c9 force-wrote `s2Enabled = false` with no toggle, so
+    /// that stored value was never the user's choice. Clears it exactly once so S2 is back on by
+    /// default; a later explicit OFF from the restored toggle is kept.
+    public func restoreS2DefaultOnce() {
+        guard !defaults.bool(forKey: Self.s2DefaultRestoredKey) else { return }
+        defaults.removeObject(forKey: Self.s2EnabledKey)
+        defaults.set(true, forKey: Self.s2DefaultRestoredKey)
     }
 
     /// Item #145: Picture-in-Picture skip-app-switching standby preference. Defaults to false (opt-in).

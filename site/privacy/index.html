@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW" data-theme="light" data-lang="zh">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Taipo | 隱私權政策 Privacy Policy</title>
+  <meta name="description" content="Taipo 隱私權政策：全本機離線中英輸入法與語音辨識，零按鍵上傳、零音訊上傳、零第三方追蹤與廣告 SDK。App Store 標示「不收集任何資料」。">
+  <link rel="canonical" href="https://taipo.dev/privacy">
+  <link rel="icon" type="image/svg+xml" href="../assets/taipo-mark.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../styles.css">
+  <style>
+    .privacy-main {
+      padding: 64px 0 88px;
+    }
+    .privacy-shell {
+      max-width: 780px;
+      margin-inline: auto;
+    }
+    .privacy-head {
+      margin-bottom: 36px;
+      padding-bottom: 24px;
+      border-bottom: 1px solid var(--border);
+    }
+    .privacy-title {
+      margin: 10px 0 12px;
+      font-size: clamp(28px, 4vw, 40px);
+      line-height: 1.2;
+      letter-spacing: -0.025em;
+    }
+    .privacy-meta {
+      margin: 0;
+      font-size: 14px;
+      color: var(--ink-subtle);
+      font-family: var(--font-mono);
+    }
+    .privacy-summary-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 22px 24px;
+      margin-bottom: 36px;
+      box-shadow: var(--shadow-popover);
+    }
+    .privacy-summary-card h2 {
+      margin: 0 0 10px;
+      font-size: 18px;
+      letter-spacing: -0.015em;
+    }
+    .privacy-summary-card p {
+      margin: 0;
+      color: var(--ink-muted);
+    }
+    .privacy-badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 14px;
+    }
+    .privacy-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      color: var(--accent);
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+    .privacy-section {
+      margin-bottom: 30px;
+    }
+    .privacy-section h2 {
+      margin: 0 0 10px;
+      font-size: 20px;
+      line-height: 1.35;
+      letter-spacing: -0.015em;
+    }
+    .privacy-section p,
+    .privacy-section li {
+      color: var(--ink-muted);
+      font-size: 15.5px;
+      line-height: 1.75;
+    }
+    .privacy-section ul {
+      margin: 8px 0 0;
+      padding-left: 22px;
+    }
+    .privacy-section li + li {
+      margin-top: 6px;
+    }
+    .privacy-section a {
+      color: var(--accent);
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+    .privacy-back-row {
+      margin-top: 44px;
+      padding-top: 24px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    [data-lang="zh"] .lang-en { display: none; }
+    [data-lang="en"] .lang-zh { display: none; }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="../" aria-label="Taipo Home">
+        <span class="brand-mark" aria-hidden="true">PO</span>
+        <span class="brand-name">Taipo</span>
+      </a>
+
+      <nav class="site-nav" aria-label="Primary">
+        <a href="../#download">
+          <span class="lang-zh">返回首頁</span>
+          <span class="lang-en">Home</span>
+        </a>
+        <a href="https://github.com/unknowntpo/taipo" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+
+      <div class="header-actions">
+        <div class="lang-toggle" role="group" aria-label="Language switch">
+          <button type="button" class="lang-btn is-active" data-set-lang="zh" aria-pressed="true">繁中</button>
+          <button type="button" class="lang-btn" data-set-lang="en" aria-pressed="false">EN</button>
+        </div>
+
+        <button type="button" class="icon-btn" id="themeToggle" aria-label="切換深淺色主題" title="切換深淺色主題">
+          <svg class="icon icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"></path>
+          </svg>
+          <svg class="icon icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" class="privacy-main">
+    <div class="container">
+      <article class="privacy-shell">
+        <div class="lang-zh">
+          <header class="privacy-head">
+            <p class="eyebrow">TAIPO PRIVACY POLICY</p>
+            <h1 class="privacy-title">隱私權政策</h1>
+            <p class="privacy-meta">最後更新：2026-12-14 · 適用範圍：Taipo iOS、Taipo macOS 與 taipo.dev</p>
+          </header>
+
+          <section class="privacy-summary-card">
+            <h2>一句話總結：你的打字與語音，永遠留在你的裝置上</h2>
+            <p>Taipo 是一款全本機離線輸入法。我們不收集、不儲存、也不上傳你的任何按鍵內容、輸入文字、語音錄音或個人詞彙。Taipo 在 Apple App Store 隱私權標示為「不收集任何資料（Data Not Collected）」。</p>
+            <div class="privacy-badges">
+              <span class="privacy-badge">App Store：不收集任何資料</span>
+              <span class="privacy-badge">0 bytes 按鍵上傳</span>
+              <span class="privacy-badge">0 bytes 音訊上傳</span>
+              <span class="privacy-badge">App 內零廣告與追蹤 SDK</span>
+            </div>
+          </section>
+
+          <section class="privacy-section">
+            <h2>1. 零按鍵上傳與離線打字</h2>
+            <ul>
+              <li>所有中文大千注音、英文混打、整句選字與手滑容錯推論皆在你的 iPhone 或 Mac 本機執行，絕不將任何按鍵事件或輸入文字傳送到任何伺服器。</li>
+              <li>在 iOS 上，一般打字與本地 AI 整句選字完全不需要開啟「允許完整取用（Allow Full Access）」。</li>
+              <li>偵測到系統密碼欄（Secure Input）時，Taipo 會自動停用智慧整句選字、握姿學習與選字記憶，確保密碼與敏感憑證絕不被處理或記錄。</li>
+            </ul>
+          </section>
+
+          <section class="privacy-section">
+            <h2>2. 零語音上傳與純記憶體處理</h2>
+            <ul>
+              <li>語音輸入為選配功能。在 iOS 上僅於你主動點選「允許完整取用」並授予麥克風權限後，於鍵盤與 Taipo 主 App 的本機 App Group 之間傳遞辨識結果。</li>
+              <li>所有語音錄音僅暫存於裝置記憶體（RAM）中進行離線辨識，不寫入磁碟，也不會上傳至任何雲端伺服器。</li>
+              <li>點選「停止」或「取消」時立即結束錄音並釋放麥克風與音訊工作階段；Taipo 不會在背景待命或靜默監聽。</li>
+            </ul>
+          </section>
+
+          <section class="privacy-section">
+            <h2>3. 本機個人詞庫與握姿校準</h2>
+            <ul>
+              <li>你選擇過的常用詞彙（macOS）或雙拇指握姿偏移數值（iOS，僅記錄相對座標偏移數字，不含任何文字）皆只保存在你的裝置本機。</li>
+              <li>你可以在 Taipo 設定中隨時關閉學習或握姿適應，或一鍵清除全部本機紀錄。</li>
+              <li>iOS「開發者／實驗功能」（預設關閉）內的觸控測試區與記憶體取樣僅在本機運作，絕不在系統鍵盤記錄任何打字內容；所有資料只會在你手動匯出時離開 App。</li>
+            </ul>
+          </section>
+
+          <section class="privacy-section">
+            <h2>4. App 內零追蹤 SDK 與連網時機</h2>
+            <ul>
+              <li>Taipo iOS 與 macOS App 內不含任何第三方廣告 SDK、行為分析 SDK、當機追蹤 SDK 或跨 App 追蹤機制（<code>NSPrivacyTracking = false</code>）。</li>
+              <li>App 僅在你主動操作下列功能時才會連網：
+                <ul>
+                  <li>主動點選「下載離線語音模型」（從 Hugging Face 下載公開的 Apache-2.0 語音模型檔案，下載後完全離線運作）。</li>
+                  <li>在 macOS 設定 App 主動點選「檢查更新」。</li>
+                </ul>
+              </li>
+              <li>Taipo 客戶端原始碼以 Apache License 2.0 公開於 <a href="https://github.com/unknowntpo/taipo" target="_blank" rel="noopener noreferrer">GitHub</a>，任何人皆可自行審計網路與隱私實作。</li>
+            </ul>
+          </section>
+
+          <section class="privacy-section">
+            <h2>5. 官方網站（taipo.dev）說明</h2>
+            <p>當你瀏覽官方介紹網站 <code>taipo.dev</code> 時，網站使用不使用 Cookie 的 <strong>Cloudflare Web Analytics</strong> 進行彙總流量統計，以了解頁面瀏覽量與基本載入效能。該服務不設置 Cookie、不進行跨站追蹤，也不收集任何可識別個人身分的資料。</p>
+            <p>此外，<code>taipo.dev</code> 網頁透過 <strong>Google Fonts</strong>（<code>fonts.googleapis.com</code>）載入網頁字型，瀏覽網頁時瀏覽器會向 Google 傳送標準 HTTP 請求中繼資料（例如 IP 位址與 User-Agent）。上述網站分析與字型請求僅存在於 <code>taipo.dev</code> 網頁，Taipo iOS 與 macOS App 本身完全不會連線至 Cloudflare Web Analytics 或 Google Fonts。</p>
+          </section>
+
+          <section class="privacy-section">
+            <h2>6. 政策更新與聯絡方式</h2>
+            <p>若本隱私權政策日後有任何調整，我們會於此頁更新修訂日期。如果你對 Taipo 的隱私實作有任何疑問或回饋，歡迎來信：</p>
+            <ul>
+              <li>技術支援與隱私詢問：<a href="mailto:support@taipo.dev">support@taipo.dev</a></li>
+              <li>一般聯絡：<a href="mailto:hello@taipo.dev">hello@taipo.dev</a></li>
+            </ul>
+          </section>
+
+          <div class="privacy-back-row">
+            <a class="btn btn-secondary" href="../">← 返回 Taipo 首頁</a>
+            <a class="text-link" href="https://github.com/unknowntpo/taipo/blob/main/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener noreferrer">第三方開源授權（Third-Party Notices）</a>
+          </div>
+        </div>
+
+        <div class="lang-en">
+          <header class="privacy-head">
+            <p class="eyebrow">TAIPO PRIVACY POLICY</p>
+            <h1 class="privacy-title">Privacy Policy</h1>
+            <p class="privacy-meta">Last updated: 2026-12-14 · Applies to Taipo for iOS, Taipo for macOS, and taipo.dev</p>
+          </header>
+
+          <section class="privacy-summary-card">
+            <h2>In short: your typing and voice never leave your device</h2>
+            <p>Taipo is a 100% on-device, offline input method. We do not collect, store, or transmit your keystrokes, typed text, voice audio, or personal vocabulary. Taipo’s Apple App Store privacy label is <strong>Data Not Collected</strong>.</p>
+            <div class="privacy-badges">
+              <span class="privacy-badge">App Store: Data Not Collected</span>
+              <span class="privacy-badge">0 bytes keystrokes uploaded</span>
+              <span class="privacy-badge">0 bytes audio uploaded</span>
+              <span class="privacy-badge">Zero ad or analytics SDKs in app</span>
+            </div>
+          </section>
+
+          <section class="privacy-section">
+            <h2>1. Zero Keystroke Upload &amp; Offline Typing</h2>
+            <ul>
+              <li>All Traditional Chinese (Dachen Zhuyin), English mixed typing, sentence conversion, and typo-tolerance inference run exclusively on your iPhone or Mac. Zero keystrokes or typed text are ever transmitted to any server.</li>
+              <li>On iOS, everyday typing and on-device AI sentence conversion work completely without enabling <strong>Allow Full Access</strong>.</li>
+              <li>When the operating system reports a password or Secure Input field, Taipo automatically disables AI conversion, grip calibration, and choice learning so credentials are never processed or recorded.</li>
+            </ul>
+          </section>
+
+          <section class="privacy-section">
+            <h2>2. Zero Voice Upload &amp; RAM-Only Audio</h2>
+            <ul>
+              <li>Offline voice dictation is optional. On iOS, <strong>Allow Full Access</strong> and microphone permission are used solely to exchange recognition results locally between the keyboard extension and the containing Taipo app via the on-device App Group container.</li>
+              <li>Recorded audio stays strictly in RAM while transcribing on-device, is never written to disk, and is never uploaded to any cloud server.</li>
+              <li>Stopping or canceling dictation immediately stops audio capture and deactivates the audio session. Taipo never listens in idle background standby.</li>
+            </ul>
+          </section>
+
+          <section class="privacy-section">
+            <h2>3. Local-Only Personal Dictionary &amp; Grip Calibration</h2>
+            <ul>
+              <li>Your preferred word choices (macOS) and numeric thumb-offset calibration statistics (iOS; relative coordinates only, zero text) remain strictly on your device.</li>
+              <li>You can turn off learning or grip adaptation, or wipe all stored local data, at any time in Taipo Settings.</li>
+              <li>Optional iOS Developer / Experimental diagnostics (off by default) run locally only, never log keystrokes from the system keyboard, and never leave your device unless you explicitly export them.</li>
+            </ul>
+          </section>
+
+          <section class="privacy-section">
+            <h2>4. Zero Third-Party Tracking SDKs &amp; When Network Is Used</h2>
+            <ul>
+              <li>Neither the Taipo iOS app nor the Taipo macOS app contains any third-party advertising SDK, analytics SDK, crash-reporting SDK, or cross-app tracker (<code>NSPrivacyTracking = false</code>).</li>
+              <li>The apps access the network only when you explicitly request:
+                <ul>
+                  <li>Downloading the optional on-device offline voice model (open-source Apache-2.0 weights hosted on Hugging Face; once downloaded, dictation works 100% offline).</li>
+                  <li>Clicking “Check for updates” in the macOS Settings app.</li>
+                </ul>
+              </li>
+              <li>Taipo’s client source code is open source under the Apache License 2.0 on <a href="https://github.com/unknowntpo/taipo" target="_blank" rel="noopener noreferrer">GitHub</a> so anyone can independently audit its network and privacy behavior.</li>
+            </ul>
+          </section>
+
+          <section class="privacy-section">
+            <h2>5. Marketing Website (taipo.dev)</h2>
+            <p>Our marketing website <code>taipo.dev</code> uses cookie-free <strong>Cloudflare Web Analytics</strong> to measure aggregate page views and load performance. It sets no cookies, performs no cross-site tracking, and collects no personally identifiable information.</p>
+            <p>In addition, the <code>taipo.dev</code> website loads web fonts from <strong>Google Fonts</strong> (<code>fonts.googleapis.com</code>), which sends standard HTTP request metadata (such as your IP address and User-Agent) to Google when viewing the website. Both web analytics and Google Fonts apply only to the <code>taipo.dev</code> website—the Taipo iOS and macOS apps themselves never contact Cloudflare Web Analytics or Google Fonts.</p>
+          </section>
+
+          <section class="privacy-section">
+            <h2>6. Updates &amp; Contact</h2>
+            <p>If we update this policy, we will post the revised version and update date on this page. For privacy questions or support, contact us anytime:</p>
+            <ul>
+              <li>Support &amp; Privacy: <a href="mailto:support@taipo.dev">support@taipo.dev</a></li>
+              <li>General Inquiries: <a href="mailto:hello@taipo.dev">hello@taipo.dev</a></li>
+            </ul>
+          </section>
+
+          <div class="privacy-back-row">
+            <a class="btn btn-secondary" href="../">← Back to Taipo</a>
+            <a class="text-link" href="https://github.com/unknowntpo/taipo/blob/main/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener noreferrer">Third-Party Open-Source Notices</a>
+          </div>
+        </div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <span class="brand-mark brand-mark-sm" aria-hidden="true">PO</span>
+        <span class="footer-tagline">
+          <span class="lang-zh">Taipo · 專為台灣打造的純本機中英混打與語音輸入法</span>
+          <span class="lang-en">Taipo · On-device bilingual typing &amp; voice IME built for Taiwan</span>
+        </span>
+      </div>
+      <div class="footer-links">
+        <a href="../">taipo.dev</a>
+        <a href="https://github.com/unknowntpo/taipo" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="mailto:support@taipo.dev">support@taipo.dev</a>
+        <a href="https://github.com/unknowntpo/taipo/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Apache-2.0</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (() => {
+      "use strict";
+      function applyLang(lang) {
+        const next = lang === "en" ? "en" : "zh";
+        document.documentElement.lang = next === "en" ? "en" : "zh-Hant-TW";
+        document.documentElement.dataset.lang = next;
+        document.title = next === "en" ? "Taipo | Privacy Policy" : "Taipo | 隱私權政策";
+        document.querySelectorAll("[data-set-lang]").forEach((btn) => {
+          const active = btn.getAttribute("data-set-lang") === next;
+          btn.classList.toggle("is-active", active);
+          btn.setAttribute("aria-pressed", String(active));
+        });
+      }
+      const params = new URLSearchParams(window.location.search);
+      applyLang(params.get("lang") === "en" ? "en" : "zh");
+      document.querySelectorAll("[data-set-lang]").forEach((btn) => {
+        btn.addEventListener("click", () => applyLang(btn.getAttribute("data-set-lang")));
+      });
+      const themeToggle = document.getElementById("themeToggle");
+      if (themeToggle) {
+        themeToggle.addEventListener("click", () => {
+          const current = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+          document.documentElement.dataset.theme = current === "dark" ? "light" : "dark";
+        });
+      }
+    })();
+  </script>
+  <!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "7d7237e17bba402e9ec9bcfe057dfd23"}'></script><!-- End Cloudflare Web Analytics -->
+</body>
+</html>

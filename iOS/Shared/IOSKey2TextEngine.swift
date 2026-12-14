@@ -44,17 +44,44 @@ public struct IOSKey2TextConversion: Equatable, Sendable {
 ///   zones, falling back cleanly to the rule engine for the active composition.
 /// - Publishes ONLY numeric/state-code telemetry to App Group `UserDefaults` (never user text).
 public final class IOSKey2TextEngine: @unchecked Sendable {
-    public static let bundledFolderName = "key2text-v2"
+    public static let bundledFolderName = IOSKey2TextModelVariant.v4.bundledFolderName
+    /// Default idle duration after all keyboard controllers detach before unloading CoreML (~6–8.2 MB).
+    public static let defaultIdleUnloadTimeout: TimeInterval = 25.0
 
-    /// Locates the single bundled 5-file Key2Text subset inside `TaipoKey2TextCoreML.framework`.
+    /// Locates the bundled Key2Text v4 5-file subset (`key2text-v4`) inside `TaipoKey2TextCoreML.framework`.
     /// Works in both the host app and the keyboard extension WITHOUT requiring Full Access.
     public static var bundledModelDirectory: URL? {
+        bundledModelDirectory(for: .v4)
+    }
+
+    /// The bundled 5-file subset of `variant`, or `nil` when it is not bundled.
+    public static func bundledModelDirectory(for variant: IOSKey2TextModelVariant) -> URL? {
         let bundle = Bundle(for: CoreMLKey2TextNetwork.self)
-        guard let url = bundle.resourceURL?.appendingPathComponent(bundledFolderName, isDirectory: true),
+        guard let url = bundle.resourceURL?.appendingPathComponent(variant.bundledFolderName, isDirectory: true),
               Key2TextModelFiles.missing(in: url).isEmpty else {
             return nil
         }
         return url
+    }
+
+    /// Every bundled model folder (sole shipped `v4` in iOS 1.0.0).
+    public static var bundledModelDirectories: [IOSKey2TextModelVariant: URL] {
+        var result: [IOSKey2TextModelVariant: URL] = [:]
+        for variant in IOSKey2TextModelVariant.allCases {
+            if let url = bundledModelDirectory(for: variant) { result[variant] = url }
+        }
+        return result
+    }
+
+    public static var bundledVariants: Set<IOSKey2TextModelVariant> {
+        Set(bundledModelDirectories.keys)
+    }
+
+    /// Loads a converter from a model directory; injectable so tests can observe load order.
+    public typealias ConverterLoader = @Sendable (URL, Key2TextComputeUnits) throws -> Key2TextConverter
+
+    public static let defaultConverterLoader: ConverterLoader = { directory, units in
+        try Key2TextConverter.load(directory: directory, computeUnits: units)
     }
 
     /// Reads `coreml_config.json` from the bundled model directory to report whether the bundled
@@ -86,7 +113,14 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
         return Double(total) / (1024.0 * 1024.0)
     }
 
-    private let modelDirectory: URL?
+    private struct PersistedTelemetryKey: Equatable {
+        let state: IOSKey2TextEngineState
+        let activeVariantCode: Int
+        let supportsSoftKeyMix: Bool
+    }
+
+    private let modelDirectories: [IOSKey2TextModelVariant: URL]
+    private let converterLoader: ConverterLoader
     private let computeUnits: Key2TextComputeUnits
     private let settings: IOSKey2TextSettings?
     private let worker = DispatchQueue(label: "com.unknowntpo.taipo.ios.key2text", qos: .userInitiated)
@@ -94,6 +128,11 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
 
     // Guarded by `lock`.
     private var generation: UInt64 = 0
+    private var idleGeneration: UInt64 = 0
+    private var idleUnloadTimeout: TimeInterval
+    private var idleUnloadWorkItem: DispatchWorkItem?
+    private var lastPersistedTelemetryKey: PersistedTelemetryKey?
+    private var telemetryWriteCount: Int = 0
     private var state: IOSKey2TextEngineState
     private var lastLatencyMs: Double = 0
     private var lastBeamSize: Int = 1
@@ -103,33 +142,118 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
     private var cached: (keys: String, softKeys: [Key2TextSoftKey]?, beamSize: Int, result: IOSKey2TextConversion)?
     private var modelLoaded = false
     private var softKeyMixSupported = false
+    /// Spec 054 Behavior 1–2: the variant the next load uses, and the variant actually loaded.
+    private var selectedVariant: IOSKey2TextModelVariant?
+    private var loadedVariant: IOSKey2TextModelVariant?
 
     // Accessed strictly on `worker`.
     private var converter: Key2TextConverter?
+    private var converterVariant: IOSKey2TextModelVariant?
 
+    /// Spec 054: `modelDirectories` lists every loadable model; `initialVariant` (or the stored
+    /// settings choice) picks the first one. Only one converter is ever resident.
     public init(
-        modelDirectory: URL? = IOSKey2TextEngine.bundledModelDirectory,
+        modelDirectories: [IOSKey2TextModelVariant: URL] = IOSKey2TextEngine.bundledModelDirectories,
+        initialVariant: IOSKey2TextModelVariant? = nil,
         computeUnits: Key2TextComputeUnits = .cpuOnly,
-        settings: IOSKey2TextSettings? = IOSKey2TextSettings()
+        settings: IOSKey2TextSettings? = IOSKey2TextSettings(),
+        idleUnloadTimeout: TimeInterval = IOSKey2TextEngine.defaultIdleUnloadTimeout,
+        converterLoader: @escaping ConverterLoader = IOSKey2TextEngine.defaultConverterLoader
     ) {
-        self.modelDirectory = modelDirectory
+        self.modelDirectories = modelDirectories
+        self.converterLoader = converterLoader
         self.computeUnits = computeUnits
         self.settings = settings
-        if let modelDirectory, Key2TextModelFiles.missing(in: modelDirectory).isEmpty {
-            self.state = .unloaded
-        } else {
-            self.state = .missingModel
-        }
+        self.idleUnloadTimeout = max(0, idleUnloadTimeout)
+        let bundled = Set(modelDirectories.keys)
+        self.selectedVariant = IOSKey2TextModelVariant.resolve(
+            stored: initialVariant ?? settings?.storedModelVariant,
+            bundled: bundled
+        )
+        self.state = .missingModel
+        self.state = isModelBundledLocked ? .unloaded : .missingModel
         publishTelemetry()
     }
 
+    /// Single-directory engine (v4), kept for callers and tests.
+    public convenience init(
+        modelDirectory: URL?,
+        computeUnits: Key2TextComputeUnits = .cpuOnly,
+        settings: IOSKey2TextSettings? = IOSKey2TextSettings(),
+        idleUnloadTimeout: TimeInterval = IOSKey2TextEngine.defaultIdleUnloadTimeout
+    ) {
+        self.init(
+            modelDirectories: modelDirectory.map { [.v4: $0] } ?? [:],
+            initialVariant: .v4,
+            computeUnits: computeUnits,
+            settings: settings,
+            idleUnloadTimeout: idleUnloadTimeout
+        )
+    }
+
     public var isModelBundled: Bool {
-        guard let modelDirectory else { return false }
-        return Key2TextModelFiles.missing(in: modelDirectory).isEmpty
+        lock.withLock { isModelBundledLocked }
+    }
+
+    /// Caller holds `lock` (or is in `init`).
+    private var isModelBundledLocked: Bool {
+        guard let selectedVariant, let directory = modelDirectories[selectedVariant] else { return false }
+        return Key2TextModelFiles.missing(in: directory).isEmpty
+    }
+
+    /// Spec 054: the variant the next decode loads (`nil` when no model is bundled).
+    public var selectedModelVariant: IOSKey2TextModelVariant? {
+        lock.withLock { selectedVariant }
+    }
+
+    /// Spec 054 Behavior 4: the variant whose CoreML model is resident now (`nil` when unloaded).
+    public var loadedModelVariant: IOSKey2TextModelVariant? {
+        lock.withLock { loadedVariant }
+    }
+
+    public var availableModelVariants: Set<IOSKey2TextModelVariant> {
+        Set(modelDirectories.keys)
+    }
+
+    /// Spec 054 Behavior 2: switches the model used by the next decode. The old converter is
+    /// released on the serial worker (then `malloc_zone_pressure_relief`) before any later load
+    /// runs there, so two CoreML models are never resident. Returns `true` when it switched.
+    @discardableResult
+    public func selectModelVariant(_ variant: IOSKey2TextModelVariant) -> Bool {
+        let changed: Bool = lock.withLock {
+            guard modelDirectories[variant] != nil, selectedVariant != variant else { return false }
+            selectedVariant = variant
+            cancelIdleUnloadLocked()
+            generation &+= 1
+            cached = nil
+            modelLoaded = false
+            softKeyMixSupported = false
+            loadedVariant = nil
+            lastSoftKeyCount = 0
+            lastLatencyMs = 0
+            if state != .disabled, state != .memoryWarning {
+                state = isModelBundledLocked ? .unloaded : .missingModel
+            }
+            return true
+        }
+        guard changed else { return false }
+        worker.async { [weak self] in
+            guard let self else { return }
+            autoreleasepool {
+                self.releaseConverterOnWorker()
+                self.publishTelemetry()
+            }
+        }
+        return true
     }
 
     public var isLoaded: Bool {
         lock.withLock { modelLoaded }
+    }
+
+    /// Spec 053: Key2Text load state and last beam size for the memory flight recorder.
+    public var flightRecorderState: (modelLoaded: Bool, beamSize: Int) {
+        lock.withLock { (modelLoaded, lastBeamSize) }
     }
 
     /// True only after the Key2Text CoreML encoder has loaded and confirmed validated `soft_key_ids` + `soft_key_probs` inputs.
@@ -145,6 +269,50 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
         lock.withLock { memoryWarningHold }
     }
 
+    /// Number of times `settings.writeTelemetry` has been invoked (tests only).
+    public var telemetryWriteCountForTesting: Int {
+        lock.withLock { telemetryWriteCount }
+    }
+
+    /// Injectable timeout for deterministic idle-unload tests.
+    public func setIdleUnloadTimeout(_ timeout: TimeInterval) {
+        lock.withLock { idleUnloadTimeout = max(0, timeout) }
+    }
+
+    /// Schedules an idle CoreML unload (`dueToMemoryWarning: false`) after `timeout` seconds
+    /// (default 25 s) if no controller attaches or decode starts before the timer fires.
+    public func scheduleIdleUnload(after timeout: TimeInterval? = nil) {
+        lock.withLock {
+            idleUnloadWorkItem?.cancel()
+            idleGeneration &+= 1
+            let idleToken = idleGeneration
+            let decodeGen = generation
+            let delay = max(0, timeout ?? idleUnloadTimeout)
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                autoreleasepool {
+                    self.performIdleUnloadIfStillIdle(idleToken: idleToken, decodeGeneration: decodeGen)
+                }
+            }
+            idleUnloadWorkItem = work
+            worker.asyncAfter(deadline: .now() + delay, execute: work)
+        }
+    }
+
+    /// Cancels any pending idle unload timer immediately (e.g. when a controller attaches or appears).
+    public func cancelIdleUnload() {
+        lock.withLock {
+            cancelIdleUnloadLocked()
+        }
+    }
+
+    /// Caller holds `lock`.
+    private func cancelIdleUnloadLocked() {
+        idleGeneration &+= 1
+        idleUnloadWorkItem?.cancel()
+        idleUnloadWorkItem = nil
+    }
+
     public func currentTelemetry() -> IOSKey2TextTelemetry {
         lock.withLock {
             IOSKey2TextTelemetry(
@@ -155,6 +323,7 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
                 lastCandidateCount: lastCandidateCount,
                 supportsSoftKeyMix: softKeyMixSupported,
                 lastSoftKeyCount: lastSoftKeyCount,
+                activeVariantCode: loadedVariant?.telemetryCode ?? 0,
                 updatedAt: Date().timeIntervalSince1970
             )
         }
@@ -176,7 +345,7 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
             guard memoryWarningHold else { return false }
             memoryWarningHold = false
             if state == .memoryWarning {
-                state = isModelBundled ? .unloaded : .missingModel
+                state = isModelBundledLocked ? .unloaded : .missingModel
             }
             return true
         }
@@ -193,7 +362,7 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
                 state = .disabled
                 return true
             } else if state == .disabled {
-                state = isModelBundled ? (modelLoaded ? .ready : .unloaded) : .missingModel
+                state = isModelBundledLocked ? (modelLoaded ? .ready : .unloaded) : .missingModel
                 return true
             }
             return false
@@ -205,7 +374,8 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
     /// composition) so it is warm by the time the user pauses or taps Return.
     public func prewarmIfNeeded() {
         let shouldLoad: Bool = lock.withLock {
-            guard !modelLoaded, !memoryWarningHold, isModelBundled, state != .loading else { return false }
+            cancelIdleUnloadLocked()
+            guard !modelLoaded, !memoryWarningHold, isModelBundledLocked, state != .loading else { return false }
             state = .loading
             return true
         }
@@ -213,7 +383,9 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
         publishTelemetry()
         worker.async { [weak self] in
             guard let self else { return }
-            _ = self.ensureLoadedOnWorker()
+            autoreleasepool {
+                _ = self.ensureLoadedOnWorker()
+            }
         }
     }
 
@@ -233,6 +405,7 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
         }
 
         let (token, hit, held): (UInt64, IOSKey2TextConversion?, Bool) = lock.withLock {
+            cancelIdleUnloadLocked()
             generation &+= 1
             let token = generation
             if memoryWarningHold {
@@ -261,12 +434,14 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
 
         worker.async { [weak self] in
             guard let self, self.isLatest(token) else { return }
-            let outcome = self.runDecodeOnWorker(
-                keys: keys,
-                softKeys: softKeys,
-                beamSize: clampedBeam,
-                generation: token
-            )
+            let outcome = autoreleasepool {
+                self.runDecodeOnWorker(
+                    keys: keys,
+                    softKeys: softKeys,
+                    beamSize: clampedBeam,
+                    generation: token
+                )
+            }
             guard self.isLatest(token) else { return }
             DispatchQueue.main.async {
                 guard self.isLatest(token) else { return }
@@ -288,6 +463,7 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
         guard !keys.isEmpty, keys.utf8.count <= Key2TextFrame.maxKeysBytes else { return nil }
 
         let (token, hit, canRun): (UInt64, IOSKey2TextConversion?, Bool) = lock.withLock {
+            cancelIdleUnloadLocked()
             generation &+= 1
             let token = generation
             if memoryWarningHold { return (token, nil, false) }
@@ -297,7 +473,7 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
                cached.beamSize >= clampedBeam {
                 return (token, cached.result, false)
             }
-            return (token, nil, isModelBundled)
+            return (token, nil, isModelBundledLocked)
         }
 
         if let hit { return hit }
@@ -316,13 +492,15 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
             guard let self else { semaphore.signal(); return }
             defer { semaphore.signal() }
             guard self.isLatest(token) else { return }
-            if case let .success(conversion) = self.runDecodeOnWorker(
-                keys: keys,
-                softKeys: softKeys,
-                beamSize: clampedBeam,
-                generation: token
-            ) {
-                box.set(conversion)
+            autoreleasepool {
+                if case let .success(conversion) = self.runDecodeOnWorker(
+                    keys: keys,
+                    softKeys: softKeys,
+                    beamSize: clampedBeam,
+                    generation: token
+                ) {
+                    box.set(conversion)
+                }
             }
         }
 
@@ -343,6 +521,7 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
     public func prepareForcedPrefix(keys: String, softKeys: [Key2TextSoftKey]?, isSecureInput: Bool) {
         guard !isSecureInput, !keys.isEmpty, keys.utf8.count <= Key2TextFrame.maxKeysBytes,
               !isHeldByMemoryWarning, isModelBundled else { return }
+        cancelIdleUnload()
         worker.async { [weak self] in
             guard let self, let converter = self.ensureLoadedOnWorker() else { return }
             autoreleasepool {
@@ -378,6 +557,7 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
             return
         }
         let (token, held): (UInt64, Bool) = lock.withLock {
+            cancelIdleUnloadLocked()
             generation &+= 1
             return (generation, memoryWarningHold)
         }
@@ -403,6 +583,7 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
             lock.withLock {
                 if self.generation == token, sentence != nil { self.lastLatencyMs = elapsedMs }
             }
+            if sentence != nil { IOSMemoryFlightRecorder.shared.decodeDidFinish() }
             guard self.isLatest(token) else { return }
             DispatchQueue.main.async {
                 guard self.isLatest(token) else { return }
@@ -415,16 +596,18 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
     /// Called from `UIInputViewController.didReceiveMemoryWarning()` and on disable.
     public func unload(dueToMemoryWarning: Bool = false) {
         lock.withLock {
+            cancelIdleUnloadLocked()
             generation &+= 1
             cached = nil
             modelLoaded = false
             softKeyMixSupported = false
+            loadedVariant = nil
             lastSoftKeyCount = 0
             if dueToMemoryWarning {
                 memoryWarningHold = true
                 state = .memoryWarning
             } else if state != .disabled {
-                state = isModelBundled ? .unloaded : .missingModel
+                state = isModelBundledLocked ? .unloaded : .missingModel
             }
         }
         worker.async { [weak self] in
@@ -432,9 +615,50 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
             autoreleasepool {
                 self.converter = nil
             }
+            self.converterVariant = nil
             malloc_zone_pressure_relief(nil, 0)
             self.publishTelemetry()
+            IOSMemoryFlightRecorder.shared.record(.modelUnload)
         }
+    }
+
+    /// Executes an idle unload on `worker` ONLY if neither `idleGeneration` nor `generation`
+    /// changed since scheduling (zero race with attach/prewarm/in-flight decode).
+    private func performIdleUnloadIfStillIdle(idleToken: UInt64, decodeGeneration: UInt64) {
+        let shouldRelease: Bool = lock.withLock {
+            guard idleGeneration == idleToken, generation == decodeGeneration else { return false }
+            idleUnloadWorkItem = nil
+            guard modelLoaded || converter != nil else { return false }
+            generation &+= 1
+            cached = nil
+            modelLoaded = false
+            softKeyMixSupported = false
+            loadedVariant = nil
+            lastSoftKeyCount = 0
+            if state != .disabled && state != .memoryWarning {
+                state = isModelBundledLocked ? .unloaded : .missingModel
+            }
+            return true
+        }
+        guard shouldRelease else { return }
+        autoreleasepool {
+            converter = nil
+        }
+        converterVariant = nil
+        malloc_zone_pressure_relief(nil, 0)
+        publishTelemetry()
+        IOSMemoryFlightRecorder.shared.record(.modelUnload)
+    }
+
+    /// Spec 054 Behavior 2: drops the resident converter and returns its pages before a load.
+    private func releaseConverterOnWorker() {
+        guard converter != nil else { return }
+        autoreleasepool {
+            converter = nil
+        }
+        converterVariant = nil
+        malloc_zone_pressure_relief(nil, 0)
+        IOSMemoryFlightRecorder.shared.record(.modelUnload)
     }
 
     // MARK: - Worker Internals
@@ -444,11 +668,17 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
     }
 
     private func ensureLoadedOnWorker() -> Key2TextConverter? {
-        if let converter { return converter }
-        guard let directory = modelDirectory, Key2TextModelFiles.missing(in: directory).isEmpty else {
+        let wanted: (variant: IOSKey2TextModelVariant?, directory: URL?) = lock.withLock {
+            (selectedVariant, selectedVariant.flatMap { modelDirectories[$0] })
+        }
+        if let converter, converterVariant == wanted.variant { return converter }
+        // Spec 054 Behavior 2: a converter of another variant goes before the new one loads.
+        releaseConverterOnWorker()
+        guard let directory = wanted.directory, Key2TextModelFiles.missing(in: directory).isEmpty else {
             lock.withLock {
                 modelLoaded = false
                 softKeyMixSupported = false
+                loadedVariant = nil
                 state = .missingModel
             }
             publishTelemetry()
@@ -462,16 +692,19 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
 
         do {
             let loaded = try autoreleasepool {
-                try Key2TextConverter.load(directory: directory, computeUnits: computeUnits)
+                try converterLoader(directory, computeUnits)
             }
             let cancelledByWarning: Bool = lock.withLock {
-                if memoryWarningHold {
+                // A memory warning or a variant switch during the load discards the result.
+                if memoryWarningHold || selectedVariant != wanted.variant {
                     modelLoaded = false
                     softKeyMixSupported = false
+                    loadedVariant = nil
                     return true
                 }
                 modelLoaded = true
                 softKeyMixSupported = loaded.supportsSoftKeyMix
+                loadedVariant = wanted.variant
                 state = .ready
                 return false
             }
@@ -481,12 +714,15 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
                 return nil
             }
             converter = loaded
+            converterVariant = wanted.variant
             publishTelemetry()
+            IOSMemoryFlightRecorder.shared.record(.modelLoad)
             return loaded
         } catch {
             lock.withLock {
                 modelLoaded = false
                 softKeyMixSupported = false
+                loadedVariant = nil
                 state = .fallback
             }
             publishTelemetry()
@@ -515,15 +751,17 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
                 maxCandidates: beamSize,
                 restoreASCIISpaces: true
             )
-            let candidates = try activeConverter.convertTopK(
-                keys,
-                softKeys: effectiveSoftKeys,
-                options: options,
-                shouldCancel: { [weak self] in
-                    guard let self else { return true }
-                    return !self.isLatest(token)
-                }
-            )
+            let candidates = try autoreleasepool {
+                try activeConverter.convertTopK(
+                    keys,
+                    softKeys: effectiveSoftKeys,
+                    options: options,
+                    shouldCancel: { [weak self] in
+                        guard let self else { return true }
+                        return !self.isLatest(token)
+                    }
+                )
+            }
             let elapsedMs = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - started) / 1e6
             let footprint = iosPhysFootprintMiB()
             let result = IOSKey2TextConversion(
@@ -549,7 +787,8 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
                     self.lastSoftKeyCount = sentSoftKeyCount
                 }
             }
-            publishTelemetry()
+            publishTelemetry(isDecodeUpdate: true)
+            IOSMemoryFlightRecorder.shared.decodeDidFinish()
             return .success(result)
         } catch let error as Key2TextError {
             if error != .cancelled {
@@ -570,9 +809,27 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
         }
     }
 
-    private func publishTelemetry() {
+    /// Persists telemetry to App Group `UserDefaults` ONLY on meaningful state transitions
+    /// (loaded / unloaded / variant / fallback / memory warning / disabled) in normal user mode,
+    /// or on every decode when `developerModeEnabled` is on — avoiding 9 UserDefaults writes per decode.
+    private func publishTelemetry(isDecodeUpdate: Bool = false) {
         guard let settings else { return }
+        let (key, stateChanged): (PersistedTelemetryKey, Bool) = lock.withLock {
+            let current = PersistedTelemetryKey(
+                state: state,
+                activeVariantCode: loadedVariant?.telemetryCode ?? 0,
+                supportsSoftKeyMix: softKeyMixSupported
+            )
+            return (current, current != lastPersistedTelemetryKey)
+        }
+        if !stateChanged {
+            guard isDecodeUpdate, settings.developerModeEnabled else { return }
+        }
         let snapshot = currentTelemetry()
+        lock.withLock {
+            lastPersistedTelemetryKey = key
+            telemetryWriteCount += 1
+        }
         settings.writeTelemetry(snapshot)
     }
 }

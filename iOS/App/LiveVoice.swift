@@ -6,9 +6,66 @@ import TaipoVoiceIPC
 
 // Spec 037 Behavior 5: the real recorder and recognizer behind the TaipoVoiceIPC interfaces.
 
+/// Injectable audio-session & capture driver backing `MicRecorder` so unit tests can directly
+/// verify immediate `AVAudioSession` deactivation on `MicRecorder.stop()` / `cancel()` (F1-a / M1a).
+protocol MicAudioSessionDriver: AnyObject {
+    func activateForRecording() throws
+    func deactivate()
+    func startCapturing(
+        targetFormat: AVAudioFormat,
+        onBuffer: @escaping (AVAudioPCMBuffer, AVAudioConverter) -> Void
+    ) throws
+    func stopCapturing()
+}
+
+final class LiveMicAudioSessionDriver: MicAudioSessionDriver {
+    private let engine = AVAudioEngine()
+
+    func activateForRecording() throws {
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(
+            .playAndRecord,
+            mode: .default,
+            options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothHFP]
+        )
+        try session.setActive(true)
+    }
+
+    func deactivate() {
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    func startCapturing(
+        targetFormat: AVAudioFormat,
+        onBuffer: @escaping (AVAudioPCMBuffer, AVAudioConverter) -> Void
+    ) throws {
+        let input = engine.inputNode
+        let inputFormat = input.outputFormat(forBus: 0)
+        guard let converter = AVAudioConverter(from: inputFormat, to: targetFormat) else {
+            throw CocoaError(.featureUnsupported)
+        }
+        input.installTap(onBus: 0, bufferSize: 4096, format: inputFormat) { buffer, _ in
+            onBuffer(buffer, converter)
+        }
+        engine.prepare()
+        do {
+            try engine.start()
+        } catch {
+            // Leave nothing behind: a second start would install a second tap.
+            input.removeTap(onBus: 0)
+            throw error
+        }
+    }
+
+    func stopCapturing() {
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+    }
+}
+
 /// Microphone capture with AVAudioEngine, 16 kHz mono. Audio stays in memory only; nothing is written.
 final class MicRecorder: VoiceAudioRecorder {
-    private let engine = AVAudioEngine()
+    private let driver: MicAudioSessionDriver
     private let lock = NSLock()
     private var samples: [Float] = []
     private var smoothedLevel: Double = 0
@@ -16,6 +73,16 @@ final class MicRecorder: VoiceAudioRecorder {
     private var running = false
     private let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: VoiceTiming.sampleRate,
                                        channels: 1, interleaved: false)!
+
+    /// Pure S2 standby: true while an S2 session is live, so `stop()` keeps the engine and audio
+    /// session warm (zero samples buffered) for the next zero-jump segment. Fails closed: `false`
+    /// releases on every stop (S1 single-shot, Fable M1a). `VoiceSessionController.endS2Session()`
+    /// releases via `endSession()` on manual end, 120 s idle, 600 s max and interruption.
+    var holdsSessionAfterStop: () -> Bool = { false }
+
+    init(driver: MicAudioSessionDriver = LiveMicAudioSessionDriver()) {
+        self.driver = driver
+    }
 
     static func requestPermission(_ done: @escaping (Bool) -> Void) {
         AVAudioApplication.requestRecordPermission { granted in DispatchQueue.main.async { done(granted) } }
@@ -31,50 +98,32 @@ final class MicRecorder: VoiceAudioRecorder {
         }
     }
 
-    /// Item #145: activates AVAudioSession and starts AVAudioEngine with `capturing = false`
-    /// so zero samples are buffered while idling in PiP standby.
-    func prepareStandby() throws {
-        lock.withLock { samples = []; smoothedLevel = 0; capturing = false }
-        try startEngineIfNeeded()
-    }
-
     private func startEngineIfNeeded() throws {
-        if running { return }  // S2 / PiP standby: the engine keeps running between segments
-        let session = AVAudioSession.sharedInstance()
-        try session.setCategory(
-            .playAndRecord,
-            mode: .default,
-            options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothHFP]
-        )
-        try session.setActive(true)
-        let input = engine.inputNode
-        let inputFormat = input.outputFormat(forBus: 0)
-        guard let converter = AVAudioConverter(from: inputFormat, to: format) else {
-            try? session.setActive(false, options: .notifyOthersOnDeactivation)
-            throw CocoaError(.featureUnsupported)
-        }
-        input.installTap(onBus: 0, bufferSize: 4096, format: inputFormat) { [weak self] buffer, _ in
-            self?.append(buffer, converter: converter)
-        }
-        engine.prepare()
+        if lock.withLock({ running }) { return }
+        try driver.activateForRecording()
         do {
-            try engine.start()
+            try driver.startCapturing(targetFormat: format) { [weak self] buffer, converter in
+                self?.append(buffer, converter: converter)
+            }
         } catch {
-            // Leave nothing behind: a second start would install a second tap.
-            input.removeTap(onBus: 0)
-            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            driver.deactivate()
             throw error
         }
-        running = true
+        lock.withLock { running = true }
     }
 
     func stop() -> [Float] {
-        lock.withLock {
+        let captured: [Float] = lock.withLock {
             capturing = false
             smoothedLevel = 0
             defer { samples = [] }
             return samples
         }
+        // S1 (Guideline 2.5.4): release AVAudioEngine & AVAudioSession immediately on stop/cancel;
+        // BackgroundTask keeps the app alive for the 1-2 s CPU transcription that follows.
+        // S2 standby: keep the engine running with `capturing = false` until the session ends.
+        if !holdsSessionAfterStop() { endSession() }
+        return captured
     }
 
     func snapshotSamples() -> [Float] {
@@ -86,11 +135,14 @@ final class MicRecorder: VoiceAudioRecorder {
     }
 
     func endSession() {
-        guard running else { return }
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
-        running = false
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        let shouldStop = lock.withLock { () -> Bool in
+            guard running else { return false }
+            running = false
+            return true
+        }
+        guard shouldStop else { return }
+        driver.stopCapturing()
+        driver.deactivate()
     }
 
     private func append(_ buffer: AVAudioPCMBuffer, converter: AVAudioConverter) {
@@ -121,9 +173,13 @@ final class MicRecorder: VoiceAudioRecorder {
     }
 }
 
+/// Transcriber that supports explicit memory unload on idle backgrounding.
+protocol UnloadableVoiceTranscriber: VoiceTranscriber {
+    func unload()
+}
+
 /// Official Apache-2.0 Qwen3-ASR 0.6B int8 through the sherpa-onnx C API (pure CPU, 4 threads).
-/// Runs 100% on CPU so background PiP / S2 zero-jump sessions never trigger iOS Metal background crashes.
-final class Qwen3ASRTranscriber: VoiceTranscriber {
+final class Qwen3ASRTranscriber: UnloadableVoiceTranscriber {
     private let queue = DispatchQueue(label: "taipo.qwen3asr", qos: .userInitiated)
     private let modelDirectoryProvider: () -> URL
     private let requireVerifiedMarker: Bool
@@ -282,7 +338,7 @@ final class Qwen3ASRTranscriber: VoiceTranscriber {
 
 /// SenseVoice int8 through the sherpa-onnx C API with `RecognizerSettings.mvp` (CPU, 4 threads).
 /// Used only by `TaipoUITestApp` fixtures; shipping `Taipo.app` uses `Qwen3ASRTranscriber`.
-final class SenseVoiceTranscriber: VoiceTranscriber {
+final class SenseVoiceTranscriber: UnloadableVoiceTranscriber {
     private let queue = DispatchQueue(label: "taipo.sensevoice", qos: .userInitiated)
     private var recognizer: OpaquePointer?
     private var strings: [UnsafeMutablePointer<CChar>] = []

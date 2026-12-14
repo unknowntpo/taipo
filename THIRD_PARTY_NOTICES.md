@@ -437,6 +437,46 @@ Sentences from Tatoeba, https://tatoeba.org (CC BY 2.0 FR)
 
 License: Creative Commons Attribution 2.0 France, https://creativecommons.org/licenses/by/2.0/fr/
 
+## sherpa-onnx (Apache-2.0)
+
+The iOS app embeds `SherpaOnnxC.xcframework` (`Taipo.app/Frameworks/SherpaOnnxC.framework`, release `v2.0.3`, https://github.com/k2-fsa/sherpa-onnx) to run optional on-device speech recognition.
+
+- Copyright (c) 2022–2026 Xiaomi Corporation (Next-gen Kaldi / k2-fsa).
+- Licensed under the Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0).
+
+## ONNX Runtime (MIT)
+
+`SherpaOnnxC.framework` statically links Microsoft ONNX Runtime (https://github.com/microsoft/onnxruntime).
+
+```
+MIT License
+
+Copyright (c) Microsoft Corporation
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## Qwen3-ASR speech model (Apache-2.0)
 
-The optional Qwen voice engine (Spec 034) loads Qwen3-ASR weights (Qwen team, Alibaba Cloud, Apache License 2.0; MLX conversions such as `mlx-community/Qwen3-ASR-0.6B-4bit` and `moona3k/mlx-qwen3-asr-1.7b-4bit`). Since v0.1.1-beta the settings app can download `moona3k/mlx-qwen3-asr-1.7b-4bit` from Hugging Face at the user's request into `~/Library/Application Support/Taipo/models/`. The weights are not part of this repository or of the app bundle.
+The optional Qwen voice engine loads Qwen3-ASR weights (Qwen team, Alibaba Cloud, Apache License 2.0):
+
+- **macOS (Spec 034)**: MLX conversions such as `mlx-community/Qwen3-ASR-0.6B-4bit` and `moona3k/mlx-qwen3-asr-1.7b-4bit`. Since v0.1.1-beta the macOS Settings app can download `moona3k/mlx-qwen3-asr-1.7b-4bit` from Hugging Face at the user's request into `~/Library/Application Support/Taipo/models/`.
+- **iOS**: The Taipo iOS app can download the `sherpa-onnx-qwen3-asr-0.6B-int8` runtime package (`csukuangfj2/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25`, Apache License 2.0, 6 SHA-256 verified files) from Hugging Face at the user's request into the app's local Application Support directory (excluded from iCloud backup).
+
+The Qwen3-ASR weights are not part of this repository or of the app bundle.

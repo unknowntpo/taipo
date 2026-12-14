@@ -462,7 +462,7 @@ private struct TopUtilityAndCandidateBar: View {
                 Text(model.developerModeEnabled && model.showTelemetryPill
                      ? model.telemetryCompactText
                      : (model.isSecureInput ? "密碼安全"
-                        : (model.developerModeEnabled ? (model.isSoftKeyV3UI ? "Taipo v3" : "Taipo v2") : "Taipo")))
+                        : (model.developerModeEnabled ? (model.modelVariantTag.isEmpty ? (model.isSoftKeyV3UI ? "Taipo v3" : "Taipo v2") : "Taipo \(model.modelVariantTag)") : "Taipo")))
                     .font(.system(size: 11.5, weight: .medium, design: model.developerModeEnabled && model.showTelemetryPill ? .monospaced : .default))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -1058,7 +1058,7 @@ private struct EnglishBoard: View {
                     .frame(width: row5.periodWidth)
                     .accessibilityIdentifier("englishPeriodKey")
 
-                    ReturnActionKey(isComposing: false, palette: palette, height: keyHeight) {
+                    ReturnActionKey(isComposing: model.isEnglishComposing, palette: palette, height: keyHeight) {
                         flusher.flushPendingCharTouches()
                         model.pressDirectReturn()
                     }
@@ -1088,7 +1088,7 @@ private struct EnglishBoard: View {
             showHomingIndicator: model.homingHapticsEnabled && IOSKeyboardHomingKey.isHomingKey(ch),
             digitHint: digitHint
         ) {
-            model.insertDirect(display, resetOneShotShift: true)
+            model.typeEnglishCharacter(display)
         }
         .frame(width: unitWidth)
         .accessibilityIdentifier("en-key-\(ch)")

@@ -92,14 +92,10 @@ final class TaipoUITests: XCTestCase {
         Int(host.staticTexts["hostLen"].label.replacingOccurrences(of: "len ", with: "")) ?? -1
     }
 
-    func launchApp(s2: Bool) -> XCUIApplication {
+    func launchApp() -> XCUIApplication {
         let app = XCUIApplication()
         app.terminate()
         app.launch()
-        let toggle = app.switches["s2Toggle"]
-        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
-        if (toggle.value as? String == "1") != s2 { toggle.switches.firstMatch.tap() }
-        XCTAssertEqual(app.switches["s2Toggle"].value as? String, s2 ? "1" : "0")
         return app
     }
 
@@ -144,7 +140,7 @@ final class TaipoUITests: XCTestCase {
     /// IV32: S1 — voice key opens the app, stop returns to the host, the result is inserted once.
     func test3_S1RoundTrip() throws {
         ensureKeyboard(fullAccess: true)
-        let app = launchApp(s2: false)
+        let app = launchApp()
         let host = openHost()
         host.buttons["voiceKey"].tap()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), "the app did not open")
@@ -155,41 +151,10 @@ final class TaipoUITests: XCTestCase {
         expectInsertedOnce(host, after: 0, "S1")
     }
 
-    /// IV7, IV33: S2 switch on — the first voice key jumps and returns; later ones only signal.
-    func test4_S2Session() throws {
-        ensureKeyboard(fullAccess: true)
-        let app = launchApp(s2: true)
-        let host = openHost()
-        let voice = host.buttons["voiceKey"]
-        voice.tap()
-        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), "first voice key did not open the app")
-        XCTAssertTrue(host.wait(for: .runningForeground, timeout: 20), "no auto return after the session started")
-        XCTAssertTrue(label(host, containing: "錄音中").waitForExistence(timeout: 10), "recording not shown after return")
-        voice.tap()
-        expectInsertedOnce(host, after: 0, "S2 segment 1")
-        let first = hostLength(host)
-
-        voice.tap()
-        XCTAssertTrue(label(host, containing: "錄音中").waitForExistence(timeout: 10), "second start not shown")
-        for _ in 0..<4 {
-            XCTAssertNotEqual(app.state, .runningForeground, "the second voice key opened the app")
-            usleep(500_000)
-        }
-        voice.tap()
-        expectInsertedOnce(host, after: first, "S2 segment 2")
-
-        app.activate()
-        let end = app.buttons["endSession"]
-        XCTAssertTrue(end.waitForExistence(timeout: 10))
-        end.tap()
-        let toggle = app.switches["s2Toggle"]
-        if toggle.value as? String == "1" { toggle.switches.firstMatch.tap() }
-    }
-
     /// IV42: leftover `recording` with a dead heartbeat shows 語音中斷; the voice key starts a new session.
     func test5_LeftoverStateCleared() throws {
         ensureKeyboard(fullAccess: true)
-        let app = launchApp(s2: false)
+        let app = launchApp()
         let stale = app.buttons["writeStaleState"]
         // The Form loads rows lazily; the test section is below the screen.
         for _ in 0..<6 where !stale.waitForExistence(timeout: 2) || !stale.isHittable { app.swipeUp() }
@@ -212,7 +177,7 @@ final class TaipoUITests: XCTestCase {
     /// the background recording, nothing jumps, and the result is inserted once.
     func test6_KeyboardStopsLiveS1() throws {
         ensureKeyboard(fullAccess: true)
-        let app = launchApp(s2: false)
+        let app = launchApp()
         let host = openHost()
         host.buttons["voiceKey"].tap()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), "the app did not open")

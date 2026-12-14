@@ -21,8 +21,13 @@ final class IOSKey2TextSmokeTests: XCTestCase {
     }
 
     func testBundledModelSubsetExcludesDesktopB4() throws {
-        let modelDir = try XCTUnwrap(IOSKey2TextEngine.bundledModelDirectory, "Bundled key2text-v2 folder missing from TaipoKey2TextCoreML.framework")
+        let modelDir = try XCTUnwrap(IOSKey2TextEngine.bundledModelDirectory, "Bundled key2text-v4 folder missing from TaipoKey2TextCoreML.framework")
+        XCTAssertEqual(modelDir.lastPathComponent, "key2text-v4")
         XCTAssertTrue(Key2TextModelFiles.missing(in: modelDir).isEmpty)
+
+        // Legacy v3.1 (key2text-v2) MUST NOT be bundled in iOS 1.0.0 (~25 MB IPA reduction).
+        let legacyDir = modelDir.deletingLastPathComponent().appendingPathComponent("key2text-v2")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: legacyDir.path), "Legacy v3.1 key2text-v2 must not be bundled in iOS 1.0.0")
 
         // Explicitly verify desktop-only SharedDecoderStepB4.mlmodelc is NOT shipped in iOS bundle.
         let b4Path = modelDir.appendingPathComponent(Key2TextModelFiles.decoderB4).path

@@ -40,7 +40,7 @@ FORBIDDEN_PHRASES = [
     "開關（打字引擎",
 ]
 PRIVATE_PHRASES_FILE = "private/release-forbidden-phrases.txt"
-PUBLIC_TEXT_FILES = ["README.md", "CHANGELOG.md", "site/index.html", "site/app.js", "NOTICE",
+PUBLIC_TEXT_FILES = ["README.md", "CHANGELOG.md", "site/index.html", "site/privacy/index.html", "site/app.js", "NOTICE",
                      "THIRD_PARTY_NOTICES.md", "MODEL_LICENSE.md", "docs/process/release-checklist.md"]
 
 # (c) file -> notices it must contain.
@@ -50,10 +50,18 @@ REQUIRED_NOTICES = {
     "NOTICE": ["Apache License, Version 2.0", "MODEL_LICENSE.md", "THIRD_PARTY_NOTICES.md",
                "Sentences from Tatoeba, https://tatoeba.org (CC BY 2.0 FR)"],
     "THIRD_PARTY_NOTICES.md": ["Sentences from Tatoeba, https://tatoeba.org (CC BY 2.0 FR)",
-                               "mlx-swift", "mlx-audio-swift", "swift-transformers"],
+                               "mlx-swift", "mlx-audio-swift", "swift-transformers",
+                               "sherpa-onnx", "ONNX Runtime", "sherpa-onnx-qwen3-asr-0.6B-int8"],
 }
 
-BEACON_SCRIPT = re.compile(r"<script[^>]*static\.cloudflareinsights\.com/beacon\.min\.js", re.I)
+BEACON_SCRIPT = re.compile(r"<script[^>]*static\.cloudflareinsights\.com/beacon\.min\.js[^>]*>", re.I)
+BEACON_TOKEN = re.compile(r'"token"\s*:\s*"([0-9a-fA-F]+)"')
+IOS_PRIVACY_MANIFESTS = ["iOS/App/PrivacyInfo.xcprivacy", "iOS/Keyboard/PrivacyInfo.xcprivacy"]
+REQUIRED_IOS_PRIVACY_APIS = {
+    "NSPrivacyAccessedAPICategoryUserDefaults": {"CA92.1", "1C8F.1"},
+    "NSPrivacyAccessedAPICategorySystemBootTime": {"35F9.1"},
+    "NSPrivacyAccessedAPICategoryFileTimestamp": {"C617.1"},
+}
 SEMVER = r"\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?"
 # "v0.1.1-beta" or "Taipo-0.1.1-beta-arm64.dmg"; \b keeps "macOS v14" style text out (needs X.Y.Z).
 VERSION_MENTION = re.compile(rf"(?<![0-9A-Za-z.])v({SEMVER})(?![0-9A-Za-z])|Taipo-({SEMVER})-arm64\.dmg")
@@ -128,6 +136,23 @@ def check_version(root: Path, errors: list) -> None:
         if found != version:
             errors.append(f"version: README.md:{line} mentions v{found}, plists say {version}")
 
+    ios_project = read(root, "iOS/project.yml", errors)
+    if ios_project:
+        ios_match = re.search(r'^\s*MARKETING_VERSION:\s*"([^"]+)"', ios_project, flags=re.M)
+        if not ios_match:
+            errors.append("version: iOS/project.yml is missing MARKETING_VERSION")
+        else:
+            ios_version = ios_match.group(1)
+            ios_headings = re.findall(rf"^## iOS ({SEMVER})", changelog, flags=re.M)
+            if not ios_headings:
+                errors.append(f"version: CHANGELOG.md has no '## iOS {ios_version}' heading")
+            elif ios_headings[0] != ios_version:
+                errors.append(f"version: first iOS CHANGELOG.md heading is iOS {ios_headings[0]}, iOS/project.yml says {ios_version}")
+            else:
+                ios_section = re.split(r"^## ", changelog.split(f"## iOS {ios_headings[0]}", 1)[1], flags=re.M)[0]
+                if not re.search(r"^\s*- \S", ios_section, flags=re.M):
+                    errors.append(f"version: CHANGELOG.md iOS {ios_headings[0]} has no entries")
+
 
 def dictionary_entries(app_js: str, lang: str) -> dict:
     """key -> string value (None when the value is not a one-line string literal)."""
@@ -168,8 +193,55 @@ def check_site(root: Path, errors: list) -> None:
         for key, value in sorted(dictionary_entries(app, lang).items()):
             if value is not None and not value.strip():
                 errors.append(f"site: i18n value for {key} is empty in {lang}")
-    if not BEACON_SCRIPT.search(strip_html_comments(html)):
+    index_beacon = BEACON_SCRIPT.search(strip_html_comments(html))
+    if not index_beacon:
         errors.append("site: active Cloudflare Web Analytics beacon <script> missing from site/index.html")
+        index_token = None
+    else:
+        tm = BEACON_TOKEN.search(index_beacon.group(0))
+        index_token = tm.group(1) if tm else None
+        if not index_token or set(index_token) == {"0"}:
+            errors.append("site: site/index.html Cloudflare beacon token is missing or invalid")
+    privacy_html = read(root, "site/privacy/index.html", errors)
+    if privacy_html:
+        privacy_beacon = BEACON_SCRIPT.search(strip_html_comments(privacy_html))
+        if not privacy_beacon:
+            errors.append("site: active Cloudflare Web Analytics beacon <script> missing from site/privacy/index.html")
+        else:
+            ptm = BEACON_TOKEN.search(privacy_beacon.group(0))
+            privacy_token = ptm.group(1) if ptm else None
+            if not privacy_token or set(privacy_token) == {"0"}:
+                errors.append("site: site/privacy/index.html Cloudflare beacon token is missing or invalid")
+            elif index_token and privacy_token != index_token:
+                errors.append("site: site/privacy/index.html Cloudflare beacon token does not match site/index.html")
+
+
+def check_ios_privacy_manifests(root: Path, errors: list) -> None:
+    for rel in IOS_PRIVACY_MANIFESTS:
+        path = root / rel
+        if not path.is_file():
+            errors.append(f"privacy: missing {rel}")
+            continue
+        try:
+            with path.open("rb") as f:
+                manifest = plistlib.load(f)
+        except Exception as exc:
+            errors.append(f"privacy: invalid plist {rel}: {exc}")
+            continue
+        if manifest.get("NSPrivacyTracking") is not False:
+            errors.append(f"privacy: {rel} must set NSPrivacyTracking = false")
+        if manifest.get("NSPrivacyCollectedDataTypes") != []:
+            errors.append(f"privacy: {rel} must declare empty NSPrivacyCollectedDataTypes")
+        accessed = manifest.get("NSPrivacyAccessedAPITypes") or []
+        by_type = {
+            entry.get("NSPrivacyAccessedAPIType"): set(entry.get("NSPrivacyAccessedAPITypeReasons") or [])
+            for entry in accessed
+            if isinstance(entry, dict)
+        }
+        for api_type, req_reasons in REQUIRED_IOS_PRIVACY_APIS.items():
+            missing = sorted(req_reasons - by_type.get(api_type, set()))
+            if missing:
+                errors.append(f"privacy: {rel} missing {api_type} reason(s): {missing}")
 
 
 def check_site_version(root: Path, errors: list) -> None:
@@ -222,6 +294,7 @@ def main() -> int:
     errors: list = []
     check_version(args.root, errors)
     check_site(args.root, errors)
+    check_ios_privacy_manifests(args.root, errors)
     check_licenses(args.root, errors)
     note = check_phrases(args.root, errors)
     if args.check_site_version:

@@ -39,6 +39,45 @@ public enum IOSKey2TextEngineState: String, Sendable, Equatable {
     }
 }
 
+/// Bundled iOS Key2Text model variant (iOS 1.0.0 ships `v4` exclusively; legacy `v3.1` removed).
+public enum IOSKey2TextModelVariant: String, CaseIterable, Equatable, Sendable {
+    case v4 = "v4"
+
+    /// Folder inside `TaipoKey2TextCoreML.framework`.
+    public var bundledFolderName: String {
+        switch self {
+        case .v4: return "key2text-v4"
+        }
+    }
+
+    /// Short tag for the Developer Mode pill.
+    public var displayTag: String { rawValue }
+
+    /// Numeric telemetry code (IV29: codes only): 4 for v4; 0 means no model loaded.
+    public var telemetryCode: Int {
+        switch self {
+        case .v4: return 4
+        }
+    }
+
+    public init?(telemetryCode: Int) {
+        switch telemetryCode {
+        case 4: self = .v4
+        default: return nil
+        }
+    }
+
+    /// Default and sole shipped iOS Key2Text model variant.
+    public static let defaultVariant: IOSKey2TextModelVariant = .v4
+
+    /// Resolves the active variant from bundled models (always `v4` when bundled; `nil` otherwise).
+    public static func resolve(stored: IOSKey2TextModelVariant?, bundled: Set<IOSKey2TextModelVariant>) -> IOSKey2TextModelVariant? {
+        if let stored, bundled.contains(stored) { return stored }
+        if bundled.contains(.v4) { return .v4 }
+        return nil
+    }
+}
+
 /// Numeric-only telemetry snapshot shared from the keyboard extension to the host app via App Group.
 /// Strictly preserves Spec 037 IV29: contains ONLY status codes, counts, latencies, and MB.
 public struct IOSKey2TextTelemetry: Equatable, Sendable {
@@ -49,6 +88,8 @@ public struct IOSKey2TextTelemetry: Equatable, Sendable {
     public var lastCandidateCount: Int
     public var supportsSoftKeyMix: Bool
     public var lastSoftKeyCount: Int
+    /// Spec 054 Behavior 4: `IOSKey2TextModelVariant.telemetryCode` of the loaded model, `0` when none.
+    public var activeVariantCode: Int
     public var updatedAt: TimeInterval
 
     public init(
@@ -59,6 +100,7 @@ public struct IOSKey2TextTelemetry: Equatable, Sendable {
         lastCandidateCount: Int = 0,
         supportsSoftKeyMix: Bool = false,
         lastSoftKeyCount: Int = 0,
+        activeVariantCode: Int = 0,
         updatedAt: TimeInterval = 0
     ) {
         self.state = state
@@ -68,6 +110,7 @@ public struct IOSKey2TextTelemetry: Equatable, Sendable {
         self.lastCandidateCount = lastCandidateCount
         self.supportsSoftKeyMix = supportsSoftKeyMix
         self.lastSoftKeyCount = max(lastSoftKeyCount, 0)
+        self.activeVariantCode = IOSKey2TextModelVariant(telemetryCode: activeVariantCode) == nil ? 0 : activeVariantCode
         self.updatedAt = updatedAt
     }
 }
@@ -197,6 +240,10 @@ public final class IOSKey2TextSettings {
         public static let developerModeEnabled = "ios.developerModeEnabled"
         /// Developer Mode A/B switch for 2D touch-slip tolerance (Key2Text v3 soft keys; defaults to `true`).
         public static let softKeyMixEnabled = "ios.key2text.softKeyMixEnabled"
+        /// Spec 054 Behavior 1: Developer Mode A/B model choice (`IOSKey2TextModelVariant.rawValue`).
+        public static let modelVariant = "ios.key2text.modelVariant"
+        /// Spec 054 Behavior 5: EN 26-key Key2Text slip rescue (defaults to `true`).
+        public static let enKey2TextEnabled = "ios.key2text.enKey2TextEnabled"
 
         public static let telemetryState = "ios.key2text.telemetry.state"
         public static let telemetryLatencyMs = "ios.key2text.telemetry.latencyMs"
@@ -205,6 +252,7 @@ public final class IOSKey2TextSettings {
         public static let telemetryCandidateCount = "ios.key2text.telemetry.candidateCount"
         public static let telemetrySupportsSoftKeyMix = "ios.key2text.telemetry.supportsSoftKeyMix"
         public static let telemetryLastSoftKeyCount = "ios.key2text.telemetry.lastSoftKeyCount"
+        public static let telemetryActiveVariantCode = "ios.key2text.telemetry.activeVariantCode"
         public static let telemetryUpdatedAt = "ios.key2text.telemetry.updatedAt"
     }
 
@@ -220,7 +268,8 @@ public final class IOSKey2TextSettings {
         set { defaults.set(newValue, forKey: Keys.key2textEnabled) }
     }
 
-    /// Spec 050 Behavior 10: default-off Developer Mode, toggled by five taps on the host app footer.
+    /// Default-off Developer / Experimental Features mode, controlled by the explicit toggle
+    /// at the bottom of iOS Settings (`開發者／實驗功能`).
     public var developerModeEnabled: Bool {
         get { defaults.object(forKey: Keys.developerModeEnabled) as? Bool ?? false }
         set { defaults.set(newValue, forKey: Keys.developerModeEnabled) }
@@ -231,6 +280,29 @@ public final class IOSKey2TextSettings {
     public var softKeyMixEnabled: Bool {
         get { defaults.object(forKey: Keys.softKeyMixEnabled) as? Bool ?? true }
         set { defaults.set(newValue, forKey: Keys.softKeyMixEnabled) }
+    }
+
+    /// Spec 054 Behavior 1: the user's stored A/B choice (`nil` when never chosen or unknown).
+    public var storedModelVariant: IOSKey2TextModelVariant? {
+        get { defaults.string(forKey: Keys.modelVariant).flatMap(IOSKey2TextModelVariant.init(rawValue:)) }
+        set {
+            if let newValue {
+                defaults.set(newValue.rawValue, forKey: Keys.modelVariant)
+            } else {
+                defaults.removeObject(forKey: Keys.modelVariant)
+            }
+        }
+    }
+
+    /// Spec 054 Behavior 1: the variant to load given which model folders are bundled.
+    public func modelVariant(bundled: Set<IOSKey2TextModelVariant>) -> IOSKey2TextModelVariant? {
+        IOSKey2TextModelVariant.resolve(stored: storedModelVariant, bundled: bundled)
+    }
+
+    /// Spec 054 Behavior 5: EN 26-key Key2Text slip rescue (defaults to `true`).
+    public var enKey2TextEnabled: Bool {
+        get { defaults.object(forKey: Keys.enKey2TextEnabled) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: Keys.enKey2TextEnabled) }
     }
 
     /// Beam search width on iOS: `1` (Greedy, default, ~22.5 MiB peak) or `2` (opt-in).
@@ -347,6 +419,7 @@ public final class IOSKey2TextSettings {
             lastCandidateCount: defaults.integer(forKey: Keys.telemetryCandidateCount),
             supportsSoftKeyMix: defaults.bool(forKey: Keys.telemetrySupportsSoftKeyMix),
             lastSoftKeyCount: max(defaults.integer(forKey: Keys.telemetryLastSoftKeyCount), 0),
+            activeVariantCode: defaults.integer(forKey: Keys.telemetryActiveVariantCode),
             updatedAt: defaults.double(forKey: Keys.telemetryUpdatedAt)
         )
     }
@@ -359,6 +432,7 @@ public final class IOSKey2TextSettings {
         defaults.set(snapshot.lastCandidateCount, forKey: Keys.telemetryCandidateCount)
         defaults.set(snapshot.supportsSoftKeyMix, forKey: Keys.telemetrySupportsSoftKeyMix)
         defaults.set(max(snapshot.lastSoftKeyCount, 0), forKey: Keys.telemetryLastSoftKeyCount)
+        defaults.set(snapshot.activeVariantCode, forKey: Keys.telemetryActiveVariantCode)
         defaults.set(snapshot.updatedAt, forKey: Keys.telemetryUpdatedAt)
     }
 }

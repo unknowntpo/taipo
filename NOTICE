@@ -14,7 +14,7 @@ The Apache License 2.0 does NOT apply to:
   All Rights Reserved. See MODEL_LICENSE.md.
 - Third-party components. This product includes data and software derived from
   third-party works, including McBopomofo (MIT), libtabe (BSD), the English
-  Speller Database / SCOWL, whisper.cpp (MIT), and Handy (MIT). They keep their
-  own licenses. See THIRD_PARTY_NOTICES.md for their copyright notices and
-  license terms.
+  Speller Database / SCOWL, whisper.cpp (MIT), Handy (MIT), sherpa-onnx (Apache-2.0),
+  and ONNX Runtime (MIT). They keep their own licenses. See THIRD_PARTY_NOTICES.md
+  for their copyright notices and license terms.
 - Sentences from Tatoeba, https://tatoeba.org (CC BY 2.0 FR).

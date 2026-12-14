@@ -154,7 +154,7 @@ public final class Decoder {
 
     /// One decoding pass at a fixed edit budget, ordered per Spec 001 B6 / Spec 003.
     private func ranked(_ input: String, previousLanguage: Language?, budget: Int, maxMissing: Int) -> [Candidate] {
-        let zhMatches = ZhMatches(tries: [lexicon.zh, userZh], keys: Array(input.utf8), budget: budget, maxMissing: maxMissing)
+        let zhMatches = ZhMatches(stores: [lexicon.zh, .trie(userZh)], keys: Array(input.utf8), budget: budget, maxMissing: maxMissing)
         let protected = trailingEnglishWord(input)
         let keepsWord: (Candidate) -> Bool = { c in
             !c.edits.contains { protected.contains($0.position) }
@@ -183,7 +183,7 @@ public final class Decoder {
         let keys = Array(buffer.utf8)
         let start = keys.lastIndex(where: Decoder.toneKeys.contains).map { $0 + 1 } ?? 0
         let syllable = keys[start...] + Array(String(key).utf8)
-        if [lexicon.zh, userZh].contains(where: { $0.node(for: syllable) != nil }) { return true }
+        if [lexicon.zh, .trie(userZh)].contains(where: { $0.node(for: syllable) != nil }) { return true }
         guard let top = decode(buffer + String(key), previousLanguage: previousLanguage).candidates.first else { return false }
         return top.language == .zh && top.edits.isEmpty && top.source != .literal
     }
@@ -270,7 +270,7 @@ public final class Decoder {
         }
         guard toneCount <= 1 else { return false }
         if let node = lexicon.zh.node(for: bytes),
-           lexicon.zh.entries(at: node).contains(where: { $0.text.count == 1 }) {
+           lexicon.zh.containsEntry(at: node, where: { $0.text.count == 1 }) {
             return true
         }
         if let node = userZh.node(for: bytes),
@@ -318,13 +318,11 @@ public final class Decoder {
         return out
     }
 
-    /// Spec 051 Behavior 3a: built on first use (the segment panel), not at launch.
-    private var characterReadings: [Character: [String]]?
-
     /// Dachen key readings of one Chinese character from the bundled lexicon, most frequent first.
+    /// Spec 051 Behavior 3a: built on first use (the segment panel), not at launch; Spec 053 MF1:
+    /// built once per lexicon and shared, not once per `Decoder`.
     public func zhuyinReadings(of character: Character) -> [String] {
-        if characterReadings == nil { characterReadings = lexicon.singleCharacterReadings() }
-        return characterReadings?[character] ?? []
+        lexicon.sharedCharacterReadings()[character] ?? []
     }
 
     /// Spec 010 / Spec 048 OD-3: clears auto-learned choices and words in memory while preserving manual entries and tombstones.
@@ -363,30 +361,30 @@ public final class Decoder {
 
     /// Per-decode memo of Zhuyin walks, shared by the Chinese and mixed DPs.
     private final class ZhMatches {
-        private var memo: [Int: [(trie: Int, match: Match)]] = [:]
-        private let tries: [Trie]
+        private var memo: [Int: [(store: Int, match: Match)]] = [:]
+        private let stores: [LexiconStore]
         private let keys: [UInt8]
         private let budget: Int
         private let maxMissing: Int
 
-        init(tries: [Trie], keys: [UInt8], budget: Int, maxMissing: Int) {
-            self.tries = tries
+        init(stores: [LexiconStore], keys: [UInt8], budget: Int, maxMissing: Int) {
+            self.stores = stores
             self.keys = keys
             self.budget = budget
             self.maxMissing = maxMissing
         }
 
-        func from(_ start: Int) -> [(trie: Int, match: Match)] {
+        func from(_ start: Int) -> [(store: Int, match: Match)] {
             if let hit = memo[start] { return hit }
-            let found = tries.indices.flatMap { t in
-                fuzzyMatches(in: tries[t], input: keys, start: start, maxEdits: budget, requireEnd: false,
+            let found = stores.indices.flatMap { t in
+                fuzzyMatches(in: stores[t], input: keys, start: start, maxEdits: budget, requireEnd: false,
                              maxMissing: maxMissing).map { (t, $0) }
             }
             memo[start] = found
             return found
         }
 
-        func trie(_ t: Int) -> Trie { tries[t] }
+        func store(_ t: Int) -> LexiconStore { stores[t] }
     }
 
     // MARK: - Zhuyin
@@ -423,19 +421,24 @@ public final class Decoder {
 
         for i in 0..<n where best[i].contains(where: { !$0.isEmpty }) {
             for (t, m) in matches.from(i) {
-                let trie = matches.trie(t)
+                let store = matches.store(t)
                 let source: Candidate.Source = t == 0 ? .lexicon : .user
                 do {
-                    let entries = trie.entries(at: m.node)
                     let cost = Decoder.penalty(m.edits)
+                    let top: Entry
                     if i == 0, m.end == n {
+                        let entries = store.entries(at: m.node)
                         for entry in entries.prefix(10) {
                             singles.append(Candidate(text: entry.text, language: .zh, edits: m.edits,
                                                      score: Double(entry.logp) - cost, source: source,
                                                      segments: [.init(text: entry.text, language: .zh, isTail: false, end: n)]))
                         }
+                        guard let first = entries.first else { continue }
+                        top = first
+                    } else {
+                        guard let first = store.firstEntry(at: m.node) else { continue }
+                        top = first
                     }
-                    guard let top = entries.first else { continue }
                     for e in 0...budget - m.edits.count {
                         for path in best[i][e] {
                             keep(Path(score: path.score + Double(top.logp) - cost,
@@ -504,15 +507,15 @@ public final class Decoder {
 
         for i in 0..<n where best[i].contains(where: { $0 != nil }) {
             for (t, m) in matches.from(i) {
-                guard let top = matches.trie(t).entries(at: m.node).first else { continue }
+                guard let top = matches.store(t).firstEntry(at: m.node) else { continue }
                 extend(i, to: m.end, .init(text: top.text, language: .zh, isTail: false, end: m.end), logp: Double(top.logp), edits: m.edits)
             }
             // English words start the input or follow a completed syllable (a tone key).
             if Decoder.isLetter(keys[i]), i == 0 || Decoder.toneKeys.contains(keys[i - 1]) {
-                for trie in [lexicon.en, userEn] {
-                    for m in fuzzyMatches(in: trie, input: lower, start: i, maxEdits: budget, requireEnd: false, maxMissing: maxMissing)
+                for store in [lexicon.en, .trie(userEn)] {
+                    for m in fuzzyMatches(in: store, input: lower, start: i, maxEdits: budget, requireEnd: false, maxMissing: maxMissing)
                     where (i..<m.end).allSatisfy({ Decoder.isLetter(keys[$0]) }) {
-                        guard let top = trie.entries(at: m.node).first, top.text.count >= 2 else { continue }
+                        guard let top = store.firstEntry(at: m.node), top.text.count >= 2 else { continue }
                         let segment = Candidate.Segment(text: top.text, language: .en, isTail: false, end: m.end)
                         extend(i, to: m.end, segment, logp: Double(top.logp), edits: m.edits)
                         if m.end < n, keys[m.end] == 32 {
@@ -574,9 +577,9 @@ public final class Decoder {
         let keys = Array(word.utf8)
         guard !keys.isEmpty, keys.allSatisfy({ (97...122).contains($0) || $0 == 39 }) else { return [] }
         var out: [Candidate] = []
-        for (trie, source) in [(lexicon.en, Candidate.Source.lexicon), (userEn, .user)] {
-            for m in fuzzyMatches(in: trie, input: keys, start: 0, maxEdits: budget, requireEnd: true, maxMissing: maxMissing) {
-                for entry in trie.entries(at: m.node) {
+        for (store, source) in [(lexicon.en, Candidate.Source.lexicon), (.trie(userEn), .user)] {
+            for m in fuzzyMatches(in: store, input: keys, start: 0, maxEdits: budget, requireEnd: true, maxMissing: maxMissing) {
+                for entry in store.entries(at: m.node) {
                     out.append(Candidate(text: entry.text, language: .en, edits: m.edits,
                                          score: Double(entry.logp) - Decoder.penalty(m.edits), source: source))
                 }

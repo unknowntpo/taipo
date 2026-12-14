@@ -25,12 +25,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var code: VoiceStateCode = .idle
     @Published private(set) var returnStatus: ReturnStatus = .none
     @Published private(set) var isRecording = false
+    /// Item #170 Pure S2: the microphone is warm in background standby (zero PiP).
     @Published private(set) var s2Active = false
     @Published private(set) var previewText = ""
     @Published private(set) var audioLevel: Double = 0
-    @Published private(set) var isPiPActive = false
-    @Published private(set) var isPiPPossible = false
-    @Published private(set) var isPiPArmed = false
     @Published private(set) var isVoiceModelReady = false
     /// IV29: the last 10 status lines (codes, session IDs, numbers), never text.
     @Published private(set) var debugLines: [String] = []
@@ -40,6 +38,8 @@ final class AppModel: ObservableObject {
     @Published var key2TextEnabled: Bool { didSet { key2TextSettings.key2textEnabled = key2TextEnabled } }
     @Published var softKeyMixEnabled: Bool { didSet { key2TextSettings.softKeyMixEnabled = softKeyMixEnabled } }
     @Published var key2TextBeamSize: Int { didSet { key2TextSettings.key2textBeamSize = key2TextBeamSize } }
+    /// EN 26-key Key2Text slip rescue toggle (iOS 1.0.0 ships sole Key2Text v4 model).
+    @Published var enKey2TextEnabled: Bool { didSet { key2TextSettings.enKey2TextEnabled = enKey2TextEnabled } }
     @Published var hapticsEnabled: Bool { didSet { key2TextSettings.hapticsEnabled = hapticsEnabled } }
     @Published var homingHapticsEnabled: Bool { didSet { key2TextSettings.homingHapticsEnabled = homingHapticsEnabled } }
     @Published var keycapLegendMode: IOSKeycapLegendMode { didSet { key2TextSettings.keycapLegendMode = keycapLegendMode } }
@@ -56,110 +56,74 @@ final class AppModel: ObservableObject {
         key2TextTelemetry.supportsSoftKeyMix || bundledSupportsSoftKeyMix
     }
 
-    /// Spec 050 Behavior 10: default-off Developer Mode, toggled by five taps on the footer version.
+    /// Default-off Developer / Experimental Features mode, controlled by the explicit toggle
+    /// at the bottom of iOS Settings (`開發者／實驗功能`).
     @Published var developerModeEnabled: Bool { didSet { key2TextSettings.developerModeEnabled = developerModeEnabled } }
-    private var developerTapCounter = DeveloperModeTapCounter()
-
-    func tapVersion() {
-        if developerTapCounter.registerTap(now: ProcessInfo.processInfo.systemUptime) { developerModeEnabled.toggle() }
-    }
 
     var appVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
     }
 
     @Published var returnChoice: ReturnChoice { didSet { settings.returnChoice = returnChoice } }
+
+    /// Item #170 / OD19: 「跨 App 免跳轉語音待命」 (default ON). OFF ends a live session and releases the mic.
     @Published var s2Enabled: Bool {
         didSet {
             settings.s2Enabled = s2Enabled
-            if !s2Enabled {
-                pipManager.setArmed(false)
-                pipManager.stopPictureInPicture()
-            }
-            controller.s2SwitchChanged(enabled: s2Enabled)  // OD19
+            controller.s2SwitchChanged(enabled: s2Enabled)
             sync()
         }
     }
-    @Published var pipEnabled: Bool {
-        didSet {
-            settings.pipEnabled = pipEnabled
-            guard !suppressPiPToggleSideEffect else { return }
-            if pipEnabled {
-                armAndStartPiP(startImmediately: false)
-            } else {
-                stopPiPStandby()
-            }
-        }
-    }
 
-    let settings = VoiceSettings(defaults: AppGroup.defaults)
-    let key2TextSettings = IOSKey2TextSettings(defaults: AppGroup.defaults)
-    let pipManager = VoicePiPManager()
-    let voiceModelManager = IOSQwen3ASRModelManager()
-    private var suppressPiPToggleSideEffect = false
-    private let notifier = DarwinNotifier()
-    #if TAIPO_UITEST
-    private let transcriber = SenseVoiceTranscriber()
-    #else
-    private let transcriber: Qwen3ASRTranscriber
-    #endif
+    let settings: TaipoVoiceIPC.VoiceSettings
+    let key2TextSettings: IOSKey2TextSettings
+    let voiceModelManager: IOSQwen3ASRModelManager
+    private let notifier: VoiceNotifier
+    private let transcriber: any UnloadableVoiceTranscriber
     private var controller: VoiceSessionController!
     private var timer: Timer?
     private var livePreviewTimer: Timer?
     private var modelStateCancellable: AnyCancellable?
+    private var interruptionObserver: NSObjectProtocol?
 
-    init() {
-        // The return-target picker was removed from the host UI; pin the choice to
-        // .off so an older persisted value (e.g. .notes) cannot stay stuck.
-        returnChoice = .off
-        settings.returnChoice = .off
-        s2Enabled = settings.s2Enabled
-        pipEnabled = settings.pipEnabled
-        key2TextEnabled = key2TextSettings.key2textEnabled
-        softKeyMixEnabled = key2TextSettings.softKeyMixEnabled
-        key2TextBeamSize = key2TextSettings.key2textBeamSize
-        hapticsEnabled = key2TextSettings.hapticsEnabled
-        homingHapticsEnabled = key2TextSettings.homingHapticsEnabled
-        keycapLegendMode = key2TextSettings.keycapLegendMode
-        invisibleTouchEnabled = key2TextSettings.invisibleTouchEnabled
-        invisibleTouchRescueCount = key2TextSettings.invisibleTouchRescueCount
-        gripCalibrationEnabled = key2TextSettings.gripCalibrationEnabled
-        gripCalibrationSnapshot = key2TextSettings.readGripCalibrationSnapshot()
-        bundledModelSizeMiB = IOSKey2TextEngine.bundledModelSizeMiB()
-        bundledSupportsSoftKeyMix = IOSKey2TextEngine.bundledModelDeclaresSoftKeyMix()
-        key2TextTelemetry = key2TextSettings.readTelemetry()
-        developerModeEnabled = key2TextSettings.developerModeEnabled
-
+    convenience init() {
+        let defaults = AppGroup.defaults
+        let voiceSettings = TaipoVoiceIPC.VoiceSettings(defaults: defaults)
+        let k2tSettings = IOSKey2TextSettings(defaults: defaults)
+        let notifier = DarwinNotifier()
+        let modelManager = IOSQwen3ASRModelManager()
         #if TAIPO_UITEST
-        isVoiceModelReady = true
+        let transcriber: any UnloadableVoiceTranscriber = SenseVoiceTranscriber()
         let recorder: VoiceAudioRecorder = CorpusRecorder()
         let resolver: ReturnTargetResolver = TestHostReturnTargetResolver()
         let requestMicrophone: (@escaping (Bool) -> Void) -> Void = { $0(true) }
         #else
-        transcriber = Qwen3ASRTranscriber(modelDirectory: voiceModelManager.modelDirectory, requireVerifiedMarker: true)
-        isVoiceModelReady = voiceModelManager.isModelReady
+        let transcriber = Qwen3ASRTranscriber(modelDirectory: modelManager.modelDirectory, requireVerifiedMarker: true)
         let recorder: VoiceAudioRecorder = MicRecorder()
-        let resolver: ReturnTargetResolver = ChosenReturnTargetResolver(settings: settings)
+        let resolver: ReturnTargetResolver = ChosenReturnTargetResolver(settings: voiceSettings)
         let requestMicrophone: (@escaping (Bool) -> Void) -> Void = MicRecorder.requestPermission
         #endif
-        // Spec 030 Z13: zh-TW output fails closed. Without OpenCC every result is `empty`, never simplified.
         let converter = try? OpenCCConverter.bundled()
         let postProcess = VoicePostProcess.compose(
             s2twp: { text in converter.map { $0.convert(text, script: .traditionalTW) } ?? "" },
             clean: FillerFilter.clean)
-        let settings = self.settings
-        let pipManager = self.pipManager
-        let activeTranscriber = self.transcriber
-        controller = VoiceSessionController(environment: VoiceAppEnvironment(
-            store: AppGroup.store, recorder: recorder, transcriber: activeTranscriber, postProcess: postProcess,
-            now: { Date().timeIntervalSince1970 }, notifier: notifier, resolver: resolver,
+        self.init(
+            settings: voiceSettings,
+            key2TextSettings: k2tSettings,
+            modelManager: modelManager,
+            store: AppGroup.store,
+            recorder: recorder,
+            transcriber: transcriber,
+            postProcess: postProcess,
+            now: { Date().timeIntervalSince1970 },
+            notifier: notifier,
+            resolver: resolver,
             open: { url, done in UIApplication.shared.open(url, options: [:]) { done($0) } },
-            s2Enabled: { settings.s2Enabled }, requestMicrophone: requestMicrophone,
-            log: { [weak self] line in self?.record(line) },
-            unloadModel: { [activeTranscriber] in activeTranscriber.unload() },
+            requestMicrophone: requestMicrophone,
             isForeground: { UIApplication.shared.applicationState != .background },
             beginBackgroundTask: BackgroundTask.begin,
-            isPiPActive: { pipManager.isPiPActive || pipManager.isArmed }))
+            startTimers: true
+        )
         #if !TAIPO_UITEST
         transcriber.onMetrics = { [weak self] loadMs, decodeMs, footprintMB in
             if let loadMs {
@@ -169,10 +133,78 @@ final class AppModel: ObservableObject {
             }
         }
         #endif
+    }
+
+    init(
+        settings: TaipoVoiceIPC.VoiceSettings,
+        key2TextSettings: IOSKey2TextSettings,
+        modelManager: IOSQwen3ASRModelManager? = nil,
+        store: VoiceStore?,
+        recorder: VoiceAudioRecorder,
+        transcriber: any UnloadableVoiceTranscriber,
+        postProcess: @escaping (String) -> String = { $0 },
+        now: @escaping () -> Double = { Date().timeIntervalSince1970 },
+        notifier: VoiceNotifier,
+        resolver: ReturnTargetResolver,
+        open: @escaping (URL, @escaping (Bool) -> Void) -> Void = { _, done in done(false) },
+        requestMicrophone: @escaping (@escaping (Bool) -> Void) -> Void = { $0(true) },
+        isForeground: @escaping () -> Bool = { true },
+        beginBackgroundTask: @escaping () -> (() -> Void) = { {} },
+        startTimers: Bool = false
+    ) {
+        self.settings = settings
+        self.key2TextSettings = key2TextSettings
+        self.voiceModelManager = modelManager ?? IOSQwen3ASRModelManager()
+        self.notifier = notifier
+        self.transcriber = transcriber
+        // Item #170 Pure S2 background standby via UIBackgroundModes: [audio] (zero PiP): the 1st 「說」
+        // jumps here once; for 10 min (2 min idle) later taps in any App record in place.
+        returnChoice = .off
+        settings.returnChoice = .off
+        settings.pipEnabled = false
+        settings.restoreS2DefaultOnce()
+        s2Enabled = settings.s2Enabled
+        key2TextEnabled = key2TextSettings.key2textEnabled
+        softKeyMixEnabled = key2TextSettings.softKeyMixEnabled
+        key2TextBeamSize = key2TextSettings.key2textBeamSize
+        enKey2TextEnabled = key2TextSettings.enKey2TextEnabled
+        hapticsEnabled = key2TextSettings.hapticsEnabled
+        homingHapticsEnabled = key2TextSettings.homingHapticsEnabled
+        keycapLegendMode = key2TextSettings.keycapLegendMode
+        invisibleTouchEnabled = key2TextSettings.invisibleTouchEnabled
+        invisibleTouchRescueCount = key2TextSettings.invisibleTouchRescueCount
+        gripCalibrationEnabled = key2TextSettings.gripCalibrationEnabled
+        gripCalibrationSnapshot = key2TextSettings.readGripCalibrationSnapshot()
+        bundledModelSizeMiB = IOSKey2TextEngine.bundledModelSizeMiB()
+        bundledSupportsSoftKeyMix = IOSKey2TextEngine.bundledModelDeclaresSoftKeyMix(directory: IOSKey2TextEngine.bundledModelDirectory)
+        key2TextTelemetry = key2TextSettings.readTelemetry()
+        developerModeEnabled = key2TextSettings.developerModeEnabled
+
+        #if TAIPO_UITEST
+        isVoiceModelReady = true
+        #else
+        isVoiceModelReady = voiceModelManager.isModelReady
+        #endif
+
+        let activeTranscriber = self.transcriber
+        controller = VoiceSessionController(environment: VoiceAppEnvironment(
+            store: store, recorder: recorder, transcriber: activeTranscriber, postProcess: postProcess,
+            now: now, notifier: notifier, resolver: resolver,
+            open: open,
+            s2Enabled: { settings.s2Enabled }, requestMicrophone: requestMicrophone,
+            log: { [weak self] line in self?.record(line) },
+            unloadModel: { [activeTranscriber] in activeTranscriber.unload() },
+            isForeground: isForeground,
+            beginBackgroundTask: beginBackgroundTask,
+            isPiPActive: { false }))
+        // S2 segments keep the mic warm; S1 (S2 off) releases AVAudioSession on every stop.
+        if let micRecorder = recorder as? MicRecorder, let sessionController = controller {
+            micRecorder.holdsSessionAfterStop = { [weak sessionController] in sessionController?.s2Active ?? false }
+        }
+
         voiceModelManager.onLog = { [weak self] line in self?.record(line) }
         voiceModelManager.onBeforeDelete = { [weak self] in
             guard let self else { return }
-            self.stopPiPStandby()
             self.transcriber.unload()
         }
         modelStateCancellable = voiceModelManager.$state.sink { [weak self] newState in
@@ -187,88 +219,59 @@ final class AppModel: ObservableObject {
             }
             #endif
         }
-        pipManager.onLog = { [weak self] line in self?.record(line) }
-        pipManager.onStatusChanged = { [weak self] in self?.syncPiPState() }
-        pipManager.onPiPStopped = { [weak self] in
-            guard let self else { return }
-            self.controller.endS2Session()
-            self.sync()
-        }
-        pipManager.onToggleRecording = { [weak self] in
-            guard let self else { return }
-            if self.controller.recordingSession != nil {
-                self.controller.stopTapped()
-                self.sync()
+        if let darwinNotifier = notifier as? DarwinNotifier {
+            darwinNotifier.observe(.commandReady) { [weak self] in
+                self?.commandReady(inForeground: isForeground())
             }
         }
-        notifier.observe(.commandReady) { [weak self] in
-            self?.controller.commandSignal(inForeground: UIApplication.shared.applicationState == .active)
-            self?.sync()
-        }
-        NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil,
-                                               queue: .main) { [weak self] note in
-            let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
-            guard raw == AVAudioSession.InterruptionType.began.rawValue else { return }
-            MainActor.assumeIsolated { self?.controller.interrupted(); self?.sync() }
-        }
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.controller.tick(); self?.sync() }
+        if startTimers {
+            interruptionObserver = NotificationCenter.default.addObserver(
+                forName: AVAudioSession.interruptionNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] note in
+                let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+                guard raw == AVAudioSession.InterruptionType.began.rawValue else { return }
+                MainActor.assumeIsolated { self?.controller.interrupted(); self?.sync() }
+            }
+            timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.tick() }
+            }
         }
         sync()
     }
 
+    deinit {
+        timer?.invalidate()
+        livePreviewTimer?.invalidate()
+        if let interruptionObserver {
+            NotificationCenter.default.removeObserver(interruptionObserver)
+        }
+    }
+
     func open(_ url: URL) {
-        controller.handle(url: url, inForeground: UIApplication.shared.applicationState != .background)
+        open(url, inForeground: UIApplication.shared.applicationState != .background)
+    }
+
+    func open(_ url: URL, inForeground: Bool) {
+        controller.handle(url: url, inForeground: inForeground)
         sync()
     }
 
     func stop() { controller.stopTapped(); sync() }
     func cancel() { controller.cancelTapped(); sync() }
-    func endSession() {
-        pipManager.setArmed(false)
-        pipManager.stopPictureInPicture()
-        controller.endS2Session()
+    /// 1 s heartbeat: recording/S2 heartbeats and the S2 120 s idle / 600 s maximum limits.
+    func tick() { controller.tick(); sync() }
+
+    /// 「結束語音待命」: ends the S2 session and releases the microphone now.
+    func endSession() { controller.endS2Session(); sync() }
+
+    /// The keyboard wrote `command.json` (S2 `.start`, `.stop`, `.cancel`).
+    func commandReady(inForeground: Bool) {
+        controller.commandSignal(inForeground: inForeground)
         sync()
     }
 
-    func armAndStartPiP(startImmediately: Bool = true) {
-        guard isVoiceModelReady else {
-            if pipEnabled {
-                suppressPiPToggleSideEffect = true
-                pipEnabled = false
-                suppressPiPToggleSideEffect = false
-            }
-            return
-        }
-        if !pipEnabled {
-            suppressPiPToggleSideEffect = true
-            pipEnabled = true
-            suppressPiPToggleSideEffect = false
-        }
-        if !s2Enabled {
-            s2Enabled = true
-        }
-        controller.ensureStandbyS2ForPiP { [weak self] ready in
-            guard let self else { return }
-            guard ready else {
-                self.pipManager.setArmed(false)
-                self.sync()
-                return
-            }
-            self.pipManager.setArmed(true)
-            self.sync()
-            if startImmediately {
-                self.pipManager.startPictureInPicture()
-            }
-        }
-    }
-
-    func stopPiPStandby() {
-        pipManager.setArmed(false)
-        pipManager.stopPictureInPicture()
-        controller.endS2Session()
-        sync()
-    }
     func resetInvisibleTouchRescueCount() {
         key2TextSettings.resetInvisibleTouchRescueCount()
         invisibleTouchRescueCount = 0
@@ -284,6 +287,10 @@ final class AppModel: ObservableObject {
             controller.clearTransientPreview()
             transcriber.unload()
             sync()
+        } else {
+            // Keep the active recording or the S2 standby heartbeat alive across App switches.
+            controller.tick()
+            sync()
         }
     }
 
@@ -295,36 +302,11 @@ final class AppModel: ObservableObject {
         s2Active = controller.s2Active
         previewText = controller.latestPreviewText
         audioLevel = controller.latestAudioLevel
-        if !controller.s2Active && pipManager.isArmed {
-            pipManager.setArmed(false)
-            pipManager.stopPictureInPicture()
-        }
-        syncPiPState()
         updateLivePreviewTimer()
         footprint = physFootprintMB()
         key2TextTelemetry = key2TextSettings.readTelemetry()
         invisibleTouchRescueCount = key2TextSettings.invisibleTouchRescueCount
         gripCalibrationSnapshot = key2TextSettings.readGripCalibrationSnapshot()
-    }
-
-    private func syncPiPState() {
-        isPiPActive = pipManager.isPiPActive
-        isPiPPossible = pipManager.isPiPPossible
-        isPiPArmed = pipManager.isArmed
-        updatePiPVisualState()
-    }
-
-    private func updatePiPVisualState() {
-        if controller.recordingSession != nil {
-            let elapsed = Int(controller.recordingElapsedSeconds)
-            pipManager.updateVisualState(.recording(level: controller.latestAudioLevel, elapsedSeconds: elapsed))
-        } else if controller.lastCode == .recognizing {
-            pipManager.updateVisualState(.recognizing)
-        } else if controller.s2Active && (pipManager.isArmed || pipManager.isPiPActive) {
-            pipManager.updateVisualState(.standby)
-        } else {
-            pipManager.updateVisualState(.inactive)
-        }
     }
 
     private func updateLivePreviewTimer() {
@@ -342,7 +324,6 @@ final class AppModel: ObservableObject {
                     self.controller.publishAudioLevel()
                     self.previewText = self.controller.latestPreviewText
                     self.audioLevel = self.controller.latestAudioLevel
-                    self.updatePiPVisualState()
                 }
             }
         } else {
@@ -397,6 +378,8 @@ struct MainView: View {
     @StateObject private var sandboxStore = TouchCovSandboxStore()
     @State private var draft = ""
     @State private var showCalibrationSandbox = false
+    @State private var showTouchProfilingSandbox = false
+    @State private var showThirdPartyNotices = false
 
     private static let tryoutPhrases: [(category: String, phrase: String, note: String)] = [
         ("脆上日常＆中英混打", "剛剛滑 Threads 看到這個笑死", "免切鍵盤直接出大寫 Threads"),
@@ -418,14 +401,12 @@ struct MainView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if model.s2Active && model.returnChoice == .off {
+                if model.s2Active {
                     HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: (model.isPiPArmed || model.isPiPActive) ? "pip.fill" : "arrow.up.left.circle.fill")
+                        Image(systemName: "mic.circle.fill")
                             .font(.title3)
                             .foregroundStyle(.white)
-                        Text((model.isPiPArmed || model.isPiPActive)
-                             ? "↖ 語音小窗已就緒！切回其他 App 會自動縮成邊緣小窗，隨時按「說」不用跳轉"
-                             : "↖ 麥克風已就緒！點左上角 ◀ 返回原本 App，接下來 10 分鐘原地按「說」不用跳轉")
+                        Text("麥克風已就緒：直接從底部左滑回原 App，接下來 10 分鐘（閒置 2 分鐘自動關麥）跨 App 按『說』免跳轉")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.white)
                             .fixedSize(horizontal: false, vertical: true)
@@ -433,18 +414,12 @@ struct MainView: View {
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 12)
-                    .background(
-                        LinearGradient(
-                            colors: [Color.accentColor, Color.blue.opacity(0.85)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .accessibilityIdentifier("s2ManualReturnBanner")
+                    .background(Color.accentColor)
+                    .accessibilityIdentifier("s2StandbyBanner")
                 }
 
                 Form {
-                    if model.isRecording || model.returnStatus == .manualReturn || model.s2Active {
+                    if model.isRecording || model.code == .recognizing || model.returnStatus == .manualReturn || model.s2Active {
                         Section("語音進行中") {
                             Text(statusText).accessibilityIdentifier("voiceStatus")
                             if model.isRecording && !model.previewText.isEmpty {
@@ -466,11 +441,22 @@ struct MainView: View {
                                         .accessibilityIdentifier("cancelButton")
                                 }
                             }
-                            if model.returnStatus == .manualReturn {
-                                Text("請點左上角返回").foregroundStyle(.orange).accessibilityIdentifier("manualReturn")
-                            }
+                            Label(recordingHint, systemImage: "arrow.uturn.backward.circle")
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(model.returnStatus == .manualReturn ? .orange : .secondary)
+                                .accessibilityIdentifier("manualReturn")
                             if model.s2Active {
-                                Button("結束錄音段落") { model.endSession() }.accessibilityIdentifier("endSession")
+                                Button(role: .destructive) {
+                                    model.endSession()
+                                } label: {
+                                    Label("結束語音待命", systemImage: "mic.slash.fill")
+                                        .font(.headline)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 4)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(.red)
+                                .accessibilityIdentifier("endSession")
                             }
                         }
                     }
@@ -626,75 +612,66 @@ struct MainView: View {
 
                 Qwen3ASRModelCardSection(manager: model.voiceModelManager, developerMode: showsDeveloper)
 
-                    Section("語音小窗（畫中畫）") {
-                        VoicePiPPreviewView(hostView: model.pipManager.hostView)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 84)
-                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                    .stroke(Color.primary.opacity(0.08), lineWidth: 1)
-                            )
-                            .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 8, trailing: 16))
-                            .accessibilityIdentifier("pipPreviewCard")
-
-                        if model.isPiPArmed || model.isPiPActive {
-                            Button(role: .destructive) {
-                                model.stopPiPStandby()
-                            } label: {
-                                Label("結束畫中畫常駐", systemImage: "pip.exit")
-                                    .font(.headline)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 4)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .tint(.red)
-                            .accessibilityIdentifier("pipStandbyButton")
-                        } else {
-                            Button {
-                                model.armAndStartPiP(startImmediately: true)
-                            } label: {
-                                Label("啟動畫中畫常駐", systemImage: "pip.enter")
-                                    .font(.headline)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 4)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(!model.isVoiceModelReady)
-                            .accessibilityIdentifier("pipStandbyButton")
-                        }
-
-                        if !model.isVoiceModelReady {
-                            Label("請先下載上方的離線語音模型，再啟動畫中畫常駐。", systemImage: "info.circle")
-                                .font(.footnote)
-                                .foregroundStyle(.orange)
-                                .accessibilityIdentifier("pipNeedsModelHint")
-                        }
-
-                        Toggle("切出 App 時自動進入畫中畫", isOn: $model.pipEnabled)
-                            .disabled(!model.isVoiceModelReady)
-                            .accessibilityIdentifier("pipToggle")
-
-                        Text("切到其他 App 時縮成可藏在螢幕邊緣的小窗，隨時在鍵盤按「說」不用跳轉；滑掉小窗即關閉麥克風。")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-
+                Section {
+                    Toggle("跨 App 免跳轉語音待命", isOn: $model.s2Enabled)
+                        .accessibilityIdentifier("s2Toggle")
+                } header: {
+                    Text("語音輸入")
+                } footer: {
+                    Text("第一次按『說』喚醒麥克風後，10 分鐘內（閒置 2 分鐘自動關閉）在各 App 原地按『說』直接講話，不再每次跳回 Taipo。")
+                }
 
                 if showsDeveloper || model.code != .idle,
-                   !(model.isRecording || model.returnStatus == .manualReturn || model.s2Active) {
+                   !(model.isRecording || model.code == .recognizing || model.returnStatus == .manualReturn || model.s2Active) {
                     Section("語音狀態") {
                         Text(statusText).accessibilityIdentifier("voiceStatus")
                     }
                 }
 
+                Section {
+                    Toggle("開發者／實驗功能", isOn: $model.developerModeEnabled)
+                        .tint(.orange)
+                        .accessibilityIdentifier("developerModeToggle")
+                } header: {
+                    Text("開發者／實驗功能")
+                } footer: {
+                    Text("開啟後顯示觸控落點分析、記憶體取樣與進階除錯選項，預設關閉。")
+                }
+
                 if showsDeveloper {
+                    Section {
+                        Button {
+                            showTouchProfilingSandbox = true
+                        } label: {
+                            Label("開啟觸控落點分析（自由盲打＋紅點疊圖）", systemImage: "scope")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .accessibilityIdentifier("openTouchProfilingSandboxButton")
+                    } header: {
+                        Text("觸控落點分析（主 App 試打區限定）")
+                    } footer: {
+                        Text("僅記錄你在此測試區手動錄製的觸控與解碼資料，系統鍵盤絕不記錄。支援即時注音／英文盲打、紅點偏移疊圖與一鍵匯出 JSON。")
+                    }
+
                     Section("開發者模式") {
-                        Toggle("開發者模式", isOn: $model.developerModeEnabled)
-                            .tint(.orange)
-                            .accessibilityIdentifier("developerModeToggle")
-                        Toggle(model.isSoftKeyV3UI ? "啟用 Key2Text v3 整句模型" : "啟用 Key2Text v2.0 整句模型", isOn: $model.key2TextEnabled)
+                        Toggle("啟用 Key2Text 整句模型", isOn: $model.key2TextEnabled)
                             .accessibilityIdentifier("key2TextToggle")
+                        HStack {
+                            Text("目前載入模型")
+                            Spacer()
+                            Text(IOSKey2TextModelVariant(telemetryCode: model.key2TextTelemetry.activeVariantCode)?.displayTag ?? "未載入")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .accessibilityIdentifier("activeModelVariantLabel")
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Toggle("EN 26 鍵 AI 容錯", isOn: $model.enKey2TextEnabled)
+                                .accessibilityIdentifier("enKey2TextToggle")
+                            Text("英文鍵盤整句組字，Return 送出修正結果；密碼欄永遠直接輸入")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        .disabled(!model.key2TextEnabled)
                         // Spec 050 Behavior 11: the switch lives in 試打體驗區; this row is status only.
                         HStack {
                             Text("AI 手滑容錯（軟鍵混合）")
@@ -714,7 +691,7 @@ struct MainView: View {
                             Text("內建模型")
                             Spacer()
                             if let size = model.bundledModelSizeMiB {
-                                Text(String(format: "已內建（%.2f MiB）", size))
+                                Text(String(format: "v4 已內建（%.2f MiB）", size))
                                     .font(.caption.monospacedDigit())
                                     .foregroundStyle(.secondary)
                             } else {
@@ -779,11 +756,6 @@ struct MainView: View {
                         }
                     }
 
-                    Section("錄音段落（S2，測試中）") {
-                        Toggle("返回後繼續錄音段落", isOn: $model.s2Enabled).accessibilityIdentifier("s2Toggle")
-                        Text("預設開啟。啟動一次後 10 分鐘內在任何 App 原地錄音免跳轉。").font(.footnote).foregroundStyle(.secondary)
-                    }
-
                     Section {
                         HStack {
                             Text("已採樣筆數")
@@ -830,6 +802,26 @@ struct MainView: View {
                             Text(line).font(.caption2.monospaced())
                         }
                     }
+
+                    MemoryFlightRecorderSection()
+                }
+
+                Section("隱私與授權") {
+                    if let privacyURL = URL(string: "https://taipo.dev/privacy") {
+                        Link(destination: privacyURL) {
+                            Label("隱私權政策（taipo.dev/privacy）", systemImage: "hand.raised.fill")
+                        }
+                        .accessibilityIdentifier("privacyPolicyLink")
+                    }
+                    Button {
+                        showThirdPartyNotices = true
+                    } label: {
+                        Label("第三方開源授權", systemImage: "doc.text")
+                    }
+                    .accessibilityIdentifier("thirdPartyNoticesButton")
+                    Text("App 原始碼採用 Apache-2.0；內建模型權重另有授權。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
 
                 Section {
@@ -838,8 +830,6 @@ struct MainView: View {
                         Text("Taipo iOS v\(model.appVersion)")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
-                            .contentShape(Rectangle())
-                            .onTapGesture { model.tapVersion() }
                             .accessibilityIdentifier("versionFooter")
                         if model.developerModeEnabled {
                             Text("開發者模式")
@@ -857,6 +847,12 @@ struct MainView: View {
             .navigationTitle("Taipo")
             .sheet(isPresented: $showCalibrationSandbox) {
                 TouchCalibrationSandboxSheet(store: sandboxStore)
+            }
+            .fullScreenCover(isPresented: $showTouchProfilingSandbox) {
+                TouchProfilingSandboxSheet()
+            }
+            .sheet(isPresented: $showThirdPartyNotices) {
+                ThirdPartyNoticesSheet()
             }
         }
     }
@@ -879,6 +875,18 @@ struct MainView: View {
         return "\(signed(dxPct)), \(signed(dyPct))（\(count) 次）"
     }
 
+    /// Never misleads: S2 standby keeps the mic warm between segments; S2 off is one jump per 「說」.
+    private var recordingHint: String {
+        if model.s2Active {
+            return model.isRecording
+                ? "錄音中可直接切回原 App 繼續講，說完按鍵盤「停」自動上字；之後在各 App 按「說」免跳轉"
+                : "待命中：在任何 App 的 Taipo 鍵盤按「說」直接開始講，不會跳回 Taipo"
+        }
+        return model.s2Enabled
+            ? "錄音中可直接切回原 App 繼續講，說完按鍵盤「停」自動上字"
+            : "錄音中可直接切回原 App 繼續講，說完按鍵盤「停」自動上字；免跳轉待命已關閉，下次按「說」會再跳回 Taipo"
+    }
+
     private var statusText: String {
         switch model.code {
         case .idle: "閒置"
@@ -893,6 +901,140 @@ struct MainView: View {
         case .tooShort: "錄音太短"
         case .containerUnavailable: "共用容器無法使用"
         }
+    }
+}
+
+// MARK: - Third-Party Open-Source Notices Sheet (Offline Bundled THIRD_PARTY_NOTICES.md)
+
+private struct ThirdPartyNoticesSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    private static let fallbackGitHubURL = URL(
+        string: "https://github.com/unknowntpo/taipo/blob/main/THIRD_PARTY_NOTICES.md"
+    )
+
+    private static var bundledNoticesText: String? {
+        guard let url = Bundle.main.url(forResource: "THIRD_PARTY_NOTICES", withExtension: "md"),
+              let text = try? String(contentsOf: url, encoding: .utf8),
+              !text.isEmpty else {
+            return nil
+        }
+        return text
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("App 原始碼採用 Apache-2.0；內建模型權重另有授權。以下為本 App 使用的第三方開源元件與語料授權清單：")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+
+                    if let notices = Self.bundledNoticesText {
+                        Text(notices)
+                            .font(.system(.caption, design: .monospaced))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityIdentifier("thirdPartyNoticesContent")
+                    } else {
+                        Text("無法讀取內建授權檔案，請透過下方連結檢視線上完整版本。")
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    }
+
+                    if let url = Self.fallbackGitHubURL {
+                        Link(destination: url) {
+                            Label("在 GitHub 檢視最新 THIRD_PARTY_NOTICES.md", systemImage: "safari")
+                                .font(.footnote.weight(.semibold))
+                        }
+                        .padding(.top, 4)
+                    }
+                }
+                .padding()
+            }
+            .navigationTitle("第三方開源授權")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                        .accessibilityIdentifier("thirdPartyNoticesDoneButton")
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Spec 053 Memory Flight Recorder (Developer Mode only)
+
+/// Spec 053 Behavior 4: the keyboard's offline memory flight recorder, read from the App Group.
+/// Numbers and enum codes only; this view never records, it only reads, copies, and clears.
+private struct MemoryFlightRecorderSection: View {
+    @State private var entries: [IOSMemoryFlightEntry] = []
+    @State private var copied = false
+    private let recorder = IOSMemoryFlightRecorder(
+        fileURL: IOSMemoryFlightRecorder.defaultFileURL, isEnabled: { false })
+
+    private var build: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+    }
+
+    var body: some View {
+        let summary = IOSMemoryFlightSummary(entries)
+        Section {
+            if let latest = summary.latest {
+                let peak = summary.peak ?? latest
+                Text(String(format: "Peak %.1f MB（ledger %.1f）· 目前 %.1f MB",
+                            peak.snapshot.physFootprintMB, summary.maxLedgerPeakMB,
+                            latest.snapshot.physFootprintMB))
+                    .font(.caption.monospacedDigit())
+                    .accessibilityIdentifier("flightRecorderPeakLabel")
+                Text(String(format: "Peak 時 Internal %.1f · External/CoreML %.1f · Compressed %.1f MB",
+                            peak.snapshot.internalMB, peak.snapshot.externalMB, peak.snapshot.compressedMB))
+                    .font(.caption2.monospacedDigit())
+                Text("liveVC \(latest.liveVC) / totalVCInits \(latest.totalVCInits) · liveModels \(latest.liveModels) · totalDecodes \(latest.totalDecodes)")
+                    .font(.caption2.monospacedDigit())
+                Text("PID 變化次數（推估重啟/Jetsam）：\(summary.pidChanges) · 共 \(summary.count) 筆")
+                    .font(.caption2.monospacedDigit())
+                    .accessibilityIdentifier("flightRecorderPidChangesLabel")
+                Text(IOSMemoryFlightSummary.columns).font(.system(size: 9, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                ForEach(Array(entries.suffix(8).enumerated()), id: \.offset) { _, entry in
+                    Text(IOSMemoryFlightSummary.row(entry)).font(.system(size: 9, design: .monospaced))
+                }
+            } else {
+                Text("尚無紀錄。開著開發者模式使用 Taipo 鍵盤後回來看。").font(.footnote).foregroundStyle(.secondary)
+            }
+            HStack {
+                Button(copied ? "已複製" : "複製診斷報告") {
+                    UIPasteboard.general.string = IOSMemoryFlightSummary.report(entries, build: build)
+                    copied = true
+                }
+                .disabled(entries.isEmpty)
+                .accessibilityIdentifier("copyFlightRecorderReportButton")
+                Spacer()
+                Button("重新整理") { reload() }
+                    .accessibilityIdentifier("reloadFlightRecorderButton")
+                Spacer()
+                Button("清除紀錄", role: .destructive) {
+                    recorder.clear()
+                    reload()
+                }
+                .disabled(entries.isEmpty)
+                .accessibilityIdentifier("clearFlightRecorderButton")
+            }
+            .buttonStyle(.borderless)
+            .font(.caption.weight(.semibold))
+        } header: {
+            Text("記憶體取樣紀錄")
+        } footer: {
+            Text("只記數字與事件代碼（不記打字內容、按鍵、App 名稱），存在本機 App Group，最多 200 筆，不上網。關閉開發者模式即停止記錄。")
+        }
+        .onAppear { reload() }
+    }
+
+    private func reload() {
+        entries = recorder.entries()
+        copied = false
     }
 }
 
@@ -1001,6 +1143,10 @@ private struct Qwen3ASRModelCardSection: View {
                     }
                 }
                 .padding(.vertical, 2)
+
+                Text("在鍵盤按「說」開始離線語音；錄音中可直接切回原 App 或切換其他 App 繼續講，說完按鍵盤「停」自動上字。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
 
                 Button(role: .destructive) {
                     manager.deleteModel()

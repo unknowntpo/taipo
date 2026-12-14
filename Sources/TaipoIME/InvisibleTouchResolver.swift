@@ -301,7 +301,7 @@ public final class BilingualKeyPrior: Sendable {
         let partialZhLength: Int
         let partialZhImpossible: Bool
         let trailingAlphaLength: Int
-        let enBaseNode: Int32?
+        let enBaseNode: Lexicon.EnglishPrefixIndex.PrefixNode?
         let techBasePacked: UInt64
         let techBaseEligible: Bool
     }
@@ -462,7 +462,7 @@ public final class BilingualKeyPrior: Sendable {
             }
         }
 
-        var enNode: Int32? = 0 // Trie.root
+        var enNode: Lexicon.EnglishPrefixIndex.PrefixNode? = enIndex.rootNode
         var techPacked: UInt64 = 0
         let techEligible = enLen <= 7
         if enLen > 0 {
