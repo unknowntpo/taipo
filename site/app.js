@@ -135,8 +135,8 @@
 
       an1_title: "主程序隔離 CoreML / MLX",
       an1_desc: "Taipo 輸入法主程序以純 Swift 建置，不連結 CoreML 或 MLX。即使模型子程序重啟或記憶體回收，使用者打字與切換焦點依然穩定不卡死。",
-      an2_title: "實證閘門與 ADR 治理",
-      an2_desc: "延遲、記憶體、靜音幻覺與隱私防護皆以架構決策紀錄（ADR）與自動化規格閘門驗證，每次變更皆通過可重複測試與公開外洩掃描。",
+      an2_title: "客戶端開源，隱私可查證",
+      an2_desc: "macOS 與 iOS 客戶端原始碼完整公開於 GitHub，macOS 安裝檔皆經 Apple 官方簽章與公證。密碼欄退讓、離線處理與僅在下載模型／檢查更新時連網，任何人都能直接檢查程式碼確認。",
       an3_title: "跨平台務實路線",
       an3_desc: "macOS 端已開放 v0.1.1-beta 公測，包含完整本機打字與雙語語音；iOS 版是 26 MB 離線 AI 鍵盤，免開「允許完整取用」就能直接打字與手滑救字，TestFlight 公測準備中。",
 
@@ -293,8 +293,8 @@
 
       an1_title: "CoreML & MLX isolated out of process",
       an1_desc: "The macOS IME process is pure Swift with zero CoreML or MLX linkage. Helper restarts or memory reclamation never freeze typing across your apps.",
-      an2_title: "ADR & automated verification gates",
-      an2_desc: "Latency budgets, silence hallucination defenses, and privacy guards are governed by ADRs, automated test suites, and a fail-closed public leak gate.",
+      an2_title: "Open-source client, verifiable privacy",
+      an2_desc: "The full macOS and iOS client source code is public on GitHub, and macOS builds are Apple-signed and notarized. Anyone can inspect the code to verify password-field bypass, offline processing, and exact network boundaries.",
       an3_title: "Pragmatic cross-platform path",
       an3_desc: "The macOS v0.1.1-beta public beta ships full local typing and bilingual voice; iOS is a 26 MB offline AI keyboard—works with adjacent-key slip rescue even without Full Access; TestFlight public beta coming soon.",
 
