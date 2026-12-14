@@ -6,7 +6,10 @@
 # Environment: SIGN_IDENTITY (default: the first valid "Developer ID Application" identity),
 #   KEY2TEXT_MODEL_DIR (default: ~/Library/Application Support/Taipo/models/key2text-int4),
 #   EXPECTED_KEY2TEXT_ENCODER_SHA256 (optional: fail unless KeyEncoder weight.bin has this SHA-256),
-#   VERSION (default 0.1.1-beta), BUILD_NUMBER (default YYYYMMDDHHMM).
+#   VERSION (default 0.1.2), BUILD_NUMBER (default YYYYMMDDHHMM; Sparkle compares it as sparkle:version).
+# Sparkle (Spec 050 Behavior 14): the EdDSA private key stays in the login Keychain (account
+# taipo-sparkle, from Sparkle's generate_keys). --notarize writes the signed DMG into site/appcast.xml;
+# --dry-run writes .build/release/appcast-dry-run.xml and leaves site/ untouched.
 # Notarization reads the App Store Connect API key from the login Keychain (generic passwords
 # taipo.asc.key_id, taipo.asc.issuer_id, taipo.asc.p8_b64). The key never touches the repo or the log.
 # Installs nothing and never touches the running input method.
@@ -19,7 +22,7 @@ case "${1:-}" in
   *) echo "usage: $0 --dry-run|--notarize" >&2; exit 2 ;;
 esac
 
-VERSION="${VERSION:-0.1.1-beta}"
+VERSION="${VERSION:-0.1.2}"
 BUILD_NUMBER="${BUILD_NUMBER:-$(date +%Y%m%d%H%M)}"
 KEY2TEXT_MODEL_DIR="${KEY2TEXT_MODEL_DIR:-$HOME/Library/Application Support/Taipo/models/key2text-int4}"
 if [[ -z "${SIGN_IDENTITY:-}" ]]; then
@@ -53,6 +56,10 @@ step "release $VERSION ($BUILD_NUMBER), identity: $SIGN_IDENTITY"
 #    site i18n, license notices and public phrases agree before anything is built.
 step "release consistency"
 python3 scripts/check-release-consistency.py
+# The Sparkle public key in Settings-Info.plist must match the Keychain key that signs the appcast.
+SPARKLE_BIN="$(dirname "$(find .build -path '*/artifacts/sparkle/Sparkle/bin/sign_update' -print -quit 2>/dev/null)")"
+[[ -x "$SPARKLE_BIN/sign_update" ]] || { swift package resolve; SPARKLE_BIN="$(dirname "$(find .build -path '*/artifacts/sparkle/Sparkle/bin/sign_update' -print -quit)")"; }
+SPARKLE_BIN="$SPARKLE_BIN" scripts/check-sparkle-key.sh
 
 # 1. The Key2Text model shipped inside the input method: all files present, the soft-key model
 #    ("soft_key_input": true in coreml_config.json), and the encoder SHA-256 printed (and pinned when
@@ -72,7 +79,8 @@ XC_PREFIX_MAP=("OTHER_CFLAGS=\$(inherited) ${PREFIX_MAP[*]}" "OTHER_CPLUSPLUSFLA
 SPM_PREFIX_MAP=()
 for flag in "${PREFIX_MAP[@]}"; do SPM_PREFIX_MAP+=(-Xcc "$flag" -Xcxx "$flag"); done
 step "build"
-for scheme in TaipoIMEApp TaipoSettingsApp; do
+# TaipoIMEApp last: it copies whisper.framework into $PRODUCTS, and each scheme build drops the other's copies.
+for scheme in TaipoSettingsApp TaipoIMEApp; do
   xcodebuild -scheme "$scheme" -configuration Release -destination 'platform=macOS,arch=arm64' \
     -derivedDataPath .build/xcode -skipPackagePluginValidation -skipMacroValidation -quiet build \
     "${XC_PREFIX_MAP[@]}"
@@ -114,6 +122,16 @@ ditto "$KEY2TEXT_MODEL_DIR" "$IME/Contents/Resources/models/key2text-int4"
 set_version "$IME/Contents/Info.plist"
 
 cp "$PRODUCTS/TaipoSettingsApp" "$APP/Contents/MacOS/Taipo"
+# Spec 050 Behavior 14: Sparkle.framework, in the desktop app only (the input method never links it).
+mkdir -p "$APP/Contents/Frameworks"
+# Copied from the resolved xcframework, not $PRODUCTS: each xcodebuild scheme build removes the
+# other scheme's copied frameworks from $PRODUCTS (building TaipoSettingsApp drops whisper.framework,
+# building TaipoIMEApp drops Sparkle.framework).
+SPARKLE_FRAMEWORK="$(find .build/xcode/SourcePackages/artifacts -path '*/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework' -maxdepth 6 -print -quit)"
+[[ -n "$SPARKLE_FRAMEWORK" ]] || { echo "Sparkle.xcframework not resolved under .build/xcode/SourcePackages" >&2; exit 1; }
+ditto "$SPARKLE_FRAMEWORK" "$APP/Contents/Frameworks/Sparkle.framework"
+otool -l "$APP/Contents/MacOS/Taipo" | grep -q "path @executable_path/../Frameworks " \
+  || install_name_tool -add_rpath @executable_path/../Frameworks "$APP/Contents/MacOS/Taipo"
 cp Packaging/Settings-Info.plist "$APP/Contents/Info.plist"
 bundle_resources "$APP"
 scripts/make-app-icon.sh "$APP/Contents/Resources/AppIcon.icns"
@@ -191,6 +209,13 @@ if [[ "$NOTARIZE" == 1 ]]; then
   notarize_app "$IME" TaipoIME
 fi
 ditto "$IME" "$NESTED"
+# Sparkle inside-out (Sparkle's documented order), each with runtime + timestamp for notarization.
+SPARKLE_FW="$APP/Contents/Frameworks/Sparkle.framework/Versions/B"
+sign "$SPARKLE_FW/XPCServices/Installer.xpc"
+sign --preserve-metadata=entitlements "$SPARKLE_FW/XPCServices/Downloader.xpc"
+sign "$SPARKLE_FW/Autoupdate"
+sign "$SPARKLE_FW/Updater.app"
+sign "$APP/Contents/Frameworks/Sparkle.framework"
 sign --entitlements "$SETTINGS_ENT" "$APP"
 if [[ "$NOTARIZE" == 1 ]]; then
   step "notarize Taipo.app"
@@ -237,7 +262,15 @@ hdiutil create -volname "Taipo ${VERSION}" -srcfolder "$ROOT" -fs HFS+ -format U
 codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG"
 codesign --verify --strict --verbose=2 "$DMG"
 
+# appcast <feed or --output path>: sign the final DMG bytes with sign_update (Keychain key) and write the item.
+appcast() {
+  python3 scripts/update-appcast.py --dmg "$DMG" --version "$VERSION" --build "$BUILD_NUMBER" \
+    --sign-update "$SPARKLE_BIN/sign_update" --account taipo-sparkle "$@"
+}
+
 if [[ "$NOTARIZE" == 0 ]]; then
+  step "appcast (dry run, site/ untouched)"
+  appcast --output .build/release/appcast-dry-run.xml
   step "dry run done: $DMG ($(du -m "$DMG" | cut -f1) MiB), not notarized"
   exit 0
 fi
@@ -262,6 +295,10 @@ done
 codesign --verify --deep --strict --verbose=2 "$MNT/Taipo.app"
 smoke "$MNT/Taipo.app/Contents/Resources/TaipoIME.app"
 hdiutil detach "$MNT" -quiet; rmdir "$MNT"; MNT=""
+
+# 8. Sparkle appcast: after stapling, so length and signature match the bytes users download.
+step "appcast"
+appcast --appcast site/appcast.xml
 
 step "done: $DMG ($(du -m "$DMG" | cut -f1) MiB)"
 shasum -a 256 "$DMG"

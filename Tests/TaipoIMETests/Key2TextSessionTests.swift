@@ -707,8 +707,8 @@ func key2textLockedSegment() throws {
         #expect(s3.select(3) == "候選丁")
     }
 
-    @Test("KB9: selecting .generated rows #2-#4 never calls decoder.learn; promoted/remaining rule rows still learn; Key2TextResult.text exposes Top-1")
-    func generatedRowsDoNotLearn() throws {
+    @Test("KB9: (Item #179) selecting short .generated rows #2-#4 learns like a rule row; long .generated sentences never learn; Key2TextResult.text exposes Top-1")
+    func generatedRowsLearnOnlyWhenShort() throws {
         func makeLearningSession() throws -> (CompositionSession, () -> [(String, String)]) {
             let decoder = try Decoder(lexicon: sharedLexicon.get(), userDictionaryURL: FileManager.default.temporaryDirectory
                 .appendingPathComponent("taipo-046-learn-\(UUID().uuidString)/user.json"))
@@ -724,24 +724,25 @@ func key2textLockedSegment() throws {
             return (session, { learned })
         }
 
-        // Selecting .generated #2 via Down+2, #3 via Down+Down+Enter, #4 via select(3) must NEVER learn.
+        // Item #179 Safeguard 1: short .generated #2 via Down+2, #3 via Down+Down+Enter, #4 via select(3) learn.
+        // (Long whole-sentence .generated strings never learn: V0p1p2CoreFixSessionTests.safeguard1RedLinesPreserved.)
         let (s2, learned2) = try makeLearningSession()
         #expect(s2.insertGenerated(["生成一", "生成二", "生成三", "生成四"], ifBuffer: s2.buffer))
         _ = s2.handle(.down)
         #expect(s2.handle(.char("2")).commit == "生成二")
-        #expect(learned2().isEmpty)
+        #expect(learned2().map(\.1) == ["生成二"])
 
         let (s3, learned3) = try makeLearningSession()
         #expect(s3.insertGenerated(["生成一", "生成二", "生成三", "生成四"], ifBuffer: s3.buffer))
         _ = s3.handle(.down)
         _ = s3.handle(.down)
         #expect(s3.handle(.enter).commit == "生成三")
-        #expect(learned3().isEmpty)
+        #expect(learned3().map(\.1) == ["生成三"])
 
         let (s4, learned4) = try makeLearningSession()
         #expect(s4.insertGenerated(["生成一", "生成二", "生成三", "生成四"], ifBuffer: s4.buffer))
         #expect(s4.select(3) == "生成四")
-        #expect(learned4().isEmpty)
+        #expect(learned4().map(\.1) == ["生成四"])
 
         // Positive control: selecting a promoted rule-engine candidate at #2 (index 1) DOES learn per Spec 036.
         let (sRule, learnedRule) = try makeLearningSession()

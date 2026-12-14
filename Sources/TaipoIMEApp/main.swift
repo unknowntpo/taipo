@@ -203,7 +203,9 @@ final class TaipoInputController: IMKInputController {
             wholeSentenceKey2Text: { MainActor.assumeIsolated { Key2TextState.client != nil } },
             isSecureInput: { IsSecureEventInputEnabled() },
             vimEditNavigation: { ReviewSettings.isVimEditNavigationEnabled() },
-            keepPunctuationInComposition: { ReviewSettings.isKeepPunctuationInCompositionEnabled() }
+            keepPunctuationInComposition: { ReviewSettings.isKeepPunctuationInCompositionEnabled() },
+            // Item #179: physical-keyboard priors (Safeguards 2 & 3) are macOS-only; iOS keeps `false`.
+            preferMacPhysicalKeyboardPriors: { true }
         )
         // Spec 040 Behavior 6: the character before the cursor; nil when the client does not report text.
         session.precedingCharacter = { [weak self] in self?.client().flatMap { Self.textBeforeCursor($0).last } }

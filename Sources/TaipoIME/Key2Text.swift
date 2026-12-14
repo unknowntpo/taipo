@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import TaipoCore
 import TaipoKey2Text
 import TaipoVoiceHelperProtocol
 
@@ -70,7 +71,10 @@ public enum Key2TextPolicy {
     /// helper: active tail is non-empty with no locked segments in it (either `fixed` is empty or
     /// ends at a punctuation clause boundary), not selecting, and no segment cursor.
     public static func shouldConvert(_ session: CompositionSession) -> Bool {
-        session.canConvertActiveTail && !session.isSelecting && session.segmentCursor == nil
+        session.canConvertActiveTail
+            && !session.isSelecting
+            && session.segmentCursor == nil
+            && !PureDigitVerbatimGuard.isProtected(session.key2TextInput)
     }
 
     /// Spec 043 Behavior 10 (FK3 exception): Enter, punctuation, and Chinese-composing Tab may

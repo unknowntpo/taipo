@@ -9,7 +9,7 @@ Checks:
   a. Version: CFBundleShortVersionString is the same in Packaging/Info.plist and
      Packaging/Settings-Info.plist, equals the default VERSION in scripts/release-macos-dmg.sh, and is
      the first "## v<version>" heading of CHANGELOG.md (an optional date may follow, e.g.
-     "## v0.1.1-beta（2026-12-14）"), which has at least one "- " entry. Every "v<version>" in
+     "## v0.1.2（2026-12-14）"), which has at least one "- " entry. Every "v<version>" in
      README.md is that version.
   b. Site: every data-i18n / data-svg-i18n key in site/index.html exists in both the zh and en
      dictionaries of site/app.js, the two dictionaries have the same keys, no value is empty, and an
@@ -19,14 +19,23 @@ Checks:
   d. Public text: README.md, CHANGELOG.md, site/index.html, site/app.js, NOTICE,
      THIRD_PARTY_NOTICES.md, MODEL_LICENSE.md and docs/process/release-checklist.md contain no stale
      or confidential phrase.
+  e. Updater (Spec 050 Behavior 14): Packaging/Settings-Info.plist has SUFeedURL
+     https://taipo.dev/appcast.xml, an SUPublicEDKey that is a base64 32-byte Ed25519 public key, and
+     SUEnableAutomaticChecks; both plists have a numeric CFBundleVersion; site/appcast.xml is a valid
+     RSS feed whose items carry sparkle:version, sparkle:shortVersionString, sparkle:edSignature and
+     length.
 
   --check-site-version (run after the notarized DMG is uploaded and site/ is updated): every
-  "v<version>" and "Taipo-<version>-arm64.dmg" in site/index.html and site/app.js is the plist version.
+  "v<version>" and "Taipo-<version>-arm64.dmg" in site/index.html and site/app.js is the plist version,
+  and the first site/appcast.xml item is that version.
 """
 import argparse
+import base64
+import binascii
 import plistlib
 import re
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 # (d) Stale product wording that must not come back. Confidential phrases (internal document IDs,
@@ -48,10 +57,11 @@ REQUIRED_NOTICES = {
     "LICENSE": ["Apache License", "Version 2.0"],
     "MODEL_LICENSE.md": ["All Rights Reserved"],
     "NOTICE": ["Apache License, Version 2.0", "MODEL_LICENSE.md", "THIRD_PARTY_NOTICES.md",
-               "Sentences from Tatoeba, https://tatoeba.org (CC BY 2.0 FR)"],
+               "Sentences from Tatoeba, https://tatoeba.org (CC BY 2.0 FR)", "Sparkle (MIT)"],
     "THIRD_PARTY_NOTICES.md": ["Sentences from Tatoeba, https://tatoeba.org (CC BY 2.0 FR)",
                                "mlx-swift", "mlx-audio-swift", "swift-transformers",
-                               "sherpa-onnx", "ONNX Runtime", "sherpa-onnx-qwen3-asr-0.6B-int8"],
+                               "sherpa-onnx", "ONNX Runtime", "sherpa-onnx-qwen3-asr-0.6B-int8",
+                               "## Sparkle (MIT)", "Copyright (c) 2006-2013 Andy Matuschak."],
 }
 
 BEACON_SCRIPT = re.compile(r"<script[^>]*static\.cloudflareinsights\.com/beacon\.min\.js[^>]*>", re.I)
@@ -250,6 +260,63 @@ def check_site_version(root: Path, errors: list) -> None:
         for line, found in version_mentions(read(root, rel, errors)):
             if found != version:
                 errors.append(f"site-version: {rel}:{line} mentions {found}, plists say {version}")
+    items = appcast_items(root, errors)
+    first = items[0].findtext(f"{{{SPARKLE_NS}}}shortVersionString") if items else None
+    if first != version:
+        errors.append(f"site-version: first site/appcast.xml item is {first}, plists say {version}")
+
+
+SPARKLE_NS = "http://www.andymatuschak.org/xml-namespaces/sparkle"
+FEED_URL = "https://taipo.dev/appcast.xml"
+
+
+def appcast_items(root: Path, errors: list) -> list:
+    text = read(root, "site/appcast.xml", errors)
+    if not text:
+        return []
+    try:
+        rss = ET.fromstring(text)
+    except ET.ParseError as e:
+        errors.append(f"updater: site/appcast.xml is not valid XML: {e}")
+        return []
+    if rss.tag != "rss" or rss.find("channel") is None:
+        errors.append("updater: site/appcast.xml is not an RSS feed with a <channel>")
+        return []
+    return rss.findall("channel/item")
+
+
+def check_updater(root: Path, errors: list) -> None:
+    plists = {}
+    for rel in ["Packaging/Info.plist", "Packaging/Settings-Info.plist"]:
+        path = root / rel
+        if path.is_file():
+            with path.open("rb") as f:
+                plists[rel] = plistlib.load(f)
+    for rel, plist in plists.items():
+        if not str(plist.get("CFBundleVersion", "")).isdigit():
+            errors.append(f"updater: {rel} CFBundleVersion is not numeric: {plist.get('CFBundleVersion')!r}")
+    settings = plists.get("Packaging/Settings-Info.plist", {})
+    if settings.get("SUFeedURL") != FEED_URL:
+        errors.append(f"updater: Settings-Info.plist SUFeedURL is {settings.get('SUFeedURL')!r}, expected {FEED_URL}")
+    try:
+        key = base64.b64decode(settings.get("SUPublicEDKey", ""), validate=True)
+    except (binascii.Error, ValueError):
+        key = b""
+    if len(key) != 32:
+        errors.append("updater: Settings-Info.plist SUPublicEDKey is not a base64 32-byte Ed25519 public key")
+    if settings.get("SUEnableAutomaticChecks") is not True:
+        errors.append("updater: Settings-Info.plist SUEnableAutomaticChecks is not true")
+    for index, item in enumerate(appcast_items(root, errors), 1):
+        enclosure = item.find("enclosure")
+        fields = {
+            "sparkle:version": (item.findtext(f"{{{SPARKLE_NS}}}version") or "").isdigit(),
+            "sparkle:shortVersionString": bool(item.findtext(f"{{{SPARKLE_NS}}}shortVersionString")),
+            "sparkle:edSignature": enclosure is not None and bool(enclosure.get(f"{{{SPARKLE_NS}}}edSignature")),
+            "length": enclosure is not None and (enclosure.get("length") or "").isdigit(),
+        }
+        for name, ok in fields.items():
+            if not ok:
+                errors.append(f"updater: site/appcast.xml item {index} lacks a valid {name}")
 
 
 def check_licenses(root: Path, errors: list) -> None:
@@ -296,6 +363,7 @@ def main() -> int:
     check_site(args.root, errors)
     check_ios_privacy_manifests(args.root, errors)
     check_licenses(args.root, errors)
+    check_updater(args.root, errors)
     note = check_phrases(args.root, errors)
     if args.check_site_version:
         check_site_version(args.root, errors)
@@ -305,7 +373,7 @@ def main() -> int:
         print(f"release consistency: {len(errors)} problem(s)")
         return 1
     site = ", site version" if args.check_site_version else ""
-    print(f"release consistency: ok (version, README version, site i18n + beacon, licenses, "
+    print(f"release consistency: ok (version, README version, site i18n + beacon, licenses, updater, "
           f"public phrases: {note}{site})")
     return 0
 

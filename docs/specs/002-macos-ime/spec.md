@@ -79,7 +79,7 @@ Builds on: Spec 001
 - I27：Backspace 可刪掉當一聲用的空白。見測試計畫。
 - I28：buffer 為空時，所有控制鍵都交給 App。見測試計畫。
 - I29：↓ 超過最後一個後再 ↑，回到前一個。見測試計畫。
-- I30：組字中按 ←／→ 不送出、不學習，組字區與候選不變；buffer 為空時交給 App。見測試計畫與具名測試。
+- I30：組字中按 ←／→ 不送出、不學習，組字區與候選不變；buffer 為空時交給 App。候選列表開啟時 ←／→ 改為翻頁且列表維持開啟（Item #179，Spec 049 TB19）。見測試計畫與具名測試。
 
 ### Budget
 - I17：[measure] 每次按鍵處理（含解碼）p95 ≤ 16 ms（一個 60 Hz frame）。實測（2026-10-17）：1.91 ms，n=1740。`swift run -c release taipo-bench session`

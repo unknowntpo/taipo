@@ -13,6 +13,12 @@ public enum ReviewSettings {
         defaults?.set(enabled, forKey: vimEditNavigationKey)
     }
 
+    /// Item #179: candidate window footer paging hint. `←`/`→` page the open list in both modes;
+    /// Vim mode advertises `h`/`l`. `-`/`=`/`PageUp`/`PageDown` stay as aliases.
+    public static func candidatePageHint(vim: Bool) -> String {
+        vim ? "h / l 翻頁" : "← / → 翻頁"
+    }
+
     public static func isKeepPunctuationInCompositionEnabled(in defaults: UserDefaults? = DecisionSettings.sharedDefaults) -> Bool {
         defaults?.object(forKey: keepPunctuationInCompositionKey) as? Bool ?? true
     }

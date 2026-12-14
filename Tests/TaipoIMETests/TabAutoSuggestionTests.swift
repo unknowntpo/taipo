@@ -223,7 +223,9 @@ struct TabAutoSuggestionTests {
         #expect(s2.handle(.shiftTab) == Response(consumed: true, commit: nil))
         #expect(s2.segmentCursor == lastSeg, "Shift+Tab at segment 0 must wrap around to last segment")
 
-        // Move to 業 via ← and verify Beam promotion + Tab forward cycling.
+        // Move to 業 via ← and verify Beam promotion + Tab forward cycling. Item #179: Shift+Tab
+        // opened the list, where ← pages, so Esc closes it first.
+        _ = s2.handle(.escape)
         for _ in 0 ..< s2.segmentTexts.count {
             if let c = s2.segmentCursor, s2.segmentTexts[c] == "業" { break }
             _ = s2.handle(.left)
@@ -482,7 +484,7 @@ struct TabAutoSuggestionTests {
         #expect(main.contains("vimEditNavigation: { ReviewSettings.isVimEditNavigationEnabled() }"))
 
         let settings = try String(contentsOf: tabRepoRoot.appendingPathComponent("Sources/TaipoSettingsApp/TaipoSettingsApp.swift"), encoding: .utf8)
-        #expect(settings.contains("改字模式啟用 Vim 鍵位（h/l 切詞、j/k 選字）"))
+        #expect(settings.contains("改字模式啟用 Vim 鍵位（Normal h/l 切詞、選單 j/k 選字與 h/l 翻頁）"))
         #expect(settings.contains("ReviewSettings.isVimEditNavigationEnabled()"))
         #expect(settings.contains("ReviewSettings.setVimEditNavigation(vimEditNavigation)"))
 
@@ -631,7 +633,7 @@ struct TabAutoSuggestionTests {
         #expect(entries[0].text == suggested)
     }
 
-    @Test("TB12: Live-toggled Vim edit-mode navigation (h/l segment, j/k candidate) works ONLY when enabled and cursor != nil")
+    @Test("TB12: Live-toggled two-layer Vim edit mode (Normal h/l segment; Popup j/k candidate, h/l page) works ONLY when enabled")
     func vimEditNavigationSettingsAndBehavior() throws {
         // 1. ReviewSettings persistence (defaults false).
         #expect(!ReviewSettings.isVimEditNavigationEnabled(in: nil))
@@ -653,8 +655,10 @@ struct TabAutoSuggestionTests {
         _ = s1.handle(.escape)
         #expect(s1.buffer.isEmpty)
 
-        // 3. Vim mode ON + cursor != nil (entered via Tab): h/l move left/right stopping cleanly at edges,
-        //    j/k step candidates down/up clamped, Shift+Tab pops jump history, Esc reverts + exits, Enter commits + learns!
+        // 3. Vim mode ON (Item #179 two-layer): Tab opens Popup (window open) on 業; j/k step clamped;
+        //    h/l page instead of switching segments; Enter confirms 頁 into Normal (window closed);
+        //    Normal h/l move clamped without opening the popup; Normal j opens Popup without stepping;
+        //    Popup Esc reverts back to Normal; Normal Esc exits the cursor; Enter commits + learns!
         let sentenceKeys = "vu0{Space}b;4gk42u/4u,4s/6ru6g6e/4vup{Space}"
         for key in parseKeys(sentenceKeys) { _ = s1.handle(key) }
         #expect(s1.insertGenerated([
@@ -666,6 +670,7 @@ struct TabAutoSuggestionTests {
         #expect(s1.handle(.tab) == Response(consumed: true, commit: nil)) // focus 業
         let yeIdx = try #require(s1.segmentCursor)
         #expect(s1.markedText == "先讓設定業能及時更新")
+        #expect(s1.isSelecting && s1.showsCandidateWindow, "Tab opens Popup mode")
 
         // j steps down to 頁 (index 1); k steps back up to 業 (index 0, clamped at 0); j again to 頁!
         #expect(s1.handle(.char("j")) == Response(consumed: true, commit: nil))
@@ -677,27 +682,39 @@ struct TabAutoSuggestionTests {
         #expect(s1.handle(.char("j")) == Response(consumed: true, commit: nil))
         #expect(s1.markedText == "先讓設定頁能及時更新" && s1.currentIndex == 1)
 
-        // l moves right preserving 頁 and keeping isSelecting == true; stops cleanly at right edge without exiting!
-        let lastStop = s1.segmentTexts.indices.last!
+        // Popup h/l flip pages (a one-page list stays put) and never switch segments.
         #expect(s1.handle(.char("l")) == Response(consumed: true, commit: nil))
-        #expect(s1.segmentCursor == yeIdx + 1 && s1.isSelecting)
+        #expect(s1.handle(.char("h")) == Response(consumed: true, commit: nil))
+        #expect(s1.segmentCursor == yeIdx && s1.isSelecting)
         #expect(s1.markedText == "先讓設定頁能及時更新")
+
+        // Enter confirms 頁 and lands in Normal mode (cursor kept, window closed), without committing.
+        #expect(s1.handle(.enter) == Response(consumed: true, commit: nil))
+        #expect(s1.segmentCursor == yeIdx && !s1.isSelecting && !s1.showsCandidateWindow)
+        #expect(s1.markedText == "先讓設定頁能及時更新")
+
+        // Normal l stops cleanly at the right edge; h at the left edge; the popup stays closed.
+        let lastStop = s1.segmentTexts.indices.last!
         for _ in 0 ..< s1.segmentTexts.count + 2 {
             #expect(s1.handle(.char("l")) == Response(consumed: true, commit: nil))
         }
         #expect(s1.segmentCursor == lastStop, "l must stop cleanly at right edge without exiting edit mode")
-        #expect(s1.isSelecting)
-
-        // h moves left stopping cleanly at left edge (0)!
+        #expect(!s1.isSelecting && !s1.showsCandidateWindow)
         for _ in 0 ..< s1.segmentTexts.count + 2 {
             #expect(s1.handle(.char("h")) == Response(consumed: true, commit: nil))
         }
         #expect(s1.segmentCursor == 0, "h must stop cleanly at left edge without wrapping")
-        #expect(s1.isSelecting)
+        #expect(!s1.isSelecting && !s1.showsCandidateWindow)
 
-        // Swap segment 0 with j, then Esc reverts ONLY segment 0 and exits cursor cleanly while keeping 頁!
+        // Normal j opens Popup on segment 0 without stepping; Popup j swaps it; Esc reverts ONLY
+        // segment 0 and returns to Normal; Normal Esc exits the cursor while keeping 頁!
+        #expect(s1.handle(.char("j")) == Response(consumed: true, commit: nil))
+        #expect(s1.isSelecting && s1.showsCandidateWindow && s1.segmentTexts[0] == "先")
         #expect(s1.handle(.char("j")) == Response(consumed: true, commit: nil))
         #expect(s1.segmentTexts[0] != "先")
+        #expect(s1.handle(.escape) == Response(consumed: true, commit: nil))
+        #expect(s1.segmentCursor == 0 && !s1.isSelecting && !s1.showsCandidateWindow)
+        #expect(s1.markedText == "先讓設定頁能及時更新")
         #expect(s1.handle(.escape) == Response(consumed: true, commit: nil))
         #expect(s1.segmentCursor == nil && !s1.isSelecting)
         #expect(s1.markedText == "先讓設定頁能及時更新")

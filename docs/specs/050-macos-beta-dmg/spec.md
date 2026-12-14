@@ -32,11 +32,12 @@ Supersedes: Spec 043 Behavior 12 的預設值（預設關閉 → 預設開啟）
    3. 用 `FileManager.replaceItemAt` 整包換上，不留半套 bundle。
    4. 呼叫 `TISRegisterInputSource`。非 0 狀態回報為錯誤。
    設定 App 用 `TISCreateInputSourceList(filter, false)` 判斷 Taipo 是否已加入輸入選單；未加入時顯示「打開系統設定 → 鍵盤輸入方式」。
-5. **檢查更新**：只在按下「檢查更新」時查 `https://api.github.com/repos/unknowntpo/taipo/releases?per_page=10`。不用 `/releases/latest`，因為它略過預發布版（例如 `v0.1.0-beta`），beta 使用者會收不到 `v0.1.1-beta`。略過 draft；清單不保證依版本排序，所以取清單中最高的版本，比目前版本新才提供下載，舊版永遠不會被當成更新。404 與空清單顯示「目前已是最新版本」。版本依語意化版本比較，正式版大於同號的預發布版。
+5. **版本比較**：`ReleaseUpdateCheck.isNewer` 依語意化版本比較，正式版大於同號的預發布版（`0.1.2` > `0.1.2-beta`），`IMEBundleVersion.isNewer(than:)` 用它。`ReleaseUpdateCheck.evaluate` 讀 `https://api.github.com/repos/unknowntpo/taipo/releases?per_page=10`（不用 `/releases/latest`，它略過預發布版；略過 draft；取清單中最高的版本，比目前版本新才算可更新；404 與空清單算最新）。v0.1.2 起設定 App 的「檢查更新」改用 Sparkle（Behavior 14），不再呼叫 `evaluate`；保留它與測試，供版本比較與日後工具使用。
 6. **App 圖示**：`scripts/make-app-icon.sh` 從 iOS 的 1024 pt 圖示產生 `AppIcon.icns`，`Settings-Info.plist` 以 `CFBundleIconFile` 指向它。`install-ime.sh` 與發布腳本都會產生。`scripts/make-mac-icon.swift` 先把滿版的 iOS 圖示裁成 macOS 圓角方形（824 × 824，圓角半徑 185），置中放在 1024 × 1024 透明畫布上並加柔和陰影，所以在 Finder 與 Dock 中和系統 App 一樣大。選單列的輸入法圖示 `taipo.tiff` 由 `scripts/make-icon.swift` 產生：22 × 16 pt（@1x 22 × 16 px、@2x 44 × 32 px）圓角 3.5 pt 的深色徽章（#141518，1 pt 邊線 RGB(120,130,150)、alpha 0.63），中間是從 iOS 圖示裁出的 `tPO|`；在 repo 外執行時改畫向量字。
 7. **發布腳本** `scripts/release-macos-dmg.sh --dry-run|--notarize`：
    - 檢查模型的 6 個檔案，Release arm64 建置，把模型放進 `TaipoIME.app/Contents/Resources/models/key2text-int4`，用 PlistBuddy 改建置副本的版本號。
-   - 由內而外簽章（hardened runtime + secure timestamp，不用 `--deep` 簽）：`whisper.framework` → 3 個 helper → `TaipoIME.app` → 放入 `Taipo.app` → `Taipo.app`。
+   - 由內而外簽章（hardened runtime + secure timestamp，不用 `--deep` 簽）：`whisper.framework` → 3 個 helper → `TaipoIME.app` → 放入 `Taipo.app` → `Sparkle.framework` 內的 `Installer.xpc` → `Downloader.xpc`（保留 entitlements）→ `Autoupdate` → `Updater.app` → `Sparkle.framework` → `Taipo.app`。
+   - 開始前執行 `scripts/check-sparkle-key.sh`（Behavior 14）；`--notarize` 在 DMG staple 之後用 `scripts/update-appcast.py` 寫入 `site/appcast.xml`，`--dry-run` 只寫 `.build/release/appcast-dry-run.xml`。
    - 驗證每個 Mach-O 都是 Developer ID、同一 Team、有 runtime 旗標與 timestamp，並用 `taipo-key2text-smoke` 讓簽好的 helper 載入 bundle 內的模型轉一句。
    - 產生 UDZO DMG（含 `/Applications` 連結）並簽章。
    - `--notarize` 送三次 `notarytool`（JSON 判斷 `Accepted`，失敗時印出 log），讓兩個 app 本身也帶離線公證票：
@@ -48,7 +49,7 @@ Supersedes: Spec 043 Behavior 12 的預設值（預設關閉 → 預設開啟）
 8. **Entitlements**：輸入法 `com.apple.security.device.audio-input`（hardened runtime 下錄音）；3 個 helper `com.apple.security.cs.disable-library-validation`（TaipoVoiceHelper 要 dlopen 下載的 sherpa-onnx dylib）；設定 App 空白。
 
 9. **macOS 開發者模式**：設定 App 預設只顯示一般使用者需要的內容。`DeveloperModeSettings`（`UserDefaults` 鍵 `taipoDeveloperModeEnabled`）預設關閉，非布林值視為關閉。設定頁最底部（版本號上方）有一個獨立的小區塊，只放一個看得到的 `Toggle("開發者／實驗功能")`，預設關閉，打開就進入、關掉就離開（v0.1.1-beta 起；2026-12-14 Owner 拒絕「版本號連點 5 下」的隱藏入口，macOS 改用這個開關）。頁尾顯示 `Taipo v<CFBundleShortVersionString>`，開啟時旁邊顯示「開發者模式」標籤。
-   - 預設畫面：「Taipo 輸入法」（1. 安裝輸入法、2. 加入輸入選單、檢查更新）、「快速上手」（Behavior 13）、「打字與標點」（兩個標點開關、Vim 鍵位；v0.1.1-beta 起沒有 Key2Text 開關）、「個人常用詞」（自動記住常用選字、詞條清單、清除與重置）、「本地語音輸入（選配）」（右 Shift 開關、Qwen3-ASR 1.7B 是否就緒與一鍵下載（Behavior 12）、輸出文字、個人熱詞）。預設畫面沒有檔案路徑、引擎名稱與工程用語。
+   - 預設畫面：「Taipo 輸入法」（1. 安裝輸入法、2. 加入輸入選單、檢查更新與「自動檢查更新」開關）、「快速上手」（Behavior 13）、「打字與標點」（兩個標點開關、Vim 鍵位；v0.1.1-beta 起沒有 Key2Text 開關）、「個人常用詞」（自動記住常用選字、詞條清單、清除與重置）、「本地語音輸入（選配）」（右 Shift 開關、Qwen3-ASR 1.7B 是否就緒與一鍵下載（Behavior 12）、輸出文字、個人熱詞）。預設畫面沒有檔案路徑、引擎名稱與工程用語。
    - 開發者模式另外顯示：目前生效引擎、Key2Text／規則引擎選擇與模型路徑、四個語音引擎的選擇與狀態及模型路徑、打字紀錄、開發版的 `install-ime.sh` 狀態。
    - 設定 App 只有一個視窗，開發者模式也不再有「即時檢視」分頁（v0.1.1-beta 移除；Spec 007 的 IME 端事件格式保留，設定 App 啟動時把 `InspectorFeed` 關掉）。
    - 隱藏只影響顯示，不改任何已存的設定值，只有一個例外：預設畫面沒有 Key2Text 開關，所以不在開發者模式時，設定 App 啟動或離開開發者模式會把已存的 Key2Text「關閉」改回開啟（`Key2TextSettings.restoreDefaultOutsideDeveloperMode`），避免使用者卡在規則引擎卻找不到開關。預設畫面打開語音時，若引擎仍是預設的 Breeze 且尚未下載，改選 Qwen3-ASR 1.7B；不在開發者模式時，設定 App 啟動或語音區出現時若語音已開、引擎是 Breeze 且尚未下載，也改選 Qwen3-ASR 1.7B（`VoiceSettings.migratedDefaultViewEngine`），避免下載按鈕被藏起來；開發者模式選的其他引擎保留。
@@ -64,6 +65,17 @@ Supersedes: Spec 043 Behavior 12 的預設值（預設關閉 → 預設開啟）
    - 進度以位元組加權（0.0…1.0），文字例如「下載中 40%（510 / 1,253 MB）」（MB = 1,048,576 bytes）。
    - 預設畫面在語音開啟且引擎是 Qwen3-ASR 1.7B 時：未就緒顯示「下載語音模型（約 1.2 GB）」；下載中顯示進度條與「取消下載」；就緒顯示「已就緒（完全離線）」與「移除模型」（先確認）。下載完成後重讀狀態並呼叫 `VoiceSettings.setEnabled(enabled)`，執行中的輸入法立刻可用右 Shift，不用重開。失敗訊息經 `VoicePrivacyLog.redactHomePath`，取消只顯示「已取消下載」。
 13. **快速上手卡片**（v0.1.1-beta）：預設畫面在「Taipo 輸入法」下方顯示四行：中文盤直接打英文、單按左 Shift、按住右 Shift、不打聲調・手滑照打。
+
+14. **Sparkle 2 自動更新**（v0.1.2，Item #180）：設定 App（`Taipo.app`）用 Sparkle 2.11.0（MIT）更新自己；輸入法、`TaipoCore`、`TaipoIME` 不連結 Sparkle。
+   - `Package.swift` 只把 `Sparkle` 加進 `TaipoSettingsApp`（`condition: .when(platforms: [.macOS])`）。`install-ime.sh` 與發布腳本把 `Sparkle.framework` 放進 `Taipo.app/Contents/Frameworks/`，加上 `@executable_path/../Frameworks` rpath，並由內而外簽 Sparkle 的元件（Behavior 7）。
+   - `Settings-Info.plist`：`SUFeedURL` = `https://taipo.dev/appcast.xml`、`SUPublicEDKey`（Ed25519 公鑰）、`SUEnableAutomaticChecks` = true、`SUScheduledCheckInterval` = 86400、`SUAutomaticallyUpdate` = false。`CFBundleVersion` 是數字，Sparkle 以它比較新舊（`sparkle:version`）。
+   - 私鑰只存在發布用 Mac 的登入鑰匙圈（Sparkle `generate_keys --account taipo-sparkle`），不進 repo。`scripts/check-sparkle-key.sh` 確認 plist 公鑰等於鑰匙圈的公鑰，並用 `sign_update` 簽一份暫存檔、再以 `scripts/verify-ed25519.swift`（CryptoKit，只用公鑰）驗章。
+   - `UpdaterModel` 只在 bundle 是 `.app` 且有 `SUFeedURL` 與 `SUPublicEDKey` 時建立 `SPUStandardUpdaterController(startingUpdater: true, ...)`；`swift run` 等裸執行檔不啟動 Sparkle，按鈕停用。
+   - 「Taipo 輸入法」區塊有「檢查更新」按鈕（`checkForUpdates`）與「自動檢查更新」開關（`automaticallyChecksForUpdates`，預設開啟）；App 選單有「檢查更新…」。
+   - `site/appcast.xml` 是 RSS 2.0 Sparkle feed，提交時沒有 `<item>`。`scripts/update-appcast.py` 寫入一個 item：`sparkle:version`（建置號）、`sparkle:shortVersionString`、`sparkle:minimumSystemVersion` 14.0、`CHANGELOG.md` 該版的說明（轉成 HTML 並跳脫）、`enclosure` 的 GitHub Release 下載網址、`length` 與 `sparkle:edSignature`。同一建置號的舊 item 被取代，新版排最前。
+15. **啟動時靜默更新輸入法**（v0.1.2，Item #180）：設定 App 每次啟動最多一次（`IMEAutoSync`），在狀態是 `updateAvailable` 且 App 內附的版本比已安裝的新（`bundled.isNewer(than: installed)`）時，不必按鈕就執行 Behavior 4 的安裝，完成後顯示綠字「已自動將輸入法更新至 <內附版本>（原 <已安裝版本>）」。
+   - 未安裝（`notInstalled`）不自動安裝，保留「安裝 Taipo 輸入法」按鈕；已安裝的版本較新時不自動改裝（防降級）；已是最新與開發版（`noEmbeddedBundle`）不動作。
+   - 失敗時顯示「自動更新輸入法失敗：<錯誤>。請按「更新 Taipo 輸入法」再試一次。」，同一次啟動不再自動重試（`refresh()` 在 `onAppear`、每次回到前景與安裝後都會被呼叫），按鈕仍可手動重試。
 
 ## Acceptance
 
@@ -92,6 +104,12 @@ Supersedes: Spec 043 Behavior 12 的預設值（預設關閉 → 預設開啟）
 - MB24: 不在開發者模式時，語音已開、引擎是 Breeze 且尚未下載，改選 Qwen3-ASR 1.7B；開發者模式、Breeze 已下載、語音關閉或其他引擎都保留。
 - MB25: 1.7B 下載完成時通知輸入法重新載入（帶目前的語音開關）；失敗訊息遮蔽家目錄路徑且不通知；取消顯示「已取消下載」且不通知。
 - MB26: 下載用的 `URLSession` 是 ephemeral：沒有磁碟快取、不用共用的 cookie 與帳密儲存，離線時立即失敗（`waitsForConnectivity == false`）。
+- MB27: 已安裝的輸入法比內附的舊時自動安裝一次：換上內附版本、狀態變成 `upToDate`、訊息為「已自動將輸入法更新至 0.1.2（原 0.1.1-beta）」；同一次啟動的後續 `refresh` 不再安裝。
+- MB28: 自動安裝失敗時訊息含錯誤與「更新 Taipo 輸入法」、同一次啟動不再自動重試、已安裝的版本不變；已安裝的版本較新、版本不同但內附的不較新、未安裝、已是最新、開發版都不自動安裝。
+- MB29: `scripts/test_update_appcast.py` 通過：產生的 feed 可被 `xml.etree.ElementTree` 解析，含 `sparkle:version`、`sparkle:shortVersionString`、`sparkle:edSignature`、`length`、`sparkle:minimumSystemVersion`；說明文字被跳脫；同建置號被取代、新版在前；`--output` 不改原 feed；長度不符、非數字建置號、檔名或 CHANGELOG 不符都失敗。提交的 `site/appcast.xml` 是沒有 item 的有效 feed。
+- MB30: [measure] `scripts/check-sparkle-key.sh` 在發布用 Mac 上通過：plist 的 `SUPublicEDKey` 等於鑰匙圈 `taipo-sparkle` 的公鑰，且能驗證 `sign_update` 對暫存檔的簽章。
+- MB31: `Settings-Info.plist` 的 `SUFeedURL`、32 位元組的 `SUPublicEDKey`、自動檢查與每日間隔、不自動安裝、`0.1.2` 與數字建置號；`Package.swift` 只有 `TaipoSettingsApp` 依賴 Sparkle；設定 App 原始碼有 `SPUStandardUpdaterController`、「檢查更新」、「自動檢查更新」與選單「檢查更新…」，不再呼叫 `ReleaseUpdateCheck`；`install-ime.sh` 與發布腳本嵌入 `Sparkle.framework`、加 rpath，並依序簽 `Installer.xpc` → `Downloader.xpc` → `Autoupdate` → `Updater.app` → `Sparkle.framework` → `Taipo.app`。
+- MB32: [measure] `scripts/install-ime.sh --build` 後 `codesign --verify --strict --deep` 對兩個 app 都通過；`otool -L` 顯示設定 App 連結 `@rpath/Sparkle.framework`，輸入法沒有。
 - MB7: [manual] 在乾淨帳號下打開 `Taipo.app`，按「安裝 Taipo 輸入法」後輸入法出現在系統設定可加入的清單，加入後直接以 Key2Text 打字。
 
 ### Failure and retry

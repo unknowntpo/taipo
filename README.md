@@ -17,7 +17,7 @@
 
 | 平台 | 狀態 |
 | --- | --- |
-| macOS（Apple 晶片、macOS 14 以上） | v0.1.1-beta 公開測試中 |
+| macOS（Apple 晶片、macOS 14 以上） | v0.1.2 公開測試中 |
 | iOS 鍵盤 | 內部測試中，TestFlight 公測準備中 |
 
 不支援 Intel Mac。各版本變更見 [CHANGELOG.md](CHANGELOG.md)。
@@ -56,7 +56,9 @@ scripts/install-ime.sh
 
 - 按鍵、組字內容與語音都只在本機處理，Taipo 不會上傳任何資料。
 - 錄音只存在記憶體，辨識完即丟棄，不寫入磁碟。
-- 只有你按下時才會連網：「下載語音模型」從 Hugging Face 下載語音模型（每個檔案核對 SHA-256），「檢查更新」查詢 GitHub Releases。
+- 只在兩種情況連網：
+  - 你按「下載語音模型」時，從 Hugging Face 下載語音模型，每個檔案都核對 SHA-256。
+  - 檢查更新時，從 taipo.dev 讀取更新清單。設定 App 預設每天自動檢查一次，可關閉「自動檢查更新」，改成只在你按「檢查更新」時檢查。下載的新版以 EdDSA 簽章驗證。
 - 個人常用詞存在 `~/Library/Application Support/Taipo/user.json`，可隨時清除。
 
 ## 開發

@@ -17,6 +17,11 @@ let package = Package(
         .executable(name: "taipo-asr-preview", targets: ["taipo-asr-preview"]),
         .executable(name: "taipo-voice-helper", targets: ["taipo-voice-helper"]),
     ],
+    dependencies: [
+        // Item #180: Sparkle 2 (MIT) auto-updater, pinned. Linked only by TaipoSettingsApp (macOS);
+        // the input method, TaipoCore and TaipoIME never link it.
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.11.0"),
+    ],
     targets: [
         .target(name: "TaipoCore", resources: [
             .copy("Resources/zh.tsv"),
@@ -26,7 +31,11 @@ let package = Package(
         ]),
         .executableTarget(name: "taipo", dependencies: ["TaipoCore"]),
         .target(name: "TaipoIME", dependencies: ["TaipoCore", "TaipoVoiceHelperProtocol", "TaipoKey2Text"]),
-        .executableTarget(name: "TaipoSettingsApp", dependencies: ["TaipoCore", "TaipoIME", "TaipoKey2Text"]),
+        .executableTarget(
+            name: "TaipoSettingsApp",
+            dependencies: ["TaipoCore", "TaipoIME", "TaipoKey2Text",
+                           .product(name: "Sparkle", package: "Sparkle", condition: .when(platforms: [.macOS]))]
+        ),
         .executableTarget(
             name: "TaipoIMEApp",
             dependencies: ["TaipoCore", "TaipoIME", "TaipoVoice", "TaipoKey2Text"],

@@ -638,3 +638,11 @@ func g21DryRunSummary() throws {
     #expect(text.lowercased().contains("dry run"), "\(text)")
     #expect(!text.contains("quietly unique body text"))
 }
+
+// Spec 050 Behavior 14: scripts/update-appcast.py unit tests (fake sign_update; no Keychain, no network).
+@Test("MB29: scripts/test_update_appcast.py passes (valid feed, all Sparkle fields, escaping, replacement, --output, bad input)")
+func updateAppcastUnitTests() throws {
+    let result = try run(python, ["-I", repoRoot.appendingPathComponent("scripts/test_update_appcast.py").path], cwd: repoRoot)
+    #expect(result.status == 0, "\(result.all)")
+    #expect(result.err.contains("OK"))
+}

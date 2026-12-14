@@ -13,7 +13,8 @@ SETTINGS=".build/app/Taipo.app"
 DEST="$HOME/Library/Input Methods/Taipo.app"
 SETTINGS_DEST="$HOME/Applications/Taipo.app"
 
-for scheme in TaipoIMEApp TaipoSettingsApp; do
+# TaipoIMEApp last: it copies whisper.framework into $PRODUCTS, and each scheme build drops the other's copies.
+for scheme in TaipoSettingsApp TaipoIMEApp; do
   xcodebuild -scheme "$scheme" -configuration Release -destination 'platform=macOS,arch=arm64' \
     -derivedDataPath .build/xcode -skipPackagePluginValidation -skipMacroValidation -quiet build
 done
@@ -79,12 +80,38 @@ else
 fi
 swift scripts/make-icon.swift "$APP/Contents/Resources/taipo.tiff"
 cp "$PRODUCTS/TaipoSettingsApp" "$SETTINGS/Contents/MacOS/Taipo"
+# Spec 050 Behavior 14: Sparkle 2 ships as a dynamic framework (@rpath/Sparkle.framework), embedded
+# only in the desktop app; the input method never links it.
+mkdir -p "$SETTINGS/Contents/Frameworks"
+# Copied from the resolved xcframework, not $PRODUCTS: each xcodebuild scheme build removes the
+# other scheme's copied frameworks from $PRODUCTS (building TaipoSettingsApp drops whisper.framework,
+# building TaipoIMEApp drops Sparkle.framework).
+SPARKLE_FRAMEWORK="$(find .build/xcode/SourcePackages/artifacts -path '*/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework' -maxdepth 6 -print -quit)"
+[[ -n "$SPARKLE_FRAMEWORK" ]] || { echo "Sparkle.xcframework not resolved under .build/xcode/SourcePackages" >&2; exit 1; }
+ditto "$SPARKLE_FRAMEWORK" "$SETTINGS/Contents/Frameworks/Sparkle.framework"
+otool -l "$SETTINGS/Contents/MacOS/Taipo" | grep -q "path @executable_path/../Frameworks " \
+  || install_name_tool -add_rpath @executable_path/../Frameworks "$SETTINGS/Contents/MacOS/Taipo"
 cp Packaging/Settings-Info.plist "$SETTINGS/Contents/Info.plist"
 scripts/make-app-icon.sh "$SETTINGS/Contents/Resources/AppIcon.icns"  # Spec 050 Behavior 6
 bundle_resources "$SETTINGS"
+# Sparkle's nested code, inside-out (Sparkle's documented order); Downloader.xpc keeps its entitlements.
+sign_sparkle() {  # $1 = Sparkle.framework, then the codesign signing options
+  local fw="$1"; shift
+  codesign --force "$@" "$fw/Versions/B/XPCServices/Installer.xpc"
+  codesign --force "$@" --preserve-metadata=entitlements "$fw/Versions/B/XPCServices/Downloader.xpc"
+  codesign --force "$@" "$fw/Versions/B/Autoupdate"
+  codesign --force "$@" "$fw/Versions/B/Updater.app"
+  codesign --force "$@" "$fw"
+}
 for app in "$APP" "$SETTINGS"; do
   plutil -lint "$app/Contents/Info.plist" >/dev/null
-  codesign --force --deep --sign - "$app"
+  if [[ "$app" == "$SETTINGS" ]]; then
+    # No --deep here: it would re-sign Sparkle's nested code and drop Downloader.xpc's entitlements.
+    sign_sparkle "$SETTINGS/Contents/Frameworks/Sparkle.framework" --sign -
+    codesign --force --sign - "$app"
+  else
+    codesign --force --deep --sign - "$app"
+  fi
   codesign --verify --strict --deep "$app"
 done
 scripts/check-helper-signature.sh "$HELPER"

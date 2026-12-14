@@ -96,7 +96,7 @@ Builds on: Spec 043（CoreML Key2Text 整句模式與子程序）、Spec 002（`
    - 過濾空字串並去重取至多 4 筆放入 `#1–#K`：若某筆文字已存在於規則引擎候選中，沿用並提升該既有 `Candidate`（保留其 `.source`、分段與學習資格）；否則建立 `.generated` 候選（單一分段涵蓋整個 buffer，純 ASCII 英數標記 `.en`，其餘 `.zh`）。其餘規則引擎候選去重後接續排列。
    - Spec 047 Behavior 1（`.learned` 置頂優先權）：若既有候選含使用者已學習項（`source == .learned`），該筆永遠置頂於 `#1`，生成候選去重後緊接其後（見 Spec 047 LP1–LP2）。
    - 記錄 `lastGenerated`（含完整去重候選清單，使 Backspace 退回錨點 buffer 時保留 `#1–#K`）；若最終候選文字與來源皆無變化則回傳 `false`（但仍標記 `hasGeneratedForCurrentBuffer`）。
-   - `commitShown` 學習規則：僅當 `candidates[selectedIndex].source != .generated` 時才於 `selectedIndex != 0` 呼叫 `learn`，確保選用 Beam `#2–#4` 的 `.generated` 候選絕不寫入 `user.json`。
+   - `commitShown` 學習規則：`selectedIndex != 0` 時，短候選（`isShortAutoLearnableTail`）不論是否為 `.generated` 都照 Spec 036 學習（Item #179，v0.1.2）；長整句 `.generated` 候選絕不寫入 `user.json`。Enter 的 ADR-005 Red Line B（bare ASCII 不學）不變。
    - `Key2TextResult.text` 回傳 Top-1（`candidates.first?.text ?? ""`），維持 Spec 044 `key2text` 與 `commit` trace 欄位 100% 相容。
 
 ## Acceptance
@@ -110,7 +110,7 @@ Builds on: Spec 043（CoreML Key2Text 整句模式與子程序）、Spec 002（`
 - KB6: IPC v2（`version == 2`）的 `convert(keys, maxCandidates)`、`candidates([Key2TextCandidate], inferenceMs)` 與 `error` frame 往返一致。
 - KB7: 非對稱策略與接線（OD1=A）：`pauseMaxCandidates == 4`、`commitWaitMaxCandidates == 1`；`TaipoIMEApp` 停頓請求 `pauseMaxCandidates` 並呼叫 `insertGenerated(answer.candidateTexts, ifBuffer: buffer)`；Enter／標點 `convertSync` 於線路上送出 `maxCandidates == 1`。
 - KB8: `CompositionSession.insertGenerated(_ texts: [String], ifBuffer:)` 將至多 4 筆去重候選排入 `#1–#K`、沿用同文規則引擎候選、其餘規則引擎候選去重接續，且 `↓` + `1–4` / Enter / Space / 滑鼠選取任一 `#1–#4` 皆正確送出。
-- KB9: 選取 `#2–#4` 的 `.generated` 候選送出時不呼叫 `decoder.learn`（不寫入 `user.json`）；選取沿用或剩餘的規則引擎候選（index > 0）照 Spec 036 學習；`Key2TextResult.text` 回傳 Top-1 與 Spec 044 相容。
+- KB9: 選取 `#2–#4` 的短 `.generated` 候選送出時照 Spec 036 學習，長整句 `.generated` 候選不呼叫 `decoder.learn`（Item #179）；選取沿用或剩餘的規則引擎候選（index > 0）照 Spec 036 學習；`Key2TextResult.text` 回傳 Top-1 與 Spec 044 相容。
 - KB10: 真模型（模型資料夾存在時）：`taipo-key2text-helper` 以 `.cpuOnly` 執行 `maxCandidates = 4` 回傳 1–4 筆去重非空候選與有限分數，`maxCandidates = 1` 回傳 1 筆候選。
 - KB17: 確定性按鍵英文詞覆蓋重排（`Key2TextOutputFilter.rerankByKeystrokeCoverage`）在正向對照中將保留使用者所打英文詞的候選提升至截斷／掉字候選之前；負向對照中純中文、合法大千一聲注音音節（`su`/`wo`/`ji`/`go`/`do`/`to`/`no`/`so`/`up`/`rul`）與模型臆造的額外英文詞皆不獲加分。
 - KB18: 選配批次解碼（`Key2TextBatchedDecoding`）每步僅呼叫一次 `stepBatch` 並產生與順序 `batch=1` 完全一致的排序與分數；`stepBatch` 執行期發生非取消錯誤時自動退回順序解碼（協作取消則不退回）；`Key2TextModelFiles.all` 維持 5 個必備檔，並驗證 `gatherLanes`、`topKBatch` 與本機真 CoreML `SharedDecoderStepB4.mlmodelc` 端到端一致性。

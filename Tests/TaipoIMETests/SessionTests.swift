@@ -256,18 +256,28 @@ func deepenNoOp() throws {
     #expect(exact.markedText == "你好我")
 }
 
-@Test("I30: ←/→ while composing keep the composition")
+@Test("I30: ←/→ while composing keep the composition; with the list open they page and keep it")
 func leftRightKeepComposition() throws {
     let session = try makeSession()
-    for key in parseKeys("ji3{Down}") { _ = session.handle(key) }
+    for key in parseKeys("ji3") { _ = session.handle(key) }
     let candidates = session.displayCandidates
     for key in parseKeys("{Left}{Right}{Left}") {
         #expect(session.handle(key) == Response(consumed: true, commit: nil))
     }
     #expect(session.buffer == "ji3")
-    #expect(session.markedText == "婐")
+    #expect(session.markedText == "我")
     #expect(session.displayCandidates == candidates)
-    #expect(session.commitComposition() == "婐")
+    _ = session.handle(.escape)
+    _ = session.handle(.down)
+    #expect(session.markedText == "婐")
+    // Item #179: with the list open, ←/→ page (highlight goes to the page's first row) and keep it open.
+    for key in parseKeys("{Right}{Left}") {
+        #expect(session.handle(key) == Response(consumed: true, commit: nil))
+    }
+    #expect(session.isSelecting && session.pageStart == 0 && session.buffer == "ji3")
+    #expect(session.displayCandidates == candidates)
+    let shown = session.markedText
+    #expect(session.commitComposition() == shown)
 }
 
 @Test("I30: ←/→ with an empty buffer pass to the app")

@@ -3,17 +3,19 @@ import Carbon
 import SwiftUI
 import TaipoIME
 
-/// Spec 050 Behavior 3–5: install or update the input method this app carries, open the input
-/// source settings, and check GitHub for a newer release.
+/// Spec 050 Behavior 3–4, 14–15: install or update the input method this app carries (silently once
+/// per launch when an older Taipo is installed), open the input source settings, and check for a
+/// newer app with Sparkle.
 @MainActor
 final class InstallModel: ObservableObject {
     @Published var state: IMEInstallState = .noEmbeddedBundle
     @Published var enabled = false
     @Published var message = ""
-    @Published var updateMessage = ""
-    @Published var updateURL: URL?
+    /// Green status line (the last install succeeded).
+    @Published var messageSucceeded = false
     @Published var busy = false
-    @Published var checking = false
+    /// Spec 050 Behavior 15: guards the silent update to one attempt per launch.
+    private var autoSync = IMEAutoSync()
 
     let installer = IMEBundleInstaller(
         embeddedBundle: IMEBundleInstaller.embeddedBundle(resourceURL: Bundle.main.resourceURL),
@@ -26,11 +28,24 @@ final class InstallModel: ObservableObject {
     func refresh() {
         state = installer.state()
         enabled = Self.isInputSourceEnabled()
+        // Spec 050 Behavior 15: an installed, older input method is replaced without a click.
+        if !busy, let pair = autoSync.next(for: state) {
+            install { IMEAutoSync.message(installed: pair.installed, bundled: pair.bundled, result: $0) }
+        }
     }
 
     func install() {
+        install { result in
+            switch result {
+            case .success: "已安裝。下一步：把 Taipo 加入輸入選單。"
+            case let .failure(error): "安裝失敗：\(error)"
+            }
+        }
+    }
+
+    private func install(message: @escaping @MainActor (Result<Void, Error>) -> String) {
         busy = true
-        message = ""
+        self.message = ""
         let installer = installer
         Task.detached {
             let result = Result {
@@ -39,10 +54,8 @@ final class InstallModel: ObservableObject {
             }
             await MainActor.run {
                 self.busy = false
-                switch result {
-                case .success: self.message = "已安裝。下一步：把 Taipo 加入輸入選單。"
-                case let .failure(error): self.message = "安裝失敗：\(error)"
-                }
+                self.message = message(result)
+                if case .success = result { self.messageSucceeded = true } else { self.messageSucceeded = false }
                 self.refresh()
             }
         }
@@ -50,31 +63,6 @@ final class InstallModel: ObservableObject {
 
     func openInputSourceSettings() {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!)
-    }
-
-    func checkForUpdate() {
-        checking = true
-        updateMessage = ""
-        updateURL = nil
-        let current = currentVersion
-        Task {
-            var request = URLRequest(url: ReleaseUpdateCheck.releasesURL, timeoutInterval: 10)
-            request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-            let result: ReleaseUpdateCheck
-            do {
-                let (data, response) = try await URLSession.shared.data(for: request)
-                result = ReleaseUpdateCheck.evaluate(status: (response as? HTTPURLResponse)?.statusCode ?? 0,
-                                                     body: data, current: current)
-            } catch {
-                result = .failed(error.localizedDescription)
-            }
-            checking = false
-            switch result {
-            case .upToDate: updateMessage = "目前已是最新版本（\(current)）"
-            case let .available(version, url): updateMessage = "有新版本 \(version)"; updateURL = url
-            case let .failed(reason): updateMessage = "無法檢查更新：\(reason)"
-            }
-        }
     }
 
     /// Ends only the input method process (never `pkill -x Taipo`: this app is also named Taipo).
@@ -100,6 +88,7 @@ final class InstallModel: ObservableObject {
 
 struct InstallSection: View {
     @ObservedObject var model: InstallModel
+    @ObservedObject var updater: UpdaterModel
     var developerMode = false
 
     var body: some View {
@@ -139,16 +128,17 @@ struct InstallSection: View {
                 Text("已安裝 \(installed)，App 內附 \(bundled)").font(.caption).foregroundStyle(.secondary)
             }
             if !model.message.isEmpty {
-                Text(model.message).font(.caption).foregroundStyle(.secondary)
+                Text(model.message).font(.caption)
+                    .foregroundStyle(model.messageSucceeded ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
             }
+            // Spec 050 Behavior 14: Sparkle checks https://taipo.dev/appcast.xml and installs the new app.
             HStack {
-                Button("檢查更新") { model.checkForUpdate() }.disabled(model.checking)
-                if !model.updateMessage.isEmpty {
-                    Text(model.updateMessage).font(.caption).foregroundStyle(.secondary)
-                }
-                if let url = model.updateURL {
-                    Link("下載", destination: url).font(.caption)
-                }
+                Button("檢查更新") { updater.checkForUpdates() }.disabled(!updater.canCheckForUpdates)
+                Toggle("自動檢查更新", isOn: $updater.automaticallyChecksForUpdates)
+                    .disabled(!updater.available)
+            }
+            if !updater.available {
+                Text("這個版本不支援自動更新，請到 taipo.dev 下載新版。").font(.caption).foregroundStyle(.secondary)
             }
         }
     }

@@ -200,7 +200,9 @@ struct CandidatePanelLayoutTests {
         #expect(normalPage.currentPage == 1)
         #expect(normalPage.totalPages >= 1)
 
-        // Move into segment cursor mode (cursor != nil)
+        // Move into segment cursor mode (cursor != nil). Item #179: with the list open ← pages,
+        // so Esc closes it first.
+        _ = session.handle(.escape)
         _ = session.handle(.left)
         #expect(session.segmentCursor != nil)
         #expect(session.showsCandidateWindow)

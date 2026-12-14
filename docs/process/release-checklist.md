@@ -1,6 +1,6 @@
 # macOS release checklist
 
-Use this list for every macOS release (for example `v0.1.1-beta`). Do the three layers in order. Do not tag or publish a release until all three pass.
+Use this list for every macOS release (for example `v0.1.2`). Do the three layers in order. Do not tag or publish a release until all three pass.
 
 ## Layer 1: automated gate
 
@@ -15,16 +15,21 @@ node --check site/app.js
 scripts/public-sync.sh --dry-run
 ```
 
-`scripts/check-release-consistency.py` checks four things:
+`scripts/check-release-consistency.py` checks five things:
 
-- The version in `Packaging/Info.plist`, `Packaging/Settings-Info.plist`, the default `VERSION` in `scripts/release-macos-dmg.sh`, and the first `## v<version>` heading of `CHANGELOG.md` are the same. A date may follow the heading, for example `## v0.1.1-beta（2026-12-14）`. That `CHANGELOG.md` section has entries. Every `v<version>` in `README.md` is the same version.
+- The version in `Packaging/Info.plist`, `Packaging/Settings-Info.plist`, the default `VERSION` in `scripts/release-macos-dmg.sh`, and the first `## v<version>` heading of `CHANGELOG.md` are the same. A date may follow the heading, for example `## v0.1.2（2026-12-14）`. That `CHANGELOG.md` section has entries. Every `v<version>` in `README.md` is the same version.
 - `site/index.html` and `site/app.js` have the same Chinese and English i18n keys, and no value is empty. An active (not commented-out) Cloudflare Web Analytics beacon `<script>` is present.
 - `LICENSE`, `MODEL_LICENSE.md`, `NOTICE` and `THIRD_PARTY_NOTICES.md` carry the required notices.
+- Sparkle (Spec 050 Behavior 14): `Packaging/Settings-Info.plist` has `SUFeedURL` `https://taipo.dev/appcast.xml`, a 32-byte `SUPublicEDKey`, and automatic checks on. Both plists have a numeric `CFBundleVersion`. Every item in `site/appcast.xml` has `sparkle:version`, `sparkle:shortVersionString`, `sparkle:edSignature` and `length`.
 - `README.md`, `CHANGELOG.md`, the site, `NOTICE`, `THIRD_PARTY_NOTICES.md`, `MODEL_LICENSE.md` and this checklist contain no stale or confidential phrase. Confidential phrases are listed in `private/release-forbidden-phrases.txt`, which never reaches the public repository.
 
 CI runs the gate on every pull request. `scripts/release-macos-dmg.sh` runs it before it builds.
 
 The default run does not compare the site's download version, because `site/` keeps the previous DMG until the new one is notarized and uploaded. Step 3 of "After the DMG is notarized" runs that comparison.
+
+### Sparkle key check
+
+`scripts/release-macos-dmg.sh` runs `scripts/check-sparkle-key.sh` before it builds. The check fails unless `SUPublicEDKey` equals the public key of the Keychain account `taipo-sparkle` and verifies a `sign_update` signature. The private key exists only in the release Mac's login Keychain. Back it up with `generate_keys --account taipo-sparkle -x <file>` to offline storage only; never commit it.
 
 ### Key2Text model check
 
@@ -64,5 +69,5 @@ Do these steps after `scripts/release-macos-dmg.sh --notarize` succeeds and the 
 
 1. Record the DMG file size and SHA-256 (`shasum -a 256 Taipo-<version>-arm64.dmg`).
 2. Update `site/index.html` and `site/app.js`: the download URL and file name `Taipo-<version>-arm64.dmg`, every `v<version>` pill, eyebrow and status line, the release tag link, the DMG size, and the DMG SHA-256.
-3. Run `python3 scripts/check-release-consistency.py --check-site-version`. It must pass: every `v<version>` and `Taipo-<version>-arm64.dmg` in `site/` equals `CFBundleShortVersionString`.
+3. Run `python3 scripts/check-release-consistency.py --check-site-version`. It must pass: every `v<version>` and `Taipo-<version>-arm64.dmg` in `site/` equals `CFBundleShortVersionString`, and the first `site/appcast.xml` item is that version. `scripts/release-macos-dmg.sh --notarize` writes that item after it staples the DMG. Upload the DMG to the GitHub Release before you publish the site, because Sparkle downloads from the release URL in the item.
 4. Run `node --check site/app.js`. Then publish the site.

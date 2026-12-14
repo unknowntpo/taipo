@@ -158,10 +158,11 @@ public final class CompositionSession {
     private let decoder: Decoder
     public private(set) var buffer = ""
     /// The tail's candidates (the whole buffer's when nothing is locked).
-    /// Spec 052: every assignment passes through `withZhuyinLiteral`, the one place both macOS and
-    /// iOS get the literal Zhuyin candidate.
+    /// Spec 052 + v0.1.2: every assignment passes through `shaped(_:)` (`withZhuyinLiteral`, then
+    /// `withAmbiguousVerbatimFallback`, then the Mac-only `withMacPhysicalKeyboardPriors`), the one
+    /// shared place for both macOS and iOS.
     public private(set) var candidates: [Candidate] = [] {
-        didSet { candidates = withZhuyinLiteral(candidates) }
+        didSet { candidates = shaped(candidates) }
     }
     /// The selected tail candidate.
     public private(set) var selectedIndex = 0
@@ -209,12 +210,16 @@ public final class CompositionSession {
     /// Whole-sentence review stage mode: false = Scheme B (Enter commits immediately, ↓/← reviews);
     /// true = Scheme A (1st Enter enters Stage 2 review, 2nd Enter commits).
     private let twoStageEnterReview: () -> Bool
-    /// Optional Vim navigation while editing a segment (`cursor != nil`): `h`/`l` move left/right,
-    /// `j`/`k` step candidates down/up. Off by default; never hijacks Zhuyin when `cursor == nil`.
+    /// Optional two-layer Vim navigation (Item #179, see `handleVimLayer`): Normal mode
+    /// (`cursor != nil`, window closed) moves with `h`/`l`; Popup mode (`isSelecting`) steps with
+    /// `j`/`k` and pages with `h`/`l`. Off by default; never hijacks Zhuyin while plainly composing.
     private let vimEditNavigation: () -> Bool
     /// When true, punctuation typed while composing stays inside the composition (multi-clause)
     /// until `Enter` commits the full sentence. Defaults to false so Spec 040 tests stay unchanged.
     private let keepPunctuationInComposition: () -> Bool
+    /// v0.1.2 Mac physical-keyboard priors (Safeguards 2 & 3): `true` only in the macOS IME app.
+    /// iOS and the default stay `false`, so their candidate order is unchanged.
+    private let preferMacPhysicalKeyboardPriors: () -> Bool
     /// Spec 043 FK6/FK7: per-key flag aligned 1:1 with `buffer` (every layout key and Space is
     /// 1-byte ASCII), recording whether each key was typed while whole-sentence mode was enabled.
     /// Guarantees `contains(true)` is false whenever no whole-sentence keys remain in `buffer`
@@ -246,7 +251,8 @@ public final class CompositionSession {
                 isSecureInput: @escaping () -> Bool = { false },
                 twoStageEnterReview: @escaping () -> Bool = { false },
                 vimEditNavigation: @escaping () -> Bool = { false },
-                keepPunctuationInComposition: @escaping () -> Bool = { false }) {
+                keepPunctuationInComposition: @escaping () -> Bool = { false },
+                preferMacPhysicalKeyboardPriors: @escaping () -> Bool = { false }) {
         self.decoder = decoder
         self.isLearningEnabled = isLearningEnabled
         self.punctuationStyle = punctuationStyle
@@ -255,6 +261,7 @@ public final class CompositionSession {
         self.twoStageEnterReview = twoStageEnterReview
         self.vimEditNavigation = vimEditNavigation
         self.keepPunctuationInComposition = keepPunctuationInComposition
+        self.preferMacPhysicalKeyboardPriors = preferMacPhysicalKeyboardPriors
     }
 
     /// True while composing a regular buffer or retyping an in-place segment slot.
@@ -300,6 +307,7 @@ public final class CompositionSession {
         guard let top = list.first, !list.contains(where: { $0.source == .zhuyin }),
               !isEnglishMode, retype == nil, cursor == nil else { return list }
         let keys = tailKeys
+        guard !PureDigitVerbatimGuard.isProtected(keys) else { return list }
         guard let literal = Layout.bopomofoLiteral(forKeys: keys),
               !list.contains(where: { $0.text == literal }) else { return list }
         let keyCount = keys.filter { $0 != " " }.count
@@ -320,6 +328,187 @@ public final class CompositionSession {
                              segments: [Candidate.Segment(text: literal, language: .zh, isTail: false, end: keys.utf8.count)]),
                    at: position)
         return out
+    }
+
+    /// Guarantees an ambiguous non-single-syllable verbatim candidate in the top 4 (`#4`, index 3)
+    /// when not already present in `#1–#4`. Applies ONLY to short pure-ASCII letters with no exact
+    /// Chinese hit (`rex`, `env`, `npm`, `zsh`) or symbol-leading mixed inputs (`- 測試`, `2. 測試`,
+    /// `./`, `../`). Never pollutes valid single-syllable Zhuyin (`jo3`, `ji3`, `g4`) or normal
+    /// Chinese sentences.
+    private func withAmbiguousVerbatimFallback(_ list: [Candidate]) -> [Candidate] {
+        guard !list.isEmpty, !isEnglishMode, retype == nil, cursor == nil else { return list }
+        let keys = tailKeys
+        guard !keys.isEmpty, !PureDigitVerbatimGuard.isProtected(keys) else { return list }
+        guard !decoder.isSingleZhuyinSyllable(Self.normalizedZhuyinKeys(keys)) else { return list }
+
+        guard let fallback = ambiguousVerbatimCandidate(for: keys, list: list) else { return list }
+        if list.prefix(4).contains(where: { $0.text == fallback.text || displayText($0) == fallback.text }) {
+            return list
+        }
+        var out = list
+        let candidate: Candidate
+        if let existingIndex = out.firstIndex(where: { $0.text == fallback.text }) {
+            candidate = out.remove(at: existingIndex)
+        } else {
+            candidate = fallback
+        }
+        out.insert(candidate, at: min(3, out.count))
+        return out
+    }
+
+    /// The full candidate-shaping chain applied on every `candidates` assignment (and by `deepen()`
+    /// before it compares). Each step is idempotent, so re-shaping a restored snapshot is a no-op.
+    private func shaped(_ list: [Candidate]) -> [Candidate] {
+        withMacPhysicalKeyboardPriors(withAmbiguousVerbatimFallback(withZhuyinLiteral(list)))
+    }
+
+    // MARK: - v0.1.2 Mac physical-keyboard priors (Item #179 Safeguards 2 & 3)
+
+    /// Daqian Zhuyin initial-consonant letter keys. No medial, final or tone key is in this set,
+    /// so `su`, `ji`, `vm`, `g4` never qualify for Safeguard 3.
+    private static let daqianInitialLetterKeys: Set<Character> = [
+        "q", "a", "z", "w", "s", "x", "e", "d", "c", "r", "f", "v", "t", "g", "b", "y", "h", "n",
+    ]
+
+    /// Enough to hold every lexicon homophone of one syllable, so a rare but exact character the
+    /// model picked (`煒` for `jo3`) is never mistaken for a slip.
+    private static let exactSyllableLookupLimit = 256
+
+    /// Mac profile only (`preferMacPhysicalKeyboardPriors`); unchanged when off, in English mode,
+    /// during retype or segment cursor, for protected digits, or when a `.learned` entry is `#1`.
+    /// Safeguard 3: a 2–5 letter tail made only of initial-consonant keys with no exact Chinese
+    /// reading (`rex`, `zsh`, `ssh`) puts its verbatim literal at `#1`, Chinese suggestions after.
+    /// Safeguard 2: a complete toned single syllable (`o4`) keeps an exact-reading character at
+    /// `#1`; the model's slip candidate (`愛`) moves to right after it and is never removed.
+    private func withMacPhysicalKeyboardPriors(_ list: [Candidate]) -> [Candidate] {
+        guard let first = list.first, first.source != .learned, preferMacPhysicalKeyboardPriors(),
+              !isEnglishMode, retype == nil, cursor == nil else { return list }
+        let keys = tailKeys
+        guard !keys.isEmpty, !PureDigitVerbatimGuard.isProtected(keys) else { return list }
+
+        if (2...5).contains(keys.utf8.count),
+           keys.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) }),
+           keys.lowercased().allSatisfy(Self.daqianInitialLetterKeys.contains),
+           decoder.exactChineseEntries(forKeys: keys.lowercased(), limit: 1).isEmpty {
+            if first.text == keys, first.source == .literal { return list }
+            var out = list
+            let existing = out.firstIndex { $0.text == keys && $0.source == .literal }.map { out.remove(at: $0) }
+            out.removeAll { $0.text == keys }
+            out.insert(existing ?? Candidate(
+                text: keys, language: .en, edits: [], score: -.infinity, source: .literal,
+                segments: [Candidate.Segment(text: keys, language: .en, isTail: false, end: keys.utf8.count)]
+            ), at: 0)
+            return out
+        }
+
+        let normalized = Self.normalizedZhuyinKeys(keys)
+        guard let tone = normalized.last, "3467 ".contains(tone),
+              decoder.isSingleZhuyinSyllable(normalized) else { return list }
+        let exacts = decoder.exactChineseEntries(forKeys: normalized, limit: Self.exactSyllableLookupLimit)
+        let exactTexts = Set(exacts.map(\.text))
+        guard !exactTexts.isEmpty, !exactTexts.contains(first.text) else { return list }
+        var out = list
+        if let index = out.firstIndex(where: { exactTexts.contains($0.text) && $0.source != .zhuyin }) {
+            out.insert(out.remove(at: index), at: 0)
+        } else if let top = exacts.first {
+            out.removeAll { $0.text == top.text }
+            out.insert(top, at: 0)
+        }
+        return out
+    }
+
+    private func ambiguousVerbatimCandidate(for keys: String, list: [Candidate]) -> Candidate? {
+        let bytes = Array(keys.utf8)
+
+        // 1. Short pure-ASCII letters with no exact Chinese hit (e.g. `rex`, `env`, `npm`, `zsh`).
+        if (2...12).contains(bytes.count), bytes.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) }) {
+            let hasExactZh = !decoder.exactChineseEntries(forKeys: keys, limit: 1).isEmpty
+                || list.contains {
+                    $0.language == .zh && $0.edits.isEmpty
+                        && $0.source != .generated && $0.source != .literal && $0.source != .zhuyin
+                }
+            guard !hasExactZh else { return nil }
+            return Candidate(
+                text: keys,
+                language: .en,
+                edits: [],
+                score: -.infinity,
+                source: .literal,
+                segments: [Candidate.Segment(text: keys, language: .en, isTail: false, end: bytes.count)]
+            )
+        }
+
+        // 2a. Symbol-leading list prefix (`- <rest>` or `<1–3 digits>. <rest>`).
+        if let (prefix, restKeys) = Self.leadingListPrefix(keys) {
+            let restText: String
+            if let top = list.first, top.source == .generated {
+                if top.text.hasPrefix(prefix) { return nil }
+                let decodedRest = decodeChunked(restKeys, previousLanguage: .zh)
+                if !decodedRest.isEmpty, top.text.hasSuffix(decodedRest) {
+                    restText = decodedRest
+                } else if top.text.count > 1,
+                          let first = top.text.first,
+                          Self.containsCJKOrZhuyin(String(first)) {
+                    restText = String(top.text.dropFirst())
+                } else {
+                    restText = decodedRest
+                }
+            } else {
+                restText = decodeChunked(restKeys, previousLanguage: .zh)
+            }
+            guard !restText.isEmpty else { return nil }
+            let combined = prefix + restText
+            let lang = Self.inferredLanguage(for: combined)
+            return Candidate(
+                text: combined,
+                language: lang,
+                edits: [],
+                score: -.infinity,
+                source: .literal,
+                segments: [Candidate.Segment(text: combined, language: lang, isTail: false, end: bytes.count)]
+            )
+        }
+
+        // 2b. Unambiguous symbol-leading pure-ASCII token (`./`, `../`, `./foo`, `/path`, `--flag`, `-v`).
+        if Self.isSymbolLeadingASCIIToken(keys) {
+            return Candidate(
+                text: keys,
+                language: .en,
+                edits: [],
+                score: -.infinity,
+                source: .literal,
+                segments: [Candidate.Segment(text: keys, language: .en, isTail: false, end: bytes.count)]
+            )
+        }
+
+        return nil
+    }
+
+    private static func leadingListPrefix(_ keys: String) -> (prefix: String, rest: String)? {
+        if keys.hasPrefix("- "), keys.count > 2 {
+            return ("- ", String(keys.dropFirst(2)))
+        }
+        let bytes = Array(keys.utf8)
+        var i = 0
+        while i < bytes.count, i < 3, (48...57).contains(bytes[i]) { i += 1 }
+        if i >= 1, i + 2 < bytes.count, bytes[i] == 46 /* '.' */, bytes[i + 1] == 32 /* ' ' */ {
+            let prefix = String(decoding: bytes[..<(i + 2)], as: UTF8.self)
+            let rest = String(decoding: bytes[(i + 2)...], as: UTF8.self)
+            return (prefix, rest)
+        }
+        return nil
+    }
+
+    private static func isSymbolLeadingASCIIToken(_ keys: String) -> Bool {
+        let bytes = Array(keys.utf8)
+        guard bytes.count >= 2, bytes.allSatisfy({ $0 > 32 && $0 < 127 }) else { return false }
+        if keys.hasPrefix("./") || keys.hasPrefix("../") || keys.hasPrefix("/") || keys.hasPrefix("--") {
+            return true
+        }
+        if bytes[0] == 45 /* '-' */, (65...90).contains(bytes[1]) || (97...122).contains(bytes[1]) {
+            return true
+        }
+        return false
     }
 
     /// Spec 051 Behavior 12: the keys of the Key2Text sentence when it is the whole shown
@@ -404,7 +593,11 @@ public final class CompositionSession {
     /// Stage 2 (Whole-Sentence Review / Segment Edit) is active whenever selecting candidates or editing a segment.
     public var isReviewing: Bool { isSelecting || cursor != nil }
     /// Candidate window visibility: hidden in Stage 1 composing, shown in Stage 2 review when at least one candidate exists.
-    public var showsCandidateWindow: Bool { isComposing && isReviewing && currentCount >= 1 }
+    /// Item #179 two-layer Vim mode: with `vimEditNavigation` on, the window shows only in Popup
+    /// mode (`isSelecting`); Normal mode (`cursor != nil`, not selecting) keeps it closed.
+    public var showsCandidateWindow: Bool {
+        isComposing && (vimEditNavigation() ? isSelecting : isReviewing) && currentCount >= 1
+    }
     /// True when Scheme A (`twoStageEnterReview`) is active and pressing Enter now opens Stage 2
     /// whole-sentence review instead of committing immediately. Unambiguous single bare-ASCII
     /// tokens (e.g. `ls`, `git`, login usernames with a single candidate) still commit on 1st Enter.
@@ -464,6 +657,7 @@ public final class CompositionSession {
         if retype != nil {
             return handleRetype(key, wholeSentence: wholeSentence, secureNow: secureNow)
         }
+        if let response = handleVimLayer(key) { return response }
         let selectDigit: Int?
         switch key {
         case let .char(c):
@@ -494,50 +688,6 @@ public final class CompositionSession {
         switch key {
         case .char("-") where isReviewing:
             pageCandidates(delta: -Self.pageSize)
-            return Response(consumed: true, commit: nil)
-        case .char("h") where cursor != nil && vimEditNavigation():
-            if let cursor {
-                commitActiveSelectionMergeIfNeeded()
-                let stops = editableStops
-                let newCursor = stops.last { $0 < cursor } ?? cursor
-                if newCursor != cursor {
-                    recordJumpHistory(cursor)
-                    self.cursor = newCursor
-                    endSelecting()
-                    beginSegmentSelecting(at: newCursor)
-                } else if !isSelecting {
-                    beginSegmentSelecting(at: newCursor)
-                }
-                visitedUncertainSegments.insert(newCursor)
-                isSelecting = true
-            }
-            return Response(consumed: true, commit: nil)
-        case .char("l") where cursor != nil && vimEditNavigation():
-            if let cursor {
-                commitActiveSelectionMergeIfNeeded()
-                let stops = editableStops
-                let newCursor = stops.first { $0 > cursor } ?? cursor
-                if newCursor != cursor {
-                    recordJumpHistory(cursor)
-                    self.cursor = newCursor
-                    endSelecting()
-                    beginSegmentSelecting(at: newCursor)
-                } else if !isSelecting {
-                    beginSegmentSelecting(at: newCursor)
-                }
-                visitedUncertainSegments.insert(newCursor)
-                isSelecting = true
-            }
-            return Response(consumed: true, commit: nil)
-        case .char("j") where cursor != nil && vimEditNavigation():
-            if let cursor {
-                stepSegmentChoice(at: cursor, delta: 1, wrap: false)
-            }
-            return Response(consumed: true, commit: nil)
-        case .char("k") where cursor != nil && vimEditNavigation():
-            if let cursor {
-                stepSegmentChoice(at: cursor, delta: -1, wrap: false)
-            }
             return Response(consumed: true, commit: nil)
         case let .char(c) where Key.isLayoutCharacter(c):
             if wholeSentence {
@@ -748,6 +898,11 @@ public final class CompositionSession {
                 return Response(consumed: true, commit: nil)
             }
             return Response(consumed: false, commit: commitShown(learnLocked: false, blockBareASCII: true))
+        case .left where isSelecting, .right where isSelecting:
+            // Item #179: with the candidate list open, `←`/`→` flip pages (like Vim `h`/`l`) and
+            // keep the list open; `Esc` closes it so `←`/`→` walk segments again.
+            pageCandidates(delta: key == .left ? -Self.pageSize : Self.pageSize)
+            return Response(consumed: true, commit: nil)
         case .left, .right:
             guard !buffer.isEmpty else { return pass() }
             if cursor != nil {
@@ -793,6 +948,133 @@ public final class CompositionSession {
         return !decoder.continuesChinese(tailKeys, with: digit, previousLanguage: tailLanguage)
     }
 
+    // MARK: - Item #179: two-layer Vim mode (`vimEditNavigation` on only)
+
+    /// Popup mode (`isSelecting`, window open, from `Tab`, `↓`, `↑` or Normal `j`): `j`/`k` step the
+    /// highlight, `h`/`l` flip pages, and `Enter`/`Space`/digit/click confirm the pick. On a
+    /// single-segment composition the pick commits at once; otherwise it closes the popup into
+    /// Normal mode. `Esc` reverts the popup change.
+    /// Normal mode (`cursor != nil`, window closed): `h`/`l` move between segments, `j`/`k`/`↓`/`↑`/
+    /// `Tab` open the popup on the current segment, `Enter` commits the sentence, digits are
+    /// swallowed (no list is visible). Returns nil for keys the regular handler keeps.
+    private func handleVimLayer(_ key: Key) -> Response? {
+        guard vimEditNavigation(), !buffer.isEmpty, cursor != nil || isSelecting else { return nil }
+        let consumed = Response(consumed: true, commit: nil)
+        if isSelecting {
+            switch key {
+            case .char("h"):
+                pageCandidates(delta: -Self.pageSize)
+                return consumed
+            case .char("l"):
+                pageCandidates(delta: Self.pageSize)
+                return consumed
+            case .char("j"), .down:
+                stepPopupHighlight(1)
+                return consumed
+            case .char("k"), .up:
+                stepPopupHighlight(-1)
+                return consumed
+            case .enter:
+                return Response(consumed: true, commit: confirmPopup(index: currentIndex, blockBareASCII: true))
+            case .space:
+                return Response(consumed: true, commit: confirmPopup(index: currentIndex, blockBareASCII: false))
+            case let .char(c):
+                guard let d = c.wholeNumberValue, (1...Self.pageSize).contains(d) else { return nil }
+                return Response(consumed: true, commit: confirmPopup(index: pageStart + d - 1, blockBareASCII: false))
+            case let .keypadDigit(d) where (1...Self.pageSize).contains(d):
+                return Response(consumed: true, commit: confirmPopup(index: pageStart + d - 1, blockBareASCII: false))
+            case .escape:
+                guard let cursor else { return nil }
+                if let snap = selectingSnapshot, snap.cursor == cursor {
+                    fixed = snap.fixed
+                    tail = snap.tail
+                    candidates = snap.candidates
+                    selectedIndex = snap.selectedIndex
+                }
+                endSelecting()
+                enteredCursorViaTab = false
+                if editableStops.count <= 1 { exitSegmentCursor() }
+                return consumed
+            default:
+                return nil
+            }
+        }
+        guard let cursor else { return nil }
+        switch key {
+        case .char("h"), .char("l"):
+            let stops = editableStops
+            let target = key == .char("h") ? (stops.last { $0 < cursor } ?? cursor) : (stops.first { $0 > cursor } ?? cursor)
+            if target != cursor {
+                recordJumpHistory(cursor)
+                self.cursor = target
+            }
+            endSelecting()
+            return consumed
+        case .char("j"), .char("k"), .down, .up, .tab:
+            beginSegmentSelecting(at: cursor)
+            visitedUncertainSegments.insert(cursor)
+            isSelecting = true
+            return consumed
+        case let .char(c) where c.wholeNumberValue.map { (1...Self.pageSize).contains($0) } ?? false:
+            return consumed
+        case let .keypadDigit(d) where (1...Self.pageSize).contains(d):
+            return consumed
+        default:
+            return nil
+        }
+    }
+
+    /// Popup `j`/`k`: one row down/up, clamped, on the segment or on the whole-sentence list.
+    private func stepPopupHighlight(_ delta: Int) {
+        if let cursor {
+            stepSegmentChoice(at: cursor, delta: delta, wrap: false)
+        } else if !candidates.isEmpty {
+            selectedIndex = min(max(selectedIndex + delta, 0), candidates.count - 1)
+            syncTail()
+        }
+    }
+
+    /// Popup confirm: applies row `index` of `currentList`. Commits (and returns the text) when the
+    /// composition has at most one editable segment; otherwise lands in Normal mode and returns nil.
+    /// ADR-005 Red Line B: `Enter` passes `blockBareASCII: true`; digits, Space and clicks pass false.
+    private func confirmPopup(index: Int, blockBareASCII: Bool) -> String? {
+        guard currentList.indices.contains(index) else { return nil }
+        if let cursor {
+            confirmSegmentChoice(at: cursor, choiceIndex: index)
+            enteredCursorViaTab = false
+            if editableStops.count <= 1 {
+                return commitShown(learnLocked: true, blockBareASCII: blockBareASCII)
+            }
+            return nil
+        }
+        selectedIndex = index
+        syncTail()
+        // Split a monolithic tail only to count its segments; a single-segment commit then sees
+        // exactly the state a non-Vim commit sees.
+        let savedFixed = fixed
+        let savedTail = tail
+        prepareSegmentsForReview()
+        let stops = editableStops
+        guard stops.count > 1, let target = stops.last else {
+            fixed = savedFixed
+            tail = savedTail
+            return commitShown(learnLocked: true, blockBareASCII: blockBareASCII)
+        }
+        endSelecting()
+        cursor = target
+        enteredCursorViaTab = false
+        visitedUncertainSegments = [target]
+        editJumpHistory.removeAll()
+        return nil
+    }
+
+    private func exitSegmentCursor() {
+        cursor = nil
+        enteredCursorViaTab = false
+        visitedUncertainSegments.removeAll()
+        editJumpHistory.removeAll()
+    }
+
     /// Spec 013: commits what is shown (without learning) and flips English mode.
     public func toggleEnglishMode() -> String? {
         if retype != nil { finishRetype(moveCursor: .none) }
@@ -811,6 +1093,9 @@ public final class CompositionSession {
             syncTail()
             finishRetype(moveCursor: .stayOnRetyped)
             return nil
+        }
+        if vimEditNavigation(), isSelecting {
+            return confirmPopup(index: index, blockBareASCII: false)
         }
         if let cursor {
             confirmSegmentChoice(at: cursor, choiceIndex: index)
@@ -864,7 +1149,8 @@ public final class CompositionSession {
     /// its segments and Spec 036 learning rules); remaining rule-engine candidates follow deduplicated.
     @discardableResult
     public func insertGenerated(_ texts: [String], ifBuffer expected: String) -> Bool {
-        guard !isSelecting, canConvertActiveTail, cursor == nil, tailKeys == expected, !expected.isEmpty else { return false }
+        guard !isSelecting, canConvertActiveTail, cursor == nil, tailKeys == expected, !expected.isEmpty,
+              !PureDigitVerbatimGuard.isProtected(expected) else { return false }
         var unique: [String] = []
         var seen: Set<String> = []
         unique.reserveCapacity(min(texts.count, 4))
@@ -908,10 +1194,11 @@ public final class CompositionSession {
     @discardableResult
     public func deepen() -> Bool {
         guard !isSelecting, fixed.isEmpty, cursor == nil, !buffer.isEmpty, buffer != deepenedBuffer,
-              !hasGeneratedForCurrentBuffer, Decoder.canDeepen(buffer) else { return false }
+              !hasGeneratedForCurrentBuffer, !PureDigitVerbatimGuard.isProtected(buffer),
+              Decoder.canDeepen(buffer) else { return false }
         deepenedBuffer = buffer
-        let deeper = withZhuyinLiteral(decoder.decode(buffer, previousLanguage: previousLanguage,
-                                                      precedingText: compositionPrecedingText, deep: true).candidates)
+        let deeper = shaped(decoder.decode(buffer, previousLanguage: previousLanguage,
+                                           precedingText: compositionPrecedingText, deep: true).candidates)
         guard deeper.map(\.text) != candidates.map(\.text) else { return false }
         candidates = deeper
         selectedIndex = 0
@@ -1195,10 +1482,37 @@ public final class CompositionSession {
                 list.append(SegmentChoice(candidate: candidate, spanCount: 1, originalSpanText: piece.original))
             }
         }
+        let normalizedPieceKeys = Self.normalizedZhuyinKeys(rawKeys)
+        if piece.language == .zh, !piece.isPunctuation, !piece.isTail,
+           decoder.isSingleZhuyinSyllable(normalizedPieceKeys) {
+            for entry in decoder.exactChineseEntries(forKeys: normalizedPieceKeys, limit: .max) {
+                if seen.insert(entry.text).inserted {
+                    list.append(SegmentChoice(candidate: entry, spanCount: 1, originalSpanText: piece.original))
+                }
+            }
+        }
         for candidate in decoded where candidate.source != .literal && candidate.source != .partial {
             if seen.insert(candidate.text).inserted {
                 list.append(SegmentChoice(candidate: candidate, spanCount: 1, originalSpanText: piece.original))
             }
+        }
+        // Item #179: the same `#4` verbatim fallback as `withAmbiguousVerbatimFallback`, so `Tab`
+        // and `←` on a segment typed as `npm` offer `npm` just like `↓` does on the whole tail.
+        // `#1` stays the segment's own text (Spec 036), so a learned `npm` already sits there.
+        // A segment's keys may carry the separating Space (`npm ` in `先跑 npm 安裝`); it is trimmed.
+        // Keys with an inner Space (`2. g4` for 都是) are Zhuyin tone-1 syllables, never a list
+        // prefix inside a segment, so they get no fallback.
+        let verbatimKeys = rawKeys.trimmingCharacters(in: .whitespaces)
+        if !isEnglishMode, !piece.isPunctuation, !piece.isTail, !verbatimKeys.isEmpty,
+           !verbatimKeys.contains(" "),
+           !PureDigitVerbatimGuard.isProtected(rawKeys), !PureDigitVerbatimGuard.isProtected(verbatimKeys),
+           !decoder.isSingleZhuyinSyllable(normalizedPieceKeys),
+           !decoder.isSingleZhuyinSyllable(Self.normalizedZhuyinKeys(verbatimKeys)),
+           let fallback = ambiguousVerbatimCandidate(for: verbatimKeys, list: decoded),
+           !list.prefix(4).contains(where: { $0.candidate.text == fallback.text }) {
+            list.removeAll { $0.candidate.text == fallback.text }
+            list.insert(SegmentChoice(candidate: fallback, spanCount: 1, originalSpanText: piece.original),
+                        at: min(3, list.count))
         }
         if index < fixed.count { fixed[index].segmentChoices = list } else { tail[index - fixed.count].segmentChoices = list }
         return list
@@ -2038,6 +2352,12 @@ public final class CompositionSession {
             syncTail()
             return
         }
+        if PureDigitVerbatimGuard.isProtected(keys) {
+            lastGenerated = nil
+            candidates = [Candidate(text: keys, language: .en, edits: [], score: -.infinity, source: .literal)]
+            syncTail()
+            return
+        }
         if wholeSentence, canConvertActiveTail, let anchor = lastGenerated,
            keys == anchor.tailKeys || (keys.utf8.count > Self.decoderMaxKeys && keys.hasPrefix(anchor.tailKeys)) {
             candidates = anchoredCandidates(anchor: anchor)
@@ -2277,6 +2597,7 @@ public final class CompositionSession {
         let pieceKeys = String(decoding: buffer.utf8.dropFirst(piece.start).prefix(piece.end - piece.start), as: UTF8.self)
         guard !pieceKeys.isEmpty, pieceKeys.utf8.count <= Self.maxAutoLearnTailKeys else { return }
         if blockBareASCII && Self.isBareSingleTokenASCII(piece.text) { return }
+        if PureDigitVerbatimGuard.isProtected(pieceKeys) || PureDigitVerbatimGuard.isProtected(piece.text) { return }
         let piecePreceding = i == 0
             ? tailPrecedingText
             : (tailPrecedingText + Self.join(Array(chosenPieces[..<i])).text)
@@ -2289,16 +2610,20 @@ public final class CompositionSession {
     /// whole-sentence pollution.
     /// Spec 047 / Spec 048 OD-1 (ADR-005 Red Lines A & B): never learns when Secure Input touched the
     /// buffer or is active at commit time, and never learns a bare single-token pure-ASCII commit
-    /// submitted via Enter, Tab (`.other`), or focus-loss (`commitComposition()`).
+    /// submitted via Enter, Tab (`.other`), or focus-loss (`commitComposition()`), even after ↓
+    /// in selection mode; digits, Space-in-selection and clicks are the explicit learning paths.
     private func commitShown(learnLocked: Bool, learnTail: Bool = true, blockBareASCII: Bool = false) -> String {
         let text = markedText
         let blockedBySecureInput = bufferTaintedBySecureInput || isSecureInput()
         let blockedByBareASCII = blockBareASCII && Self.isBareSingleTokenASCII(text)
-        if isLearningEnabled(), !blockedBySecureInput, !blockedByBareASCII {
+        let blockedByProtectedDigits = PureDigitVerbatimGuard.isProtected(tailKeys) || PureDigitVerbatimGuard.isProtected(text)
+        if isLearningEnabled(), !blockedBySecureInput, !blockedByBareASCII, !blockedByProtectedDigits {
             if learnLocked {
                 for (i, piece) in fixed.enumerated() where piece.isLocked {
                     let segKeys = String(decoding: buffer.utf8.dropFirst(piece.start).prefix(piece.end - piece.start), as: UTF8.self)
                     guard Self.isShortAutoLearnableTail(keys: segKeys, text: piece.text),
+                          !PureDigitVerbatimGuard.isProtected(segKeys),
+                          !PureDigitVerbatimGuard.isProtected(piece.text),
                           piece.text != Layout.bopomofoLiteral(forKeys: segKeys) else { continue }
                     let piecePreceding = i == 0
                         ? compositionPrecedingText
@@ -2306,14 +2631,15 @@ public final class CompositionSession {
                     learn(segKeys, piece.text, precedingText: piecePreceding)
                 }
             }
-            if learnTail, selectedIndex != 0, candidates.indices.contains(selectedIndex),
-               candidates[selectedIndex].source != .generated {
+            if learnTail, selectedIndex != 0, candidates.indices.contains(selectedIndex) {
                 let chosen = candidates[selectedIndex]
                 if chosen.source == .zhuyin {
                     // Spec 052 Behavior 4: the literal Zhuyin candidate is never learned.
                 } else if Self.isShortAutoLearnableTail(keys: tailKeys, text: chosen.text) {
+                    // Item #179 Safeguard 1: short tails learn even when Key2Text produced them (`.generated`).
                     learn(tailKeys, chosen.text, precedingText: tailPrecedingText)
-                } else if let top = candidates.first {
+                } else if chosen.source != .generated, let top = candidates.first {
+                    // Long whole-sentence `.generated` strings never pollute `user.json`.
                     learnChangedTailSegmentIfAligned(top: top, chosen: chosen, blockBareASCII: blockBareASCII)
                 }
             }
@@ -2488,6 +2814,9 @@ public final class CompositionSession {
             selectedIndex = (selectedIndex + 1) % candidates.count
             syncTail()
             isSelecting = true
+            return Response(consumed: true, commit: nil)
+        case .left where isSelecting, .right where isSelecting:
+            pageCandidates(delta: key == .left ? -Self.pageSize : Self.pageSize)
             return Response(consumed: true, commit: nil)
         case .right:
             finishRetype(moveCursor: .nextInSuffix)

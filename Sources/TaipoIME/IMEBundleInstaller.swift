@@ -133,6 +133,40 @@ public struct IMEBundleInstaller: Sendable {
     }
 }
 
+/// Spec 050 Behavior 15: on launch the Settings app silently updates an installed, older input
+/// method to the one it carries, at most once per launch. It never installs on a machine without
+/// Taipo (`notInstalled` keeps the explicit button), never replaces a newer input method
+/// (anti-downgrade), and a failure leaves the "更新 Taipo 輸入法" button for a manual retry.
+public struct IMEAutoSync: Sendable {
+    public private(set) var attempted = false
+
+    public init() {}
+
+    /// The (installed, bundled) pair to install now, or nil. Returns non-nil at most once.
+    public mutating func next(for state: IMEInstallState) -> (installed: IMEBundleVersion, bundled: IMEBundleVersion)? {
+        guard !attempted, case let .updateAvailable(installed, bundled) = state,
+              bundled.isNewer(than: installed) else { return nil }
+        attempted = true
+        return (installed, bundled)
+    }
+
+    /// The status line after an automatic install finished with `result`.
+    public static func message(installed: IMEBundleVersion, bundled: IMEBundleVersion, result: Result<Void, Error>) -> String {
+        switch result {
+        case .success: successMessage(installed: installed, bundled: bundled)
+        case let .failure(error): failureMessage(error)
+        }
+    }
+
+    public static func successMessage(installed: IMEBundleVersion, bundled: IMEBundleVersion) -> String {
+        "已自動將輸入法更新至 \(bundled.short)（原 \(installed.short)）"
+    }
+
+    public static func failureMessage(_ error: Error) -> String {
+        "自動更新輸入法失敗：\(error)。請按「更新 Taipo 輸入法」再試一次。"
+    }
+}
+
 /// Spec 050 Behavior 5: the "檢查更新" button. It reads the release list, not `/releases/latest`,
 /// because `/releases/latest` skips pre-releases such as `v0.1.0-beta`. Drafts are ignored; the
 /// highest version in the list is offered only when it is newer than the running app, so an old

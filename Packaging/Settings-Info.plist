@@ -8,10 +8,15 @@
 	<key>CFBundleDisplayName</key><string>Taipo</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
 	<key>CFBundleIconFile</key><string>AppIcon</string>
-	<key>CFBundleShortVersionString</key><string>0.1.1-beta</string>
-	<key>CFBundleVersion</key><string>1</string>
+	<key>CFBundleShortVersionString</key><string>0.1.2</string>
+	<key>CFBundleVersion</key><string>202612142020</string>
 	<key>LSMinimumSystemVersion</key><string>14.0</string>
 	<key>NSPrincipalClass</key><string>NSApplication</string>
 	<key>NSHighResolutionCapable</key><true/>
+	<key>SUFeedURL</key><string>https://taipo.dev/appcast.xml</string>
+	<key>SUPublicEDKey</key><string>szH7laXEnXrqdvyVngWgZLhWa0rjQ46SqYO+tikmebA=</string>
+	<key>SUEnableAutomaticChecks</key><true/>
+	<key>SUScheduledCheckInterval</key><integer>86400</integer>
+	<key>SUAutomaticallyUpdate</key><false/>
 </dict>
 </plist>

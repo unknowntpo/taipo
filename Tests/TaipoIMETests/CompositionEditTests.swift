@@ -188,7 +188,8 @@ func literalOnlySegment() throws {
     r.type("{Left}{Down}")
     #expect(r.session.currentList.map(\.text) == ["你"])
     #expect(r.session.markedText == "我你")
-    r.type("{Left}{Down}")
+    // Item #179: Esc closes the open list so ← walks segments again.
+    r.type("{Esc}{Left}{Down}")
     #expect(r.session.markedText != "我你", "positive control: the first segment has another candidate")
 }
 

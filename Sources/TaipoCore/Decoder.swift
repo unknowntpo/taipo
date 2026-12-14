@@ -132,6 +132,9 @@ public final class Decoder {
         guard input.count <= Decoder.maxKeys else {
             return DecodeResult(candidates: [literal], fuzzyEnabled: false, maxEdits: 0)
         }
+        if PureDigitVerbatimGuard.isProtected(input) {
+            return DecodeResult(candidates: [literal], fuzzyEnabled: false, maxEdits: 0)
+        }
         // Spec 006: if every real candidate used up the whole budget (or there is none), the typing
         // was messier than the budget allows — a deep pass retries once with one more edit.
         var budget = Decoder.editBudget(keyCount: input.count)
@@ -142,6 +145,10 @@ public final class Decoder {
             budget += 1
             ordered = ranked(input, previousLanguage: previousLanguage, budget: budget, maxMissing: 1)
         }
+        appendRemainingExactSingleSyllableHomophones(for: input, into: &ordered)
+        if Self.shouldPreserveShortPureASCIILiteral(input, candidates: ordered) {
+            ordered.insert(literal, at: 0)
+        }
         if let learned = user.bestMatch(keys: input, precedingText: precedingText) {
             ordered.removeAll { $0.text == learned.text }
             ordered.insert(Candidate(text: learned.text, language: learned.language, edits: [], score: 0, source: .learned), at: 0)
@@ -150,6 +157,36 @@ public final class Decoder {
         ordered = ordered.filter { seen.insert($0.text).inserted }
         if !seen.contains(input) { ordered.append(literal) }
         return DecodeResult(candidates: ordered, fuzzyEnabled: budget > 0, maxEdits: budget)
+    }
+
+    /// Unlocks all exact single-syllable homophones (reusing `exactChineseEntries` without altering
+    /// `zhCandidates` / Viterbi truncation), placing them immediately after the existing 0-edit
+    /// Chinese candidates and ahead of fuzzy candidates.
+    private func appendRemainingExactSingleSyllableHomophones(for input: String, into ordered: inout [Candidate]) {
+        guard isSingleZhuyinSyllable(input),
+              let lastExactZhIndex = ordered.lastIndex(where: {
+                  $0.language == .zh && $0.edits.isEmpty && $0.source != .literal && $0.source != .learned
+              }) else { return }
+        let existing = Set(ordered[...lastExactZhIndex].map(\.text))
+        let missing = exactChineseEntries(forKeys: input, limit: .max).filter { !existing.contains($0.text) }
+        if !missing.isEmpty {
+            ordered.insert(contentsOf: missing, at: lastExactZhIndex + 1)
+        }
+    }
+
+    /// Prevents 3–4 key pure-ASCII strings with no exact dictionary match (`rex`, `env`, `npm`, `zsh`)
+    /// from being mangled by non-transpose 1-edit fuzzy matches (`re`, `envy`, `bpm`, `ash`), while
+    /// preserving real adjacent transpositions (`teh` → `the`).
+    private static func shouldPreserveShortPureASCIILiteral(_ input: String, candidates: [Candidate]) -> Bool {
+        let bytes = Array(input.utf8)
+        guard (3...4).contains(bytes.count), bytes.allSatisfy(Decoder.isLetter) else { return false }
+        if candidates.contains(where: { $0.edits.isEmpty && $0.source != .literal }) { return false }
+        let hasTranspose = candidates.contains { candidate in
+            guard candidate.edits.count == 1 else { return false }
+            if case .transpose = candidate.edits[0] { return true }
+            return false
+        }
+        return !hasTranspose
     }
 
     /// One decoding pass at a fixed edit budget, ordered per Spec 001 B6 / Spec 003.

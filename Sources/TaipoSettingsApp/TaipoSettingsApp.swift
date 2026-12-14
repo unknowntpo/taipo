@@ -14,13 +14,20 @@ struct TaipoSettingsApp: App {
     @StateObject private var voice = VoiceModel()
     @StateObject private var install = InstallModel()
     @StateObject private var developer = DeveloperModeModel()
+    /// Spec 050 Behavior 14: Sparkle 2, started once for the app's lifetime.
+    @StateObject private var updater = UpdaterModel()
 
     var body: some Scene {
         WindowGroup("Taipo") {
-            SettingsView(model: settings, voice: voice, install: install, developer: developer)
+            SettingsView(model: settings, voice: voice, install: install, updater: updater, developer: developer)
                 .frame(minWidth: 760, minHeight: 600)
         }
         .windowResizability(.contentSize)
+        .commands {
+            CommandGroup(after: .appInfo) {
+                Button("檢查更新…") { updater.checkForUpdates() }.disabled(!updater.canCheckForUpdates)
+            }
+        }
     }
 
 }
@@ -44,7 +51,7 @@ final class SettingsModel: ObservableObject {
     @Published var key2text = Key2TextSettings.isEnabled() {
         didSet { Key2TextSettings.setEnabled(key2text) }
     }
-    /// Optional Vim navigation while editing a segment (`cursor != nil`): h/l segment, j/k candidate.
+    /// Optional two-layer Vim navigation: Normal h/l segment; popup j/k candidate, h/l page.
     @Published var vimEditNavigation = ReviewSettings.isVimEditNavigationEnabled() {
         didSet { ReviewSettings.setVimEditNavigation(vimEditNavigation) }
     }
@@ -194,6 +201,7 @@ struct SettingsView: View {
     @ObservedObject var model: SettingsModel
     @ObservedObject var voice: VoiceModel
     @ObservedObject var install: InstallModel
+    @ObservedObject var updater: UpdaterModel
     @ObservedObject var developer: DeveloperModeModel
     @State private var confirmingClear = false
     @State private var confirmingResetAll = false
@@ -207,7 +215,7 @@ struct SettingsView: View {
 
     private var form: some View {
         Form {
-            InstallSection(model: install, developerMode: developer.enabled)
+            InstallSection(model: install, updater: updater, developerMode: developer.enabled)
             QuickStartSection()
             Section("打字與標點") {
                 Toggle("中文模式標點用半形", isOn: $model.punctuationHalfWidth)
@@ -215,7 +223,7 @@ struct SettingsView: View {
                     .disabled(model.punctuationHalfWidth)
                 Text("中文模式下 Shift+, 打出「，」、Shift+. 打出「。」。開啟第二項時，緊接英文或數字的標點用半形（例：all,）。")
                     .font(.caption).foregroundStyle(.secondary)
-                Toggle("改字模式啟用 Vim 鍵位（h/l 切詞、j/k 選字）", isOn: $model.vimEditNavigation)
+                Toggle("改字模式啟用 Vim 鍵位（Normal h/l 切詞、選單 j/k 選字與 h/l 翻頁）", isOn: $model.vimEditNavigation)
                 Text("按 Tab 或 ← 改字時可用；平時打字不受影響。")
                     .font(.caption).foregroundStyle(.secondary)
             }
