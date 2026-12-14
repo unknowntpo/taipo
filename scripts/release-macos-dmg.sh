@@ -5,7 +5,8 @@
 #                                             the DMG (three notarizations), then check the mounted DMG
 # Environment: SIGN_IDENTITY (default: the first valid "Developer ID Application" identity),
 #   KEY2TEXT_MODEL_DIR (default: ~/Library/Application Support/Taipo/models/key2text-int4),
-#   VERSION (default 0.1.0-beta), BUILD_NUMBER (default YYYYMMDDHHMM).
+#   EXPECTED_KEY2TEXT_ENCODER_SHA256 (optional: fail unless KeyEncoder weight.bin has this SHA-256),
+#   VERSION (default 0.1.1-beta), BUILD_NUMBER (default YYYYMMDDHHMM).
 # Notarization reads the App Store Connect API key from the login Keychain (generic passwords
 # taipo.asc.key_id, taipo.asc.issuer_id, taipo.asc.p8_b64). The key never touches the repo or the log.
 # Installs nothing and never touches the running input method.
@@ -18,7 +19,7 @@ case "${1:-}" in
   *) echo "usage: $0 --dry-run|--notarize" >&2; exit 2 ;;
 esac
 
-VERSION="${VERSION:-0.1.0-beta}"
+VERSION="${VERSION:-0.1.1-beta}"
 BUILD_NUMBER="${BUILD_NUMBER:-$(date +%Y%m%d%H%M)}"
 KEY2TEXT_MODEL_DIR="${KEY2TEXT_MODEL_DIR:-$HOME/Library/Application Support/Taipo/models/key2text-int4}"
 if [[ -z "${SIGN_IDENTITY:-}" ]]; then
@@ -48,11 +49,16 @@ step() { echo "==> $*"; }
 
 step "release $VERSION ($BUILD_NUMBER), identity: $SIGN_IDENTITY"
 
-# 1. The Key2Text model shipped inside the input method.
-for f in KeyEncoder.mlmodelc SharedDecoderStep.mlmodelc SharedDecoderStepB4.mlmodelc \
-         coreml_config.json key_tokenizer.json output_tokenizer.json; do
-  [[ -e "$KEY2TEXT_MODEL_DIR/$f" ]] || { echo "Key2Text model file missing: $KEY2TEXT_MODEL_DIR/$f" >&2; exit 1; }
-done
+# 0. Release consistency gate (docs/process/release-checklist.md, Layer 1): versions, CHANGELOG,
+#    site i18n, license notices and public phrases agree before anything is built.
+step "release consistency"
+python3 scripts/check-release-consistency.py
+
+# 1. The Key2Text model shipped inside the input method: all files present, the soft-key model
+#    ("soft_key_input": true in coreml_config.json), and the encoder SHA-256 printed (and pinned when
+#    EXPECTED_KEY2TEXT_ENCODER_SHA256 is set). Record the printed SHA-256 in the release pull request.
+step "Key2Text model"
+scripts/check-key2text-model.sh "$KEY2TEXT_MODEL_DIR"
 
 # 2. Build (the same commands as scripts/install-ime.sh), arm64 Release.
 #    C/C++ dependencies (mlx-swift, mlx-c, fmt) compile __FILE__ into the binary. The prefix maps

@@ -39,3 +39,18 @@ import Testing
         #expect(tap(&slow, 4.3))
     }
 }
+
+@Suite struct Key2TextDefaultRestoreTests {
+    @Test("MB20: outside Developer Mode a stored Key2Text \"off\" is turned back on; in Developer Mode it is kept")
+    func restoresOutsideDeveloperMode() throws {
+        let name = "Key2TextRestore-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        #expect(!Key2TextSettings.restoreDefaultOutsideDeveloperMode(developerMode: false, in: defaults))  // default on
+        defaults.set(false, forKey: Key2TextSettings.enabledKey)
+        #expect(!Key2TextSettings.restoreDefaultOutsideDeveloperMode(developerMode: true, in: defaults))
+        #expect(!Key2TextSettings.isEnabled(in: defaults))
+        #expect(Key2TextSettings.restoreDefaultOutsideDeveloperMode(developerMode: false, in: defaults))
+        #expect(Key2TextSettings.isEnabled(in: defaults))
+    }
+}

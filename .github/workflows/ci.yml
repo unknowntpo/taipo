@@ -21,6 +21,8 @@ jobs:
       - run: swift --version
       - name: Unit tests
         run: swift test
+      - name: Release consistency
+        run: python3 scripts/check-release-consistency.py
       - name: Traceability
         run: swift run taipo-dev check-traceability
       - name: Test plan up to date

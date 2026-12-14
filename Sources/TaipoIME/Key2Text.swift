@@ -20,6 +20,17 @@ public enum Key2TextSettings {
         #endif
     }
 
+    /// v0.1.1-beta: the default Settings view no longer has a Key2Text switch, so outside Developer
+    /// Mode an earlier "off" would be stuck with no way back. Turns Key2Text back on in that case.
+    /// Returns true when it changed the stored value.
+    @discardableResult
+    public static func restoreDefaultOutsideDeveloperMode(developerMode: Bool,
+                                                          in defaults: UserDefaults? = DecisionSettings.sharedDefaults) -> Bool {
+        guard !developerMode, !isEnabled(in: defaults) else { return false }
+        setEnabled(true, in: defaults)
+        return true
+    }
+
     /// Spec 043 Behavior 13: `<app>/Contents/Helpers/TaipoKey2TextHelper`.
     public static let bundledHelperName = "TaipoKey2TextHelper"
 

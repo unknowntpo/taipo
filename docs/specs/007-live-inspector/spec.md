@@ -1,6 +1,6 @@
 # Spec 007: 即時檢視（live inspector）
 
-Status: Draft（2026-10-19，依使用者要求；待 human 審查）
+Status: Draft（2026-10-19，依使用者要求；待 human 審查）。2026-12-14（v0.1.1-beta）：設定 App 的「即時檢視」分頁已移除（Owner 核准，見 Spec 050 Behavior 9）；IME 端的 `InspectorEvent` / `InspectorFeed` 與 V1 測試保留。
 Date: 2026-10-19
 Traceability: enforced
 Builds on: Spec 002–006

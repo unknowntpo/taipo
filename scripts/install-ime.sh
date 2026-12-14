@@ -61,6 +61,22 @@ codesign --force --sign - "$KEY2TEXT_HELPER"
 cp Packaging/Info.plist "$APP/Contents/Info.plist"
 cp -R Packaging/*.lproj "$APP/Contents/Resources/"
 bundle_resources "$APP"
+# Spec 050 Behavior 1/7: carry the Key2Text model inside the input method, as the release DMG does,
+# so a fresh account types with Key2Text before any user model exists. Skipped (with a warning) when
+# the 6 files are not on this machine, e.g. on a CI runner.
+KEY2TEXT_MODEL_DIR="${KEY2TEXT_MODEL_DIR:-$HOME/Library/Application Support/Taipo/models/key2text-int4}"
+KEY2TEXT_FILES=(KeyEncoder.mlmodelc SharedDecoderStep.mlmodelc SharedDecoderStepB4.mlmodelc
+                coreml_config.json key_tokenizer.json output_tokenizer.json)
+key2text_complete=1
+for f in "${KEY2TEXT_FILES[@]}"; do [[ -e "$KEY2TEXT_MODEL_DIR/$f" ]] || key2text_complete=0; done
+if [[ "$key2text_complete" == 1 ]]; then
+  # Same check as the release DMG: the soft-key model only; prints (and optionally pins) the encoder SHA-256.
+  scripts/check-key2text-model.sh "$KEY2TEXT_MODEL_DIR"
+  mkdir -p "$APP/Contents/Resources/models/key2text-int4"
+  for f in "${KEY2TEXT_FILES[@]}"; do ditto "$KEY2TEXT_MODEL_DIR/$f" "$APP/Contents/Resources/models/key2text-int4/$f"; done
+else
+  echo "warning: Key2Text model incomplete in $KEY2TEXT_MODEL_DIR; the build carries no bundled model" >&2
+fi
 swift scripts/make-icon.swift "$APP/Contents/Resources/taipo.tiff"
 cp "$PRODUCTS/TaipoSettingsApp" "$SETTINGS/Contents/MacOS/Taipo"
 cp Packaging/Settings-Info.plist "$SETTINGS/Contents/Info.plist"

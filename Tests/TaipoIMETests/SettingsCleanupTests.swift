@@ -114,11 +114,58 @@ struct SettingsCleanupTests {
         #expect(!voice.contains("experimentalSenseVoice"))
         #expect(!voice.contains("實驗功能："))
 
-        let inspector = try String(contentsOf: Self.repoRoot.appendingPathComponent("Sources/TaipoSettingsApp/InspectorView.swift"), encoding: .utf8)
-        #expect(!inspector.contains("case .decision"))
-        #expect(inspector.contains("case .deepen"))
+        // v0.1.1-beta: the live-inspector tab is retired from the desktop app (the IME-side
+        // `InspectorEvent` / `InspectorFeed` types stay, covered by InspectorTests).
+        #expect(!FileManager.default.fileExists(atPath: Self.repoRoot.appendingPathComponent("Sources/TaipoSettingsApp/InspectorView.swift").path))
+        #expect(!settings.contains("InspectorView"))
+        #expect(!settings.contains("TabView"))
+        #expect(!settings.contains("即時檢視"))
+        #expect(settings.contains("InspectorFeed.setEnabled(false)"))
 
         let imeMain = try String(contentsOf: Self.repoRoot.appendingPathComponent("Sources/TaipoIMEApp/main.swift"), encoding: .utf8)
         #expect(imeMain.contains("addObserver(forName: VoiceSettings.changed"))
+    }
+
+    @Test("MB21: default Settings view has the quick-start card, no Key2Text switch, no inspector tab, a Developer Mode Toggle, and the 1.7B download controls")
+    func v011SettingsView() throws {
+        let settings = try String(contentsOf: Self.repoRoot.appendingPathComponent("Sources/TaipoSettingsApp/TaipoSettingsApp.swift"), encoding: .utf8)
+        let voice = try String(contentsOf: Self.repoRoot.appendingPathComponent("Sources/TaipoSettingsApp/VoiceSection.swift"), encoding: .utf8)
+        // v0.1.1-beta: no Key2Text switch in the default view, a quick-start card, Developer Mode off by a Toggle.
+        #expect(!settings.contains(#"Toggle("本地 AI 整句選字""#))
+        #expect(settings.contains(#"Section("快速上手")"#))
+        for line in ["中文盤直接打英文", "單按左 Shift", "按住右 Shift", "不打聲調・手滑照打"] {
+            #expect(settings.contains(line), "quick start is missing \(line)")
+        }
+        // Spec 050 Behavior 9: one visible, default-off Toggle at the bottom; no 5-tap version entry.
+        let toggle = try #require(settings.range(of: #"Toggle("開發者／實驗功能", isOn: $developer.enabled)"#))
+        let lastDeveloperSection = try #require(settings.range(of: #"Section("打字紀錄（實驗，只存在這台電腦）")"#))
+        let formEnd = try #require(settings.range(of: ".confirmationDialog("))
+        #expect(lastDeveloperSection.lowerBound < toggle.lowerBound && toggle.lowerBound < formEnd.lowerBound)
+        #expect(!settings.contains("DeveloperModeTapCounter"))
+        #expect(!settings.contains("tapVersion"))
+        #expect(!settings.contains("onTapGesture"))
+        #expect(!settings.contains("五下"))
+        #expect(!settings.contains(#"Toggle("開發者模式""#))
+        #expect(!settings.contains("關閉開發者模式"))
+
+        // v0.1.1-beta: the default voice view downloads, cancels and removes the 1.7B model.
+        for text in ["下載語音模型（約 1.2 GB）", "取消下載", "移除模型", "已就緒（完全離線）",
+                     "QwenModelInstaller()", "從網路下載一次本地語音模型，並自動驗證檔案完整性；下載完成後完全離線使用。",
+                     ".onAppear { model.migrateDefaultViewEngine(developerMode: developerMode) }"] {
+            #expect(voice.contains(text), "VoiceSection.swift is missing \(text)")
+        }
+        // Download completion (message redaction + IME reload) goes through the unit-tested helper,
+        // with its default reload (no override at the call site).
+        #expect(voice.contains("qwenMessage = QwenDownloadOutcome.finish(result, enabled: enabled)\n"))
+        let downloader = try String(contentsOf: Self.repoRoot.appendingPathComponent("Sources/TaipoIME/QwenModelDownloader.swift"), encoding: .utf8)
+        #expect(downloader.contains("reload: (Bool) -> Void = { VoiceSettings.setEnabled($0) }"))
+        // Spec 050 Behavior 9: no engine name or hash jargon in the default view's download caption.
+        let defaultView = try #require(voice.range(of: "struct VoiceSection: View"))
+        let developerView = try #require(voice.range(of: "struct VoiceDeveloperSection: View"))
+        let defaultSource = String(voice[defaultView.lowerBound..<developerView.lowerBound])
+        for jargon in ["Hugging Face", "SHA-256", "Qwen3-ASR", "1.7B"] {
+            #expect(!defaultSource.contains(jargon), "default voice view shows \(jargon)")
+        }
+
     }
 }

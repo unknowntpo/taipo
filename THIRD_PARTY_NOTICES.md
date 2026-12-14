@@ -431,6 +431,12 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
+## Tatoeba sentences (CC BY 2.0 FR)
+
+Sentences from Tatoeba, https://tatoeba.org (CC BY 2.0 FR)
+
+License: Creative Commons Attribution 2.0 France, https://creativecommons.org/licenses/by/2.0/fr/
+
 ## Qwen3-ASR speech model (Apache-2.0)
 
-The optional Qwen voice engine (Spec 034) loads Qwen3-ASR weights (Qwen team, Alibaba Cloud, Apache License 2.0; MLX conversions such as `mlx-community/Qwen3-ASR-0.6B-4bit`) that the user obtains separately and places in `~/Library/Application Support/Taipo/models/`. The weights are not part of this repository or of the app bundle.
+The optional Qwen voice engine (Spec 034) loads Qwen3-ASR weights (Qwen team, Alibaba Cloud, Apache License 2.0; MLX conversions such as `mlx-community/Qwen3-ASR-0.6B-4bit` and `moona3k/mlx-qwen3-asr-1.7b-4bit`). Since v0.1.1-beta the settings app can download `moona3k/mlx-qwen3-asr-1.7b-4bit` from Hugging Face at the user's request into `~/Library/Application Support/Taipo/models/`. The weights are not part of this repository or of the app bundle.

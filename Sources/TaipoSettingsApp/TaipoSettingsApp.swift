@@ -4,11 +4,10 @@ import TaipoCore
 import TaipoIME
 import TaipoKey2Text
 
-/// "Taipo" (~/Applications): desktop settings, plus the live inspector in Developer Mode.
+/// "Taipo" (/Applications): desktop settings. One window, the same in Developer Mode (v0.1.1-beta
+/// retired the Spec 007 live-inspector tab).
 @main
 struct TaipoSettingsApp: App {
-    /// Owned by the app so the live inspector receives events even before its tab is opened.
-    @StateObject private var inspector = InspectorModel()
     /// Owned here, not by `SettingsView`, so switching Developer Mode (which swaps the root view)
     /// never drops an install, download or hotword edit in progress.
     @StateObject private var settings = SettingsModel()
@@ -18,36 +17,19 @@ struct TaipoSettingsApp: App {
 
     var body: some Scene {
         WindowGroup("Taipo") {
-            Group {
-                if developer.enabled {
-                    TabView {
-                        settingsView.tabItem { Label("設定", systemImage: "gearshape") }
-                        InspectorView(model: inspector).tabItem { Label("即時檢視", systemImage: "waveform.path.ecg") }
-                    }
-                } else {
-                    settingsView
-                }
-            }
-            .frame(minWidth: 760, minHeight: 600)
+            SettingsView(model: settings, voice: voice, install: install, developer: developer)
+                .frame(minWidth: 760, minHeight: 600)
         }
         .windowResizability(.contentSize)
     }
 
-    private var settingsView: SettingsView {
-        SettingsView(model: settings, voice: voice, install: install, developer: developer)
-    }
 }
 
-/// Spec 050 Behavior 9: default-off Developer Mode, toggled by five taps on the footer version.
+/// Spec 050 Behavior 9: default-off Developer Mode, switched by one visible Toggle at the bottom of Settings.
 @MainActor
 final class DeveloperModeModel: ObservableObject {
     @Published var enabled = DeveloperModeSettings.isEnabled() {
         didSet { DeveloperModeSettings.setEnabled(enabled) }
-    }
-    private var counter = DeveloperModeTapCounter()
-
-    func tapVersion() {
-        if counter.registerTap(now: ProcessInfo.processInfo.systemUptime) { enabled.toggle() }
     }
 
     var version: String {
@@ -58,6 +40,7 @@ final class DeveloperModeModel: ObservableObject {
 @MainActor
 final class SettingsModel: ObservableObject {
     /// Spec 043 Behavior 12: CoreML Key2Text whole-sentence mode vs rule-engine fallback.
+    /// v0.1.1-beta: only the Developer Mode engine picker changes it; the default view has no switch.
     @Published var key2text = Key2TextSettings.isEnabled() {
         didSet { Key2TextSettings.setEnabled(key2text) }
     }
@@ -95,6 +78,11 @@ final class SettingsModel: ObservableObject {
     private nonisolated(unsafe) var observers: [(NotificationCenter, NSObjectProtocol)] = []
 
     init() {
+        if Key2TextSettings.restoreDefaultOutsideDeveloperMode(developerMode: DeveloperModeSettings.isEnabled()) {
+            key2text = true
+        }
+        // v0.1.1-beta retired the inspector tab; stop the input method from publishing its feed.
+        InspectorFeed.setEnabled(false)
         let distributed = DistributedNotificationCenter.default()
         for name in [
             UserDictionaryStore.updatedNotification,
@@ -220,10 +208,8 @@ struct SettingsView: View {
     private var form: some View {
         Form {
             InstallSection(model: install, developerMode: developer.enabled)
+            QuickStartSection()
             Section("打字與標點") {
-                Toggle("本地 AI 整句選字", isOn: $model.key2text)
-                Text("整句輸入免切中英，自動選字並修正手滑；完全在本機執行，零上傳保護隱私。")
-                    .font(.caption).foregroundStyle(.secondary)
                 Toggle("中文模式標點用半形", isOn: $model.punctuationHalfWidth)
                 Toggle("英文或數字後的標點用半形", isOn: $model.punctuationHalfWidthAfterASCII)
                     .disabled(model.punctuationHalfWidth)
@@ -243,6 +229,11 @@ struct SettingsView: View {
                     Text("紀錄可以還原你打的每一個字，所以預設關閉。檔案在 ~/Library/Application Support/Taipo/traces/，不會上傳。密碼欄位不記錄，語音不記錄。打到有問題的句子時按 Control+Option+F 標記它。要刪除紀錄，請刪除這個資料夾。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+            }
+            // Spec 050 Behavior 9: one visible, default-off switch at the bottom, above the version.
+            Section {
+                Toggle("開發者／實驗功能", isOn: $developer.enabled)
+                    .accessibilityIdentifier("developerModeToggle")
             }
         }
         .confirmationDialog("清除 \(model.autoCount) 筆自動記住的詞彙？", isPresented: $confirmingClear) {
@@ -264,19 +255,24 @@ struct SettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             install.refresh()
         }
+        // Leaving Developer Mode: the rule-engine choice is not reachable from the default view.
+        .onChange(of: developer.enabled) { _, on in
+            if !on {
+                model.key2text = true
+                voice.migrateDefaultViewEngine(developerMode: false)
+            }
+        }
         .formStyle(.grouped)
         .padding([.horizontal, .top])
     }
 
-    /// Spec 050 Behavior 9: five taps on the version toggle Developer Mode.
+    /// Spec 050 Behavior 9: the version, with a label while Developer Mode is on.
     private var footer: some View {
         HStack(spacing: 8) {
             Spacer()
             Text("Taipo v\(developer.version)")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
-                .contentShape(Rectangle())
-                .onTapGesture { developer.tapVersion() }
                 .accessibilityIdentifier("versionFooter")
             if developer.enabled {
                 Text("開發者模式")
@@ -293,13 +289,6 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var developerSection: some View {
-        Section("開發者模式") {
-            HStack {
-                Label("開發者模式已開啟", systemImage: "hammer").foregroundStyle(.orange)
-                Spacer()
-                Button("關閉開發者模式") { developer.enabled = false }
-            }
-        }
         Section("目前生效引擎") {
             LabeledContent("打字", value: model.activeTypingSummary)
             LabeledContent("語音", value: voice.activeSummary)
@@ -387,6 +376,31 @@ struct SettingsView: View {
                                 .font(.caption)
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/// v0.1.1-beta: the four things a new user should know, near the top of Settings.
+struct QuickStartSection: View {
+    private static let items: [(icon: String, title: String, detail: String)] = [
+        ("character.bubble", "中文盤直接打英文", "不用切換鍵盤，直接輸入英文單字或整句即可"),
+        ("shift", "單按左 Shift", "快速切換純英文直出模式（適合密碼、終端機與程式編輯）"),
+        ("mic", "按住右 Shift", "離線語音輸入，放開後自動轉文字"),
+        ("hand.point.up.left", "不打聲調・手滑照打", "漏打聲調或按歪相鄰鍵，直接繼續打即可"),
+    ]
+
+    var body: some View {
+        Section("快速上手") {
+            ForEach(Self.items, id: \.title) { item in
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.title).fontWeight(.semibold)
+                        Text(item.detail).font(.caption).foregroundStyle(.secondary)
+                    }
+                } icon: {
+                    Image(systemName: item.icon).foregroundStyle(Color.accentColor)
                 }
             }
         }

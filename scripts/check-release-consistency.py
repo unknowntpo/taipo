@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""Release consistency gate (Layer 1 of docs/process/release-checklist.md).
+
+Fast, standard library only. Exit 0 when every check passes, 1 otherwise; each failure prints one line.
+
+  python3 scripts/check-release-consistency.py [--root DIR] [--check-site-version]
+
+Checks:
+  a. Version: CFBundleShortVersionString is the same in Packaging/Info.plist and
+     Packaging/Settings-Info.plist, equals the default VERSION in scripts/release-macos-dmg.sh, and is
+     the first "## v<version>" heading of CHANGELOG.md (an optional date may follow, e.g.
+     "## v0.1.1-beta（2026-12-14）"), which has at least one "- " entry. Every "v<version>" in
+     README.md is that version.
+  b. Site: every data-i18n / data-svg-i18n key in site/index.html exists in both the zh and en
+     dictionaries of site/app.js, the two dictionaries have the same keys, no value is empty, and an
+     active (not commented-out) Cloudflare Web Analytics beacon <script> is present.
+  c. Licenses: LICENSE, MODEL_LICENSE.md, NOTICE and THIRD_PARTY_NOTICES.md exist and carry the
+     required notices.
+  d. Public text: README.md, CHANGELOG.md, site/index.html, site/app.js, NOTICE,
+     THIRD_PARTY_NOTICES.md, MODEL_LICENSE.md and docs/process/release-checklist.md contain no stale
+     or confidential phrase.
+
+  --check-site-version (run after the notarized DMG is uploaded and site/ is updated): every
+  "v<version>" and "Taipo-<version>-arm64.dmg" in site/index.html and site/app.js is the plist version.
+"""
+import argparse
+import plistlib
+import re
+import sys
+from pathlib import Path
+
+# (d) Stale product wording that must not come back. Confidential phrases (internal document IDs,
+# training-data names, exact model size, quantization recipe) are listed, one per line, in
+# private/release-forbidden-phrases.txt, which never reaches the public repo (.public-exclude:
+# private/); listing them here would publish them.
+FORBIDDEN_PHRASES = [
+    "整句模式（選用）",
+    "CoreML Key2Text 整句模式",
+    "| 之後 | iOS 鍵盤 |",
+    "開關（打字引擎",
+]
+PRIVATE_PHRASES_FILE = "private/release-forbidden-phrases.txt"
+PUBLIC_TEXT_FILES = ["README.md", "CHANGELOG.md", "site/index.html", "site/app.js", "NOTICE",
+                     "THIRD_PARTY_NOTICES.md", "MODEL_LICENSE.md", "docs/process/release-checklist.md"]
+
+# (c) file -> notices it must contain.
+REQUIRED_NOTICES = {
+    "LICENSE": ["Apache License", "Version 2.0"],
+    "MODEL_LICENSE.md": ["All Rights Reserved"],
+    "NOTICE": ["Apache License, Version 2.0", "MODEL_LICENSE.md", "THIRD_PARTY_NOTICES.md",
+               "Sentences from Tatoeba, https://tatoeba.org (CC BY 2.0 FR)"],
+    "THIRD_PARTY_NOTICES.md": ["Sentences from Tatoeba, https://tatoeba.org (CC BY 2.0 FR)",
+                               "mlx-swift", "mlx-audio-swift", "swift-transformers"],
+}
+
+BEACON_SCRIPT = re.compile(r"<script[^>]*static\.cloudflareinsights\.com/beacon\.min\.js", re.I)
+SEMVER = r"\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?"
+# "v0.1.1-beta" or "Taipo-0.1.1-beta-arm64.dmg"; \b keeps "macOS v14" style text out (needs X.Y.Z).
+VERSION_MENTION = re.compile(rf"(?<![0-9A-Za-z.])v({SEMVER})(?![0-9A-Za-z])|Taipo-({SEMVER})-arm64\.dmg")
+
+
+def strip_html_comments(html: str) -> str:
+    return re.sub(r"<!--.*?-->", "", html, flags=re.S)
+
+
+def version_mentions(text: str) -> list:
+    """(line, version) for every v<semver> and DMG file name in text."""
+    found = []
+    for m in VERSION_MENTION.finditer(text):
+        found.append((text[:m.start()].count("\n") + 1, m.group(1) or m.group(2)))
+    return found
+
+
+def plist_version(root: Path) -> str:
+    path = root / "Packaging/Info.plist"
+    if not path.is_file():
+        return ""
+    with path.open("rb") as f:
+        return plistlib.load(f).get("CFBundleShortVersionString", "")
+
+
+def read(root: Path, rel: str, errors: list) -> str:
+    path = root / rel
+    if not path.is_file():
+        errors.append(f"missing file: {rel}")
+        return ""
+    return path.read_text(encoding="utf-8")
+
+
+def check_version(root: Path, errors: list) -> None:
+    versions = {}
+    for rel in ["Packaging/Info.plist", "Packaging/Settings-Info.plist"]:
+        path = root / rel
+        if not path.is_file():
+            errors.append(f"missing file: {rel}")
+            continue
+        with path.open("rb") as f:
+            versions[rel] = plistlib.load(f).get("CFBundleShortVersionString", "")
+    if len(set(versions.values())) != 1:
+        errors.append(f"version: CFBundleShortVersionString differs: {versions}")
+        return
+    version = next(iter(versions.values()), "")
+    if not re.fullmatch(r"\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?", version):
+        errors.append(f"version: CFBundleShortVersionString is not semantic: {version!r}")
+        return
+
+    release = read(root, "scripts/release-macos-dmg.sh", errors)
+    m = re.search(r'VERSION="\$\{VERSION:-([^}]+)\}"', release)
+    if release and (not m or m.group(1) != version):
+        errors.append(f"version: scripts/release-macos-dmg.sh default VERSION is "
+                      f"{m.group(1) if m else 'missing'}, plists say {version}")
+
+    changelog = read(root, "CHANGELOG.md", errors)
+    if not changelog:
+        return
+    headings = re.findall(rf"^## v({SEMVER})", changelog, flags=re.M)
+    if not headings:
+        errors.append("version: CHANGELOG.md has no '## v<version>' heading")
+        return
+    if headings[0] != version:
+        errors.append(f"version: first CHANGELOG.md heading is v{headings[0]}, plists say {version}")
+    section = re.split(r"^## ", changelog.split(f"## v{headings[0]}", 1)[1], flags=re.M)[0]
+    if not re.search(r"^\s*- \S", section, flags=re.M):
+        errors.append(f"version: CHANGELOG.md v{headings[0]} has no entries")
+
+    readme = read(root, "README.md", errors)
+    for line, found in version_mentions(readme):
+        if found != version:
+            errors.append(f"version: README.md:{line} mentions v{found}, plists say {version}")
+
+
+def dictionary_entries(app_js: str, lang: str) -> dict:
+    """key -> string value (None when the value is not a one-line string literal)."""
+    m = re.search(rf"^\s*{lang}:\s*\{{(.*?)^\s*\}}", app_js, flags=re.M | re.S)
+    if not m:
+        return {}
+    entries = {}
+    for key, rest in re.findall(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*:(.*)$", m.group(1), flags=re.M):
+        literal = re.match(r"""\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|`((?:[^`\\]|\\.)*)`)""", rest)
+        entries[key] = None if not literal else next(g for g in literal.groups() if g is not None)
+    return entries
+
+
+def dictionary_keys(app_js: str, lang: str) -> set:
+    return set(dictionary_entries(app_js, lang))
+
+
+def check_site(root: Path, errors: list) -> None:
+    html = read(root, "site/index.html", errors)
+    app = read(root, "site/app.js", errors)
+    if not html or not app:
+        return
+    zh = dictionary_keys(app, "zh")
+    en = dictionary_keys(app, "en")
+    if not zh or not en:
+        errors.append("site: cannot find the zh/en dictionaries in site/app.js")
+        return
+    for key in sorted(zh - en):
+        errors.append(f"site: i18n key only in zh: {key}")
+    for key in sorted(en - zh):
+        errors.append(f"site: i18n key only in en: {key}")
+    used = set(re.findall(r'data-(?:svg-)?i18n="([^"]+)"', html))
+    for key in sorted(used - zh):
+        errors.append(f"site: index.html uses i18n key missing in zh: {key}")
+    for key in sorted(used - en):
+        errors.append(f"site: index.html uses i18n key missing in en: {key}")
+    for lang in ["zh", "en"]:
+        for key, value in sorted(dictionary_entries(app, lang).items()):
+            if value is not None and not value.strip():
+                errors.append(f"site: i18n value for {key} is empty in {lang}")
+    if not BEACON_SCRIPT.search(strip_html_comments(html)):
+        errors.append("site: active Cloudflare Web Analytics beacon <script> missing from site/index.html")
+
+
+def check_site_version(root: Path, errors: list) -> None:
+    version = plist_version(root)
+    for rel in ["site/index.html", "site/app.js"]:
+        for line, found in version_mentions(read(root, rel, errors)):
+            if found != version:
+                errors.append(f"site-version: {rel}:{line} mentions {found}, plists say {version}")
+
+
+def check_licenses(root: Path, errors: list) -> None:
+    for rel, notices in REQUIRED_NOTICES.items():
+        text = read(root, rel, errors)
+        if not text:
+            continue
+        for notice in notices:
+            if notice not in text:
+                errors.append(f"licenses: {rel} lacks {notice!r}")
+
+
+def check_phrases(root: Path, errors: list) -> str:
+    phrases = [(p, True) for p in FORBIDDEN_PHRASES]
+    private = root / PRIVATE_PHRASES_FILE
+    if private.is_file():
+        for raw in private.read_text(encoding="utf-8").splitlines():
+            if raw.strip() and not raw.lstrip().startswith("#"):
+                phrases.append((raw.strip(), False))
+        note = f"{len(phrases)} phrases incl. private list"
+    else:
+        note = f"{len(phrases)} public phrases; {PRIVATE_PHRASES_FILE} not found"
+    for rel in PUBLIC_TEXT_FILES:
+        lowered = read(root, rel, errors).lower()
+        for phrase, show in phrases:
+            index = lowered.find(phrase.lower())
+            if index >= 0:
+                line = lowered[:index].count("\n") + 1
+                # A confidential phrase is never printed, only its line.
+                shown = repr(phrase) if show else "(private list entry)"
+                errors.append(f"phrases: {rel}:{line} contains forbidden phrase {shown}")
+    return note
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent)
+    parser.add_argument("--check-site-version", action="store_true",
+                        help="also require site/ download links and version pills to match the plists "
+                             "(run after the notarized DMG is uploaded and site/ is updated)")
+    args = parser.parse_args()
+    errors: list = []
+    check_version(args.root, errors)
+    check_site(args.root, errors)
+    check_licenses(args.root, errors)
+    note = check_phrases(args.root, errors)
+    if args.check_site_version:
+        check_site_version(args.root, errors)
+    for error in errors:
+        print(f"FAIL {error}")
+    if errors:
+        print(f"release consistency: {len(errors)} problem(s)")
+        return 1
+    site = ", site version" if args.check_site_version else ""
+    print(f"release consistency: ok (version, README version, site i18n + beacon, licenses, "
+          f"public phrases: {note}{site})")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

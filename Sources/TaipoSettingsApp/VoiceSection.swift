@@ -29,11 +29,17 @@ final class VoiceModel: ObservableObject {
     @Published var qwen1p7BReadiness = VoiceSettings.qwenModelReadiness(for: .qwen3ASR1p7B)
     @Published var progress: Double?
     @Published var message = ""
+    /// v0.1.1-beta: one-click Qwen3-ASR 1.7B download (separate from the Developer Mode Breeze download).
+    @Published var qwenDownload: QwenModelDownloadProgress?
+    @Published var qwenMessage = ""
+    private var qwenTask: Task<Void, Never>?
 
     private var task: URLSessionDownloadTask?
     private var observation: NSKeyValueObservation?
 
     init() {
+        // A download interrupted by quitting the app leaves its hidden staging folder (up to 1.2 GB).
+        try? FileManager.default.removeItem(at: QwenModelInstaller().stagingDirectory)
         let initial = VoiceHotwordsStore.loadRaw()
         self.hotwordsRaw = initial
         self.savedHotwordsRaw = initial
@@ -88,12 +94,77 @@ final class VoiceModel: ObservableObject {
         enabled = on
     }
 
+    /// Outside Developer Mode, a saved "voice on + Breeze not downloaded" state would hide the
+    /// download button, so it moves to 1.7B when the voice section appears.
+    func migrateDefaultViewEngine(developerMode: Bool) {
+        refreshAvailability()
+        if let engine = VoiceSettings.migratedDefaultViewEngine(
+            enabled: enabled, engine: selectedEngine, breezeInstalled: installed, developerMode: developerMode) {
+            selectedEngine = engine
+        }
+    }
+
     /// Human status for the default view.
     var flagshipStatus: String {
         if selectedEngine == .breeze && !installed { return "尚未安裝本地語音模型" }
         guard selectedEngine == .qwen3ASR1p7B else { return "使用開發者模式選擇的引擎" }
-        if case .ready = qwen1p7BReadiness { return "已就緒" }
-        return "尚未安裝本地語音模型"
+        if let qwenDownload { return qwenDownload.text }
+        switch qwen1p7BReadiness {
+        case .ready: return "已就緒（完全離線）"
+        case .missing: return "尚未下載（下載一次，之後完全離線）"
+        case .notWritable: return VoiceSettings.qwenStatusText(qwen1p7BReadiness)
+        }
+    }
+
+    var qwen1p7BReady: Bool { qwen1p7BReadiness == .ready }
+
+    /// Downloads the pinned Qwen3-ASR 1.7B files, verifies them, and installs the folder in one move.
+    func downloadQwen1p7B() {
+        guard qwenTask == nil else { return }
+        let installer = QwenModelInstaller()
+        let total = installer.manifest.totalBytes
+        qwenDownload = QwenModelDownloadProgress(completedBytes: 0, totalBytes: total)
+        qwenMessage = ""
+        qwenTask = Task.detached { [self] in  // the app owns this model for its lifetime
+            let throttle = ProgressThrottle()
+            let result: Result<Void, Error>
+            do {
+                try await installer.download(progress: { progress in
+                    guard throttle.shouldPublish(progress) else { return }
+                    Task { @MainActor in
+                        if self.qwenTask != nil { self.qwenDownload = progress }
+                    }
+                })
+                result = .success(())
+            } catch {
+                result = .failure(error)
+            }
+            await self.finishQwenDownload(result)
+        }
+    }
+
+    func cancelQwenDownload() {
+        qwenTask?.cancel()
+    }
+
+    private func finishQwenDownload(_ result: Result<Void, Error>) {
+        qwenTask = nil
+        qwenDownload = nil
+        refreshAvailability()
+        // On success this also tells the running input method to load the new model now.
+        qwenMessage = QwenDownloadOutcome.finish(result, enabled: enabled)
+    }
+
+    /// Deletes the downloaded 1.7B model folder to free about 1.2 GB.
+    func removeQwen1p7B() {
+        do {
+            try QwenModelInstaller().removeModel()
+            qwenMessage = "已移除語音模型"
+        } catch {
+            qwenMessage = "移除失敗：\(VoicePrivacyLog.redactHomePath(error.localizedDescription))"
+        }
+        refreshAvailability()
+        VoiceSettings.setEnabled(enabled)
     }
 
     /// Concise one-line summary shown in the Developer Mode "目前生效引擎" overview.
@@ -193,6 +264,21 @@ final class VoiceModel: ObservableObject {
     }
 }
 
+/// Publishes at most one progress update per whole percent (plus the final one).
+private final class ProgressThrottle: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lastPercent = -1
+
+    func shouldPublish(_ progress: QwenModelDownloadProgress) -> Bool {
+        let percent = Int(progress.fraction * 100)
+        lock.lock()
+        defer { lock.unlock() }
+        guard percent != lastPercent else { return false }
+        lastPercent = percent
+        return true
+    }
+}
+
 struct VoiceSection: View {
     @ObservedObject var model: VoiceModel
     var developerMode = false
@@ -204,6 +290,9 @@ struct VoiceSection: View {
                 set: { model.setEnabledFromDefaultView($0) }))
             if model.enabled {
                 LabeledContent("語音模型", value: model.flagshipStatus)
+                if model.selectedEngine == .qwen3ASR1p7B {
+                    qwenModelControls
+                }
                 Picker("輸出文字", selection: $model.outputScript) {
                     ForEach(VoiceOutputScript.allCases, id: \.self) { script in
                         Text(script == .traditionalTW ? "繁體中文（台灣）" : "簡體中文").tag(script)
@@ -232,7 +321,43 @@ struct VoiceSection: View {
             Text("完全在你的 Mac 執行，錄音只留在記憶體，不存檔也不上傳。")
                 .font(.caption).foregroundStyle(.secondary)
         }
-        .onAppear { model.refreshAvailability() }
+        .onAppear { model.migrateDefaultViewEngine(developerMode: developerMode) }
+    }
+
+    @State private var confirmingRemove = false
+
+    /// Download, progress, cancel and remove for the flagship (1p7B) voice model.
+    @ViewBuilder
+    private var qwenModelControls: some View {
+        if let download = model.qwenDownload {
+            HStack {
+                ProgressView(value: download.fraction)
+                Button("取消下載") { model.cancelQwenDownload() }
+            }
+        } else if model.qwen1p7BReady {
+            HStack {
+                Spacer()
+                Button("移除模型") { confirmingRemove = true }
+                    .buttonStyle(.borderless)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .confirmationDialog("移除語音模型？", isPresented: $confirmingRemove) {
+                        Button("移除模型", role: .destructive) { model.removeQwen1p7B() }
+                    } message: {
+                        Text("會刪除約 1.2 GB 的模型檔。之後要用語音輸入時，可以再下載一次。")
+                    }
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                Button("下載語音模型（約 1.2 GB）") { model.downloadQwen1p7B() }
+                    .buttonStyle(.borderedProminent)
+                Text("從網路下載一次本地語音模型，並自動驗證檔案完整性；下載完成後完全離線使用。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        if !model.qwenMessage.isEmpty {
+            Text(model.qwenMessage).font(.caption).foregroundStyle(.secondary)
+        }
     }
 }
 
@@ -267,7 +392,7 @@ struct VoiceDeveloperSection: View {
                 Text("熱詞檔：~/Library/Application Support/Taipo/\(VoiceHotwords.fileName)")
                     .font(.caption).foregroundStyle(.secondary)
                 if is1p7B {
-                    Text("模型路徑：~/Library/Application Support/Taipo/models/\(VoiceSettings.qwen1p7BModelDirName)/（約 1.3 GB，獨立子程序按需啟動、閒置 120 秒自動結束以釋放記憶體；冷啟動期間會顯示「Qwen 載入中…」）。")
+                    Text("模型路徑：~/Library/Application Support/Taipo/models/\(VoiceSettings.qwen1p7BModelDirName)/（約 1.2 GB，獨立子程序按需啟動、閒置 120 秒自動結束以釋放記憶體；冷啟動期間會顯示「Qwen 載入中…」）。")
                         .font(.caption).foregroundStyle(.secondary)
                 } else {
                     Text("模型路徑：~/Library/Application Support/Taipo/models/\(VoiceSettings.qwenModelDirName)/（約 0.7 GB，獨立子程序按需啟動、閒置 120 秒自動結束以釋放記憶體；冷啟動期間會顯示「Qwen 載入中…」）。")
