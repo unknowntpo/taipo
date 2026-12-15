@@ -615,6 +615,15 @@ public extension Key2TextConverter {
     /// Loads the five required files (plus optional `SharedDecoderStepB4.mlmodelc` when present).
     /// Spec 043 Behavior 5 & Spec 046 Behavior 2: defaults to `.cpuOnly`.
     static func load(directory: URL, computeUnits: Key2TextComputeUnits = .default) throws -> Key2TextConverter {
+        try load(directory: directory, computeUnits: computeUnits, domainPrefix: .none)
+    }
+
+    /// Key2Text v4.2: also sends `domainPrefix` after `<bos>` (a no-op for models without `mac` / `ios` ids).
+    static func load(
+        directory: URL,
+        computeUnits: Key2TextComputeUnits,
+        domainPrefix: Key2TextDomainPrefix
+    ) throws -> Key2TextConverter {
         guard Key2TextModelFiles.missing(in: directory).isEmpty else { throw Key2TextError.missingModelFiles }
         let config = try Key2TextConfig.load(directory.appendingPathComponent(Key2TextModelFiles.config))
         let tokenizer = try KeyTokenizer.load(directory.appendingPathComponent(Key2TextModelFiles.keyTokenizer))
@@ -622,6 +631,7 @@ public extension Key2TextConverter {
                                                 vocabSize: config.outVocabSize)
         let network = try CoreMLKey2TextNetwork(directory: directory, config: config, computeUnits: computeUnits)
         return Key2TextConverter(network: network, tokenizer: tokenizer, decoder: decoder,
-                                 outputTokenizerURL: directory.appendingPathComponent(Key2TextModelFiles.outputTokenizer))
+                                 outputTokenizerURL: directory.appendingPathComponent(Key2TextModelFiles.outputTokenizer),
+                                 domainPrefix: domainPrefix)
     }
 }

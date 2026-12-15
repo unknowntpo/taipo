@@ -29,7 +29,10 @@ let package = Package(
             .copy("Resources/zh.tlex"),
             .copy("Resources/en.tlex"),
         ]),
-        .executableTarget(name: "taipo", dependencies: ["TaipoCore"]),
+        // Item #186 / Spec 055: `taipo sim | trace | model` add the simulator and the CoreML Key2Text (CLI only).
+        .executableTarget(name: "taipo", dependencies: ["TaipoCore", "TaipoIME", "TaipoSim", "TaipoKey2Text", "TaipoKey2TextCoreML"]),
+        // Spec 055: platform-neutral E2E IME simulator (CompositionSession + a Key2Text closure). No CoreML, never in an app.
+        .target(name: "TaipoSim", dependencies: ["TaipoCore", "TaipoIME", "TaipoKey2Text"]),
         .target(name: "TaipoIME", dependencies: ["TaipoCore", "TaipoVoiceHelperProtocol", "TaipoKey2Text"]),
         .executableTarget(
             name: "TaipoSettingsApp",
@@ -97,5 +100,6 @@ let package = Package(
         // Spec 019: drives scripts/public-sync.sh and scripts/public_leak_gate.py against fixture git repos.
         .testTarget(name: "TaipoDevTests", dependencies: ["taipo-dev"]),
         .testTarget(name: "TaipoPromptEvalTests", dependencies: ["TaipoPromptEval"]),
+        .testTarget(name: "TaipoSimTests", dependencies: ["TaipoSim", "TaipoIME", "TaipoCore"], resources: [.copy("Cases")]),
     ]
 )

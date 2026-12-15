@@ -193,6 +193,10 @@ public final class CompositionSession {
     private var retype: RetypeState?
     /// Tests: every `Decoder.learn` call, as (keys, text).
     var onLearn: ((String, String) -> Void)?
+    /// Item #186 diagnostics only (`TaipoSim`): called with the name of a candidate-shaping step
+    /// (`withZhuyinLiteral`, `withAmbiguousVerbatimFallback`, `withMacPhysicalKeyboardPriors`,
+    /// `patchGeneratedWithPersonalMemory`) whenever it changed the list. Nil in the IME apps.
+    public var onGuardFired: ((String) -> Void)?
 
     private let isLearningEnabled: () -> Bool
     /// Spec 047 / ADR-005 Red Line A (mirroring Spec 044 KP19): pure-Swift secure-input probe
@@ -359,7 +363,17 @@ public final class CompositionSession {
     /// The full candidate-shaping chain applied on every `candidates` assignment (and by `deepen()`
     /// before it compares). Each step is idempotent, so re-shaping a restored snapshot is a no-op.
     private func shaped(_ list: [Candidate]) -> [Candidate] {
-        withMacPhysicalKeyboardPriors(withAmbiguousVerbatimFallback(withZhuyinLiteral(list)))
+        guard let onGuardFired else {
+            return withMacPhysicalKeyboardPriors(withAmbiguousVerbatimFallback(withZhuyinLiteral(list)))
+        }
+        // Item #186 diagnostics (`taipo trace` / `taipo sim`): report each step that changed the list.
+        let literal = withZhuyinLiteral(list)
+        if literal != list { onGuardFired("withZhuyinLiteral") }
+        let fallback = withAmbiguousVerbatimFallback(literal)
+        if fallback != literal { onGuardFired("withAmbiguousVerbatimFallback") }
+        let priors = withMacPhysicalKeyboardPriors(fallback)
+        if priors != fallback { onGuardFired("withMacPhysicalKeyboardPriors") }
+        return priors
     }
 
     // MARK: - v0.1.2 Mac physical-keyboard priors (Item #179 Safeguards 2 & 3)
@@ -624,6 +638,8 @@ public final class CompositionSession {
         }
         return candidates
     }
+    /// Item #186 diagnostics: `currentList` with sources (segment choices while the cursor is on a segment).
+    public var currentCandidates: [Candidate] { currentList }
     /// The highlighted row of `currentList`: where the current text is in it.
     public var currentIndex: Int {
         guard let cursor else { return selectedIndex }
@@ -1169,6 +1185,7 @@ public final class CompositionSession {
            patched != unique[0] {
             unique.removeAll { $0 == patched }
             unique.insert(patched, at: 0)
+            onGuardFired?("patchGeneratedWithPersonalMemory")
         }
 
         let merged = mergeGeneratedCandidates(unique, with: candidates)

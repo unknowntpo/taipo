@@ -10,6 +10,12 @@
 //     Legacy oracle_en upper bound (English segments use reference verbatim).
 //   taipo-key2text convert <model dir> <keys> [--beam 1..4] [--lp-alpha 0.6] [--space-fix|--no-space-fix]
 //     Prints the conversion of one key string, for a person at the terminal.
+//   taipo-key2text bench <model dir> <keys.tsv> [--beam 1..4] [--domain none|mac|ios]
+//     Reads `id<TAB>keys` lines and writes `id<TAB>output<TAB>ms` to stdout (the fair-eval driver
+//     format: 3 warm-up strings, one `convertTopK(keys, beamSize:)` per line, Top-1 kept). A JSON
+//     summary with latency percentiles and peak footprint goes to stderr.
+//   Every mode accepts `--domain none|mac|ios` (default none): the Key2Text v4.2 platform token after
+//   `<bos>`. Models without `mac` / `ios` in `key_tokenizer.json` ignore it.
 import Darwin
 import Foundation
 import TaipoKey2Text
@@ -96,6 +102,7 @@ var beamSize = 1
 var lpAlpha = Key2TextBeamOptions.defaultLengthPenaltyAlpha
 var spaceFix = true
 var wordBonus = Key2TextBeamOptions.defaultKeystrokeWordBonus
+var domainPrefix: Key2TextDomainPrefix = .none
 
 var idx = 0
 while idx < rawArgs.count {
@@ -119,6 +126,12 @@ while idx < rawArgs.count {
         }
         lpAlpha = parsed
         idx += 2
+    case "--domain":
+        guard idx + 1 < rawArgs.count, let parsed = Key2TextDomainPrefix(rawValue: rawArgs[idx + 1]) else {
+            fail("--domain expects none, mac, or ios")
+        }
+        domainPrefix = parsed
+        idx += 2
     case "--space-fix":
         spaceFix = true
         idx += 1
@@ -138,7 +151,7 @@ while idx < rawArgs.count {
 }
 
 guard positional.count >= 3 else {
-    fail("usage: taipo-key2text eval|eval-clauses|eval-pieces|eval-pieces-zh <model dir> <cases.json> [cpuOnly|cpuAndNeuralEngine] [--beam 1..4] [--lp-alpha 0.6] [--space-fix|--no-space-fix]\n       taipo-key2text convert <model dir> <keys> [--beam 1..4] [--lp-alpha 0.6] [--space-fix|--no-space-fix]")
+    fail("usage: taipo-key2text eval|eval-clauses|eval-pieces|eval-pieces-zh <model dir> <cases.json> [cpuOnly|cpuAndNeuralEngine] [--beam 1..4] [--lp-alpha 0.6] [--space-fix|--no-space-fix] [--domain none|mac|ios]\n       taipo-key2text convert <model dir> <keys> [--beam 1..4] [--lp-alpha 0.6] [--space-fix|--no-space-fix] [--domain none|mac|ios]")
 }
 let mode = positional[0]
 let modelDir = URL(fileURLWithPath: positional[1], isDirectory: true)
@@ -161,7 +174,7 @@ let baseline = footprintMB()
 let loadStart = Date()
 let converter: Key2TextConverter
 do {
-    converter = try Key2TextConverter.load(directory: modelDir, computeUnits: units)
+    converter = try Key2TextConverter.load(directory: modelDir, computeUnits: units, domainPrefix: domainPrefix)
 } catch {
     fail("load failed: \(error)")
 }
@@ -352,6 +365,51 @@ case "eval", "eval-clauses", "eval-pieces", "eval-pieces-zh":
     }
     let json = try! JSONSerialization.data(withJSONObject: summary, options: [.prettyPrinted, .sortedKeys])
     print(String(decoding: json, as: UTF8.self))
+case "bench":
+    guard let text = try? String(contentsOfFile: positional[2], encoding: .utf8) else { fail("cannot read \(positional[2])") }
+    var rows: [(String, String)] = []
+    for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
+        let parts = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2 else { fail("bad line in \(positional[2])") }
+        rows.append((String(parts[0]), String(parts[1])))
+    }
+    for w in ["su3cl3ji3", "5j4ek7 ", "ji3cl3 vu3fu3"] { _ = try? converter.convertTopK(w, beamSize: beamSize) }
+    var errors = 0
+    var latencies: [Double] = []
+    var out = "id\toutput\tms\n"
+    for (id, keys) in rows {
+        let s = DispatchTime.now().uptimeNanoseconds
+        var top = ""
+        do { top = try converter.convertTopK(keys, beamSize: beamSize).first?.text ?? "" } catch {
+            errors += 1
+            FileHandle.standardError.write(Data("ERR \(id): \(error)\n".utf8))
+        }
+        let ms = Double(DispatchTime.now().uptimeNanoseconds - s) / 1e6
+        latencies.append(ms)
+        let clean = top.replacingOccurrences(of: "\t", with: " ").replacingOccurrences(of: "\n", with: " ")
+        out += "\(id)\t\(clean)\t\(String(format: "%.3f", ms))\n"
+    }
+    FileHandle.standardOutput.write(Data(out.utf8))
+    latencies.sort()
+    let end = footprintMB()
+    let summary: [String: Any] = [
+        "beam": beamSize,
+        "domain": domainPrefix.rawValue,
+        "domain_token_id": converter.domainTokenID.map { Int($0) } ?? -1,
+        "supports_soft_key_mix": converter.supportsSoftKeyMix,
+        "rows": rows.count,
+        "errors": errors,
+        "compute_units": units.rawValue,
+        "load_ms": round2(loadMs),
+        "p50_ms": round2(percentile(latencies, 0.5)),
+        "p95_ms": round2(percentile(latencies, 0.95)),
+        "max_ms": round2(latencies.last ?? 0),
+        "over_200ms": latencies.filter { $0 > 200 }.count,
+        "baseline_footprint_mb": round2(baseline.current),
+        "peak_footprint_mb": round2(end.peak),
+    ]
+    let json = try! JSONSerialization.data(withJSONObject: summary, options: [.sortedKeys])
+    FileHandle.standardError.write(json + Data("\n".utf8))
 default:
     fail("unknown command \(mode)")
 }

@@ -123,6 +123,9 @@ public struct Key2TextConverter {
     public let network: any Key2TextNetwork
     public let tokenizer: KeyTokenizer
     public let decoder: ByteLevelDecoder
+    /// Key2Text v4.2 platform token sent after `<bos>` on every conversion. A no-op when the
+    /// tokenizer does not declare the id (see `KeyTokenizer.domainID(for:)`).
+    public var domainPrefix: Key2TextDomainPrefix
 
     /// Spec 051 Behavior 12: output text encoder for forced prefixes, loaded on first use.
     let outputEncoderSource: Key2TextOutputEncoderSource?
@@ -131,26 +134,39 @@ public struct Key2TextConverter {
 
     public var supportsSoftKeyMix: Bool { network.supportsSoftKeyMix }
 
+    /// The encoder id actually inserted after `<bos>`, or `nil` when no platform token is sent.
+    public var domainTokenID: Int32? { tokenizer.domainID(for: domainPrefix) }
+
     public init(network: any Key2TextNetwork, tokenizer: KeyTokenizer, decoder: ByteLevelDecoder,
-                outputEncoder: ByteLevelBPEEncoder? = nil) {
+                outputEncoder: ByteLevelBPEEncoder? = nil, domainPrefix: Key2TextDomainPrefix = .none) {
         self.network = network
         self.tokenizer = tokenizer
         self.decoder = decoder
+        self.domainPrefix = domainPrefix
         outputEncoderSource = outputEncoder.map(Key2TextOutputEncoderSource.init(encoder:))
     }
 
     /// Like `init(network:tokenizer:decoder:)`; the output encoder loads from `outputTokenizerURL`
     /// the first time a forced prefix is encoded, so plain typing never pays for its tables.
     public init(network: any Key2TextNetwork, tokenizer: KeyTokenizer, decoder: ByteLevelDecoder,
-                outputTokenizerURL: URL) {
+                outputTokenizerURL: URL, domainPrefix: Key2TextDomainPrefix = .none) {
         self.network = network
         self.tokenizer = tokenizer
         self.decoder = decoder
+        self.domainPrefix = domainPrefix
         outputEncoderSource = Key2TextOutputEncoderSource(url: outputTokenizerURL)
     }
 
+    /// A copy of this converter that sends `domainPrefix`.
+    public func withDomainPrefix(_ domainPrefix: Key2TextDomainPrefix) -> Key2TextConverter {
+        var copy = self
+        copy.domainPrefix = domainPrefix
+        return copy
+    }
+
     /// Encodes `keys` with optional raw-key-aligned `softKeys` into encoder `keyIDs` and
-    /// strictly 1:1 aligned `[BOS] + softKeys + [EOS]` tokenized Top-3 entries.
+    /// strictly 1:1 aligned `[BOS] + [domain] + softKeys + [EOS]` tokenized Top-3 entries.
+    /// The optional v4.2 domain token (`domainTokenID`) gets a one-hot soft-key row, like `<bos>`.
     ///
     /// Fail-safe alignment: if `softKeys` is non-nil and its length does not match `keys.count`
     /// (or `keys` contains non-ASCII scalars incompatible with byte-level tone-space stripping),
@@ -171,18 +187,23 @@ public struct Key2TextConverter {
             keys,
             softKeys: validatedSoftKeys
         )
-        let keyIDs = try tokenizer.encode(normalized.keys, encLen: config.encLen)
+        let domainID = domainTokenID
+        let keyIDs = try tokenizer.encode(normalized.keys, encLen: config.encLen, domainID: domainID)
+        let prefixCount = domainID == nil ? 1 : 2
 
         guard let strippedSoftKeys = normalized.softKeys,
-              strippedSoftKeys.count + 2 == keyIDs.count else {
+              strippedSoftKeys.count + prefixCount + 1 == keyIDs.count else {
             return (keyIDs, nil)
         }
 
         var aligned: [Key2TextEncodedSoftKey] = []
         aligned.reserveCapacity(keyIDs.count)
         aligned.append(.oneHot(id: tokenizer.bos, padID: tokenizer.pad))
+        if let domainID {
+            aligned.append(.oneHot(id: domainID, padID: tokenizer.pad))
+        }
         for i in 0 ..< strippedSoftKeys.count {
-            aligned.append(tokenizer.encodeSoftKey(strippedSoftKeys[i], fallbackID: keyIDs[i + 1]))
+            aligned.append(tokenizer.encodeSoftKey(strippedSoftKeys[i], fallbackID: keyIDs[i + prefixCount]))
         }
         aligned.append(.oneHot(id: tokenizer.eos, padID: tokenizer.pad))
         return (keyIDs, aligned)

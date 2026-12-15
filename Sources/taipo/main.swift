@@ -1,7 +1,12 @@
 import Foundation
 import TaipoCore
 
-let usage = "usage: taipo explain|query <keys> [--prev zh|en] [--user-dict PATH] | taipo batch < lines"
+// Item #186: sim / trace / model are dispatched first; the legacy path below is unchanged.
+if let command = CommandLine.arguments.dropFirst().first, TaipoSubcommand.names.contains(command) {
+    exit(TaipoSubcommand.run(Array(CommandLine.arguments.dropFirst())))
+}
+
+let usage = "usage: taipo explain|query <keys> [--prev zh|en] [--user-dict PATH] | taipo batch < lines | taipo sim|trace|model (see taipo sim)"
 var args = Array(CommandLine.arguments.dropFirst())
 @MainActor func option(_ name: String) -> String? {
     guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
