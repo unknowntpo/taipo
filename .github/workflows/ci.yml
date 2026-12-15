@@ -10,7 +10,49 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  changes:
+    # Skip the Swift suite only when every changed file is site or prose. Anything else, or an unknown
+    # diff base, runs it (fail-safe). docs/specs/** runs it: traceability and the test plan read specs.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      needs_swift: ${{ steps.filter.outputs.needs_swift }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: filter
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          range=""
+          if [ "$EVENT" = pull_request ]; then
+            range="origin/$BASE_REF...HEAD"
+          elif [ "$EVENT" = push ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            range="$BEFORE...$GITHUB_SHA"
+          fi
+          needs_swift=true
+          if [ -n "$range" ] && files=$(git diff --name-only "$range") && [ -n "$files" ]; then
+            pattern='^(site/|README\.md$|CHANGELOG\.md$|LICENSE$|NOTICE$|MODEL_LICENSE\.md$|THIRD_PARTY_NOTICES\.md$|docs/pm/|docs/process/)'
+            if ! printf '%s\n' "$files" | grep -Evq "$pattern"; then needs_swift=false; fi
+          fi
+          printf '%s\n' "${files:-}"
+          echo "needs_swift=$needs_swift" | tee -a "$GITHUB_OUTPUT"
+  site-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Release consistency
+        run: python3 scripts/check-release-consistency.py
+      - name: Site script syntax
+        run: node --check site/app.js
   core:
+    needs: [changes]
+    if: needs.changes.outputs.needs_swift == 'true'
     # Private repo: the owner's MacBook (self-hosted; hosted macOS minutes cost 10x on a private repo).
     # Public repo: GitHub-hosted macOS 26 (arm64; Xcode 26 provides Swift 6.2). The runner is registered
     # only in the private repo, so a wrong expression leaves a public job queued, never on the MacBook.
