@@ -1275,6 +1275,14 @@ a {
   color: var(--ink-subtle);
 }
 
+.hero-ios-meta {
+  margin-top: 8px;
+}
+
+.hero-install-link {
+  padding: 0 4px;
+}
+
 .beta-pill {
   display: inline-flex;
   align-items: center;
@@ -1490,6 +1498,7 @@ a {
 .beta-ios {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
 }
 

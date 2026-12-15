@@ -18,8 +18,10 @@
       cta_header: "免費下載",
       cta_primary: "GitHub 原始碼",
       cta_download: "下載 macOS 版",
-      cta_install_steps: "安裝說明",
+      cta_install_steps: "macOS 安裝說明",
+      cta_appstore: "App Store 免費下載（iOS）",
       hero_beta_meta: "目前僅支援 M 系列晶片（不支援 Intel Mac）· macOS 14+ · Apple 公證簽章 · 打字永久免費",
+      hero_ios_meta: "iPhone · iOS 17+ · App Store 上架 · 免開「允許完整取用」就能打字",
 
       dl_eyebrow: "macOS v0.1.2",
       dl_title_1: "macOS 版，",
@@ -47,7 +49,8 @@
       bt2_desc: "已開放的免費功能不會改成付費；日後若有另外推出的付費項目，會額外公開公告。",
       bt3_title: "零上傳保護隱私",
       bt3_desc: "按鍵與語音只在你的 Mac 上處理，錄音不存檔、不上傳。只有下載語音模型或檢查更新時才會連網，自動檢查更新可在設定中關閉。",
-      ios_status: "iOS 版：26 MB 離線 AI 鍵盤，免開「允許完整取用」就能直接打字與手滑救字，TestFlight 公測準備中。",
+      ios_status: "iOS 1.0 已在 App Store 上架：26 MB 離線 AI 鍵盤，免開「允許完整取用」就能直接打字與手滑救字，打字永久免費。",
+      ios_appstore_link: "前往 App Store",
       contact_label: "聯絡與社群：",
 
       hero_eyebrow: "Mac / iPhone 離線中文輸入法",
@@ -139,7 +142,7 @@
       an2_title: "客戶端開源，隱私可查證",
       an2_desc: "macOS 與 iOS 客戶端原始碼完整公開於 GitHub，macOS 安裝檔皆經 Apple 官方簽章與公證。密碼欄退讓、離線處理，以及只在下載語音模型或檢查更新時連網（自動檢查更新可在設定中關閉），任何人都能直接檢查程式碼確認。",
       an3_title: "跨平台務實路線",
-      an3_desc: "macOS 端已開放 v0.1.2 下載，包含完整本機打字與雙語語音；iOS 版是 26 MB 離線 AI 鍵盤，免開「允許完整取用」就能直接打字與手滑救字，TestFlight 公測準備中。",
+      an3_desc: "macOS 端已開放 v0.1.2 下載，包含完整本機打字與雙語語音；iOS 1.0 已在 App Store 免費上架，是 26 MB 離線 AI 鍵盤，免開「允許完整取用」就能直接打字與手滑救字。",
 
       install_title_1: "想自己審計？",
       install_title_2: "從原始碼建置。",
@@ -148,7 +151,7 @@
       req_hw_value: "目前僅支援 M 系列晶片的 Mac",
       req_os_label: "系統與工具",
       req_status_label: "平台進度",
-      req_status_val: "macOS v0.1.2 開放下載 / iOS 內測中",
+      req_status_val: "macOS v0.1.2 開放下載 / iOS 1.0 App Store 上架",
       copy_btn: "複製指令",
       copy_done: "已複製",
       copy_fail: "請手動選取",
@@ -160,8 +163,8 @@
       a2: "所有整句選字、語音辨識與個人化紀錄都在你的 Mac 上完成，按鍵與音訊傳送至雲端的位元組數為 0 bytes。只有下載語音模型（約 1.2 GB）或檢查更新時才會連網。設定 App 預設每天自動檢查一次更新，可關閉「自動檢查更新」，改成只在你按「檢查更新」時檢查。",
       q3: "個人化學習會記住密碼或帳號嗎？能刪除嗎？",
       a3: "不會。當作業系統啟用 Secure Input（密碼欄）時學習自動鎖定且短時記憶歸零；未標記密碼欄但直接以單一英數字串按 Enter 送出的登入框也會強制略過。在 Taipo App 可以隨時關閉學習或清除全部紀錄，也能對單一詞條按「忘記」或「不再學習」，並在「不再學習清單」管理。",
-      q4: "支援 iOS 或 Intel Mac 嗎？",
-      a4: "macOS 版目前僅支援 M 系列晶片的 Mac（macOS 14 以上），不支援 Intel Mac。iOS 版 TestFlight 公測準備中。",
+      q4: "支援 iPhone 或 Intel Mac 嗎？",
+      a4: "支援 iPhone：iOS 1.0 已在 App Store 免費上架（iOS 17 以上），一般打字與本地 AI 整句選字不需開啟「允許完整取用」；離線語音輸入為選配，使用時才需開啟。macOS 版目前僅支援 M 系列晶片的 Mac（macOS 14 以上），不支援 Intel Mac。",
 
       footer_tagline: "Taipo · 專為台灣打造的純本機中英混打與語音輸入法"
     },
@@ -177,8 +180,10 @@
       cta_header: "Download",
       cta_primary: "Source on GitHub",
       cta_download: "Download for macOS",
-      cta_install_steps: "How to install",
+      cta_install_steps: "Install on macOS",
+      cta_appstore: "Download on the App Store (iOS)",
       hero_beta_meta: "Apple Silicon Macs only (M-series; Intel Macs not supported) · macOS 14+ · Notarized by Apple · Typing free forever",
+      hero_ios_meta: "iPhone · iOS 17+ · On the App Store · Type without Allow Full Access",
 
       dl_eyebrow: "macOS v0.1.2",
       dl_title_1: "Taipo for macOS ",
@@ -206,7 +211,8 @@
       bt2_desc: "Features already available for free will never turn paid. Any separate paid offering in the future will be announced separately.",
       bt3_title: "Zero upload, privacy first",
       bt3_desc: "Keystrokes and audio are processed only on your Mac. Recordings are never saved or uploaded. Taipo goes online only to download the voice model or check for updates, and automatic update checks can be turned off in Settings.",
-      ios_status: "iOS: 26 MB offline AI keyboard—works with adjacent-key slip rescue even without Full Access; TestFlight public beta coming soon.",
+      ios_status: "Taipo for iOS 1.0 is on the App Store: a 26 MB offline AI keyboard that types and rescues adjacent-key slips without Allow Full Access. Typing is free forever.",
+      ios_appstore_link: "View on the App Store",
       contact_label: "Contact & community:",
 
       hero_eyebrow: "Offline Zhuyin-English IME for Mac & iPhone",
@@ -298,7 +304,7 @@
       an2_title: "Open-source client, verifiable privacy",
       an2_desc: "The full macOS and iOS client source code is public on GitHub, and macOS builds are Apple-signed and notarized. Anyone can inspect the code to verify password-field bypass, offline processing, and that Taipo goes online only to download the voice model or check for updates (automatic update checks can be turned off in Settings).",
       an3_title: "Pragmatic cross-platform path",
-      an3_desc: "macOS v0.1.2 ships full local typing and bilingual voice; iOS is a 26 MB offline AI keyboard—works with adjacent-key slip rescue even without Full Access; TestFlight public beta coming soon.",
+      an3_desc: "macOS v0.1.2 ships full local typing and bilingual voice. Taipo for iOS 1.0 is free on the App Store: a 26 MB offline AI keyboard that types and rescues adjacent-key slips without Allow Full Access.",
 
       install_title_1: "Want to audit it? ",
       install_title_2: "Build from source.",
@@ -307,7 +313,7 @@
       req_hw_value: "Apple Silicon Macs only (M-series)",
       req_os_label: "OS & Toolchain",
       req_status_label: "Platform status",
-      req_status_val: "macOS v0.1.2 available / iOS internal testing",
+      req_status_val: "macOS v0.1.2 available / iOS 1.0 on the App Store",
       copy_btn: "Copy",
       copy_done: "Copied",
       copy_fail: "Select manually",
@@ -319,8 +325,8 @@
       a2: "All typing inference, voice recognition, and local learning stay on your Mac with 0 bytes of keystrokes or audio sent to any server. Taipo goes online only to download the voice model (~1.2 GB) or check for updates. The Settings app checks for updates once a day by default; turn off automatic update checks in Settings to check only when you click “Check for updates”.",
       q3: "Can personalization accidentally learn passwords, and can I erase history?",
       a3: "No. OS-level Secure Input locks learning and clears short-term memory immediately, and single-token bare ASCII strings submitted with Enter are skipped to protect unmarked login fields. In Taipo App you can disable learning or clear all history anytime, and use “Forget” or “Never learn” on a single entry, managed in the “Never-learn list”.",
-      q4: "Are iOS or Intel Macs supported?",
-      a4: "Taipo for macOS supports Apple Silicon Macs only (M-series, macOS 14+). Intel Macs are not supported. The iOS TestFlight public beta is coming soon.",
+      q4: "Is iPhone or Intel Mac supported?",
+      a4: "iPhone is supported: Taipo for iOS 1.0 is free on the App Store (iOS 17+). Everyday typing and on-device AI sentence conversion work without Allow Full Access; offline voice dictation is optional and needs it only when you use it. Taipo for macOS supports Apple Silicon Macs only (M-series, macOS 14+). Intel Macs are not supported.",
 
       footer_tagline: "Taipo · On-device bilingual typing & voice IME built for Taiwan"
     }

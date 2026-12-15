@@ -66,9 +66,16 @@
               </svg>
               <span data-i18n="cta_download">下載 macOS 版</span>
             </a>
-            <a class="btn btn-secondary" href="#download" data-i18n="cta_install_steps">安裝說明</a>
+            <a class="btn btn-secondary" href="https://apps.apple.com/tw/app/taipo/id6845359168" target="_blank" rel="noopener noreferrer">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+                <path d="M16.37 12.6c-.02-2.2 1.8-3.26 1.88-3.31-1.03-1.5-2.62-1.7-3.18-1.73-1.35-.14-2.64.8-3.33.8-.69 0-1.74-.78-2.87-.76-1.47.02-2.83.86-3.59 2.18-1.53 2.66-.39 6.59 1.1 8.75.73 1.05 1.6 2.24 2.73 2.2 1.1-.04 1.51-.71 2.84-.71 1.32 0 1.7.71 2.86.69 1.18-.02 1.93-1.07 2.65-2.13.84-1.22 1.18-2.4 1.2-2.46-.03-.01-2.3-.88-2.33-3.5zM14.2 6.13c.6-.73 1.01-1.75.9-2.76-.87.04-1.92.58-2.54 1.31-.56.64-1.05 1.67-.92 2.66.97.08 1.96-.49 2.56-1.21z"></path>
+              </svg>
+              <span data-i18n="cta_appstore">App Store 免費下載（iOS）</span>
+            </a>
+            <a class="text-link hero-install-link" href="#download" data-i18n="cta_install_steps">macOS 安裝說明</a>
           </div>
-          <p class="hero-beta-meta"><span class="beta-pill">v0.1.2</span> <span data-i18n="hero_beta_meta">目前僅支援 M 系列晶片（不支援 Intel Mac）· macOS 14+ · Apple 公證簽章 · 打字永久免費</span></p>
+          <p class="hero-beta-meta"><span class="beta-pill">macOS v0.1.2</span> <span data-i18n="hero_beta_meta">目前僅支援 M 系列晶片（不支援 Intel Mac）· macOS 14+ · Apple 公證簽章 · 打字永久免費</span></p>
+          <p class="hero-beta-meta hero-ios-meta"><span class="beta-pill">iOS 1.0</span> <span data-i18n="hero_ios_meta">iPhone · iOS 17+ · App Store 上架 · 免開「允許完整取用」就能打字</span></p>
         </div>
 
         <!-- INTERACTIVE MACOS INPUT SHOWCASE -->
@@ -327,7 +334,13 @@
         </div>
 
         <div class="beta-footnote reveal">
-          <p class="beta-ios"><span class="status-dot" aria-hidden="true"></span><span data-i18n="ios_status">iOS 版：26 MB 離線 AI 鍵盤，免開「允許完整取用」就能直接打字與手滑救字，TestFlight 公測準備中。</span></p>
+          <p class="beta-ios"><span class="status-dot" aria-hidden="true"></span><span data-i18n="ios_status">iOS 1.0 已在 App Store 上架：26 MB 離線 AI 鍵盤，免開「允許完整取用」就能直接打字與手滑救字，打字永久免費。</span>
+            <a class="text-link" href="https://apps.apple.com/tw/app/taipo/id6845359168" target="_blank" rel="noopener noreferrer">
+              <span data-i18n="ios_appstore_link">前往 App Store</span>
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M7 17L17 7M9 7h8v8"></path>
+              </svg>
+            </a></p>
           <p class="beta-contact">
             <span data-i18n="contact_label">聯絡與社群：</span>
             <a href="mailto:hello@taipo.dev">hello@taipo.dev</a>
@@ -546,7 +559,7 @@
             </div>
             <div class="arch-note-item">
               <h3 data-i18n="an3_title">跨平台務實路線</h3>
-              <p data-i18n="an3_desc">macOS 端已開放 v0.1.2 下載，包含完整本機打字與雙語語音；iOS 版是 26 MB 離線 AI 鍵盤，免開「允許完整取用」就能直接打字與手滑救字，TestFlight 公測準備中。</p>
+              <p data-i18n="an3_desc">macOS 端已開放 v0.1.2 下載，包含完整本機打字與雙語語音；iOS 1.0 已在 App Store 免費上架，是 26 MB 離線 AI 鍵盤，免開「允許完整取用」就能直接打字與手滑救字。</p>
             </div>
           </div>
         </div>
@@ -571,7 +584,7 @@
             </div>
             <div>
               <dt data-i18n="req_status_label">平台進度</dt>
-              <dd data-i18n="req_status_val">macOS v0.1.2 開放下載 / iOS 內測中</dd>
+              <dd data-i18n="req_status_val">macOS v0.1.2 開放下載 / iOS 1.0 App Store 上架</dd>
             </div>
           </dl>
 
@@ -633,12 +646,12 @@ scripts/install-ime.sh</code></pre>
 
             <details class="faq-item">
               <summary>
-                <span data-i18n="q4">支援 iOS 或 Intel Mac 嗎？</span>
+                <span data-i18n="q4">支援 iPhone 或 Intel Mac 嗎？</span>
                 <svg class="faq-chevron" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M6 9l6 6 6-6"></path>
                 </svg>
               </summary>
-              <p data-i18n="a4">macOS 版目前僅支援 M 系列晶片的 Mac（macOS 14 以上），不支援 Intel Mac。iOS 版 TestFlight 公測準備中。</p>
+              <p data-i18n="a4">支援 iPhone：iOS 1.0 已在 App Store 免費上架（iOS 17 以上），一般打字與本地 AI 整句選字不需開啟「允許完整取用」；離線語音輸入為選配，使用時才需開啟。macOS 版目前僅支援 M 系列晶片的 Mac（macOS 14 以上），不支援 Intel Mac。</p>
             </details>
           </div>
         </div>
