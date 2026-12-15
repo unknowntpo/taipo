@@ -133,30 +133,47 @@ public struct IMEBundleInstaller: Sendable {
     }
 }
 
-/// Spec 050 Behavior 15: on launch the Settings app silently updates an installed, older input
-/// method to the one it carries, at most once per launch. It never installs on a machine without
-/// Taipo (`notInstalled` keeps the explicit button), never replaces a newer input method
-/// (anti-downgrade), and a failure leaves the "更新 Taipo 輸入法" button for a manual retry.
+/// Spec 050 Behavior 15: on launch the Settings app installs the input method it carries without a
+/// click, at most once per launch: a first install when Taipo is not installed yet (Item #197), or an
+/// update when an older one is installed. It never replaces a newer input method (anti-downgrade);
+/// a failure leaves the "安裝 Taipo 輸入法" / "更新 Taipo 輸入法" button for a manual retry.
 public struct IMEAutoSync: Sendable {
+    public enum Action: Equatable, Sendable {
+        case firstInstall
+        case update(installed: IMEBundleVersion, bundled: IMEBundleVersion)
+    }
+
     public private(set) var attempted = false
 
     public init() {}
 
-    /// The (installed, bundled) pair to install now, or nil. Returns non-nil at most once.
-    public mutating func next(for state: IMEInstallState) -> (installed: IMEBundleVersion, bundled: IMEBundleVersion)? {
-        guard !attempted, case let .updateAvailable(installed, bundled) = state,
-              bundled.isNewer(than: installed) else { return nil }
+    /// The install to run now, or nil. Returns non-nil at most once.
+    public mutating func next(for state: IMEInstallState) -> Action? {
+        guard !attempted else { return nil }
+        let action: Action
+        switch state {
+        case .notInstalled:
+            action = .firstInstall
+        case let .updateAvailable(installed, bundled) where bundled.isNewer(than: installed):
+            action = .update(installed: installed, bundled: bundled)
+        default:
+            return nil
+        }
         attempted = true
-        return (installed, bundled)
+        return action
     }
 
-    /// The status line after an automatic install finished with `result`.
-    public static func message(installed: IMEBundleVersion, bundled: IMEBundleVersion, result: Result<Void, Error>) -> String {
-        switch result {
-        case .success: successMessage(installed: installed, bundled: bundled)
-        case let .failure(error): failureMessage(error)
+    /// The status line after an automatic install of `action` finished with `result`.
+    public static func message(for action: Action, result: Result<Void, Error>) -> String {
+        switch (action, result) {
+        case (.firstInstall, .success): firstInstallSuccessMessage
+        case let (.firstInstall, .failure(error)): "自動安裝輸入法失敗：\(error)。請按「安裝 Taipo 輸入法」再試一次。"
+        case let (.update(installed, bundled), .success): successMessage(installed: installed, bundled: bundled)
+        case let (.update, .failure(error)): failureMessage(error)
         }
     }
+
+    public static let firstInstallSuccessMessage = "已自動安裝 Taipo 輸入法。下一步：把 Taipo 加入輸入選單。"
 
     public static func successMessage(installed: IMEBundleVersion, bundled: IMEBundleVersion) -> String {
         "已自動將輸入法更新至 \(bundled.short)（原 \(installed.short)）"

@@ -160,10 +160,19 @@ public final class Key2TextHelperClient: @unchecked Sendable {
         public var firstTimeout: TimeInterval = 15
         public var timeout: TimeInterval = 2
         public var restartGate: TimeInterval = 120
+        /// Key2Text v4.2 platform token (`--domain`). macOS sends `<mac>`; models without a `mac`
+        /// id in `key_tokenizer.json` (v2.0 / v3.x / v4.0) ignore it, so their output is unchanged.
+        public var domainPrefix: Key2TextDomainPrefix
 
-        public init(executableURL: URL, modelDirectory: URL) {
+        public init(executableURL: URL, modelDirectory: URL, domainPrefix: Key2TextDomainPrefix = .mac) {
             self.executableURL = executableURL
             self.modelDirectory = modelDirectory
+            self.domainPrefix = domainPrefix
+        }
+
+        /// `TaipoKey2TextHelper <model dir> --domain <mac|ios|none>`; the model folder comes first.
+        public var helperArguments: [String] {
+            [modelDirectory.path, "--domain", domainPrefix.rawValue]
         }
     }
 
@@ -328,7 +337,7 @@ public final class Key2TextHelperClient: @unchecked Sendable {
             do {
                 let spawned = try VoiceHelperSpawn.spawn(
                     executablePath: configuration.executableURL.path,
-                    arguments: [configuration.modelDirectory.path],
+                    arguments: configuration.helperArguments,
                     environment: VoiceHelperSpawn.environment(adding: [:])
                 )
                 process = HelperPipe(spawned)

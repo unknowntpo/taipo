@@ -89,11 +89,18 @@ Supersedes: Spec 002 Behavior 5–6（選字態 Esc 退回階段 1 與句中 Bac
    - 即時切換 Vim 改字鍵位（`ReviewSettings.isVimEditNavigationEnabled()`，預設 `false`，於 `TaipoSettingsApp` 提供開關）：開關關閉或純組字期（`cursor == nil` 且未選字）時完全不干預大千注音組字。
    - Item #179 兩層 Vim 模式（僅開關開啟時；關閉時行為完全不變）：
      - Normal 模式（`cursor != nil` 且未選字）：候選窗關閉（`showsCandidateWindow == false`）。`h`/`l`（與 `←`/`→`）在可編輯段之間移動且 `h`/`l` 停於邊界；`j`/`k`/`↓`/`↑`/`Tab` 在目前段開啟 Popup 且不先改字；`Enter` 送出整句；`Esc` 退出改字但保留緩衝區；`Backspace` 原地重打；數字鍵不動作（候選窗不可見）。
-     - Popup 模式（`isSelecting`，由 `Tab`、`↓`、`↑` 或 Normal `j` 開啟）：候選窗開啟。`j`/`k`（與 `↓`/`↑`）上下移動一列；`h`/`l`（與 `←`/`→`）向前／向後翻頁（`-`/`=`/`PageUp`/`PageDown` 仍可用）；`Enter`、`Space`、數字 `1–9`、九宮格與滑鼠點選確認選項：只有 1 個可編輯段時立即送出，多段時關閉 Popup 回到 Normal 模式；`Esc` 復原 Popup 內的變更並關閉 Popup（多段回到 Normal，單段退出改字）。
+     - Popup 模式（`isSelecting`，由 `Tab`、`↓`、`↑` 或 Normal `j` 開啟）：候選窗開啟。`j`/`k`（與 `↓`/`↑`）上下移動一列；`-`/`=`/`PageUp`/`PageDown` 向前／向後翻頁；`h`/`l` 與 `←`/`→` 相同，依 TB23 逐字移動且 Popup 維持開啟（v0.1.3）；`Enter`、`Space`、數字 `1–9`、九宮格與滑鼠點選確認選項：只有 1 個可編輯段時立即送出，多段時關閉 Popup 回到 Normal 模式；`Esc` 復原 Popup 內的變更並關閉 Popup（多段回到 Normal，單段退出改字）。
      - 從組字期進入：`←` 進 Normal（最後一段）；`Tab` 進 Popup（不確定段或最後一段）；`↓` 進整句 Popup。
      - 學習沿用 ADR-005 紅線 B：Popup `Enter` 送出時純 ASCII 單詞不學習；數字、`Space` 與點選照常學習。
-     - 候選窗頁尾提示（`ReviewSettings.candidatePageHint(vim:)`）於 Vim 模式顯示 `h / l 翻頁`，關閉時顯示 `← / → 翻頁`。
-   - Item #179 方向鍵翻頁（Vim 開關開啟與關閉皆適用）：候選列表開啟時（`isSelecting`，由 `↓`、`↑`、`Tab`、Vim `j` 或兩段式 `Enter` 開啟），`←`/`→` 一律以 `pageSize` 向前／向後翻頁，不移動 `cursor` 也不關閉列表，於首頁或末頁時夾界並吞掉按鍵；原地段重打（`handleRetype`）的選字列表同樣適用。候選列表關閉時（組字期或 `Esc` 後的段游標），`←`/`→` 維持在 `editableStops` 之間移動。
+     - 候選窗頁尾提示（`ReviewSettings.candidatePageHint(vim:)`）於 Vim 模式顯示 `-/= 翻頁 · h/l 換字`，關閉時顯示 `-/= 翻頁 · ←/→ 換字`（v0.1.3 TB23）。
+   - v0.1.3 逐字移動（TB23，取代 Item #179 的方向鍵翻頁；Vim 開關開啟與關閉皆適用）：候選列表開啟時（`isSelecting`，由 `↓`、`↑`、`Tab`、Vim `j` 或兩段式 `Enter` 開啟），`←`/`→` 移動到前／後一個字，列表維持開啟並顯示新位置的候選；不送出任何字。
+     - 只有這條路徑會把多字中文段（任何來源）依注音音節切成單字段；按鍵與字數無法 1:1 對齊（漏鍵）時保留整段。`Tab`、列表關閉時的 `←`、標點與 iOS 面板維持詞段（TB21、詞層級學習不變）。
+     - 游標所在的詞段（或整句列表時的整句）視為停在其最後一個字：`←` 到它前一個字（`我的` → `我`），`→` 到它之後的下一個停點；兩端夾界。第 1 下 `↓` 只開列表不改字（Spec 014），整句列表的選取保留（I30）；從整句列表進入後第 1 下 `Esc` 回到整句，第 2 下清空（非 Vim）。
+     - 單字段的候選 = 2–4 字詞（從該字起算，若詞庫、學習或 Beam 有其他詞）+ 該音節全部精確同音字。
+     - 翻頁：`-`/`=`/`PageUp`/`PageDown`（Vim 與非 Vim 相同；Vim Popup 的 `h`/`l` 等同 `←`/`→`）；`-` 只在候選窗開啟時翻頁，組字期仍是 `ㄦ` 鍵。
+     - 原地段重打（`handleRetype`）列表開啟時 `←`/`→` 保留重打結果並在前／後一個停點開啟列表。候選列表關閉時（組字期或 `Esc` 後的段游標），`←`/`→` 維持在 `editableStops` 之間移動。
+
+   - Item #188（v0.1.3）原樣照打後備只認內附詞庫：`ambiguousVerbatimCandidate` 的「有精確中文」判斷只看 `.lexicon`（`Decoder.hasExactLexiconChinese` 與清單中 0 編輯的 `.lexicon` 候選），單音節判斷用 `isSingleZhuyinSyllable(_:includePersonal: false)`。誤學的 `.user`／`.learned` 詞（`yml → 準`）不會擋掉 `yml`，也不會讓 `Tab` 段候選丟掉 Beam 替代字。單段組字時 `Tab` 與 `↓` 列出相同候選（`Tab` 不含 Spec 052 注音 literal 與原始按鍵列）；句中段的 `Tab`／`←` 段候選照樣提供原樣照打。
 
 3. **多子句不送出標點（FC4、FC2）**：
    - `ReviewSettings.isKeepPunctuationInCompositionEnabled()` 預設為 `true`（`CompositionSession.init` 預設閉包為 `{ false }` 以保持既有 Spec 040 測試隔離，`TaipoIMEApp/main.swift` 接線為 `ReviewSettings`）。
@@ -149,7 +156,12 @@ Supersedes: Spec 002 Behavior 5–6（選字態 Esc 退回階段 1 與句中 Bac
 - TB16: Vim 多段兩層流程（`我今天去台北吃麵`）：`←` 進 Normal（候選窗關閉），`h`/`l` 切換段且候選窗維持關閉，`j`/`↓`/`Tab` 開啟 Popup，Popup `h`/`l` 翻頁不換段，`Space`/`Enter`/數字確認後回到 Normal 且 `cursor != nil`，再按 `h`/`l` 仍可切換段，Normal `Enter` 送出整句。
 - TB17: Vim 多段整句 `↓` Popup：`h`/`l` 翻頁，`Enter`/`Space` 確認選項並關閉 Popup 回到 Normal 而不提早送出，Normal `Enter` 才送出。
 - TB18: Vim Popup `Esc` 復原 Popup 內的變更並關閉 Popup：多段回到 Normal（`cursor` 保留、候選窗關閉、緩衝區不清空）；Vim 關閉時既有 `Esc`、`h`/`l` 與候選窗行為完全不變。
-- TB19: 方向鍵翻頁（Vim 開關開啟與關閉皆適用）：非 Vim `jo3` 以 `↓` 或 `Tab` 開啟候選列表後 `→` 翻到第 2 頁（可見 `煒`）、`←` 翻回第 1 頁且列表維持開啟，首頁 `←` 夾界；非 Vim 多段句以 `←` 走段（列表關閉），`↓` 開啟列表後 `←`/`→` 翻頁不移動 `segmentCursor`，`Esc` 關閉列表後 `←`/`→` 再次走段；Vim Popup 的 `←`/`→` 與 `h`/`l` 翻頁結果相同；頁尾提示非 Vim 為 `← / → 翻頁`、Vim 為 `h / l 翻頁`。
+- TB19: 翻頁鍵（v0.1.3 修訂；Vim 開關開啟與關閉皆適用）：非 Vim `jo3` 以 `↓` 開啟列表後 `=` 翻到第 2 頁（可見 `煒`）、`-` 翻回第 1 頁且列表維持開啟，首頁 `-` 夾界；`Tab` 後 `PageDown`／`PageUp` 同樣翻頁；非 Vim 多段句以 `←` 走段（列表關閉），`↓` 開啟列表後 `=`/`-` 翻頁不移動 `segmentCursor`、`←`/`→` 移到相鄰停點且列表維持開啟，`Esc` 關閉列表後 `←`/`→` 再次走段；Vim Popup `-`/`=` 翻頁、`h`/`l` 與 `←`/`→` 換停點且 Popup 維持開啟；原地重打列表 `=`/`-` 翻頁，`→` 保留重打結果並在下一段開啟列表。
+- TB23: 列表開啟時逐字移動（v0.1.3 Option A）：`ji32k7` + `↓`（只開列表，仍是 `我的`）+ `←` 切成 `我`/`的` 並停在 `我`（index 0），列表開啟且含 `ji3` 全部精確同音字（含最後一個），`→` 到第 2 字且含 `2k7` 全部精確同音字，兩端夾界；`ji32k7` + `Tab` 維持 1 個詞段（TB21），`←` 切成 `我`/`的` 並停在 `我`，`←`/`→` 來回移動且列表開啟；列表關閉時 `←` 仍是 1 個詞段；`他在公園三不` 走到 `公` 時列表含 `公元`；`-`/`=`/`PageUp`/`PageDown` 翻頁不加鍵，Vim Popup `h`/`l` 逐字移動（Vim `Tab` + `h` 停在 `我`），組字期 `-` 進緩衝區；在 `我` 選 `握` 後組字區為 `握的`、`的` 不變，`Enter` 送出 `握的`；頁尾提示非 Vim 為 `-/= 翻頁 · ←/→ 換字`、Vim 為 `-/= 翻頁 · h/l 換字`。
+- TB24: 單段時 `Tab` 與 `↓` 同源：組字只有一段時，`Tab` 段候選在 `#1` 之後依 `↓` 順序列出整句列表（含 Key2Text Beam 與原樣照打列，不含注音 literal），不依字形或文字種類過濾；`5.3`（Beam `5.3`、`走`、`5/3`、`肘`）的 `↓` 與 `Tab` 都在 `#2` 列出 `5.3`，`Tab` 選 `5.3` 後 `Enter` 送出 `5.3`。
+- TB20: 個人詞不擋原樣照打（Item #188）：已學 `yml → 準` 時，單獨輸入 `yml`（有無 Key2Text Beam 皆然）`↓` 的 `#1` 仍是 `準`，`#1–#4` 恰有一個 `yml`；`送出 yml 後能用` 的 `yml` 段以 `Tab`／`←` 開啟時 `#2–#4` 有 `yml`；內附詞庫有精確讀音的 `su3cl3` 不出現原樣照打列。
+- TB21: `↓` 與 `Tab` 一致（Item #188）：單段 `npm`、`yml`（含已學 `準`）、`su3cl3` 的 `Tab` 段候選前 8 名等於 `↓` 前 8 名（去掉注音 literal 與原始按鍵列），`npm`／`yml` 在 `#1–#4`；`送出 npm／yml 後能用` 的 `↓` 只列整句，`Tab` 進入段審閱後該段 `#1–#4` 恰有一個 `npm`／`yml`。
+- TB22: 紅線不變（Item #188）：沒有中文 Beam 的 `yml`、`npm`、`ls` 按 `Tab` 照常送出並放行給 App，不學習；`2. g4`（都是）各段都不出現 `2.` 開頭的候選。
 - PC1: 多子句不送出標點：子句 1 接 `，` 不送出且保留子句 1 Beam 候選，子句 2 `key2TextInput` 僅含子句 2 鍵序並獨立轉譯，接 `。` 亦不送出，`Tab`/`Space` 跨子句導覽自動跳過 `，` 與 `。`，`Enter` 送出完整多子句並僅學 2 個非標點短詞。
 - TN1: `Key2TextInputNormalizer.stripRedundantToneSpaces` 去除顯式聲調鍵（`3`/`4`/`6`/`7`）後緊接英文或數字詞的一個或多個空白（涵蓋 4 組中英混打句、掉介音 `r,3r,6j06` 與多聲調邊界）。
 - TN3: `Key2TextConverter`（Greedy 與 Beam）將正規化鍵序（如 `su3rate limit`）餵入網路，同時保留原始鍵序（`su3 rate limit`）給 `Key2TextOutputFilter` 還原英文單詞空白。

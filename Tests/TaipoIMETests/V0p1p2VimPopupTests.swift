@@ -136,7 +136,7 @@ import Testing
 
     // MARK: - TB15: Vim single-segment Popup
 
-    @Test("TB15: Vim single segment: ↓ and Tab open the popup, h/l page, j/k step, Enter/Space/digit commit at once")
+    @Test("TB15: Vim single segment: ↓ and Tab open the popup, -/= page, h/l walk characters, j/k step, Enter/Space/digit commit at once")
     func vimSingleSegmentPopup() throws {
         // ↓ on jo3: popup open, l pages forward, h back, j/k step, Space commits and learns.
         do {
@@ -148,9 +148,9 @@ import Testing
             _ = s.handle(.down)
             #expect(s.isSelecting && s.showsCandidateWindow && s.segmentCursor == nil)
             #expect(s.pageStart == 0)
-            _ = s.handle(.char("l"))
+            _ = s.handle(.equals)
             #expect(s.pageStart == CompositionSession.pageSize && s.buffer == "jo3")
-            _ = s.handle(.char("h"))
+            _ = s.handle(.char("-"))
             #expect(s.pageStart == 0)
             let before = s.currentIndex
             _ = s.handle(.char("j"))
@@ -171,9 +171,9 @@ import Testing
             _ = s.handle(.tab)
             #expect(s.segmentCursor != nil && s.isSelecting && s.showsCandidateWindow)
             #expect(s.currentCount > CompositionSession.pageSize)
-            _ = s.handle(.char("l"))
+            _ = s.handle(.equals)
             #expect(s.pageStart == CompositionSession.pageSize && s.segmentCursor != nil)
-            _ = s.handle(.char("h"))
+            _ = s.handle(.char("-"))
             #expect(s.pageStart == 0)
             _ = s.handle(.char("j"))
             let picked = s.markedText
@@ -187,6 +187,7 @@ import Testing
             typeRaw("npm", into: s)
             #expect(s.insertGenerated(Self.npmBeams, ifBuffer: "npm"))
             _ = s.handle(.down)
+            _ = s.handle(.char("j"))  // 1st ↓ opens on #1 (Spec 014 v0.1.3)
             _ = s.handle(.char("j"))
             _ = s.handle(.char("j"))
             #expect(s.markedText == "npm")
@@ -213,7 +214,7 @@ import Testing
 
     // MARK: - TB16: Vim multi-segment two-layer flow
 
-    @Test("TB16: Vim multi segment: ← Normal, h/l switch with window closed, j/↓/Tab open popup, h/l page, confirm returns to Normal, Enter commits")
+    @Test("TB16: Vim multi segment: ← Normal, h/l switch with window closed, j/↓/Tab open popup, -/= page, confirm returns to Normal, Enter commits")
     func vimMultiSegmentTwoLayers() throws {
         let (s, _, dir, _) = try makeSession(vim: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -242,10 +243,10 @@ import Testing
         #expect(s.isSelecting && s.showsCandidateWindow && s.markedText == "我今天去台北吃麵")
         #expect(s.currentCount > CompositionSession.pageSize)
 
-        // Popup h/l page without changing segmentCursor.
-        _ = s.handle(.char("l"))
+        // Popup -/= page without changing segmentCursor.
+        _ = s.handle(.equals)
         #expect(s.pageStart == CompositionSession.pageSize && s.segmentCursor == 0)
-        _ = s.handle(.char("h"))
+        _ = s.handle(.char("-"))
         #expect(s.pageStart == 0 && s.segmentCursor == 0)
 
         // Space confirms the highlighted pick and returns to Normal (no commit).
@@ -282,7 +283,7 @@ import Testing
 
     // MARK: - TB17: Vim multi-segment ↓ whole-sentence popup
 
-    @Test("TB17: Vim ↓ on a multi-segment sentence: h/l page, Enter/Space close the popup into Normal without committing")
+    @Test("TB17: Vim ↓ on a multi-segment sentence: -/= page, Enter/Space close the popup into Normal without committing")
     func vimDownOnMultiSegmentGoesToNormal() throws {
         for confirm in [Key.enter, Key.space, Key.char("1")] {
             let (s, _, dir, _) = try makeSession(vim: true)
@@ -293,11 +294,11 @@ import Testing
             #expect(s.isSelecting && s.showsCandidateWindow && s.segmentCursor == nil)
             let picked = s.markedText
             if s.currentCount > CompositionSession.pageSize {
-                _ = s.handle(.char("l"))
+                _ = s.handle(.equals)
                 #expect(s.pageStart == CompositionSession.pageSize)
-                _ = s.handle(.char("h"))
+                _ = s.handle(.char("-"))
             } else {
-                _ = s.handle(.char("l"))
+                _ = s.handle(.equals)
                 #expect(s.pageStart == 0 && s.buffer == Self.sentenceKeys, "a one-page list stays put")
             }
             #expect(s.pageStart == 0)

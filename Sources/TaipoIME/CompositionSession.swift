@@ -1,4 +1,5 @@
 import TaipoCore
+import TaipoKey2Text
 
 /// A key press as the composition state machine sees it (no AppKit types).
 public enum Key: Equatable, Sendable {
@@ -343,7 +344,7 @@ public final class CompositionSession {
         guard !list.isEmpty, !isEnglishMode, retype == nil, cursor == nil else { return list }
         let keys = tailKeys
         guard !keys.isEmpty, !PureDigitVerbatimGuard.isProtected(keys) else { return list }
-        guard !decoder.isSingleZhuyinSyllable(Self.normalizedZhuyinKeys(keys)) else { return list }
+        guard !decoder.isSingleZhuyinSyllable(Self.normalizedZhuyinKeys(keys), includePersonal: false) else { return list }
 
         guard let fallback = ambiguousVerbatimCandidate(for: keys, list: list) else { return list }
         if list.prefix(4).contains(where: { $0.text == fallback.text || displayText($0) == fallback.text }) {
@@ -435,12 +436,11 @@ public final class CompositionSession {
         let bytes = Array(keys.utf8)
 
         // 1. Short pure-ASCII letters with no exact Chinese hit (e.g. `rex`, `env`, `npm`, `zsh`).
+        //    Item #188: only the bundled lexicon counts. A personal `.user` / `.learned` entry
+        //    (a mistaken `yml → 準`) never locks out the verbatim escape.
         if (2...12).contains(bytes.count), bytes.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) }) {
-            let hasExactZh = !decoder.exactChineseEntries(forKeys: keys, limit: 1).isEmpty
-                || list.contains {
-                    $0.language == .zh && $0.edits.isEmpty
-                        && $0.source != .generated && $0.source != .literal && $0.source != .zhuyin
-                }
+            let hasExactZh = decoder.hasExactLexiconChinese(forKeys: keys)
+                || list.contains { $0.language == .zh && $0.edits.isEmpty && $0.source == .lexicon }
             guard !hasExactZh else { return nil }
             return Candidate(
                 text: keys,
@@ -846,10 +846,15 @@ public final class CompositionSession {
                 // Spec 036 Behavior 4: the highlighted segment candidate is the segment's text at once.
                 stepSegmentChoice(at: cursor, delta: step, wrap: false)
             } else if !candidates.isEmpty {
-                if !isSelecting { selectingFromIndex = selectedIndex }
-                selectedIndex = min(max(selectedIndex + step, 0), candidates.count - 1)
-                syncTail()
-                isSelecting = true
+                if isSelecting {
+                    selectedIndex = min(max(selectedIndex + step, 0), candidates.count - 1)
+                    syncTail()
+                } else {
+                    // Spec 014 (v0.1.3): the first `↓`/`↑` only opens the list on the shown row,
+                    // like `Tab` and macOS Zhuyin; the composition does not change. The next steps.
+                    selectingFromIndex = selectedIndex
+                    isSelecting = true
+                }
             }
             return Response(consumed: true, commit: nil)
         case .pageUp:
@@ -915,10 +920,9 @@ public final class CompositionSession {
             }
             return Response(consumed: false, commit: commitShown(learnLocked: false, blockBareASCII: true))
         case .left where isSelecting, .right where isSelecting:
-            // Item #179: with the candidate list open, `←`/`→` flip pages (like Vim `h`/`l`) and
-            // keep the list open; `Esc` closes it so `←`/`→` walk segments again.
-            pageCandidates(delta: key == .left ? -Self.pageSize : Self.pageSize)
-            return Response(consumed: true, commit: nil)
+            // TB23 (v0.1.3, replaces Item #179 arrow paging): with the candidate list open,
+            // `←`/`→` walk characters and keep the list open; `-`/`=`/PageUp/PageDown (Vim `h`/`l`) page.
+            return walkCharactersWithListOpen(left: key == .left)
         case .left, .right:
             guard !buffer.isEmpty else { return pass() }
             if cursor != nil {
@@ -978,12 +982,11 @@ public final class CompositionSession {
         let consumed = Response(consumed: true, commit: nil)
         if isSelecting {
             switch key {
-            case .char("h"):
-                pageCandidates(delta: -Self.pageSize)
-                return consumed
-            case .char("l"):
-                pageCandidates(delta: Self.pageSize)
-                return consumed
+            case .char("h"), .char("l"):
+                // TB23: in the popup `h`/`l` walk characters exactly like `←`/`→` (home-row
+                // parity); `-`/`=`/PageUp/PageDown page in both modes. Retype keeps its own rules.
+                if retype != nil { return nil }
+                return walkCharactersWithListOpen(left: key == .char("h"))
             case .char("j"), .down:
                 stepPopupHighlight(1)
                 return consumed
@@ -1170,7 +1173,9 @@ public final class CompositionSession {
         var unique: [String] = []
         var seen: Set<String> = []
         unique.reserveCapacity(min(texts.count, 4))
-        for text in texts where !text.isEmpty {
+        // Item #188: a bogus space between two CJK characters (`我 覺得`) is removed before the
+        // texts are deduplicated, shown or learned; the higher-ranked copy keeps its place.
+        for text in texts.map(Key2TextOutputFilter.collapseInterCJKSpaces) where !text.isEmpty {
             if seen.insert(text).inserted {
                 unique.append(text)
                 if unique.count >= 4 { break }
@@ -1398,6 +1403,17 @@ public final class CompositionSession {
         var list: [SegmentChoice] = [
             SegmentChoice(candidate: original, spanCount: 1, originalSpanText: piece.original)
         ]
+        // TB21/TB24: when this segment is the whole composition, `Tab` uses the same source as `↓`:
+        // the whole-buffer list (Key2Text Beam rows and the verbatim literal included), in `↓`
+        // order, without the Spec 052 Zhuyin literal. Nothing is filtered by script or shape.
+        if all.count == 1, fixed.isEmpty, !piece.isTail, !piece.isPunctuation,
+           piece.start == 0, piece.end == buffer.utf8.count {
+            for candidate in candidates where candidate.source != .zhuyin {
+                if seen.insert(candidate.text).inserted {
+                    list.append(SegmentChoice(candidate: candidate, spanCount: 1, originalSpanText: piece.original))
+                }
+            }
+        }
 
         // Feature 2: multi-segment phrase candidates (span 2...4 consecutive non-punctuation Chinese segments).
         if piece.language == .zh, !piece.isPunctuation, !piece.isTail {
@@ -1523,8 +1539,8 @@ public final class CompositionSession {
         if !isEnglishMode, !piece.isPunctuation, !piece.isTail, !verbatimKeys.isEmpty,
            !verbatimKeys.contains(" "),
            !PureDigitVerbatimGuard.isProtected(rawKeys), !PureDigitVerbatimGuard.isProtected(verbatimKeys),
-           !decoder.isSingleZhuyinSyllable(normalizedPieceKeys),
-           !decoder.isSingleZhuyinSyllable(Self.normalizedZhuyinKeys(verbatimKeys)),
+           !decoder.isSingleZhuyinSyllable(normalizedPieceKeys, includePersonal: false),
+           !decoder.isSingleZhuyinSyllable(Self.normalizedZhuyinKeys(verbatimKeys), includePersonal: false),
            let fallback = ambiguousVerbatimCandidate(for: verbatimKeys, list: decoded),
            !list.prefix(4).contains(where: { $0.candidate.text == fallback.text }) {
             list.removeAll { $0.candidate.text == fallback.text }
@@ -1731,11 +1747,17 @@ public final class CompositionSession {
     /// Prepares `tail` for segment review (`Tab`, `←`, or non-committing punctuation): captures
     /// Key2Text Beam candidates before mutating `tail`, splits any monolithic `.generated`/`.partial`
     /// clause into editable segments, and attaches per-segment Beam-diff contextual alternatives.
-    private func prepareSegmentsForReview() {
+    ///
+    /// TB23: with `perCharacter` (only the open-list `←`/`→` walk passes it), every unlocked
+    /// multi-character Chinese piece is then split into single-syllable pieces when its keys align
+    /// 1:1 with its characters. `Tab`, the closed-list `←`, punctuation and the iOS panel keep
+    /// word-level pieces (TB21, word-level learning).
+    private func prepareSegmentsForReview(perCharacter: Bool = false) {
         let beamTexts = (canConvertActiveTail && lastGenerated?.fixedCount == fixed.count && lastGenerated?.tailKeys == tailKeys)
             ? (lastGenerated?.texts ?? [])
             : []
         splitMonolithicTailIfNeeded()
+        if perCharacter { splitMultiCharacterTailPieces() }
         if !beamTexts.isEmpty {
             attachBeamAlternatives(from: beamTexts)
         }
@@ -1830,7 +1852,7 @@ public final class CompositionSession {
             let enforceSingleSyllable = tail[i].language == .zh
                 && !tail[i].isPunctuation
                 && !tail[i].isTail
-                && decoder.isSingleZhuyinSyllable(pieceKeys)
+                && decoder.isSingleZhuyinSyllable(pieceKeys, includePersonal: false)
 
             for item in detailed[i].singles {
                 if enforceSingleSyllable && !isPhoneticallyCompatible(item.text, forZhuyinKeys: pieceKeys) {
@@ -2137,6 +2159,100 @@ public final class CompositionSession {
         if single.language == .zh, single.text.count > 1,
            let syllablePieces = Self.splitByZhuyinSyllables(text: single.text, keys: keys, baseOffset: tailStart) {
             tail = syllablePieces
+        }
+    }
+
+    /// TB23: splits each unlocked multi-character Chinese tail piece (any source: Key2Text,
+    /// lexicon, learned, user) into single-syllable pieces when its keys align 1:1 with its
+    /// characters. A piece whose keys do not align (dropped-key typos) stays whole. Returns, for
+    /// each old tail index, the range of new tail indices it became.
+    @discardableResult
+    private func splitMultiCharacterTailPieces() -> [ClosedRange<Int>] {
+        var result: [Piece] = []
+        var ranges: [ClosedRange<Int>] = []
+        for piece in tail {
+            let first = result.count
+            if piece.language == .zh, !piece.isTail, !piece.isPunctuation, !piece.isLocked, piece.text.count > 1 {
+                let keys = String(decoding: buffer.utf8.dropFirst(piece.start).prefix(piece.end - piece.start), as: UTF8.self)
+                if let split = Self.splitByZhuyinSyllables(text: piece.text, keys: keys, baseOffset: piece.start) {
+                    result.append(contentsOf: split)
+                    ranges.append(first...(result.count - 1))
+                    continue
+                }
+            }
+            result.append(piece)
+            ranges.append(first...first)
+        }
+        if result.count != tail.count { tail = result }
+        return ranges
+    }
+
+    /// TB23: `←`/`→` while the candidate list is open (from `↓`, `↑` or `Tab`) walk single
+    /// characters and keep the list open on the new stop. A word segment under the cursor (or the
+    /// whole sentence, when the list is the sentence list) is split into characters first and is
+    /// treated as standing on its last character: `←` lands on the character before it, `→` on the
+    /// next stop after it (or its last character at the end). Nothing is committed, and the
+    /// highlighted sentence stays as it is.
+    private func walkCharactersWithListOpen(left: Bool) -> Response {
+        let consumed = Response(consumed: true, commit: nil)
+        guard !buffer.isEmpty else { return pass() }
+        let span: ClosedRange<Int>
+        var indicesMoved = false
+        if let current = cursor {
+            commitActiveSelectionMergeIfNeeded()
+            endSelecting()
+            var lower = current
+            var upper = current
+            if current >= fixed.count {
+                let offset = fixed.count
+                let before = tail.count
+                let ranges = splitMultiCharacterTailPieces()
+                if tail.count != before {
+                    indicesMoved = true
+                    reattachBeamAlternativesAfterSplit()
+                    editJumpHistory.removeAll()
+                    visitedUncertainSegments.removeAll()
+                }
+                let r = ranges[current - offset]
+                lower = r.lowerBound + offset
+                upper = r.upperBound + offset
+            }
+            span = lower...upper
+        } else {
+            // The highlighted sentence is kept (I30); its characters become the stops.
+            endSelecting()
+            prepareSegmentsForReview(perCharacter: true)
+            let stops = editableStops
+            guard let first = stops.first, let last = stops.last else { return consumed }
+            span = first...last
+            // Like a `Tab` entry: the first `Esc` returns to the sentence, the second clears.
+            enteredCursorViaTab = true
+            visitedUncertainSegments.removeAll()
+            editJumpHistory.removeAll()
+        }
+        let stops = editableStops
+        let target = left
+            ? (stops.last { $0 < span.upperBound } ?? stops.first { $0 >= span.lowerBound })
+            : (stops.first { $0 > span.upperBound } ?? stops.last { $0 <= span.upperBound })
+        guard let target else { return consumed }
+        if !indicesMoved, let previous = cursor, previous != target { recordJumpHistory(previous) }
+        cursor = target
+        visitedUncertainSegments.insert(target)
+        beginSegmentSelecting(at: target)
+        isSelecting = true
+        return consumed
+    }
+
+    /// After a tail split: drops cached choices and multi-segment Beam spans (their segment counts
+    /// changed) and attaches the Key2Text Beam alternatives again to the new pieces.
+    private func reattachBeamAlternativesAfterSplit() {
+        for i in fixed.indices { fixed[i].segmentChoices = nil }
+        for i in tail.indices {
+            tail[i].segmentChoices = nil
+            tail[i].multiBeamAlternatives = []
+        }
+        if canConvertActiveTail, let anchor = lastGenerated, anchor.fixedCount == fixed.count, anchor.tailKeys == tailKeys {
+            attachBeamAlternatives(from: anchor.texts)
         }
     }
 
@@ -2820,10 +2936,14 @@ public final class CompositionSession {
         case .up, .down:
             guard !candidates.isEmpty else { return Response(consumed: true, commit: nil) }
             let step = key == .down ? 1 : -1
-            if !isSelecting { selectingFromIndex = selectedIndex }
-            selectedIndex = min(max(selectedIndex + step, 0), candidates.count - 1)
-            syncTail()
-            isSelecting = true
+            if isSelecting {
+                selectedIndex = min(max(selectedIndex + step, 0), candidates.count - 1)
+                syncTail()
+            } else {
+                // Spec 014 (v0.1.3): the first `↓`/`↑` opens the retype list on the shown row.
+                selectingFromIndex = selectedIndex
+                isSelecting = true
+            }
             return Response(consumed: true, commit: nil)
         case .tab:
             guard !candidates.isEmpty else { return Response(consumed: true, commit: nil) }
@@ -2833,7 +2953,12 @@ public final class CompositionSession {
             isSelecting = true
             return Response(consumed: true, commit: nil)
         case .left where isSelecting, .right where isSelecting:
-            pageCandidates(delta: key == .left ? -Self.pageSize : Self.pageSize)
+            // TB23: the retyped slot is kept (like Space) and the list opens on the next/previous stop.
+            finishRetype(moveCursor: key == .left ? .prevInPrefix : .nextInSuffix)
+            if let cursor {
+                beginSegmentSelecting(at: cursor)
+                isSelecting = true
+            }
             return Response(consumed: true, commit: nil)
         case .right:
             finishRetype(moveCursor: .nextInSuffix)

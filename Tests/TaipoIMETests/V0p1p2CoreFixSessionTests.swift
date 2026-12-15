@@ -294,7 +294,7 @@ import Testing
             // Even after Key2Text + Down*3 + Enter (selecting bare ASCII `rex` via Enter), Red Line B blocks learning.
             typeRaw("rex", into: session)
             #expect(session.insertGenerated(["趕快來", "出來", "回來", "起來"], ifBuffer: "rex"))
-            for _ in 0..<3 { _ = session.handle(.down) }
+            for _ in 0 ... 3 { _ = session.handle(.down) }  // 1st ↓ opens the list (Spec 014 v0.1.3)
             #expect(session.markedText == "rex")
             #expect(session.handle(.enter).commit == "rex")
             #expect(learned().isEmpty)
@@ -315,7 +315,7 @@ import Testing
         // ↓…Enter on bare ASCII never learns (unmarked login/username fields).
         typeRaw("rex", into: session)
         #expect(session.insertGenerated(["趕快來", "趕快", "趕來", "rex"], ifBuffer: "rex"))
-        for _ in 0..<3 { _ = session.handle(.down) }
+        for _ in 0 ... 3 { _ = session.handle(.down) }  // 1st ↓ opens the list (Spec 014 v0.1.3)
         #expect(session.handle(.enter).commit == "rex")
         #expect(learned().isEmpty)
         #expect(!FileManager.default.fileExists(atPath: url.path))
@@ -323,7 +323,7 @@ import Testing
         // ↓…Space in selection mode is an explicit pick and learns.
         typeRaw("rex", into: session)
         #expect(session.insertGenerated(["趕快來", "趕快", "趕來", "rex"], ifBuffer: "rex"))
-        for _ in 0..<3 { _ = session.handle(.down) }
+        for _ in 0 ... 3 { _ = session.handle(.down) }  // 1st ↓ opens the list (Spec 014 v0.1.3)
         #expect(session.markedText == "rex")
         #expect(session.handle(.space).commit?.trimmingCharacters(in: .whitespaces) == "rex")
         #expect(learned().contains { $0 == ("rex", "rex") }, "↓…Space on #4 rex must learn")

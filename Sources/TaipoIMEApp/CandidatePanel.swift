@@ -423,7 +423,7 @@ private final class CandidatePanelContentView: NSView {
             rowViews.append(row)
         }
 
-        // Item #179: the open list pages with ← / → (h / l in Vim mode; - / = still work).
+        // TB23: the open list pages with - / = (h / l in Vim mode); ← / → move between characters.
         let pageHint = ReviewSettings.candidatePageHint(vim: ReviewSettings.isVimEditNavigationEnabled())
         let footerText = pageInfo.showsPagination
             ? "\(pageInfo.currentPage) / \(pageInfo.totalPages)  ·  \(pageHint)"

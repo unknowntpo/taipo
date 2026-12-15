@@ -63,7 +63,7 @@ func toggleCommitsWithoutLearning() throws {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("taipo-en-\(UUID().uuidString)/user.json")
     let decoder = try Decoder(lexicon: sharedLexicon.get(), userDictionaryURL: url)
     let session = CompositionSession(decoder: decoder, isLearningEnabled: { true })
-    for key in parseKeys("ji3{Down}") { _ = session.handle(key) }
+    for key in parseKeys("ji3{Down}{Down}") { _ = session.handle(key) }
     #expect(session.toggleEnglishMode() == "婐")
     #expect(session.buffer.isEmpty)
     #expect(!FileManager.default.fileExists(atPath: url.path), "not learned")

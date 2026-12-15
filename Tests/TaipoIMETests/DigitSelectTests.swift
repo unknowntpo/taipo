@@ -33,7 +33,7 @@ func digitCommitsAndLearns() throws {
 
 @Test("N3: on the second page, 1 commits the tenth candidate and the window shows only that page")
 func secondPage() throws {
-    let session = try composing("ji3" + String(repeating: "{Down}", count: 9))
+    let session = try composing("ji3" + String(repeating: "{Down}", count: 10))  // 1st ↓ opens the list (Spec 014 v0.1.3)
     try #require(session.candidates.count > 10)
     #expect(session.selectedIndex == 9)
     #expect(session.pageStart == 9)
@@ -69,7 +69,7 @@ func noReorderWhileSelecting() throws {
     let control = try composing("ji3")
     #expect(control.promote(2, ifBuffer: "ji3"), "positive control: promote works while typing")
 
-    let session = try composing("ji3{Down}")
+    let session = try composing("ji3{Down}{Down}")
     let before = session.displayCandidates
     #expect(!session.promote(2, ifBuffer: "ji3"))
     #expect(!session.deepen())
@@ -92,7 +92,7 @@ func englishModeUnaffected() throws {
 func digitPastLastRow() throws {
     let session = try composing("ji3")
     let count = session.candidates.count
-    for _ in 0..<(count - 1) { _ = session.handle(.down) }
+    for _ in 0 ... (count - 1) { _ = session.handle(.down) }  // 1st ↓ opens the list (Spec 014 v0.1.3)
     let lastPageRows = count - session.pageStart
     try #require(lastPageRows < 9, "need a short last page; \(count) candidates")
     let digit = Character(String(lastPageRows + 1))

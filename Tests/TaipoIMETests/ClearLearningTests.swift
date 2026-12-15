@@ -11,7 +11,7 @@ private func tempURL() -> URL {
 func clearRestoresOrder() throws {
     let decoder = try Decoder(lexicon: sharedLexicon.get(), userDictionaryURL: tempURL())
     let session = CompositionSession(decoder: decoder, isLearningEnabled: { true })
-    for key in parseKeys("g4cl3{Down}{Enter}g4cl3") { _ = session.handle(key) }
+    for key in parseKeys("g4cl3{Down}{Down}{Enter}g4cl3") { _ = session.handle(key) }
     #expect(session.markedText == "示好", "positive control: the choice was learned")
     _ = session.handle(.escape)
 
@@ -19,7 +19,7 @@ func clearRestoresOrder() throws {
     for key in parseKeys("g4cl3") { _ = session.handle(key) }
     #expect(session.markedText == "是好")
 
-    for key in parseKeys("{Down}{Enter}g4cl3") { _ = session.handle(key) }
+    for key in parseKeys("{Down}{Down}{Enter}g4cl3") { _ = session.handle(key) }
     #expect(session.markedText == "示好", "learning works again after a clear")
 }
 

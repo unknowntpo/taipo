@@ -3,9 +3,9 @@ import Carbon
 import SwiftUI
 import TaipoIME
 
-/// Spec 050 Behavior 3–4, 14–15: install or update the input method this app carries (silently once
-/// per launch when an older Taipo is installed), open the input source settings, and check for a
-/// newer app with Sparkle.
+/// Spec 050 Behavior 3–4, 14–15: install or update the input method this app carries (automatically
+/// once per launch when Taipo is not installed or an older Taipo is installed), open the input source
+/// settings, and check for a newer app with Sparkle.
 @MainActor
 final class InstallModel: ObservableObject {
     @Published var state: IMEInstallState = .noEmbeddedBundle
@@ -14,7 +14,7 @@ final class InstallModel: ObservableObject {
     /// Green status line (the last install succeeded).
     @Published var messageSucceeded = false
     @Published var busy = false
-    /// Spec 050 Behavior 15: guards the silent update to one attempt per launch.
+    /// Spec 050 Behavior 15: guards the automatic install or update to one attempt per launch.
     private var autoSync = IMEAutoSync()
 
     let installer = IMEBundleInstaller(
@@ -28,9 +28,10 @@ final class InstallModel: ObservableObject {
     func refresh() {
         state = installer.state()
         enabled = Self.isInputSourceEnabled()
-        // Spec 050 Behavior 15: an installed, older input method is replaced without a click.
-        if !busy, let pair = autoSync.next(for: state) {
-            install { IMEAutoSync.message(installed: pair.installed, bundled: pair.bundled, result: $0) }
+        // Spec 050 Behavior 15: a missing (Item #197) or older input method is installed without a
+        // click; on success the state is upToDate, so the section shows step 2 next.
+        if !busy, let action = autoSync.next(for: state) {
+            install { IMEAutoSync.message(for: action, result: $0) }
         }
     }
 
@@ -43,8 +44,32 @@ final class InstallModel: ObservableObject {
         }
     }
 
+    /// MB35: holds a quit (window close or ⌘Q) until a running install has finished copying.
+    @MainActor
+    enum TerminationGate {
+        private static var running = 0
+        private static var quitPending = false
+
+        static func begin() { running += 1 }
+
+        static func end() {
+            running = max(0, running - 1)
+            if running == 0, quitPending {
+                quitPending = false
+                NSApp.reply(toApplicationShouldTerminate: true)
+            }
+        }
+
+        static func shouldTerminateNow() -> Bool {
+            if running == 0 { return true }
+            quitPending = true
+            return false
+        }
+    }
+
     private func install(message: @escaping @MainActor (Result<Void, Error>) -> String) {
         busy = true
+        TerminationGate.begin()
         self.message = ""
         let installer = installer
         Task.detached {
@@ -53,6 +78,7 @@ final class InstallModel: ObservableObject {
                                       register: { TISRegisterInputSource($0 as CFURL) })
             }
             await MainActor.run {
+                TerminationGate.end()
                 self.busy = false
                 self.message = message(result)
                 if case .success = result { self.messageSucceeded = true } else { self.messageSucceeded = false }
@@ -100,7 +126,9 @@ struct InstallSection: View {
                 }
                 LabeledContent("輸入選單", value: model.enabled ? "已加入" : "尚未加入")
             case .notInstalled:
-                LabeledContent("1. 安裝輸入法", value: "尚未安裝")
+                // Item #197: the automatic first install runs on launch; the button is the fallback
+                // when it failed.
+                LabeledContent("1. 安裝輸入法", value: model.busy ? "正在自動安裝…" : "尚未安裝")
                 Button("安裝 Taipo 輸入法") { model.install() }.disabled(model.busy)
             case let .updateAvailable(installed, bundled):
                 if installed.isNewer(than: bundled) {

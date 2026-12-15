@@ -106,7 +106,7 @@ func table() {
 @Test("PT3: after ↓ the highlighted candidate is committed before the punctuation")
 func highlightedThenPunctuation() throws {
     let session = try makePunctuationSession(.defaults)
-    for key in parseKeys("cl3{Down}") { _ = session.handle(key) }
+    for key in parseKeys("cl3{Down}{Down}") { _ = session.handle(key) }
     let second = try #require(session.displayCandidates.dropFirst().first)
     #expect(session.handle(.punctuation("<")) == Response(consumed: true, commit: second + "，"))
     // Positive control on the same keys without ↓: the first candidate.

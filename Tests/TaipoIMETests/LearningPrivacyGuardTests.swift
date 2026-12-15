@@ -53,7 +53,7 @@ private let privacyRepoRoot = URL(fileURLWithPath: #filePath)
         let (control, controlURL, controlLearned) = try makeGuardSession(secure: controlFlag)
         defer { try? FileManager.default.removeItem(at: controlURL.deletingLastPathComponent()) }
         var committed = ""
-        for key in parseKeys("g4cl3{Down}{Enter}") { committed += control.handle(key).commit ?? "" }
+        for key in parseKeys("g4cl3{Down}{Down}{Enter}") { committed += control.handle(key).commit ?? "" }
         #expect(committed == "示好")
         let controlRecords = controlLearned()
         try #require(controlRecords.count == 1)
@@ -67,7 +67,7 @@ private let privacyRepoRoot = URL(fileURLWithPath: #filePath)
         let (always, alwaysURL, alwaysLearned) = try makeGuardSession(secure: alwaysFlag)
         defer { try? FileManager.default.removeItem(at: alwaysURL.deletingLastPathComponent()) }
         committed = ""
-        for key in parseKeys("up{Space}{Down}{Enter}") { committed += always.handle(key).commit ?? "" }
+        for key in parseKeys("up{Space}{Down}{Down}{Enter}") { committed += always.handle(key).commit ?? "" }
         #expect(committed == "音")
         #expect(alwaysLearned().isEmpty)
         #expect(!FileManager.default.fileExists(atPath: alwaysURL.path))
@@ -80,13 +80,13 @@ private let privacyRepoRoot = URL(fileURLWithPath: #filePath)
         _ = startOnly.handle(.char("u"))
         startOnlyFlag.value = false
         committed = ""
-        for key in parseKeys("p{Space}{Down}{Enter}") { committed += startOnly.handle(key).commit ?? "" }
+        for key in parseKeys("p{Space}{Down}{Down}{Enter}") { committed += startOnly.handle(key).commit ?? "" }
         #expect(committed == "音")
         #expect(startOnlyLearned().isEmpty)
         #expect(!FileManager.default.fileExists(atPath: startOnlyURL.path))
 
         // Next fresh buffer with Secure Input off learns normally.
-        for key in parseKeys("up{Space}{Down}{Enter}") { _ = startOnly.handle(key) }
+        for key in parseKeys("up{Space}{Down}{Down}{Enter}") { _ = startOnly.handle(key) }
         #expect(startOnlyLearned().count == 1)
         #expect(FileManager.default.fileExists(atPath: startOnlyURL.path))
 
@@ -107,7 +107,7 @@ private let privacyRepoRoot = URL(fileURLWithPath: #filePath)
             let flag = SecureInputFlag(false)
             let (s, url, learned) = try makeGuardSession(secure: flag)
             defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-            for key in parseKeys("up{Space}{Down}") { _ = s.handle(key) }
+            for key in parseKeys("up{Space}{Down}{Down}") { _ = s.handle(key) }
             flag.value = true
             switch commitAction {
             case "enter": #expect(s.handle(.enter).commit == "音")
@@ -144,6 +144,7 @@ private let privacyRepoRoot = URL(fileURLWithPath: #filePath)
         flag.value = true
         _ = session.handle(.down)
         flag.value = false
+        _ = session.handle(.down)  // 1st ↓ only opened the list (Spec 014 v0.1.3)
         #expect(session.handle(.enter).commit == "音")
         #expect(learned().isEmpty)
         #expect(!FileManager.default.fileExists(atPath: url.path))
@@ -159,7 +160,7 @@ private let privacyRepoRoot = URL(fileURLWithPath: #filePath)
         _ = session.handle(.backspace)
         #expect(session.buffer == "u")
         var committed = ""
-        for key in parseKeys("p{Space}{Down}{Enter}") { committed += session.handle(key).commit ?? "" }
+        for key in parseKeys("p{Space}{Down}{Down}{Enter}") { committed += session.handle(key).commit ?? "" }
         #expect(committed == "音")
         #expect(learned().isEmpty)
         #expect(!FileManager.default.fileExists(atPath: url.path))
@@ -182,7 +183,7 @@ private let privacyRepoRoot = URL(fileURLWithPath: #filePath)
         #expect(overflow.commit != nil)
         #expect(session.buffer == "u")
         var committed = ""
-        for key in parseKeys("p{Space}{Down}{Enter}") { committed += session.handle(key).commit ?? "" }
+        for key in parseKeys("p{Space}{Down}{Down}{Enter}") { committed += session.handle(key).commit ?? "" }
         #expect(committed == "音")
         let records = learned()
         try #require(records.count == 1)
@@ -224,7 +225,7 @@ private let privacyRepoRoot = URL(fileURLWithPath: #filePath)
         for key in parseKeys("teh") { _ = tehSession.handle(key) }
         let tehIdx = try #require(tehSession.candidates.firstIndex { $0.text == "teh" })
         try #require(tehIdx > 0)
-        for _ in 0 ..< tehIdx { _ = tehSession.handle(.down) }
+        for _ in 0 ... tehIdx { _ = tehSession.handle(.down) }  // 1st ↓ opens the list (Spec 014 v0.1.3)
         #expect(tehSession.handle(.enter).commit == "teh")
         #expect(tehLearned().isEmpty)
         #expect(!FileManager.default.fileExists(atPath: tehURL.path))
@@ -233,7 +234,7 @@ private let privacyRepoRoot = URL(fileURLWithPath: #filePath)
         let (helloSession, helloURL, helloLearned) = try makeGuardSession(secure: flag)
         defer { try? FileManager.default.removeItem(at: helloURL.deletingLastPathComponent()) }
         var committed = ""
-        for key in parseKeys("Hello{Down}{Enter}") { committed += helloSession.handle(key).commit ?? "" }
+        for key in parseKeys("Hello{Down}{Down}{Enter}") { committed += helloSession.handle(key).commit ?? "" }
         #expect(committed == "Hell")
         #expect(helloLearned().isEmpty)
         #expect(!FileManager.default.fileExists(atPath: helloURL.path))
@@ -260,7 +261,7 @@ private let privacyRepoRoot = URL(fileURLWithPath: #filePath)
             for c in token { _ = s.handle(.char(c)) }
             let idx = try #require(s.candidates.firstIndex { $0.text == token })
             try #require(idx > 0)
-            for _ in 0 ..< idx { _ = s.handle(.down) }
+            for _ in 0 ... idx { _ = s.handle(.down) }  // 1st ↓ opens the list (Spec 014 v0.1.3)
             #expect(s.handle(.enter).commit == token)
             #expect(calls.isEmpty, "\(token) via Enter must never trigger learn")
         }
@@ -268,7 +269,7 @@ private let privacyRepoRoot = URL(fileURLWithPath: #filePath)
         // 4. Positive control A: Chinese word via Enter STILL learns.
         let (zhSession, zhURL, zhLearned) = try makeGuardSession(secure: flag)
         defer { try? FileManager.default.removeItem(at: zhURL.deletingLastPathComponent()) }
-        for key in parseKeys("up{Space}{Down}{Enter}") { _ = zhSession.handle(key) }
+        for key in parseKeys("up{Space}{Down}{Down}{Enter}") { _ = zhSession.handle(key) }
         let zhRecords = zhLearned()
         try #require(zhRecords.count == 1)
         #expect(zhRecords[0] == ("up ", "音"))
@@ -295,9 +296,9 @@ private let privacyRepoRoot = URL(fileURLWithPath: #filePath)
             try #require(multiSession.candidates.count > 1)
             #expect(multiSession.candidates[1].text == "hello world")
             #expect(multiSession.candidates[1].source != .generated)
-            _ = multiSession.handle(.down)
+            _ = multiSession.handle(.down); _ = multiSession.handle(.down)
         } else {
-            for _ in 0 ..< literalIdx { _ = multiSession.handle(.down) }
+            for _ in 0 ... literalIdx { _ = multiSession.handle(.down) }  // 1st ↓ opens the list (Spec 014 v0.1.3)
         }
         #expect(multiSession.handle(.enter).commit == "hello world")
         let multiRecords = multiLearned()
@@ -308,7 +309,7 @@ private let privacyRepoRoot = URL(fileURLWithPath: #filePath)
         // 7. Positive control D: Non-Enter Space commit on English STILL learns (matches Spec 002 I10).
         let (spaceEn, spaceEnURL, spaceEnLearned) = try makeGuardSession(secure: flag)
         defer { try? FileManager.default.removeItem(at: spaceEnURL.deletingLastPathComponent()) }
-        for key in parseKeys("Hello{Down}{Space}") { _ = spaceEn.handle(key) }
+        for key in parseKeys("Hello{Down}{Down}{Space}") { _ = spaceEn.handle(key) }
         let spaceEnRecords = spaceEnLearned()
         try #require(spaceEnRecords.count == 1)
         #expect(spaceEnRecords[0] == ("Hello", "hell"))
@@ -324,7 +325,7 @@ private let privacyRepoRoot = URL(fileURLWithPath: #filePath)
         #expect(s1.handle(.enter) == Response(consumed: false, commit: nil))
         #expect(s1.handle(.space) == Response(consumed: false, commit: nil))
         flag.value = false
-        for key in parseKeys("up{Space}{Down}{Enter}") { _ = s1.handle(key) }
+        for key in parseKeys("up{Space}{Down}{Down}{Enter}") { _ = s1.handle(key) }
         #expect(learned1().count == 1)
         #expect(FileManager.default.fileExists(atPath: url1.path))
 
@@ -336,7 +337,7 @@ private let privacyRepoRoot = URL(fileURLWithPath: #filePath)
         _ = s2.handle(.backspace)
         #expect(s2.buffer.isEmpty)
         flag2.value = false
-        for key in parseKeys("up{Space}{Down}{Enter}") { _ = s2.handle(key) }
+        for key in parseKeys("up{Space}{Down}{Down}{Enter}") { _ = s2.handle(key) }
         #expect(learned2().count == 1)
 
         // 3. Whole-sentence 158-key overflow: key #159 typed under Secure Input taints the newly started buffer!
@@ -354,7 +355,7 @@ private let privacyRepoRoot = URL(fileURLWithPath: #filePath)
         #expect(s3.buffer == "u")
         flag3.value = false
         var committed = ""
-        for key in parseKeys("p{Space}{Down}{Enter}") { committed += s3.handle(key).commit ?? "" }
+        for key in parseKeys("p{Space}{Down}{Down}{Enter}") { committed += s3.handle(key).commit ?? "" }
         #expect(committed == "音")
         #expect(learned3().isEmpty, "new buffer started by overflow key under Secure Input must stay tainted")
         #expect(!FileManager.default.fileExists(atPath: url3.path))

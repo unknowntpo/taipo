@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import TaipoIME
 
-/// Spec 050 Behavior 14–15: the launch-time silent input method update and the Sparkle wiring.
+/// Spec 050 Behavior 14–15: the launch-time automatic input method install / update and the Sparkle wiring.
 /// Temporary folders only; the running input method and Text Input Sources are never touched.
 @Suite struct IMEAutoSyncTests {
     private static let repoRoot = URL(fileURLWithPath: #filePath)
@@ -40,37 +40,45 @@ import Testing
         var sync = IMEAutoSync()
         var terminated = 0, registered = 0
         let first = sync.next(for: installer.state())
-        let pair = try #require(first)
+        let action = try #require(first)
+        let installed = IMEBundleVersion(short: "0.1.1-beta", build: "202612141146")
+        let bundled = IMEBundleVersion(short: "0.1.2", build: "202612142020")
+        #expect(action == .update(installed: installed, bundled: bundled))
         let result = Result {
             try installer.install(terminateRunning: { terminated += 1 }, register: { _ in registered += 1; return 0 })
         }
-        let message = IMEAutoSync.message(installed: pair.installed, bundled: pair.bundled, result: result)
+        let message = IMEAutoSync.message(for: action, result: result)
         #expect(message == "已自動將輸入法更新至 0.1.2（原 0.1.1-beta）")
         #expect(installer.state() == .upToDate(version: IMEBundleVersion(short: "0.1.2", build: "202612142020")))
         #expect(try String(contentsOf: installer.installedBundle.appendingPathComponent("Contents/MacOS/Taipo"), encoding: .utf8) == "new")
         #expect(terminated == 1 && registered == 1)
         // Later refreshes in the same launch (onAppear, didBecomeActive, after install) never install again.
         let again = sync.next(for: installer.state())
-        let olderAgain = sync.next(for: .updateAvailable(installed: pair.installed, bundled: pair.bundled))
-        #expect(again == nil && olderAgain == nil)
+        let olderAgain = sync.next(for: .updateAvailable(installed: installed, bundled: bundled))
+        let missingAgain = sync.next(for: .notInstalled)
+        #expect(again == nil && olderAgain == nil && missingAgain == nil)
         #expect(sync.attempted)
     }
 
-    @Test("MB28: a failed automatic install is not retried in the same launch and points to the button; newer, not-newer, notInstalled, upToDate and dev builds never auto-install")
+    @Test("MB28: a failed automatic update is not retried in the same launch and points to the button; newer, not-newer, upToDate and dev builds never auto-install")
     func failureAndNoAutoInstallStates() throws {
         let (installer, root) = try fixture(installed: ("0.1.1-beta", "202612141146"))
         defer { try? FileManager.default.removeItem(at: root) }
         var sync = IMEAutoSync()
         let first = sync.next(for: installer.state())
-        let pair = try #require(first)
+        let action = try #require(first)
+        guard case let .update(installedVersion, bundledVersion) = action else {
+            Issue.record("expected an update, got \(action)")
+            return
+        }
         let result = Result {
             try installer.install(terminateRunning: {}, register: { _ in -50 })
         }
-        let message = IMEAutoSync.message(installed: pair.installed, bundled: pair.bundled, result: result)
+        let message = IMEAutoSync.message(for: action, result: result)
         #expect(message.hasPrefix("自動更新輸入法失敗："))
         #expect(message.contains("registerFailed(-50)"))
         #expect(message.contains("請按「更新 Taipo 輸入法」再試一次"))
-        let retry = sync.next(for: .updateAvailable(installed: pair.installed, bundled: pair.bundled))
+        let retry = sync.next(for: .updateAvailable(installed: installedVersion, bundled: bundledVersion))
         #expect(retry == nil)
 
         let bundled = IMEBundleVersion(short: "0.1.2", build: "202612142020")
@@ -78,7 +86,7 @@ import Testing
         let sameShortOlderBuild = IMEBundleVersion(short: "0.1.2", build: "202612150000")
         for state: IMEInstallState in [.updateAvailable(installed: newer, bundled: bundled),             // anti-downgrade
                                        .updateAvailable(installed: sameShortOlderBuild, bundled: bundled),
-                                       .notInstalled, .upToDate(version: bundled), .noEmbeddedBundle] {
+                                       .upToDate(version: bundled), .noEmbeddedBundle] {
             var fresh = IMEAutoSync()
             let decision = fresh.next(for: state)
             #expect(decision == nil, "\(state)")
@@ -92,7 +100,46 @@ import Testing
         #expect(IMEBundleVersion.read(bundle: missing.installedBundle)?.short == "0.1.1-beta")
     }
 
-    @Test("MB31: Settings-Info.plist carries the Sparkle keys and 0.1.2; only TaipoSettingsApp links Sparkle; the Settings app and both build scripts wire and sign it")
+    @Test("MB34: with no input method installed the first launch installs it once (Item #197), the state becomes upToDate (step 2 shows next) and the message is green-path text; a failure is not retried and points to 安裝 Taipo 輸入法")
+    func notInstalledIsInstalledOnce() throws {
+        let (installer, root) = try fixture(installed: nil)
+        defer { try? FileManager.default.removeItem(at: root) }
+        #expect(installer.state() == .notInstalled)
+        var sync = IMEAutoSync()
+        var registered = 0
+        let first = sync.next(for: installer.state())
+        #expect(first == .firstInstall)
+        let action = try #require(first)
+        let result = Result {
+            try installer.install(terminateRunning: {}, register: { _ in registered += 1; return 0 })
+        }
+        #expect(IMEAutoSync.message(for: action, result: result) == "已自動安裝 Taipo 輸入法。下一步：把 Taipo 加入輸入選單。")
+        #expect(installer.state() == .upToDate(version: IMEBundleVersion(short: "0.1.2", build: "202612142020")))
+        #expect(registered == 1)
+        let again = sync.next(for: installer.state()), missingAgain = sync.next(for: .notInstalled)
+        #expect(again == nil && missingAgain == nil)
+
+        // A failed first install keeps notInstalled, is not retried, and names the manual button.
+        let (failing, root2) = try fixture(installed: nil)
+        defer { try? FileManager.default.removeItem(at: root2) }
+        var failingSync = IMEAutoSync()
+        let failingFirst = failingSync.next(for: failing.state())
+        let failingAction = try #require(failingFirst)
+        let failed = Result { try failing.install(terminateRunning: {}, register: { _ in -50 }) }
+        let message = IMEAutoSync.message(for: failingAction, result: failed)
+        #expect(message.hasPrefix("自動安裝輸入法失敗："))
+        #expect(message.contains("請按「安裝 Taipo 輸入法」再試一次"))
+        let retry = failingSync.next(for: .notInstalled)
+        #expect(retry == nil)
+
+        // The Settings view keeps the manual button for notInstalled (the fallback) and step 2 for upToDate.
+        let view = try source("Sources/TaipoSettingsApp/InstallSection.swift")
+        #expect(view.contains(#"Button("安裝 Taipo 輸入法") { model.install() }"#))
+        #expect(view.contains("IMEAutoSync.message(for: action, result: $0)"))
+        #expect(view.contains(#"Button("打開系統設定 → 鍵盤輸入方式")"#))
+    }
+
+    @Test("MB31: Settings-Info.plist carries the Sparkle keys and 0.1.3; only TaipoSettingsApp links Sparkle; the Settings app and both build scripts wire and sign it")
     func sparkleWiring() throws {
         let data = try Data(contentsOf: Self.repoRoot.appendingPathComponent("Packaging/Settings-Info.plist"))
         let plist = try #require(try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
@@ -103,12 +150,12 @@ import Testing
         #expect(plist["SUEnableAutomaticChecks"] as? Bool == true)
         #expect(plist["SUScheduledCheckInterval"] as? Int == 86400)
         #expect(plist["SUAutomaticallyUpdate"] as? Bool == false)
-        #expect(plist["CFBundleShortVersionString"] as? String == "0.1.2")
+        #expect(plist["CFBundleShortVersionString"] as? String == "0.1.3")
         let build = try #require(plist["CFBundleVersion"] as? String)
         #expect(!build.isEmpty && build.allSatisfy(\.isNumber) && Int(build)! > 202612111146)
         let imeData = try Data(contentsOf: Self.repoRoot.appendingPathComponent("Packaging/Info.plist"))
         let ime = try #require(try PropertyListSerialization.propertyList(from: imeData, format: nil) as? [String: Any])
-        #expect(ime["CFBundleShortVersionString"] as? String == "0.1.2")
+        #expect(ime["CFBundleShortVersionString"] as? String == "0.1.3")
         #expect(ime["CFBundleVersion"] as? String == build)
         #expect(ime["SUFeedURL"] == nil)
 

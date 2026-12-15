@@ -56,7 +56,7 @@ Builds on: Spec 001
 - I3：見測試計畫：Enter 送出選中候選；空 buffer 交出。
 - I4：見測試計畫：Esc 清空。
 - I5：見測試計畫：Backspace。
-- I6：見測試計畫：↑↓ 移動選擇且不循環。
+- I6：見測試計畫：第 1 下 ↓／↑ 只開啟候選窗、組字區不變（Spec 014 v0.1.3）；之後 ↑↓ 移動選擇且不循環。
 - I7：見測試計畫：送出非第一名會學習，第一名不會（同一路徑正向對照）。
 - I8：見測試計畫：其他鍵先送出再交出。
 - I9：見測試計畫：`previousLanguage` 影響 `up␣`。
@@ -79,7 +79,7 @@ Builds on: Spec 001
 - I27：Backspace 可刪掉當一聲用的空白。見測試計畫。
 - I28：buffer 為空時，所有控制鍵都交給 App。見測試計畫。
 - I29：↓ 超過最後一個後再 ↑，回到前一個。見測試計畫。
-- I30：組字中按 ←／→ 不送出、不學習，組字區與候選不變；buffer 為空時交給 App。候選列表開啟時 ←／→ 改為翻頁且列表維持開啟（Item #179，Spec 049 TB19）。見測試計畫與具名測試。
+- I30：組字中按 ←／→ 不送出、不學習，組字區與候選不變；buffer 為空時交給 App。候選列表開啟時 ←／→ 移到前／後一個字、列表維持開啟且保留選取（v0.1.3 Spec 049 TB23）。見測試計畫與具名測試。
 
 ### Budget
 - I17：[measure] 每次按鍵處理（含解碼）p95 ≤ 16 ms（一個 60 Hz frame）。實測（2026-10-17）：1.91 ms，n=1740。`swift run -c release taipo-bench session`
@@ -107,19 +107,20 @@ Builds on: Spec 001
 | I4 | escape-empty-passes | `{Esc}` | 最後一鍵交給 App |
 | I5 | backspace-removes-key | `ji3{BS}` | 組字區 = ji; 最後一鍵被吃掉 |
 | I5 | backspace-empty-passes | `{BS}` | 最後一鍵交給 App |
-| I6 | down-selects-next | `ji3{Down}` | 組字區 = 婐 |
+| I6 | first-down-opens-on-first | `ji3{Down}` | 組字區 = 我 |
+| I6 | down-selects-next | `ji3{Down}{Down}` | 組字區 = 婐 |
 | I6 | up-clamps-at-first | `ji3{Up}` | 組字區 = 我 |
 | I6 | down-clamps-at-last | `hrllo{Down}{Down}{Down}` | 組字區 = hrllo |
 | I6 | down-empty-passes | `{Down}` | 最後一鍵交給 App |
-| I7 | commit-non-first-learns | `g4cl3{Down}{Enter}g4cl3` | 組字區 = 示好; 送出 = `示好` |
-| I7 | commit-first-does-not-learn | `g4cl3{Enter}g4cl3{Down}` | 組字區 = 示好; 送出 = `是好` |
+| I7 | commit-non-first-learns | `g4cl3{Down}{Down}{Enter}g4cl3` | 組字區 = 示好; 送出 = `示好` |
+| I7 | commit-first-does-not-learn | `g4cl3{Enter}g4cl3{Down}{Down}` | 組字區 = 示好; 送出 = `是好` |
 | I7 | commit-first-adds-no-user-word | `qqqqq{Enter}qqqqw` | 組字區 = qqqqw |
 | I8 | other-key-commits-then-passes | `ji3{!}` | 組字區 = （空）; 送出 = `我`; 最後一鍵交給 App |
 | I8 | modified-key-commits-then-passes | `hrllo{Cmd+c}` | 組字區 = （空）; 送出 = `hello`; 最後一鍵交給 App |
 | I9 | english-context-keeps-english | `hello{Space}up{Space}` | 組字區 = （空）; 送出 = `hello␣up␣` |
 | I9 | chinese-context-keeps-zhuyin | `ji3{Enter}up{Space}` | 組字區 = 因; 送出 = `我` |
 | I10 | capitalized-english | `Hrllo{Space}` | 送出 = `Hello␣` |
-| I10 | capitalized-learned-choice | `Hello{Down}{Space}Hello` | 組字區 = Hell; 送出 = `Hell␣` |
+| I10 | capitalized-learned-choice | `Hello{Down}{Down}{Space}Hello` | 組字區 = Hell; 送出 = `Hell␣` |
 | I15 | over-max-length-literal | `a×33{Enter}` | 送出 = `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa` |
 | I16 | digits-literal | `123{Space}` | 送出 = `123␣` |
 | I20 | backspace-to-empty-clears | `ji{BS}{BS}` | 組字區 = （空）; 最後一鍵被吃掉 |
@@ -132,7 +133,7 @@ Builds on: Spec 001
 | I28 | empty-buffer-control-keys-pass | `{Up}{Down}{Esc}{BS}{Enter}{Space}` | 送出 = （無）; 最後一鍵交給 App |
 | I29 | up-after-clamp | `hrllo{Down}{Down}{Up}` | 組字區 = hello |
 | I30 | left-right-keep-composition | `ji3{Left}{Right}` | 組字區 = 我; 送出 = （無）; 最後一鍵被吃掉 |
-| I30 | left-keeps-selection | `ji3{Down}{Left}` | 組字區 = 婐; 送出 = （無）; 最後一鍵被吃掉 |
+| I30 | left-keeps-selection | `ji3{Down}{Down}{Left}` | 組字區 = 婐; 送出 = （無）; 最後一鍵被吃掉 |
 | I30 | left-after-down-does-not-learn | `g4cl3{Down}{Left}{Esc}{Esc}g4cl3` | 組字區 = 是好; 送出 = （無） |
 | I30 | left-right-empty-pass | `{Left}{Right}` | 送出 = （無）; 最後一鍵交給 App |
 <!-- test-plan:end -->

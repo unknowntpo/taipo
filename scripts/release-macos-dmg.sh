@@ -6,12 +6,13 @@
 # Environment: SIGN_IDENTITY (default: the first valid "Developer ID Application" identity),
 #   KEY2TEXT_MODEL_DIR (default: ~/Library/Application Support/Taipo/models/key2text-int4),
 #   EXPECTED_KEY2TEXT_ENCODER_SHA256 (optional: fail unless KeyEncoder weight.bin has this SHA-256),
-#   VERSION (default 0.1.2), BUILD_NUMBER (default YYYYMMDDHHMM; Sparkle compares it as sparkle:version).
+#   VERSION (default 0.1.3), BUILD_NUMBER (default YYYYMMDDHHMM; Sparkle compares it as sparkle:version).
 # Sparkle (Spec 050 Behavior 14): the EdDSA private key stays in the login Keychain (account
 # taipo-sparkle, from Sparkle's generate_keys). --notarize writes the signed DMG into site/appcast.xml;
 # --dry-run writes .build/release/appcast-dry-run.xml and leaves site/ untouched.
 # Notarization reads the App Store Connect API key from the login Keychain (generic passwords
 # taipo.asc.key_id, taipo.asc.issuer_id, taipo.asc.p8_b64). The key never touches the repo or the log.
+# The DMG window layout needs uvx (Homebrew uv): dmgbuild runs pinned through it (scripts/make-installer-dmg.sh).
 # Installs nothing and never touches the running input method.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -22,7 +23,7 @@ case "${1:-}" in
   *) echo "usage: $0 --dry-run|--notarize" >&2; exit 2 ;;
 esac
 
-VERSION="${VERSION:-0.1.2}"
+VERSION="${VERSION:-0.1.3}"
 BUILD_NUMBER="${BUILD_NUMBER:-$(date +%Y%m%d%H%M)}"
 KEY2TEXT_MODEL_DIR="${KEY2TEXT_MODEL_DIR:-$HOME/Library/Application Support/Taipo/models/key2text-int4}"
 if [[ -z "${SIGN_IDENTITY:-}" ]]; then
@@ -56,6 +57,9 @@ step "release $VERSION ($BUILD_NUMBER), identity: $SIGN_IDENTITY"
 #    site i18n, license notices and public phrases agree before anything is built.
 step "release consistency"
 python3 scripts/check-release-consistency.py
+# The DMG window (step 6) runs dmgbuild through uvx; fail now, not after two notarizations.
+uvx --quiet --from dmgbuild==2.0.0 dmgbuild --help >/dev/null \
+  || { echo "dmgbuild 2.0.0 via uvx is unavailable (brew install uv; network needed once)" >&2; exit 1; }
 # The Sparkle public key in Settings-Info.plist must match the Keychain key that signs the appcast.
 SPARKLE_BIN="$(dirname "$(find .build -path '*/artifacts/sparkle/Sparkle/bin/sign_update' -print -quit 2>/dev/null)")"
 [[ -x "$SPARKLE_BIN/sign_update" ]] || { swift package resolve; SPARKLE_BIN="$(dirname "$(find .build -path '*/artifacts/sparkle/Sparkle/bin/sign_update' -print -quit)")"; }
@@ -246,19 +250,19 @@ codesign -d --entitlements - --xml "$NESTED/Contents/Helpers/TaipoVoiceHelper" 2
   | grep -q 'com.apple.security.cs.disable-library-validation' \
   || { echo "TaipoVoiceHelper lacks disable-library-validation" >&2; exit 1; }
 
-smoke() {  # $1 = TaipoIME.app; the signed, hardened helper loads the bundled model and converts.
+smoke() {  # $1 = TaipoIME.app; the signed, hardened helper loads the bundled v4.2 model with --domain mac and converts.
   "$BIN/taipo-key2text-smoke" "$1/Contents/Helpers/TaipoKey2TextHelper" "$1/Contents/Resources/models/key2text-int4"
 }
 step "Key2Text smoke test (staged bundle)"
 smoke "$NESTED"
 
-# 6. The DMG: Taipo.app and a link to /Applications, compressed, then signed.
+# 6. The DMG: the drag-to-install window (Taipo.app left, arrow, Applications right), built headlessly
+#    by scripts/make-installer-dmg.sh (no Finder window opens), compressed, checked, then signed.
 step "dmg"
-ln -s /Applications "$ROOT/Applications"
 mkdir -p .build/release
 DMG=".build/release/Taipo-${VERSION}-arm64.dmg"
-rm -f "$DMG"
-hdiutil create -volname "Taipo ${VERSION}" -srcfolder "$ROOT" -fs HFS+ -format UDZO -ov "$DMG" >/dev/null
+scripts/make-installer-dmg.sh "$APP" "Taipo ${VERSION}" "$DMG"
+scripts/check-installer-dmg.sh "$DMG"
 codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG"
 codesign --verify --strict --verbose=2 "$DMG"
 
@@ -271,7 +275,7 @@ appcast() {
 if [[ "$NOTARIZE" == 0 ]]; then
   step "appcast (dry run, site/ untouched)"
   appcast --output .build/release/appcast-dry-run.xml
-  step "dry run done: $DMG ($(du -m "$DMG" | cut -f1) MiB), not notarized"
+  step "dry run done: $DMG ($(stat -f %z "$DMG" | awk '{ printf "%.1f", $1 / 1048576 }') MiB), not notarized"
   exit 0
 fi
 
@@ -300,5 +304,5 @@ hdiutil detach "$MNT" -quiet; rmdir "$MNT"; MNT=""
 step "appcast"
 appcast --appcast site/appcast.xml
 
-step "done: $DMG ($(du -m "$DMG" | cut -f1) MiB)"
+step "done: $DMG ($(stat -f %z "$DMG" | awk '{ printf "%.1f", $1 / 1048576 }') MiB)"
 shasum -a 256 "$DMG"

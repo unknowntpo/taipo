@@ -388,7 +388,7 @@ struct TabAutoSuggestionTests {
         for key in parseKeys("teh") { _ = session.handle(key) }
         let idx = try #require(session.candidates.firstIndex { $0.text == "teh" })
         try #require(idx > 0)
-        for _ in 0 ..< idx { _ = session.handle(.down) }
+        for _ in 0 ... idx { _ = session.handle(.down) }  // 1st ↓ opens the list (Spec 014 v0.1.3)
         #expect(session.shouldPassThroughTab)
         let tehResp = session.handle(.tab)
         #expect(!tehResp.consumed)
@@ -484,7 +484,7 @@ struct TabAutoSuggestionTests {
         #expect(main.contains("vimEditNavigation: { ReviewSettings.isVimEditNavigationEnabled() }"))
 
         let settings = try String(contentsOf: tabRepoRoot.appendingPathComponent("Sources/TaipoSettingsApp/TaipoSettingsApp.swift"), encoding: .utf8)
-        #expect(settings.contains("改字模式啟用 Vim 鍵位（Normal h/l 切詞、選單 j/k 選字與 h/l 翻頁）"))
+        #expect(settings.contains("改字模式啟用 Vim 鍵位（Normal h/l 切詞、選單 j/k 選字、h/l 換字、-/= 翻頁）"))
         #expect(settings.contains("ReviewSettings.isVimEditNavigationEnabled()"))
         #expect(settings.contains("ReviewSettings.setVimEditNavigation(vimEditNavigation)"))
 
@@ -633,7 +633,7 @@ struct TabAutoSuggestionTests {
         #expect(entries[0].text == suggested)
     }
 
-    @Test("TB12: Live-toggled two-layer Vim edit mode (Normal h/l segment; Popup j/k candidate, h/l page) works ONLY when enabled")
+    @Test("TB12: Live-toggled two-layer Vim edit mode (Normal h/l segment; Popup j/k candidate, -/= page) works ONLY when enabled")
     func vimEditNavigationSettingsAndBehavior() throws {
         // 1. ReviewSettings persistence (defaults false).
         #expect(!ReviewSettings.isVimEditNavigationEnabled(in: nil))
@@ -656,7 +656,7 @@ struct TabAutoSuggestionTests {
         #expect(s1.buffer.isEmpty)
 
         // 3. Vim mode ON (Item #179 two-layer): Tab opens Popup (window open) on 業; j/k step clamped;
-        //    h/l page instead of switching segments; Enter confirms 頁 into Normal (window closed);
+        //    -/= page instead of switching segments; Enter confirms 頁 into Normal (window closed);
         //    Normal h/l move clamped without opening the popup; Normal j opens Popup without stepping;
         //    Popup Esc reverts back to Normal; Normal Esc exits the cursor; Enter commits + learns!
         let sentenceKeys = "vu0{Space}b;4gk42u/4u,4s/6ru6g6e/4vup{Space}"
@@ -682,9 +682,9 @@ struct TabAutoSuggestionTests {
         #expect(s1.handle(.char("j")) == Response(consumed: true, commit: nil))
         #expect(s1.markedText == "先讓設定頁能及時更新" && s1.currentIndex == 1)
 
-        // Popup h/l flip pages (a one-page list stays put) and never switch segments.
-        #expect(s1.handle(.char("l")) == Response(consumed: true, commit: nil))
-        #expect(s1.handle(.char("h")) == Response(consumed: true, commit: nil))
+        // Popup -/= flip pages (a one-page list stays put) and never switch segments.
+        #expect(s1.handle(.equals) == Response(consumed: true, commit: nil))
+        #expect(s1.handle(.char("-")) == Response(consumed: true, commit: nil))
         #expect(s1.segmentCursor == yeIdx && s1.isSelecting)
         #expect(s1.markedText == "先讓設定頁能及時更新")
 

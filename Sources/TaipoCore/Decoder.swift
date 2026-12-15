@@ -298,6 +298,12 @@ public final class Decoder {
     /// True when `keys` is a valid single-syllable Dachen Zhuyin key sequence with at least one
     /// single-character Chinese reading in the bundled lexicon or user dictionary.
     public func isSingleZhuyinSyllable(_ keys: String) -> Bool {
+        isSingleZhuyinSyllable(keys, includePersonal: true)
+    }
+
+    /// Item #188: `includePersonal: false` reads the bundled lexicon only, so a mistaken personal
+    /// entry (`yml → 準`) never turns letters into a "syllable" that hides the verbatim escape.
+    public func isSingleZhuyinSyllable(_ keys: String, includePersonal: Bool) -> Bool {
         let bytes = Array(keys.utf8)
         guard !bytes.isEmpty, bytes.allSatisfy(Layout.zhuyinKeys.contains) else { return false }
         var toneCount = 0
@@ -310,11 +316,20 @@ public final class Decoder {
            lexicon.zh.containsEntry(at: node, where: { $0.text.count == 1 }) {
             return true
         }
-        if let node = userZh.node(for: bytes),
+        if includePersonal, let node = userZh.node(for: bytes),
            userZh.entries(at: node).contains(where: { $0.text.count == 1 }) {
             return true
         }
         return false
+    }
+
+    /// Item #188: true when the bundled lexicon (never `user.json`) has an exact 0-edit Chinese
+    /// entry for `keys`.
+    public func hasExactLexiconChinese(forKeys keys: String) -> Bool {
+        let bytes = Array(keys.utf8)
+        guard !bytes.isEmpty, bytes.allSatisfy(Layout.zhuyinKeys.contains),
+              let node = lexicon.zh.node(for: bytes) else { return false }
+        return !lexicon.zh.entries(at: node).isEmpty
     }
 
     /// Returns exact 0-edit Chinese entries for `keys` directly from `userZh` and `lexicon.zh`

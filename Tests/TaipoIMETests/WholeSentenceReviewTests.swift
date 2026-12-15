@@ -165,10 +165,10 @@ struct WholeSentenceReviewTests {
         #expect(!session.showsCandidateWindow, "Stage 1 composing must hide candidate window")
         #expect(!session.willEnterReviewOnEnter)
 
-        // Pressing ↓ enters Stage 2 highlighting #2 and opens candidate window.
+        // Pressing ↓ enters Stage 2 on #1 (Spec 014 v0.1.3: the first ↓ changes nothing) and opens the window.
         #expect(session.handle(.down) == Response(consumed: true, commit: nil))
         #expect(session.isSelecting && session.isReviewing && session.showsCandidateWindow)
-        #expect(session.selectedIndex == 1)
+        #expect(session.selectedIndex == 0)
 
         // Esc exits Stage 2 back to Stage 1 without clearing buffer and reverts highlight.
         #expect(session.handle(.escape) == Response(consumed: true, commit: nil))
@@ -447,7 +447,7 @@ struct WholeSentenceReviewTests {
         // 3. Positive control: short phrase (<=6 CJK chars, <=20 keys) still learns normally.
         let (s3, d3, dir3, _) = try makeReviewSession(wholeSentence: false, twoStageEnter: false, learning: true)
         defer { try? FileManager.default.removeItem(at: dir3) }
-        for key in parseKeys("g4cl3{Down}{Enter}") { _ = s3.handle(key) }
+        for key in parseKeys("g4cl3{Down}{Down}{Enter}") { _ = s3.handle(key) }
         #expect(d3.listPersonalEntries().count == 1)
         #expect(d3.listPersonalEntries().first?.text == "示好")
     }

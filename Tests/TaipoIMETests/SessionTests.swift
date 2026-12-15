@@ -98,7 +98,7 @@ func run(_ c: SessionCase) throws {
 @Test("I11: commitComposition commits the selected candidate and clears")
 func commitOnFocusLoss() throws {
     let session = try makeSession()
-    for key in parseKeys("ji3{Down}") { _ = session.handle(key) }
+    for key in parseKeys("ji3{Down}{Down}") { _ = session.handle(key) }
     #expect(session.commitComposition() == "婐")
     #expect(session.buffer.isEmpty)
     #expect(session.markedText.isEmpty)
@@ -124,7 +124,7 @@ func learnWriteFailure() throws {
     defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path) }
     let session = try makeSession(userDictionaryAt: dir.appendingPathComponent("user.json"))
     var committed = ""
-    for key in parseKeys("ji3{Down}{Enter}") { committed += session.handle(key).commit ?? "" }
+    for key in parseKeys("ji3{Down}{Down}{Enter}") { committed += session.handle(key).commit ?? "" }
     #expect(committed == "婐")
     #expect(session.diagnostics.contains { $0.contains("learn failed") })
     #expect(session.handle(.char("j")).consumed, "I22: typing still works after a failed save")
@@ -137,7 +137,7 @@ func afterLearnFailure() throws {
     try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: dir.path)
     defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path) }
     let session = try makeSession(userDictionaryAt: dir.appendingPathComponent("user.json"))
-    for key in parseKeys("g4cl3{Down}{Enter}") { _ = session.handle(key) }
+    for key in parseKeys("g4cl3{Down}{Down}{Enter}") { _ = session.handle(key) }
     var committed = ""
     for key in parseKeys("g4cl3{Enter}") { committed += session.handle(key).commit ?? "" }
     #expect(committed == "示好", "Spec 001 F6: the choice still applies in memory")
@@ -177,7 +177,7 @@ func diagnosticsDrain() throws {
     try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: dir.path)
     defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path) }
     let session = try makeSession(userDictionaryAt: dir.appendingPathComponent("user.json"))
-    for key in parseKeys("ji3{Down}{Enter}") { _ = session.handle(key) }
+    for key in parseKeys("ji3{Down}{Down}{Enter}") { _ = session.handle(key) }
     #expect(session.takeDiagnostics().count == 1)
     #expect(session.takeDiagnostics().isEmpty)
 }
@@ -269,13 +269,16 @@ func leftRightKeepComposition() throws {
     #expect(session.displayCandidates == candidates)
     _ = session.handle(.escape)
     _ = session.handle(.down)
+    #expect(session.markedText == "我", "Spec 014 (v0.1.3): the first ↓ only opens the list")
+    _ = session.handle(.down)
     #expect(session.markedText == "婐")
-    // Item #179: with the list open, ←/→ page (highlight goes to the page's first row) and keep it open.
+    // TB23: with the list open, ←/→ move to a character (here the only one) and keep the list
+    // open and the highlighted text.
     for key in parseKeys("{Right}{Left}") {
         #expect(session.handle(key) == Response(consumed: true, commit: nil))
     }
-    #expect(session.isSelecting && session.pageStart == 0 && session.buffer == "ji3")
-    #expect(session.displayCandidates == candidates)
+    #expect(session.isSelecting && session.segmentCursor == 0 && session.buffer == "ji3")
+    #expect(session.markedText == "婐")
     let shown = session.markedText
     #expect(session.commitComposition() == shown)
 }

@@ -699,7 +699,7 @@ func key2textLockedSegment() throws {
         // Selection UX: Down + Space commits #2; click select(3) commits #4.
         let s2 = try makeSession("su3", wholeSentence: true)
         #expect(s2.insertGenerated(["候選甲", "候選乙", "候選丙", "候選丁"], ifBuffer: s2.buffer))
-        _ = s2.handle(.down)
+        _ = s2.handle(.down); _ = s2.handle(.down)
         #expect(s2.handle(.space).commit == "候選乙")
 
         let s3 = try makeSession("su3", wholeSentence: true)
@@ -728,13 +728,13 @@ func key2textLockedSegment() throws {
         // (Long whole-sentence .generated strings never learn: V0p1p2CoreFixSessionTests.safeguard1RedLinesPreserved.)
         let (s2, learned2) = try makeLearningSession()
         #expect(s2.insertGenerated(["生成一", "生成二", "生成三", "生成四"], ifBuffer: s2.buffer))
-        _ = s2.handle(.down)
+        _ = s2.handle(.down); _ = s2.handle(.down)
         #expect(s2.handle(.char("2")).commit == "生成二")
         #expect(learned2().map(\.1) == ["生成二"])
 
         let (s3, learned3) = try makeLearningSession()
         #expect(s3.insertGenerated(["生成一", "生成二", "生成三", "生成四"], ifBuffer: s3.buffer))
-        _ = s3.handle(.down)
+        _ = s3.handle(.down); _ = s3.handle(.down)
         _ = s3.handle(.down)
         #expect(s3.handle(.enter).commit == "生成三")
         #expect(learned3().map(\.1) == ["生成三"])
@@ -819,7 +819,7 @@ func key2textLockedSegment() throws {
         )
 
         // Teach the session a non-first choice for "g4cl3": "示好" instead of default "是好" (Spec 048 OD-2 multi-syllable).
-        for key in parseKeys("g4cl3{Down}{Enter}") { _ = session.handle(key) }
+        for key in parseKeys("g4cl3{Down}{Down}{Enter}") { _ = session.handle(key) }
         for key in parseKeys("g4cl3") { _ = session.handle(key) }
         try #require(session.candidates.first?.text == "示好")
         try #require(session.candidates.first?.source == .learned)
@@ -884,7 +884,7 @@ func key2textLockedSegment() throws {
         )
 
         // Teach "g4cl3" -> "示好" (Spec 048 OD-2 multi-syllable).
-        for key in parseKeys("g4cl3{Down}{Enter}") { _ = session.handle(key) }
+        for key in parseKeys("g4cl3{Down}{Down}{Enter}") { _ = session.handle(key) }
         for key in parseKeys("g4cl3") { _ = session.handle(key) }
         try #require(session.candidates.first?.text == "示好")
         try #require(session.candidates.first?.source == .learned)

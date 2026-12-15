@@ -8,6 +8,9 @@ import TaipoKey2Text
 /// retired the Spec 007 live-inspector tab).
 @main
 struct TaipoSettingsApp: App {
+    /// MB35: closing the last window quits the app, so a later drag-replace upgrade never meets a
+    /// Taipo.app that Finder reports as in use.
+    @NSApplicationDelegateAdaptor(SettingsAppDelegate.self) private var appDelegate
     /// Owned here, not by `SettingsView`, so switching Developer Mode (which swaps the root view)
     /// never drops an install, download or hotword edit in progress.
     @StateObject private var settings = SettingsModel()
@@ -30,6 +33,19 @@ struct TaipoSettingsApp: App {
         }
     }
 
+}
+
+/// MB35: the settings app quits when its last window closes. Sparkle's update and progress
+/// windows are ordinary windows, so closing the main window while one is open does not quit.
+/// The input method (~/Library/Input Methods/Taipo.app) is a separate process and keeps running.
+/// A quit that arrives while an input method install is copying files waits for that install.
+final class SettingsAppDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    @MainActor
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        InstallModel.TerminationGate.shouldTerminateNow() ? .terminateNow : .terminateLater
+    }
 }
 
 /// Spec 050 Behavior 9: default-off Developer Mode, switched by one visible Toggle at the bottom of Settings.
@@ -223,7 +239,7 @@ struct SettingsView: View {
                     .disabled(model.punctuationHalfWidth)
                 Text("中文模式下 Shift+, 打出「，」、Shift+. 打出「。」。開啟第二項時，緊接英文或數字的標點用半形（例：all,）。")
                     .font(.caption).foregroundStyle(.secondary)
-                Toggle("改字模式啟用 Vim 鍵位（Normal h/l 切詞、選單 j/k 選字與 h/l 翻頁）", isOn: $model.vimEditNavigation)
+                Toggle("改字模式啟用 Vim 鍵位（Normal h/l 切詞、選單 j/k 選字、h/l 換字、-/= 翻頁）", isOn: $model.vimEditNavigation)
                 Text("按 Tab 或 ← 改字時可用；平時打字不受影響。")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -390,13 +406,14 @@ struct SettingsView: View {
     }
 }
 
-/// v0.1.1-beta: the four things a new user should know, near the top of Settings.
+/// v0.1.1-beta (v0.1.3: + Tab / ↓): the five things a new user should know, near the top of Settings.
 struct QuickStartSection: View {
     private static let items: [(icon: String, title: String, detail: String)] = [
         ("character.bubble", "中文盤直接打英文", "不用切換鍵盤，直接輸入英文單字或整句即可"),
         ("shift", "單按左 Shift", "快速切換純英文直出模式（適合密碼、終端機與程式編輯）"),
         ("mic", "按住右 Shift", "離線語音輸入，放開後自動轉文字"),
         ("hand.point.up.left", "不打聲調・手滑照打", "漏打聲調或按歪相鄰鍵，直接繼續打即可"),
+        ("arrow.right.to.line", "Tab / ↓ 選字與改字", "按 Tab 直接跳到最可能打錯的字；展開候選後 ← / → 換字、- / = 翻頁"),
     ]
 
     var body: some View {

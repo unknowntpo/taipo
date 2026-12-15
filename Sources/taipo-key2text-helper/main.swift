@@ -2,6 +2,8 @@
 // and answers v2 convert frames (Greedy for maxCandidates=1, Beam=4 for maxCandidates=2...4) with
 // cooperative per-step cancellation (`cancel` frame 0x02) for stale Beam=4 decodes (FB3).
 // Usage (by the IME only): TaipoKey2TextHelper <model dir> [--compute-units cpuOnly|cpuAndNeuralEngine]
+//                                              [--domain none|mac|ios]
+// `--domain` (Key2Text v4.2) sends the platform token after `<bos>`; models without it ignore it.
 // No logging (Spec 033 Behavior 11 rule): fd 1 and 2 point at /dev/null; error codes travel in frames.
 import Darwin
 import Foundation
@@ -16,6 +18,7 @@ VoiceHelperRuntime.startParentWatch(channel)
 let arguments = Array(CommandLine.arguments.dropFirst())
 var directory: URL?
 var computeUnits: Key2TextComputeUnits = .default
+var domainPrefix: Key2TextDomainPrefix = .none
 var argError: Key2TextErrorCode?
 
 var argIndex = 0
@@ -25,6 +28,15 @@ while argIndex < arguments.count {
         if argIndex + 1 < arguments.count,
            let parsed = Key2TextComputeUnits(rawValue: arguments[argIndex + 1]) {
             computeUnits = parsed
+            argIndex += 2
+        } else {
+            argError = .loadFailed
+            break
+        }
+    } else if arg == "--domain" {
+        if argIndex + 1 < arguments.count,
+           let parsed = Key2TextDomainPrefix(rawValue: arguments[argIndex + 1]) {
+            domainPrefix = parsed
             argIndex += 2
         } else {
             argError = .loadFailed
@@ -45,7 +57,8 @@ var converter: Key2TextConverter?
 if loadError == nil {
     if let directory {
         do {
-            converter = try Key2TextConverter.load(directory: directory, computeUnits: computeUnits)
+            converter = try Key2TextConverter.load(directory: directory, computeUnits: computeUnits,
+                                                  domainPrefix: domainPrefix)
         } catch let error as Key2TextError {
             loadError = Key2TextErrorCode(error)
         } catch {

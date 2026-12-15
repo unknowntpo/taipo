@@ -757,7 +757,32 @@ public enum Key2TextOutputFilter {
         if restoreASCIISpaces {
             out = Self.restoreASCIISpaces(out, keys: keys)
         }
-        return out
+        return Self.collapseInterCJKSpaces(out)
+    }
+
+    /// Item #188: removes ASCII space runs that sit directly between two CJK Unified Ideographs
+    /// (U+4E00–U+9FFF), so `我 覺得` becomes `我覺得`. A Dachen Space is a tone key, never a
+    /// typed gap between two characters. Spaces next to ASCII, digits or punctuation stay
+    /// (`我用 npm 裝套件`, `- 測試`, `2. 測試`).
+    public static func collapseInterCJKSpaces(_ text: String) -> String {
+        let scalars = Array(text.unicodeScalars)
+        guard scalars.contains(" ") else { return text }
+        func isCJK(_ s: Unicode.Scalar) -> Bool { (0x4E00 ... 0x9FFF).contains(s.value) }
+        var out = String.UnicodeScalarView()
+        var i = 0
+        while i < scalars.count {
+            if scalars[i] == " ", let last = out.last, isCJK(last) {
+                var j = i
+                while j < scalars.count, scalars[j] == " " { j += 1 }
+                if j < scalars.count, isCJK(scalars[j]) {
+                    i = j
+                    continue
+                }
+            }
+            out.append(scalars[i])
+            i += 1
+        }
+        return String(out)
     }
 
     /// Spec 046 Behavior 5 (OD2=A): deterministic keystroke-guided ASCII space restoration.

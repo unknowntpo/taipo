@@ -67,7 +67,7 @@ private func makeFastLexicon(in dir: URL) throws -> Lexicon {
         session.precedingText = { ctx.text }
 
         // Teach "wj06" -> "糰" in context "買了一個飯".
-        for key in parseKeys("wj06{Down}{Enter}") { _ = session.handle(key) }
+        for key in parseKeys("wj06{Down}{Down}{Enter}") { _ = session.handle(key) }
 
         // 1. Same context: #1 is .learned "糰", stays pinned ahead of Key2Text insertGenerated & commit-wait!
         for key in parseKeys("wj06") { _ = session.handle(key) }
@@ -162,7 +162,7 @@ private func makeFastLexicon(in dir: URL) throws -> Lexicon {
 
         // Positive control: fresh clean buffer after Secure Input ends writes v2 entry.
         secure.value = false
-        for key in parseKeys("g4cl3{Down}{Enter}") { _ = session.handle(key) }
+        for key in parseKeys("g4cl3{Down}{Down}{Enter}") { _ = session.handle(key) }
         #expect(decoder.listPersonalEntries().count == 1)
         #expect(FileManager.default.fileExists(atPath: url.path))
     }
@@ -181,7 +181,7 @@ private func makeFastLexicon(in dir: URL) throws -> Lexicon {
             for key in parseKeys("teh") { _ = session.handle(key) }
             let idx = try #require(session.candidates.firstIndex { $0.text == "teh" })
             try #require(idx > 0)
-            for _ in 0..<idx { _ = session.handle(.down) }
+            for _ in 0 ... idx { _ = session.handle(.down) }  // 1st ↓ opens the list (Spec 014 v0.1.3)
 
             let committed: String?
             switch commitWay {
@@ -204,7 +204,7 @@ private func makeFastLexicon(in dir: URL) throws -> Lexicon {
             let url = dir.appendingPathComponent("user.json")
             let decoder = try Decoder(lexicon: lex, userDictionaryURL: url)
             let session = CompositionSession(decoder: decoder, isLearningEnabled: { true }, isSecureInput: { false })
-            for key in parseKeys("g4cl3{Down}") { _ = session.handle(key) }
+            for key in parseKeys("g4cl3{Down}{Down}") { _ = session.handle(key) }
             let committed: String?
             switch commitWay {
             case "tabOther": committed = session.handle(.other).commit
@@ -230,9 +230,9 @@ private func makeFastLexicon(in dir: URL) throws -> Lexicon {
                 #expect(session.insertGenerated("模型不同", ifBuffer: session.buffer))
                 let idxAfter = try #require(session.candidates.firstIndex { $0.text == "hello world" })
                 try #require(idxAfter > 0)
-                for _ in 0..<idxAfter { _ = session.handle(.down) }
+                for _ in 0 ... idxAfter { _ = session.handle(.down) }  // 1st ↓ opens the list (Spec 014 v0.1.3)
             } else {
-                for _ in 0..<literalIdx { _ = session.handle(.down) }
+                for _ in 0 ... literalIdx { _ = session.handle(.down) }  // 1st ↓ opens the list (Spec 014 v0.1.3)
             }
             #expect(session.markedText == "hello world")
             let committed = commitWay == "tabOther" ? session.handle(.other).commit : session.commitComposition()
@@ -260,7 +260,7 @@ private func makeFastLexicon(in dir: URL) throws -> Lexicon {
                 }
             }
             let targetIdx = try #require(mixedIdx, "expected mixed CJK+ASCII candidate at index > 0")
-            for _ in 0..<targetIdx { _ = session.handle(.down) }
+            for _ in 0 ... targetIdx { _ = session.handle(.down) }  // 1st ↓ opens the list (Spec 014 v0.1.3)
             let expected = session.markedText
             #expect(!expected.allSatisfy(\.isASCII) && expected.contains(where: \.isASCII), "must be mixed CJK+ASCII")
             let committed = commitWay == "tabOther" ? session.handle(.other).commit : session.commitComposition()
@@ -281,7 +281,7 @@ private func makeFastLexicon(in dir: URL) throws -> Lexicon {
             try #require(idx > 0)
             switch commitWay {
             case "space":
-                for _ in 0..<idx { _ = session.handle(.down) }
+                for _ in 0 ... idx { _ = session.handle(.down) }  // 1st ↓ opens the list (Spec 014 v0.1.3)
                 #expect(session.handle(.space).commit == "teh ")
             case "digit":
                 _ = session.handle(.down)
@@ -828,7 +828,7 @@ private func makeFastLexicon(in dir: URL) throws -> Lexicon {
             for key in parseKeys("teh") { _ = session.handle(key) }
             let idx = try #require(session.candidates.firstIndex { $0.text == "teh" })
             try #require(idx > 0)
-            for _ in 0..<idx { _ = session.handle(.down) }
+            for _ in 0 ... idx { _ = session.handle(.down) }  // 1st ↓ opens the list (Spec 014 v0.1.3)
             switch commitWay {
             case "enter": _ = session.handle(.enter)
             case "tabOther": _ = session.handle(.other)
@@ -840,7 +840,7 @@ private func makeFastLexicon(in dir: URL) throws -> Lexicon {
         }
 
         // 5. Positive control: normal non-#1 learn fires ONCE.
-        for key in parseKeys("g4cl3{Down}{Enter}") { _ = session.handle(key) }
+        for key in parseKeys("g4cl3{Down}{Down}{Enter}") { _ = session.handle(key) }
         #expect(updatedCount == 1, "recorded non-#1 learn must fire onPersonalMemoryUpdated once")
         let learnedEntry = try #require(decoder.listPersonalEntries().first { $0.keys == "g4cl3" && $0.text == "示好" })
 
@@ -859,12 +859,12 @@ private func makeFastLexicon(in dir: URL) throws -> Lexicon {
         let failingSession = CompositionSession(decoder: failingDecoder, isLearningEnabled: { true }, isSecureInput: { false })
         var failingUpdates = 0
         failingSession.onPersonalMemoryUpdated = { failingUpdates += 1 }
-        for key in parseKeys("wj06{Down}{Enter}") { _ = failingSession.handle(key) }
+        for key in parseKeys("wj06{Down}{Down}{Enter}") { _ = failingSession.handle(key) }
         #expect(failingUpdates == 0, "failed learn write must not fire onPersonalMemoryUpdated")
         #expect(failingSession.takeDiagnostics().contains { $0.contains("learn failed:") })
 
         // 8. Final positive control: a clean non-#1 learn after negative checks fires once more.
-        for key in parseKeys("wj06{Down}{Enter}") { _ = session.handle(key) }
+        for key in parseKeys("wj06{Down}{Down}{Enter}") { _ = session.handle(key) }
         #expect(updatedCount == 2, "subsequent recorded learn must fire onPersonalMemoryUpdated")
     }
 

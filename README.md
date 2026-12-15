@@ -17,7 +17,7 @@
 
 | 平台 | 狀態 |
 | --- | --- |
-| macOS（Apple 晶片、macOS 14 以上） | v0.1.2 公開測試中 |
+| macOS（Apple 晶片、macOS 14 以上） | v0.1.3 公開測試中 |
 | iOS 鍵盤 | 內部測試中，TestFlight 公測準備中 |
 
 不支援 Intel Mac。各版本變更見 [CHANGELOG.md](CHANGELOG.md)。

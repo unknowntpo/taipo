@@ -133,7 +133,8 @@ struct SettingsCleanupTests {
         // v0.1.1-beta: no Key2Text switch in the default view, a quick-start card, Developer Mode off by a Toggle.
         #expect(!settings.contains(#"Toggle("本地 AI 整句選字""#))
         #expect(settings.contains(#"Section("快速上手")"#))
-        for line in ["中文盤直接打英文", "單按左 Shift", "按住右 Shift", "不打聲調・手滑照打"] {
+        for line in ["中文盤直接打英文", "單按左 Shift", "按住右 Shift", "不打聲調・手滑照打",
+                     "Tab / ↓ 選字與改字", "按 Tab 直接跳到最可能打錯的字；展開候選後 ← / → 換字、- / = 翻頁"] {
             #expect(settings.contains(line), "quick start is missing \(line)")
         }
         // Spec 050 Behavior 9: one visible, default-off Toggle at the bottom; no 5-tap version entry.

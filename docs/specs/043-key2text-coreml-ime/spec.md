@@ -99,6 +99,7 @@ Builds on: Spec 002（`CompositionSession`）、Spec 004（停頓後選字）、
 3. **長度**：按鍵超過 `enc_len − 2`（目前 158）個時不轉換（回報 `tooManyKeys`），不截斷。非可列印 ASCII 鍵回報 `unsupportedKey`。
 4. **Phase 1 輸出規則**：去掉頭尾空白。按鍵不是 `-` 開頭、輸出以 `- ` 開頭時，去掉 `- `。Stage 2 權重換上後刪除這條。
 5. **模型資料夾**（FK4）：helper 啟動時讀取 5 個檔。覆蓋檔案後，下一次 helper 啟動生效（關閉再打開開關，或重新登入）。
+   - v0.1.3 起 macOS 預設送 Key2Text v4.2 平台 token：`Key2TextHelperClient.Configuration.domainPrefix` 預設 `.mac`，IME 以 `TaipoKey2TextHelper <模型資料夾> --domain mac` 啟動 helper（模型資料夾在第一個參數）。`key_tokenizer.json` 沒有 `mac` id 的模型（v2.0／v3.x／v4.0）忽略這個 token，輸入不變。`--domain` 值不合法時 helper 每個請求都回 `loadFailed`。
 6. **CoreML 規則**（FK5）：載入、整句、每步 `prediction(from:)` 都在 `autoreleasepool` 內。運算單元只能是 `cpuAndNeuralEngine`（預設）或 `cpuOnly`，型別上沒有 `.all`。
 7. **協定**：frame = 16 byte header（magic `TK2T`、版本 1、type、request id、長度）+ payload。請求 `convert`（UTF-8 按鍵，≤ 1,024 byte）；回應 `text`（f64 推論毫秒 + UTF-8 文字，≤ 4,096 byte）或 `error`（1 byte 錯誤碼）。header 先驗 magic、版本、type、長度上限。helper 收到壞 frame 即結束。
 8. **helper 生命週期**（FK2、FK9）：
@@ -155,7 +156,7 @@ Builds on: Spec 002（`CompositionSession`）、Spec 004（停頓後選字）、
 - KX29: 一個請求在途時再送兩個，較舊的待送請求得到 `superseded`，最新的一個仍會執行。
 - KX30: 有鎖定段、游標回到結尾時，`insertGenerated` 不變更候選，`shouldConvert` 為假。
 - KX31: 回應的 request id 不符時，視為協定錯誤並結束 helper。
-- KX32: 真模型（模型資料夾存在時）：不支援的鍵與 159 鍵各得到 `unsupportedKey`、`tooManyKeys` 錯誤碼，helper 仍在執行；158 鍵可轉換。
+- KX32: 真模型（模型資料夾存在時）：不支援的鍵與 159 鍵各得到 `unsupportedKey`、`tooManyKeys` 錯誤碼，helper 仍在執行。v4.2 模型因預設 `--domain mac` 的 token 佔一格，158 鍵得到 `tooManyKeys`、157 鍵可轉換；較舊的模型 158 鍵可轉換。
 - KX33: 回應 frame 的上限：超過 4,096 byte 的文字與長度不是 1 byte 的錯誤內容被拒絕；4,096 byte 的文字與 1 byte 的錯誤碼通過（正向對照）。
 - KX34: helper 回答合法的 frame 後仍在執行；收到不合法的 frame 時以非零狀態結束。
 - KX37: 超過 1,024 byte 的按鍵在送出前回報 `tooManyKeys`，helper 不結束、不關閘門；1,024 byte 照常送出（正向對照）。
@@ -165,6 +166,7 @@ Builds on: Spec 002（`CompositionSession`）、Spec 004（停頓後選字）、
 - KX44: Backspace 退短於 `lastGenerated.buffer` 或關閉開關（FK6）時清空 `lastGenerated` 與 `hasGeneratedForCurrentBuffer`。
 - KX45: `Key2TextHelperClient.convertSync` 超過顯示期限（200 ms）時回傳 `.displayTimeout` 並 fail-open，不結束 helper（PID 不變）、不觸發 120 秒重啟閘門。
 - KX46: 整句模式非 `isSelecting` 時，英文詞後的數字鍵 `1–9` 併入 buffer 不誤觸發直選送出（正向對照：`isSelecting` 或開關關閉時維持原行為）。
+- KX47: `Key2TextHelperClient.Configuration` 預設 `domainPrefix == .mac`，啟動 helper 的參數是 `[<模型資料夾>, "--domain", "mac"]`；真 helper 收到 `--domain bogus` 時回 `loadFailed` 且不結束。
 
 ### Budget
 - KX21: [measure] Kafka 120 整句全對 ≥ 84（Colab 線基準）。2026-12-01 量到 84/120。指令：`swift run -c release taipo-key2text eval <模型資料夾> <kafka-domain-cases.json>`。

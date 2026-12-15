@@ -287,6 +287,47 @@ private func missingModelClient(clock: Clock = Clock()) -> Key2TextHelperClient 
 }
 
 @Suite(.serialized) struct Key2TextHelperTests {
+    @Test("KX47: the macOS client starts the helper with --domain mac after the model folder; a bad --domain answers loadFailed")
+    func domainArgument() async throws {
+        let dir = URL(fileURLWithPath: "/tmp/k2t-model", isDirectory: true)
+        let configuration = Key2TextHelperClient.Configuration(executableURL: helperURL, modelDirectory: dir)
+        #expect(configuration.domainPrefix == .mac)
+        #expect(configuration.helperArguments == [dir.path, "--domain", "mac"])
+        var none = configuration
+        none.domainPrefix = .none
+        #expect(none.helperArguments == [dir.path, "--domain", "none"])
+
+        // The script helper records its argv, so this checks what the client really spawns.
+        let argvFile = FileManager.default.temporaryDirectory.appendingPathComponent("k2t-argv-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: argvFile) }
+        let script = try scriptHelper("printf '%s\\n' \"$@\" > '\(argvFile.path)'; exec sleep 600")
+        var recording = Key2TextHelperClient.Configuration(executableURL: script, modelDirectory: dir)
+        recording.firstTimeout = 120
+        let recorder = Key2TextHelperClient(configuration: recording)
+        defer { recorder.shutdown() }
+        recorder.convert("su3") { _ in }
+        // A loaded runner can take seconds to start the script; wait for its complete argv line set.
+        let expected = "\(dir.path)\n--domain\nmac\n"
+        var recorded = ""
+        let deadline = Date().addingTimeInterval(120)
+        while recorded != expected && Date() < deadline {
+            try await Task.sleep(nanoseconds: 50_000_000)
+            recorded = (try? String(contentsOf: argvFile, encoding: .utf8)) ?? ""
+        }
+        #expect(recorded == expected)
+
+        // The real helper rejects an unknown domain on every request and keeps running.
+        var bad = Key2TextHelperClient.Configuration(executableURL: helperURL, modelDirectory: dir)
+        bad.firstTimeout = 120
+        bad.domainPrefix = .none
+        let badArgs = try scriptHelper("exec '\(helperURL.path)' \"$1\" --domain bogus")
+        bad.executableURL = badArgs
+        let client = Key2TextHelperClient(configuration: bad)
+        defer { client.shutdown() }
+        #expect(await call(client, "su3") == .failure(.model(.loadFailed)))
+        #expect(await call(client, "cl3") == .failure(.model(.loadFailed)))
+    }
+
     @Test("KX17: with no model folder the helper answers missingModelFiles and keeps running")
     func missingModel() async throws {
         let client = missingModelClient()
@@ -870,7 +911,7 @@ private func scriptClient(_ body: String, firstTimeout: TimeInterval) throws -> 
         #expect(client.convertSync("after", timeout: 5) == .failure(.closed))
     }
 
-    @Test("KX32: with the real model, an unsupported key and 159 keys are answered with error codes and the helper keeps running (skipped when absent)",
+    @Test("KX32: with the real model, an unsupported key and too many keys (158 with <mac>, 159 without) are answered with error codes and the helper keeps running (skipped when absent)",
           .enabled(if: Key2TextModelFiles.missing(in: Key2TextModelFiles.defaultDirectory()).isEmpty))
     func modelErrors() async throws {
         // 158 repeated "a" keys run max decode steps on a cold helper in debug builds; under heavy
@@ -883,8 +924,15 @@ private func scriptClient(_ body: String, firstTimeout: TimeInterval) throws -> 
         #expect(await call(client, "su\u{7F}3") == .failure(.model(.unsupportedKey)))
         let pid = try #require(client.helperPID)
         #expect(await call(client, String(repeating: "a", count: 159)) == .failure(.model(.tooManyKeys)))
-        let boundary = await call(client, String(repeating: "a", count: 158))
-        guard case .success = boundary else { Issue.record("158 keys failed: \(boundary)"); return }
+        // The default --domain mac token takes one encoder slot on a v4.2 model (a tokenizer with a
+        // `mac` id), so the limit is 157 keys there and 158 on older models.
+        let tokenizer = try KeyTokenizer.load(Key2TextModelFiles.defaultDirectory().appendingPathComponent("key_tokenizer.json"))
+        let limit = tokenizer.domainID(for: config.domainPrefix) == nil ? 158 : 157
+        if limit == 157 {
+            #expect(await call(client, String(repeating: "a", count: 158)) == .failure(.model(.tooManyKeys)))
+        }
+        let boundary = await call(client, String(repeating: "a", count: limit))
+        guard case .success = boundary else { Issue.record("\(limit) keys failed: \(boundary)"); return }
         #expect(client.helperPID == pid)
     }
 }

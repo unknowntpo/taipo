@@ -169,13 +169,17 @@ private let localSoftKeyMixModelDir: URL = {
             let out = try converter.convertTopK(control, beamSize: 4).first?.text
             #expect(out == control, "control '\(control)' must remain intact, got \(out ?? "nil")")
         }
-        // Known regression (2026-12-14): the current model rewrites the control "v4 test" as "ve test"
-        // (cause not confirmed; one guess is that the 4 key, above e, is read as a slip). That is an English/number control
-        // regression, not a tone-digit leak: the leak checks above stay strict. Recorded as a known
-        // issue so it stays visible, and this block reports "known issue not recorded" once fixed.
+        // Known regression (2026-12-14) in models before Key2Text v4.2: they rewrite the control
+        // "v4 test" as "ve test" (cause not confirmed; one guess is that the 4 key, above e, is read as
+        // a slip). v4.2 (a tokenizer with a `mac` id, the v0.1.3 default) keeps it, so there it is strict;
+        // for older models it stays a known issue. The tone-digit leak checks above are strict for all.
         let v4 = try converter.convertTopK("v4 test", beamSize: 4).first?.text
-        withKnownIssue("current model rewrites the control \"v4 test\" (got \(v4 ?? "nil"))") {
-            #expect(v4 == "v4 test", "control 'v4 test' must remain intact, got \(v4 ?? "nil")")
+        if converter.tokenizer.domainID(for: .mac) != nil {
+            #expect(v4 == "v4 test", "control 'v4 test' must remain intact on v4.2, got \(v4 ?? "nil")")
+        } else {
+            withKnownIssue("models before v4.2 rewrite the control \"v4 test\" (got \(v4 ?? "nil"))") {
+                #expect(v4 == "v4 test", "control 'v4 test' must remain intact, got \(v4 ?? "nil")")
+            }
         }
     }
 

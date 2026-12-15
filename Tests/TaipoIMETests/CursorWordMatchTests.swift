@@ -158,7 +158,7 @@ struct CursorWordMatchTests {
         for key in parseKeys("g4283") { _ = session.handle(key) }
         #expect(session.isRetyping)
         let shidaIdx = try #require(session.displayCandidates.firstIndex(of: "試打"), "candidates: \(session.displayCandidates)")
-        for _ in 0..<shidaIdx { _ = session.handle(.down) }
+        for _ in 0 ... shidaIdx { _ = session.handle(.down) }  // 1st ↓ opens the list (Spec 014 v0.1.3)
         #expect(session.markedText == "give me 試打", "live preview must deduplicate overlapping suffix 打 (never 試打打)")
 
         #expect(session.handle(.enter) == Response(consumed: true, commit: "give me 試打"))
@@ -187,7 +187,7 @@ struct CursorWordMatchTests {
         _ = secSession.handle(.backspace)
         for key in parseKeys("g4283") { _ = secSession.handle(key) }
         let secShidaIdx = try #require(secSession.displayCandidates.firstIndex(of: "試打"))
-        for _ in 0..<secShidaIdx { _ = secSession.handle(.down) }
+        for _ in 0 ... secShidaIdx { _ = secSession.handle(.down) }  // 1st ↓ opens the list (Spec 014 v0.1.3)
         #expect(secSession.handle(.enter) == Response(consumed: true, commit: "give me 試打"))
         #expect(secDecoder.listPersonalEntries().isEmpty, "Secure Input must block learning on retype suffix overlap")
 
@@ -244,6 +244,7 @@ struct CursorWordMatchTests {
         #expect(session.displayCandidates[1] == "試", "pinpoint char 試 from 測試 must appear at #2: \(session.displayCandidates.prefix(5))")
 
         // Press ↓ to preview pinpoint 試, then digit '2' to pick #2!
+        _ = session.handle(.down)  // 1st ↓ only opens the list (Spec 014 v0.1.3)
         #expect(session.handle(.down) == Response(consumed: true, commit: nil))
         #expect(session.markedText == "give me 試打", "live preview of pinpoint #2 must show give me 試打")
         #expect(session.handle(.char("2")) == Response(consumed: true, commit: nil))
@@ -290,7 +291,7 @@ struct CursorWordMatchTests {
         _ = s3.handle(.backspace)
         for key in parseKeys("dl3g4") { _ = s3.handle(key) }
         #expect(s3.displayCandidates.prefix(2) == ["考試", "試"])
-        _ = s3.handle(.down)
+        _ = s3.handle(.down); _ = s3.handle(.down)
         #expect(s3.handle(.enter) == Response(consumed: true, commit: "試打"))
         #expect(d3.listPersonalEntries().contains { $0.keys == "g4" && $0.text == "試" })
 

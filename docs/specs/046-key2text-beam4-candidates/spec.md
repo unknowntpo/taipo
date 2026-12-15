@@ -79,6 +79,7 @@ Builds on: Spec 043（CoreML Key2Text 整句模式與子程序）、Spec 002（`
    - 自 `keys` 提取所有以 ASCII 空白分隔的連續英文詞序列（單詞符合 `[A-Za-z0-9]+(?:[-._][A-Za-z0-9]+)*` 且每詞至少含一個 ASCII 字母）。
    - 對長度 `2...6` 詞的連續子序列，若無空白串接後小寫長度 `≥ 4`、不曾以連寫單詞出現於 `keys`、且切分長度不具歧義，建立還原對照表。
    - 掃描模型輸出文字中的完整 ASCII 詞 run：小寫命中對照表時，依切分長度插回單一 ASCII 空白並完全保留輸出文字原大小寫；其餘中文、標點與非命中英文原樣不變。
+   - Item #188（v0.1.3）：`Key2TextOutputFilter.collapseInterCJKSpaces` 刪除夾在兩個 CJK 統一表意文字（U+4E00–U+9FFF）之間的 ASCII 空白（`我 覺得` → `我覺得`）。大千的 `Space` 是一聲鍵，不是兩字之間的空格。`apply` 最後套用它，`CompositionSession.insertGenerated` 在去重前也套用一次，所以去重保留排名較高的那份，且不會顯示或學習含假空白的文字。鄰接 ASCII、數字或標點的空白不變（`我用 npm 裝套件`、`- 測試`、`2. 測試`）。
 6. **IPC v2 協定**（FB7、FB3）：
    - header 16 byte：`magic = "TK2T"`、`version = 2`、`type`、`reserved = 0`、`requestID`、`payloadLength`（little-endian）。
    - `convert` (`0x01`)：`[u8 maxCandidates (1...4)] + [UTF-8 keys (≤ 1,024 B)]`（`maxPayload = 1,025`）。
@@ -114,6 +115,7 @@ Builds on: Spec 043（CoreML Key2Text 整句模式與子程序）、Spec 002（`
 - KB10: 真模型（模型資料夾存在時）：`taipo-key2text-helper` 以 `.cpuOnly` 執行 `maxCandidates = 4` 回傳 1–4 筆去重非空候選與有限分數，`maxCandidates = 1` 回傳 1 筆候選。
 - KB17: 確定性按鍵英文詞覆蓋重排（`Key2TextOutputFilter.rerankByKeystrokeCoverage`）在正向對照中將保留使用者所打英文詞的候選提升至截斷／掉字候選之前；負向對照中純中文、合法大千一聲注音音節（`su`/`wo`/`ji`/`go`/`do`/`to`/`no`/`so`/`up`/`rul`）與模型臆造的額外英文詞皆不獲加分。
 - KB18: 選配批次解碼（`Key2TextBatchedDecoding`）每步僅呼叫一次 `stepBatch` 並產生與順序 `batch=1` 完全一致的排序與分數；`stepBatch` 執行期發生非取消錯誤時自動退回順序解碼（協作取消則不退回）；`Key2TextModelFiles.all` 維持 5 個必備檔，並驗證 `gatherLanes`、`topKBatch` 與本機真 CoreML `SharedDecoderStepB4.mlmodelc` 端到端一致性。
+- KB20: Key2Text 文字中兩個 CJK 字之間的 ASCII 空白被刪除（`我 覺得`、`我 覺 得` → `我覺得`），去重後只留排名較高的 `我覺得`，送出與學習都不含空白；`我用 npm 裝套件`、`送出 yml 後能用`、`- 測試`、`2. 測試`、`你好， 世界` 不變（Item #188）。
 
 <!-- test-plan:start Tests/TaipoKey2TextTests/Cases/space-restoration-cases.json -->
 | ID | Case | Given | Expect |
