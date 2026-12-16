@@ -20,6 +20,8 @@ models/
 
 # Spec 032 Stage A Python scripts
 scripts/asr/ctc_bias/__pycache__/
+__pycache__/
+*.pyc
 
 # Spec 037: iOS assets from scripts/ios/prepare-assets.sh and the generated Xcode project
 iOS/Vendor/

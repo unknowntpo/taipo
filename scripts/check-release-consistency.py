@@ -18,7 +18,8 @@ Checks:
      required notices.
   d. Public text: README.md, CHANGELOG.md, site/index.html, site/app.js, NOTICE,
      THIRD_PARTY_NOTICES.md, MODEL_LICENSE.md and docs/process/release-checklist.md contain no stale
-     or confidential phrase.
+     or confidential phrase. In a private checkout (private/ exists) the private list must exist and have
+     entries (Spec 019 G34).
   e. Updater (Spec 050 Behavior 14): Packaging/Settings-Info.plist has SUFeedURL
      https://taipo.dev/appcast.xml, an SUPublicEDKey that is a base64 32-byte Ed25519 public key, and
      SUEnableAutomaticChecks; both plists have a numeric CFBundleVersion; site/appcast.xml is a valid
@@ -339,6 +340,16 @@ def check_phrases(root: Path, errors: list) -> str:
         note = f"{len(phrases)} phrases incl. private list"
     else:
         note = f"{len(phrases)} public phrases; {PRIVATE_PHRASES_FILE} not found"
+    # Spec 019 G34: a private checkout (it has private/) must carry a non-empty private list; the public repo
+    # has no private/ and checks the public phrases only. Two separate lists, two separate scopes:
+    #   private/release-forbidden-phrases.txt (this check): release wording banned from the 9 public release
+    #     files in PUBLIC_TEXT_FILES only.
+    #   private/leak-phrases.txt (scripts/public_leak_gate.py via public-sync.sh): confidential words banned
+    #     from every path, line and commit of the whole public tree.
+    # The leak gate never reads this release list, so a confidential word must be in private/leak-phrases.txt
+    # to be kept out of the public repo; listing it here only keeps it out of the 9 release files.
+    if (root / "private").is_dir() and not any(not show for _, show in phrases):
+        errors.append(f"phrases: {PRIVATE_PHRASES_FILE} is missing or has no entries in a private checkout")
     for rel in PUBLIC_TEXT_FILES:
         lowered = read(root, rel, errors).lower()
         for phrase, show in phrases:

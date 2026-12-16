@@ -8,21 +8,28 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-  pages: write
-  id-token: write
 concurrency:
   group: pages
   cancel-in-progress: false
 jobs:
   deploy:
-    if: github.repository == 'unknowntpo/taipo'
+    # Spec 019 Behavior 14: public repo, main only. scripts/workflow_policy.py enforces this condition and
+    # that only site/ is uploaded.
+    if: github.repository == 'unknowntpo/taipo' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Pages and OIDC token write only here (Spec 019 Behavior 14); the workflow default is contents: read.
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

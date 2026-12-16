@@ -14,6 +14,11 @@ let noreply = "10594519+unknowntpo@users.noreply.github.com"
 let fixtureSentences = ["企鵝在 Zorbletonia 圖書館借了三本 cookbook", "河馬喜歡在月亮上烤 marshmallow", "短句測試"]
 let fixtureCorpus = fixtureSentences.enumerated().map { "f\($0.offset + 1)\t\($0.element)" }.joined(separator: "\n") + "\n"
 let fixturePatterns = "someone@example.com\n"
+/// Made-up private phrase list (Behavior 5, rule 8).
+let fixturePhrases = "# made up\nQuorvex Lattice Set\n"
+/// The three entries every exclude list must keep (Behavior 3).
+let requiredExcludes = "private/\n.public-exclude\n.github/workflows/public-sync.yml\n"
+let fakeSyncedFrom = String(repeating: "0123456789abcdef", count: 3).prefix(40)
 
 struct Run {
     let status: Int32
@@ -95,9 +100,10 @@ struct Fixture {
     let p0: String
 
     static let baseFiles: [String: String] = [
-        ".public-exclude": "# fixture\nprivate/\n.public-exclude\n",
+        ".public-exclude": "# fixture\n" + requiredExcludes,
         "private/asr-eval/sentences.tsv": fixtureCorpus,
         "private/leak-patterns.txt": fixturePatterns,
+        "private/leak-phrases.txt": fixturePhrases,
         "README.md": "hello\n",
     ]
 
@@ -119,7 +125,7 @@ struct Fixture {
         for path in omit { all[path] = nil }
         try write(priv, all)
         _ = try git(priv, "add", "-A")
-        _ = try git(priv, "commit", "-q", "-m", "Port the public release\n\nPorted-From: unknowntpo/taipo@\(p0.prefix(7))")
+        _ = try git(priv, "commit", "-q", "-m", "Port the public release\n\nPorted-From: unknowntpo/taipo@\(p0)")
     }
 
     func commitPrivate(_ files: [String: String], _ message: String) throws {
@@ -144,10 +150,16 @@ struct Fixture {
 
     func publicHead() throws -> String { try git(pub, "rev-parse", "main") }
 
-    func sync(dryRun: Bool = false, _ extra: [String] = [], env: [String: String] = [:]) throws -> Run {
+    /// Runs the sync in test mode (Behavior 15): local public repo, private main = refs/heads/main.
+    func sync(dryRun: Bool = false, _ extra: [String] = [], env: [String: String] = [:], testMode: Bool = true) throws -> Run {
         var args = [syncScript, "--repo", priv.path, "--public", pub.path]
+        if testMode { args += ["--main-ref", "refs/heads/main"] }
         if dryRun { args.append("--dry-run") }
-        return try run("bash", args + extra, env: ["TAIPO_PYTHON": python].merging(env) { $1 })
+        // A real sync refuses TAIPO_PYTHON (Behavior 15), so only test mode and dry runs pass the interpreter.
+        // An empty value counts as unset, so an inherited TAIPO_PYTHON does not leak into a real-sync case.
+        var environment = ["TAIPO_PYTHON": testMode || dryRun ? python : ""]
+        if testMode { environment["PUBLIC_SYNC_TEST_MODE"] = "1" }
+        return try run("bash", args + extra, env: environment.merging(env) { $1 })
     }
 }
 
@@ -162,12 +174,25 @@ func treeDir(_ r: Run) -> URL? {
     r.out.split(separator: "\n").first { $0.hasPrefix("tree: ") }.map { URL(fileURLWithPath: String($0.dropFirst(6))) }
 }
 
+/// The redacted code the gate prints for `path` (Behavior 16: findings never print paths), from `--code-of`.
+func code(_ path: String, phrases: String = fixturePhrases) -> String {
+    let dir = try! tempDir()
+    try! write(dir, ["phrases.txt": phrases])
+    let r = try! run(python, ["-I", gateScript, "--code-of", path, "--phrases", dir.appendingPathComponent("phrases.txt").path])
+    return r.out.trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+/// A gate finding for `path`: `redacted-<code>:<line> <rule>`.
+func finding(_ path: String, _ lineAndRule: String, phrases: String = fixturePhrases) -> String {
+    "\(code(path, phrases: phrases)):\(lineAndRule)"
+}
+
 func exists(_ dir: URL, _ path: String) -> Bool { FileManager.default.fileExists(atPath: dir.appendingPathComponent(path).path) }
 
 /// Runs the gate directly on a tree directory built from `files` (or `data` for binary files).
 func gate(_ files: [String: String], data: [String: Data] = [:], links: [String: String] = [:], meta: String? = nil,
-          exclude: String = "private/\n.public-exclude\n",
-          corpus: String = fixtureCorpus, patterns: String = fixturePatterns) throws -> Run {
+          exclude: String = requiredExcludes,
+          corpus: String = fixtureCorpus, patterns: String = fixturePatterns, phrases: String = fixturePhrases) throws -> Run {
     let dir = try tempDir()
     let tree = dir.appendingPathComponent("tree")
     try FileManager.default.createDirectory(at: tree, withIntermediateDirectories: true)
@@ -182,9 +207,10 @@ func gate(_ files: [String: String], data: [String: Data] = [:], links: [String:
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try FileManager.default.createSymbolicLink(atPath: url.path, withDestinationPath: target)
     }
-    try write(dir, ["exclude": exclude, "corpus.tsv": corpus, "patterns.txt": patterns])
+    try write(dir, ["exclude": exclude, "corpus.tsv": corpus, "patterns.txt": patterns, "phrases.txt": phrases])
     var args = ["-I", gateScript, "--tree", tree.path, "--exclude", dir.appendingPathComponent("exclude").path,
-                "--corpus", dir.appendingPathComponent("corpus.tsv").path, "--patterns", dir.appendingPathComponent("patterns.txt").path]
+                "--corpus", dir.appendingPathComponent("corpus.tsv").path, "--patterns", dir.appendingPathComponent("patterns.txt").path,
+                "--phrases", dir.appendingPathComponent("phrases.txt").path]
     if let meta {
         try write(dir, ["meta": meta])
         args += ["--meta", dir.appendingPathComponent("meta").path]
@@ -192,7 +218,8 @@ func gate(_ files: [String: String], data: [String: Data] = [:], links: [String:
     return try run(python, args)
 }
 
-func meta(author: String = noreply, committer: String = noreply, message: String = "Sync from private main\n") -> String {
+func meta(author: String = noreply, committer: String = noreply,
+          message: String = "Sync from private main\n\nSynced-From: \(fakeSyncedFrom)\n") -> String {
     "tree 0000000000000000000000000000000000000000\nauthor Eric Chang <\(author)> 1761609600 +0000\ncommitter Eric Chang <\(committer)> 1761609600 +0000\n\n\(message)"
 }
 
@@ -201,7 +228,7 @@ func meta(author: String = noreply, committer: String = noreply, message: String
 @Test("G1: the generated tree drops excluded paths and keeps the rest (dir/ and * glob boundaries)")
 func g1Exclusion() throws {
     var files = Fixture.baseFiles
-    files[".public-exclude"] = "private/\n.public-exclude\nnotes/*.tmp\n"
+    files[".public-exclude"] = requiredExcludes + "notes/*.tmp\n"
     files["private/a.tsv"] = "a\tb\n"
     files["docs/x.md"] = "x\n"
     files["private.md"] = "not the private directory\n"
@@ -250,7 +277,7 @@ func g3Idempotent() throws {
     #expect(try f.publicHead() == head)
 }
 
-@Test("G4: the sync commit sits on the old public head, by noreply, with Synced-From and no #number")
+@Test("G4: the sync commit sits on the old public head, by noreply, with the fixed message and Synced-From")
 func g4CommitShape() throws {
     let f = try Fixture()
     try f.commitPrivate(["docs/x.md": "x\n"], "Add docs (#12)")
@@ -264,12 +291,8 @@ func g4CommitShape() throws {
     let shape = try git(f.pub, "log", "-1", "--format=%P%n%ae%n%ce", "main").split(separator: "\n").map(String.init)
     #expect(shape == [f.p0, noreply, noreply])
     let message = try git(f.pub, "log", "-1", "--format=%B", "main")
-    #expect(message.hasPrefix("Sync from private main\n"))
-    #expect(message.contains("- Add docs\n"))
-    #expect(message.contains("- Spec 099: add y for\n"))   // merge commit → PR title (third line)
-    #expect(message.contains("Synced-From: \(privateHead)"))
+    #expect(message == "Sync from private main\n\nSynced-From: \(privateHead)")   // no private titles (Behavior 7)
     #expect(message.range(of: #"#[0-9]"#, options: .regularExpression) == nil)
-    #expect(!message.contains("Merge pull request"))
 }
 
 // MARK: Failure and retry
@@ -280,7 +303,7 @@ func g8FullSentence() throws {
     try f.commitPrivate(["docs/s.md": "intro\n企鵝在zorbletonia   圖書館借了三本 COOKBOOK!\n"], "Add s")
     let r = try f.sync(dryRun: true)
     #expect(r.status != 0)
-    #expect(r.out.contains("docs/s.md:2 private-sentence"), "\(r.all)")
+    #expect(r.out.contains(finding("docs/s.md", "2 private-sentence")), "\(r.all)")
     for leak in ["Zorbletonia", "zorbletonia", "企鵝", "圖書館", "cookbook"] { #expect(!r.all.contains(leak)) }
     #expect(try f.publicHead() == f.p0)
 
@@ -294,7 +317,7 @@ func g8FullSentence() throws {
 func g9Fragment() throws {
     let hit = try gate(["docs/f.md": "note: 鵝在zorbleto\n"])
     #expect(hit.status != 0)
-    #expect(hit.out.contains("docs/f.md:1 private-fragment"), "\(hit.all)")
+    #expect(hit.out.contains(finding("docs/f.md", "1 private-fragment")), "\(hit.all)")
     #expect(!hit.all.contains("zorbleto"))
     for line in ["note: 圖書館借了三本co", "note: 在zorbleton", "note: zorbletoni"] {
         let r = try gate(["docs/f.md": line + "\n"])
@@ -306,7 +329,7 @@ func g9Fragment() throws {
 func g10ExcludedPath() throws {
     let r = try gate(["private/x": "anything\n", "docs/ok.md": "ok\n"])
     #expect(r.status != 0)
-    #expect(r.out.contains("private/x:0 excluded-path"), "\(r.all)")
+    #expect(r.out.contains(finding("private/x", "0 excluded-path")), "\(r.all)")
     #expect(try gate(["docs/ok.md": "ok\n"]).status == 0)
 }
 
@@ -324,7 +347,7 @@ func g11Media() throws {
     for (path, bytes) in cases {
         let r = try gate([:], data: [path: bytes])
         #expect(r.status != 0, "\(path)")
-        #expect(r.out.contains("\(path):0 media"), "\(path): \(r.all)")
+        #expect(r.out.contains(finding("\(path)", "0 media")), "\(path): \(r.all)")
     }
     let ok = try gate([:], data: ["Data/exact.txt": Data(repeating: 0x61, count: limit)])
     #expect(ok.status == 0, "\(ok.all)")
@@ -335,7 +358,7 @@ func g12HomePath() throws {
     let home = "/Us" + "ers/" + "alice/Projects/taipo"
     let r = try gate(["docs/p.md": "a\nsee \(home)\n"])
     #expect(r.status != 0)
-    #expect(r.out.contains("docs/p.md:2 home-path"), "\(r.all)")
+    #expect(r.out.contains(finding("docs/p.md", "2 home-path")), "\(r.all)")
     #expect(!r.all.contains("alice"))
     #expect(try gate(["docs/p.md": "see ~/Library/Application Support/Taipo\n"]).status == 0)
 }
@@ -344,7 +367,7 @@ func g12HomePath() throws {
 func g13Identity() throws {
     let r = try gate(["docs/m.md": "contact Someone@Example.com\n"])
     #expect(r.status != 0)
-    #expect(r.out.contains("docs/m.md:1 private-identity"), "\(r.all)")
+    #expect(r.out.contains(finding("docs/m.md", "1 private-identity")), "\(r.all)")
     #expect(!r.all.lowercased().contains("someone@"))
     #expect(try gate(["docs/m.md": "contact other@example.com\n"]).status == 0)
 }
@@ -365,7 +388,7 @@ func g14Keys() throws {
     for (bad, short) in keys {
         let r = try gate(["docs/k.md": "key = \(bad)\n"])
         #expect(r.status != 0, "\(bad.prefix(4))")
-        #expect(r.out.contains("docs/k.md:1 secret"), "\(bad.prefix(4)): \(r.all)")
+        #expect(r.out.contains(finding("docs/k.md", "1 secret")), "\(bad.prefix(4)): \(r.all)")
         #expect(!r.all.contains(bad))
         let ok = try gate(["docs/k.md": "key = \(short)\n"])
         #expect(ok.status == 0, "\(short.prefix(4)) short: \(ok.all)")
@@ -388,15 +411,19 @@ func g15CommitMeta() throws {
     #expect(!message.all.contains("河馬"))
 }
 
-@Test("G16: a missing or empty corpus, missing leak-patterns.txt or missing .public-exclude fails closed")
+@Test("G16: a missing or empty corpus, missing leak-patterns.txt, missing .public-exclude or a missing or comment-only phrase list fails closed")
 func g16FailClosed() throws {
     var empty = Fixture.baseFiles
     empty["private/asr-eval/sentences.tsv"] = "\n"
+    var comments = Fixture.baseFiles
+    comments["private/leak-phrases.txt"] = "# only\n  # comments\n"
     let fixtures = [
         ("missing corpus", try Fixture(omit: ["private/asr-eval/sentences.tsv"])),
         ("empty corpus", try Fixture(files: empty)),
         ("missing leak-patterns", try Fixture(omit: ["private/leak-patterns.txt"])),
         ("missing .public-exclude", try Fixture(omit: [".public-exclude"])),
+        ("missing phrase list", try Fixture(omit: ["private/leak-phrases.txt"])),
+        ("phrase list of comments", try Fixture(files: comments)),
     ]
     for (name, f) in fixtures {
         try f.commitPrivate(["docs/x.md": "x\n"], "Add docs")
@@ -431,9 +458,10 @@ func g18Race() throws {
     let root = try git(f.priv, "rev-list", "--max-parents=0", "HEAD")
     let racer = f.dir.appendingPathComponent("racer")
     try run("git", ["clone", "-q", f.pub.path, racer.path])
-    try write(racer, ["README.md": "hello again\n"])
-    _ = try git(racer, "add", "-A")
-    try commitAs(racer, noreply, "Sync from private main\n\nSynced-From: \(root)")
+    // A concurrent sync of the root commit: its tree is exactly the public tree of root (Behavior 8).
+    let racerCommit = try run("git", ["-C", racer.path, "commit", "-q", "--allow-empty", "-m", "Sync from private main\n\nSynced-From: \(root)"],
+                              env: ["GIT_AUTHOR_EMAIL": noreply, "GIT_COMMITTER_EMAIL": noreply, "GIT_AUTHOR_NAME": "Eric Chang", "GIT_COMMITTER_NAME": "Eric Chang"])
+    #expect(racerCommit.status == 0, "\(racerCommit.err)")
     let hook = "git -C '\(racer.path)' push -q origin main"
     let raced = try f.sync(env: ["PUBLIC_SYNC_BEFORE_PUSH": hook])
     #expect(raced.status != 0, "\(raced.all)")
@@ -454,10 +482,12 @@ func g19OwnTree() throws {
         // Built at run time: the fixture sentences above appear in this file, so they would match it.
         let token = UUID().uuidString
         let corpus = "g1\t企鵝 \(token) 圖書館\n", patterns = "\(token.lowercased())@example.invalid\n"
-        try write(dir, ["exclude": "private/\n", "corpus.tsv": corpus, "patterns.txt": patterns])
+        try write(dir, ["exclude": requiredExcludes, "corpus.tsv": corpus, "patterns.txt": patterns,
+                        "phrases.txt": "phrase \(token)\n"])
         args += ["--exclude-file", dir.appendingPathComponent("exclude").path,
                  "--corpus", dir.appendingPathComponent("corpus.tsv").path,
-                 "--patterns", dir.appendingPathComponent("patterns.txt").path]
+                 "--patterns", dir.appendingPathComponent("patterns.txt").path,
+                 "--phrases", dir.appendingPathComponent("phrases.txt").path]
     }
     let r = try run("bash", args, env: ["TAIPO_PYTHON": python])
     #expect(r.status == 0, "\(r.all)")
@@ -469,7 +499,7 @@ func g19OwnTree() throws {
 @Test("G1: a comment line in .public-exclude is ignored even when it names a real path")
 func g1CommentLine() throws {
     var files = Fixture.baseFiles
-    files[".public-exclude"] = "#notes.md\n  # docs/\nprivate/\n.public-exclude\n"
+    files[".public-exclude"] = "#notes.md\n  # docs/\n" + requiredExcludes
     files["#notes.md"] = "kept\n"
     files["docs/x.md"] = "kept\n"
     let f = try Fixture(files: files)
@@ -479,7 +509,7 @@ func g1CommentLine() throws {
     #expect(exists(tree, "#notes.md"))
     #expect(exists(tree, "docs/x.md"))
     #expect(!exists(tree, "private"))   // positive control: the real patterns still apply
-    let g = try gate(["#notes.md": "kept\n", "docs/x.md": "kept\n"], exclude: "#notes.md\n  # docs/\nprivate/\n")
+    let g = try gate(["#notes.md": "kept\n", "docs/x.md": "kept\n"], exclude: "#notes.md\n  # docs/\n" + requiredExcludes)
     #expect(g.status == 0, "\(g.all)")
 }
 
@@ -496,7 +526,7 @@ func g1AnchoredDir() throws {
     let g = try gate(["docs/private/x.md": "kept\n"])
     #expect(g.status == 0, "\(g.all)")
     let hit = try gate(["private/x.md": "x\n"])
-    #expect(hit.out.contains("private/x.md:0 excluded-path"), "\(hit.all)")
+    #expect(hit.out.contains(finding("private/x.md", "0 excluded-path")), "\(hit.all)")
 }
 
 @Test("G9: a fragment that is the last window of the line and of the sentence fails")
@@ -504,7 +534,7 @@ func g9LastWindow() throws {
     // "三本cookbook" is the last 10-character window of fixture sentence 1 and ends the line.
     let r = try gate(["docs/f.md": "note: 三本cookbook\n"])
     #expect(r.status != 0)
-    #expect(r.out.contains("docs/f.md:1 private-fragment"), "\(r.all)")
+    #expect(r.out.contains(finding("docs/f.md", "1 private-fragment")), "\(r.all)")
     #expect(try gate(["docs/f.md": "note: 本cookbook\n"]).status == 0)   // 9 characters
 }
 
@@ -512,9 +542,9 @@ func g9LastWindow() throws {
 func g11FtypAndPackage() throws {
     var ftyp = Data([0, 0, 0, 0x18]); ftyp.append(Data("ftypM4A ".utf8)); ftyp.append(Data(repeating: 1, count: 8))
     let header = try gate([:], data: ["Data/clip.dat": ftyp])
-    #expect(header.out.contains("Data/clip.dat:0 media"), "\(header.all)")
+    #expect(header.out.contains(finding("Data/clip.dat", "0 media")), "\(header.all)")
     let package = try gate(["Models/x.mlpackage/Manifest.json": "{}\n"])
-    #expect(package.out.contains("Models/x.mlpackage/Manifest.json:0 media"), "\(package.all)")
+    #expect(package.out.contains(finding("Models/x.mlpackage/Manifest.json", "0 private-asset")), "\(package.all)")
     #expect(try gate(["Models/x/Manifest.json": "{}\n"]).status == 0)   // positive control
 }
 
@@ -587,27 +617,27 @@ func g23Encodings() throws {
     for (name, bytes) in cases {
         let r = try gate([:], data: ["docs/\(name).txt": bytes])
         #expect(r.status != 0, "\(name)")
-        #expect(r.out.contains("docs/\(name).txt:2 private-sentence"), "\(name): \(r.all)")
+        #expect(r.out.contains(finding("docs/\(name).txt", "2 private-sentence")), "\(name): \(r.all)")
         #expect(!r.all.contains("河馬"))
     }
     let control = try #require("intro\n長頸鹿在 Quibbleton 公園跳了兩小時 tango\n".data(using: big5))
     #expect(try gate([:], data: ["docs/ok.txt": control]).status == 0)
     let key = "AK" + "IA" + String(repeating: "X", count: 16)
     let utf16Key = try #require("id=\(key)\n".data(using: .utf16LittleEndian))
-    #expect(try gate([:], data: ["docs/k.txt": utf16Key]).out.contains("docs/k.txt:1 secret"))
+    #expect(try gate([:], data: ["docs/k.txt": utf16Key]).out.contains(finding("docs/k.txt", "1 secret")))
 }
 
 @Test("G24: a symlink pointing outside the tree fails; an in-tree symlink passes and its target text is scanned")
 func g24Symlinks() throws {
     let outside = try gate(["docs/a.md": "a\n"], links: ["docs/up": "../../outside.txt", "docs/abs": "/etc/hosts"])
-    #expect(outside.out.contains("docs/up:0 symlink"), "\(outside.all)")
-    #expect(outside.out.contains("docs/abs:0 symlink"), "\(outside.all)")
+    #expect(outside.out.contains(finding("docs/up", "0 symlink")), "\(outside.all)")
+    #expect(outside.out.contains(finding("docs/abs", "0 symlink")), "\(outside.all)")
     let dirLink = try gate(["docs/a.md": "a\n"], links: ["docs/dir": "/tmp"])
-    #expect(dirLink.out.contains("docs/dir:0 symlink"), "\(dirLink.all)")
+    #expect(dirLink.out.contains(finding("docs/dir", "0 symlink")), "\(dirLink.all)")
     let inside = try gate(["docs/a.md": "a\n"], links: ["docs/b.md": "a.md", "c": "docs"])
     #expect(inside.status == 0, "\(inside.all)")
     let leaky = try gate(["docs/a.md": "a\n"], links: ["docs/l": "企鵝在zorbletonia圖書館借了三本cookbook"])
-    #expect(leaky.out.contains("docs/l:1 private-sentence"), "\(leaky.all)")
+    #expect(leaky.out.contains(finding("docs/l", "1 private-sentence")), "\(leaky.all)")
     #expect(!leaky.all.contains("zorbletonia"))
 }
 
@@ -645,4 +675,254 @@ func updateAppcastUnitTests() throws {
     let result = try run(python, ["-I", repoRoot.appendingPathComponent("scripts/test_update_appcast.py").path], cwd: repoRoot)
     #expect(result.status == 0, "\(result.all)")
     #expect(result.err.contains("OK"))
+}
+
+// MARK: Export gate hardening (Behaviors 3, 5, 7, 14, 15; revision 2026-12-16)
+
+/// Runs one Python unittest suite (or one class of it) from scripts/ with the uv-managed interpreter.
+func pythonSuite(_ file: String, _ testClass: String? = nil) throws -> Run {
+    var args = ["-I", repoRoot.appendingPathComponent("scripts/\(file)").path]
+    if let testClass { args.append(testClass) }
+    return try run(python, args, cwd: repoRoot)
+}
+
+@Test("G26: the sync and the gate fail closed when .public-exclude drops a required entry")
+func g26RequiredExcludes() throws {
+    for entry in ["private/", ".public-exclude", ".github/workflows/public-sync.yml"] {
+        var files = Fixture.baseFiles
+        files[".public-exclude"] = requiredExcludes.split(separator: "\n").filter { $0 != entry }.joined(separator: "\n") + "\n"
+        let f = try Fixture(files: files)
+        try f.commitPrivate(["docs/x.md": "x\n"], "Add docs")
+        let before = try f.publicState()
+        for dryRun in [true, false] {
+            let r = try f.sync(dryRun: dryRun)
+            #expect(r.status != 0, "\(entry)")
+            #expect(r.err.contains("lacks the required entry \(entry)"), "\(entry): \(r.all)")
+        }
+        #expect(try f.publicState() == before, "\(entry)")
+    }
+    let gateSuite = try pythonSuite("test_public_leak_gate.py", "RequiredExcludeTests")
+    #expect(gateSuite.status == 0, "\(gateSuite.all)")
+}
+
+@Test("G27: a real sync refuses overrides, the pre-push hook, worktree sources, other remotes or branches and commits off private main")
+func g27PushGuard() throws {
+    let f = try Fixture()
+    try f.commitPrivate(["docs/x.md": "x\n"], "Add docs")
+    let before = try f.publicState()
+    let dir = try tempDir()
+    try write(dir, ["exclude": requiredExcludes])
+    let real: [(String, [String], [String: String], String)] = [
+        ("local remote", [], [:], "not the public repo"),
+        ("exclude override", ["--exclude-file", dir.appendingPathComponent("exclude").path], [:], "test overrides are not allowed"),
+        ("main-ref override", ["--main-ref", "refs/heads/main"], [:], "test overrides are not allowed"),
+        ("pre-push hook", [], ["PUBLIC_SYNC_BEFORE_PUSH": "true"], "PUBLIC_SYNC_BEFORE_PUSH is not allowed"),
+        ("gate interpreter", [], ["TAIPO_PYTHON": "/usr/bin/true"], "TAIPO_PYTHON is not allowed"),
+    ]
+    for (name, extra, env, message) in real {
+        let r = try f.sync(extra, env: env, testMode: false)
+        #expect(r.status != 0, "\(name)")
+        #expect(r.err.contains(message) && r.err.contains("fail closed"), "\(name): \(r.all)")
+    }
+    let branch = try run("bash", [syncScript, "--repo", f.priv.path, "--public", "https://github.com/unknowntpo/taipo.git", "--branch", "dev"],
+                         env: ["TAIPO_PYTHON": ""])
+    #expect(branch.status != 0 && branch.err.contains("only to main"), "\(branch.all)")
+    let url = try run("bash", [syncScript, "--repo", f.priv.path, "--public", "https://github.com/unknowntpo/taipo.git", "--main-ref", "refs/heads/main"],
+                      env: ["TAIPO_PYTHON": python, "PUBLIC_SYNC_TEST_MODE": "1"])
+    #expect(url.status != 0 && url.err.contains("local directory"), "\(url.all)")
+    let worktree = try f.sync(["--source", "worktree"])
+    #expect(worktree.status != 0 && worktree.err.contains("dry runs only"), "\(worktree.all)")
+    // A commit that is not on private main (a topic branch) is never pushed.
+    try run("git", ["-C", f.priv.path, "checkout", "-q", "-b", "topic"])
+    try f.commitPrivate(["docs/t.md": "t\n"], "Topic work")
+    let topic = try f.sync()
+    #expect(topic.status != 0 && topic.err.contains("not on private main"), "\(topic.all)")
+    #expect(try f.publicState() == before)
+    // Positive control: the same commit merged into main syncs.
+    try run("git", ["-C", f.priv.path, "checkout", "-q", "main"])
+    _ = try git(f.priv, "merge", "-q", "--ff-only", "topic")
+    let ok = try f.sync()
+    #expect(ok.status == 0, "\(ok.all)")
+    // No workflow can turn the test switches on.
+    let suite = try pythonSuite("test_workflow_policy.py", "TestSwitchTests")
+    #expect(suite.status == 0, "\(suite.all)")
+}
+
+@Test("G28: a change to the scanned commit or tree ids after the gate stops the push; the gate scans raw blobs, not a transcoded checkout")
+func g28ObjectCheck() throws {
+    let zero = String(repeating: "0", count: 40)
+    let hooks = [
+        ("commit", "sed -i.bak 's/^commit .*/commit \(zero)/' \"$PUBLIC_SYNC_WORK/verified\"", "scanned commit does not match"),
+        ("tree", "sed -i.bak 's/^tree .*/tree \(zero)/' \"$PUBLIC_SYNC_WORK/verified\"", "scanned tree does not match"),
+    ]
+    for (name, hook, message) in hooks {
+        let f = try Fixture()
+        try f.commitPrivate(["docs/x.md": "x\n"], "Add docs")
+        let before = try f.publicState()
+        let r = try f.sync(env: ["PUBLIC_SYNC_BEFORE_PUSH": hook])
+        #expect(r.status != 0, "\(name)")
+        #expect(r.err.contains(message), "\(name): \(r.all)")
+        #expect(try f.publicState() == before, "\(name)")
+    }
+    let f = try Fixture()
+    try f.commitPrivate(["docs/x.md": "x\n"], "Add docs")
+    let ok = try f.sync(dryRun: true)
+    #expect(ok.status == 0 && ok.out.contains("verified: commit "), "\(ok.all)")
+}
+
+@Test("G28: a working-tree-encoding attribute cannot hide a private phrase from the gate (Astra reproduction A)")
+func g28WorkingTreeEncoding() throws {
+    // The working tree holds Latin-1 (e9); Git stores UTF-8 (c3 a9). The gate must see the stored bytes.
+    let phrases = fixturePhrases + "CaféCanary\n"
+    var files = Fixture.baseFiles
+    files["private/leak-phrases.txt"] = phrases
+    let f = try Fixture(files: files)
+    try write(f.priv, [".gitattributes": "data.txt working-tree-encoding=ISO-8859-1\n"])
+    try Data([0x43, 0x61, 0x66, 0xE9, 0x43, 0x61, 0x6E, 0x61, 0x72, 0x79, 0x0A]).write(to: f.priv.appendingPathComponent("data.txt"))
+    _ = try git(f.priv, "add", "-A")
+    _ = try git(f.priv, "commit", "-q", "-m", "Encoded file")
+    let before = try f.publicState()
+    for dryRun in [true, false] {
+        let r = try f.sync(dryRun: dryRun)
+        #expect(r.status != 0, "dry run \(dryRun): \(r.all)")
+        #expect(r.out.contains(finding("data.txt", "1 private-phrase", phrases: phrases)), "\(r.all)")
+        #expect(!r.all.contains("data.txt") && !r.all.lowercased().contains("canary"), "\(r.all)")
+        #expect(try f.publicState() == before)
+    }
+}
+
+@Test("G29: a public commit counts as a sync only when noreply, single-parent and Synced-From names a private ancestor; Ported-From needs the full SHA")
+func g29SyncedFrom() throws {
+    // Another author's commit with a Synced-From line is foreign.
+    let a = try Fixture()
+    let root = try git(a.priv, "rev-parse", "HEAD")
+    _ = try git(a.seed, "pull", "-q", a.pub.path, "main")
+    try write(a.seed, ["CONTRIBUTING.md": "hi\n"])
+    _ = try git(a.seed, "add", "-A")
+    try commitAs(a.seed, "someone@example.org", "Looks like a sync\n\nSynced-From: \(root)")
+    _ = try git(a.seed, "push", "-q", a.pub.path, "main")
+    let fake = try git(a.seed, "rev-parse", "HEAD")
+    let r1 = try a.sync(dryRun: true)
+    #expect(r1.status != 0 && r1.err.contains(fake), "\(r1.all)")
+    // A Synced-From that is not in private history is foreign.
+    let b = try Fixture()
+    let unknown = try b.commitPublic(["README.md": "hello again\n"], "Sync from private main\n\nSynced-From: \(fakeSyncedFrom)")
+    let r2 = try b.sync(dryRun: true)
+    #expect(r2.status != 0 && r2.err.contains(unknown), "\(r2.all)")
+    // A 7-character Ported-From no longer matches; the full SHA does.
+    let c = try Fixture()
+    let foreign = try c.commitPublic(["CONTRIBUTING.md": "be nice\n"], "Add contributing guide")
+    try c.commitPrivate(["CONTRIBUTING.md": "be nice\n"], "Add contributing guide\n\nPorted-From: unknowntpo/taipo@\(foreign.prefix(7))")
+    let r3 = try c.sync(dryRun: true)
+    #expect(r3.status != 0 && r3.err.contains(foreign), "\(r3.all)")
+    try c.commitPrivate(["docs/x.md": "x\n"], "Port again\n\nPorted-From: unknowntpo/taipo@\(foreign)")
+    let ok = try c.sync()
+    #expect(ok.status == 0, "\(ok.all)")
+    // Astra reproduction C: a commit with a full, ancestral Synced-From does not count as a sync unless it has the
+    // fixed title and exactly the public tree of that private commit, so it cannot hide unported commits.
+    let d = try Fixture()
+    try d.commitPrivate(["docs/x.md": "x\n"], "Add docs")
+    #expect(try d.sync().status == 0)
+    let synced = try git(d.priv, "rev-parse", "HEAD")
+    let unported = try d.commitPublic(["unported": "x\n"], "Unported change")
+    for (n, message) in ["untrusted\n\nSynced-From: \(synced)", "Sync from private main\n\nSynced-From: \(synced)"].enumerated() {
+        _ = try d.commitPublic(["unported": String(repeating: "x\n", count: n + 2)], message)
+        let r = try d.sync(dryRun: true)
+        #expect(r.status != 0 && r.err.contains(unported), "\(n): \(r.all)")
+    }
+}
+
+@Test("G30: the workflow policy parses workflows and rejects unknown workflows, secrets, privileged events, runners, actions and uploads")
+func g30WorkflowPolicy() throws {
+    let suite = try pythonSuite("test_workflow_policy.py")
+    #expect(suite.status == 0, "\(suite.all)")
+    let gateSuite = try pythonSuite("test_public_leak_gate.py", "WorkflowGateTests")
+    #expect(gateSuite.status == 0, "\(gateSuite.all)")
+}
+
+@Test("G31: model, tokenizer, TPK1, key and certificate files fail whatever their size; unknown binaries and archives fail")
+func g31PrivateAssets() throws {
+    let suite = try pythonSuite("test_public_leak_gate.py", "PrivateAssetTests")
+    #expect(suite.status == 0, "\(suite.all)")
+    // Through the sync: a 200-byte tokenizer under site/ stops the dry run and nothing of it is printed.
+    let f = try Fixture()
+    try f.commitPrivate(["site/debug/key_tokenizer.json": "{\"zorbvocab\": {}}\n" + String(repeating: " ", count: 180)], "Add debug file")
+    let r = try f.sync(dryRun: true)
+    #expect(r.status != 0)
+    #expect(r.out.contains(finding("site/debug/key_tokenizer.json", "0 private-asset")), "\(r.all)")
+    #expect(!r.all.contains("zorbvocab"))
+}
+
+@Test("G32: private phrases match every path, line and comment, also split across lines, and are never printed")
+func g32PrivatePhrases() throws {
+    let suite = try pythonSuite("test_public_leak_gate.py", "PrivatePhraseTests")
+    #expect(suite.status == 0, "\(suite.all)")
+    let f = try Fixture()
+    try f.commitPrivate(["Sources/a.swift": "let x = 1\n// trained on Quorvex\n// Lattice Set\n"], "Add a")
+    let r = try f.sync(dryRun: true)
+    #expect(r.status != 0)
+    #expect(r.out.contains(finding("Sources/a.swift", "2 private-phrase")), "\(r.all)")
+    #expect(!r.all.contains("Quorvex"))
+}
+
+@Test("G33: a private-only commit title never reaches the public message, output or summary; co-authors need a noreply email")
+func g33FixedMessage() throws {
+    let marker = "Zentrapod" + "Marker"
+    let f = try Fixture()
+    try f.commitPrivate(["private/notes.md": "n\n"], "Tune \(marker) weights")
+    try f.commitPrivate(["docs/x.md": "x\n"], "Add docs")
+    let privateHead = try git(f.priv, "rev-parse", "HEAD")
+    let summaryFile = f.dir.appendingPathComponent("summary.md")
+    let r = try f.sync(env: ["GITHUB_STEP_SUMMARY": summaryFile.path])
+    #expect(r.status == 0, "\(r.all)")
+    let message = try git(f.pub, "log", "-1", "--format=%B", "main")
+    #expect(message == "Sync from private main\n\nSynced-From: \(privateHead)")
+    let summary = (try? String(contentsOf: summaryFile, encoding: .utf8)) ?? ""
+    for text in [message, r.out, r.err, summary] { #expect(!text.contains(marker)) }
+
+    // External authors: a GitHub noreply email is credited, another email is left out (counted, not printed).
+    let g = try Fixture()
+    let p1 = try g.commitPublic(["A.md": "a\n"], "Add A")
+    let p2 = try g.commitPublic(["B.md": "b\n"], "Add B")
+    try write(g.priv, ["A.md": "a\n"])
+    _ = try git(g.priv, "add", "-A")
+    try run("git", ["-C", g.priv.path, "commit", "-q", "-m", "Add A\n\nPorted-From: unknowntpo/taipo@\(p1)"],
+            env: ["GIT_AUTHOR_NAME": "Ada", "GIT_AUTHOR_EMAIL": "123+ada-dev@users.noreply.github.com"])
+    try write(g.priv, ["B.md": "b\n"])
+    _ = try git(g.priv, "add", "-A")
+    try run("git", ["-C", g.priv.path, "commit", "-q", "-m", "Add B\n\nPorted-From: unknowntpo/taipo@\(p2)"],
+            env: ["GIT_AUTHOR_NAME": "Bob", "GIT_AUTHOR_EMAIL": "bob@corp.example"])
+    try g.commitPrivate(["docs/x.md": "x\n"], "Add docs")
+    let s = try g.sync()
+    #expect(s.status == 0, "\(s.all)")
+    let credited = try git(g.pub, "log", "-1", "--format=%B", "main")
+    #expect(credited.contains("Co-authored-by: Ada <123+ada-dev@users.noreply.github.com>"), "\(credited)")
+    #expect(!credited.contains("corp.example") && !s.all.contains("corp.example"), "\(credited)")
+    #expect(s.out.contains("2 external author(s)"), "\(s.all)")   // Bob and the fixture's own port commit
+    let gateSuite = try pythonSuite("test_public_leak_gate.py", "CommitMessageTests")
+    #expect(gateSuite.status == 0, "\(gateSuite.all)")
+}
+
+@Test("G34: in a private checkout, check-release-consistency.py fails without a non-empty private phrase list")
+func g34ReleasePhraseList() throws {
+    let suite = try pythonSuite("test_check_release_consistency.py")
+    #expect(suite.status == 0, "\(suite.all)")
+}
+
+@Test("G35: git diagnostics and leaking file names never reach stdout, stderr or the job summary (Astra reproduction E)")
+func g35NoDiagnostics() throws {
+    let f = try Fixture()
+    try write(f.priv, ["CustomerName.md": "Quorvex Lattice Set\n", ".gitattributes": "a Quorvex-Lattice-Set!bad\n"])
+    _ = try git(f.priv, "add", "-A")
+    _ = try git(f.priv, "commit", "-q", "-m", "warning")
+    for source in ["HEAD", "worktree"] {
+        let summaryFile = f.dir.appendingPathComponent("summary-\(source).md")
+        let r = try f.sync(dryRun: true, ["--source", source], env: ["GITHUB_STEP_SUMMARY": summaryFile.path])
+        let summary = (try? String(contentsOf: summaryFile, encoding: .utf8)) ?? ""
+        #expect(r.status != 0, "\(source): \(r.all)")
+        #expect(r.out.contains(finding("CustomerName.md", "1 private-phrase")), "\(source): \(r.all)")
+        for text in [r.out, r.err, summary] {
+            #expect(!text.contains("CustomerName") && !text.lowercased().contains("quorvex"), "\(source): \(text)")
+        }
+    }
 }

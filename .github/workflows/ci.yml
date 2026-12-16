@@ -21,6 +21,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - id: filter
         env:
           EVENT: ${{ github.event_name }}
@@ -46,20 +47,31 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Release consistency
         run: python3 scripts/check-release-consistency.py
+      - name: Workflow policy (Spec 019 Behavior 14)
+        run: python3 -I scripts/workflow_policy.py
+      - name: Leak gate and workflow policy unit tests (Spec 019)
+        run: |
+          python3 -I scripts/test_workflow_policy.py
+          python3 -I scripts/test_public_leak_gate.py
+          python3 -I scripts/test_check_release_consistency.py
       - name: Site script syntax
         run: node --check site/app.js
   core:
     needs: [changes]
     if: needs.changes.outputs.needs_swift == 'true'
-    # Private repo: the owner's MacBook (self-hosted; hosted macOS minutes cost 10x on a private repo).
-    # Public repo: GitHub-hosted macOS 26 (arm64; Xcode 26 provides Swift 6.2). The runner is registered
-    # only in the private repo, so a wrong expression leaves a public job queued, never on the MacBook.
+    # Public repo: GitHub-hosted macOS 26 (arm64; Xcode 26 provides Swift 6.2). The self-hosted runner is
+    # registered only in the private repo, so a wrong expression leaves a public job queued. The exact
+    # expression is allow-listed in scripts/workflow_policy.py (Spec 019 Behavior 14).
     runs-on: ${{ github.repository == 'unknowntpo/taipo-private' && fromJSON('["self-hosted","macOS","ARM64"]') || 'macos-26' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - run: swift --version
       - name: Unit tests
         run: swift test --no-parallel
@@ -86,5 +98,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Public sync dry run
         run: scripts/public-sync.sh --dry-run --public https://github.com/unknowntpo/taipo.git
