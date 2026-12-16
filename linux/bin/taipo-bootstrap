@@ -1,0 +1,26 @@
+#!/bin/sh
+# Per-user Python runtime for the .deb install (no sudo): a venv with system site-packages (for
+# PyGObject/IBus/GTK) plus onnxruntime, tokenizers, numpy (the Python fallback engine).
+#   --voice  also installs sherpa-onnx + opencc (offline voice, used by taipo-voice-helper)
+#   --pack   also installs onnx (for `taipo-models k2t pack`, which makes the native engine's weights)
+# The native engines (IBus, Fcitx5) type without this venv; settings and voice still use Python.
+set -eu
+DATA=${XDG_DATA_HOME:-$HOME/.local/share}/taipo
+mkdir -p "$DATA"
+if command -v uv >/dev/null 2>&1; then
+  uv venv --system-site-packages --python /usr/bin/python3 "$DATA/venv"
+  PIP="uv pip install --python $DATA/venv/bin/python"
+else
+  /usr/bin/python3 -m venv --system-site-packages "$DATA/venv"
+  PIP="$DATA/venv/bin/pip install"
+fi
+$PIP "onnxruntime>=1.20" "tokenizers>=0.20" "numpy>=1.26"
+for a in "$@"; do
+  case $a in
+    --voice) $PIP "sherpa-onnx>=2.0.4" "opencc>=1.1" ;;
+    --pack) $PIP "onnx>=1.16" ;;
+  esac
+done
+echo "Taipo runtime ready in $DATA/venv"
+echo "Key2Text weights go in $DATA/k2t/ (fp32/, key_tokenizer.json, output_tokenizer.json);"
+echo "then run \`taipo-models k2t pack\` once for the native engine (needs --pack)."

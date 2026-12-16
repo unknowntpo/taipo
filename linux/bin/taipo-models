@@ -1,0 +1,4 @@
+#!/bin/sh
+# Opt-in voice model manager: taipo-models voice status|download|verify|delete; taipo-models hardware
+. "$(dirname -- "$(readlink -f -- "$0")")/_taipo-python"
+cd "$ROOT/src" && exec "$PY" -I -c 'import sys; sys.path.insert(0, "."); from taipo_linux.models_cli import main; sys.exit(main())' "$@"

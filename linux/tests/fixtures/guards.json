@@ -1,0 +1,91 @@
+{
+ "version": 1,
+ "doc": "Deterministic guards (PureDigitVerbatimGuard port, verbatim-first, bare ASCII, learnable tail).",
+ "cases": {
+  "protected_digits": {
+   "0912345678": true,
+   "0911222333": true,
+   "0988712903": true,
+   "0919842310": true,
+   "0987654321": true,
+   "0912-345-678": true,
+   "02-2345-6789": true,
+   "2026": true,
+   "482910": true,
+   "": false,
+   "184184": false,
+   "28604": false,
+   "284": false,
+   "184": false,
+   "56": false,
+   "54": false,
+   "g4": false,
+   "u4": false,
+   "ji3": false,
+   "2": false,
+   "11": false,
+   "18": false,
+   "-4": false,
+   "-3": false,
+   "-6": false,
+   "284-4": false,
+   "193-4": false,
+   "56-6": false,
+   "184-4184": false,
+   "-": false,
+   "284-": false,
+   "12-34": true,
+   "1-2345": false,
+   "0912--345": false
+  },
+  "verbatim_first": {
+   "/catchup": true,
+   "https://taipo.dev/x": true,
+   "www.example.com": true,
+   "me@example.com": true,
+   "/4": false,
+   "su3cl3": false,
+   "/": false,
+   "ji3m/4": false,
+   "ftp://a.b": true,
+   "/a": false
+  },
+  "bare_ascii": {
+   "rex": true,
+   " npm ": true,
+   "你好": false,
+   "git push": false,
+   "a好": false,
+   " ": true,
+   "": false,
+   "x": true
+  },
+  "short_learnable": [
+   [
+    "su3cl3",
+    "你好",
+    true
+   ],
+   [
+    "ji3m/4 npm 5j; wl4ru04",
+    "我用 npm 裝套件",
+    false
+   ],
+   [
+    "",
+    "x",
+    false
+   ],
+   [
+    "abc",
+    "一二三四五六七",
+    false
+   ],
+   [
+    "abc",
+    "一二三四五六",
+    true
+   ]
+  ]
+ }
+}

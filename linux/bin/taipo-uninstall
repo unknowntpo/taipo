@@ -1,0 +1,5 @@
+#!/bin/sh
+# Remove Taipo from this user's input sources; keeps the personal dictionary unless --purge.
+# shellcheck source=bin/_taipo-python disable=SC1091
+. "$(dirname -- "$(readlink -f -- "$0")")/_taipo-python"
+exec "$PY" -I "$ROOT/src/taipo_linux/setup_cli.py" uninstall "$@"

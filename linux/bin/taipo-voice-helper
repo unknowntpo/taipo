@@ -1,0 +1,5 @@
+#!/bin/sh
+# Voice recognition helper, spawned by the native core on the first hold-to-talk and stopped after
+# 5 idle minutes. JSON lines on stdin/stdout (see src/taipo_linux/voice_helper.py).
+. "$(dirname -- "$(readlink -f -- "$0")")/_taipo-python"
+exec "$PY" -I -u "$ROOT/src/taipo_linux/voice_helper.py" "$@"

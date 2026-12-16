@@ -1,0 +1,15 @@
+# Weights, runtime and build output never go into git.
+models/
+.venv/
+dist/
+logs/
+data/zh.tsv
+doc/
+__pycache__/
+.pytest_cache/
+*.onnx
+*.deb
+*.tpk
+ibus/taipo-ibus-engine
+fcitx5/build/
+fcitx5/cbuild/

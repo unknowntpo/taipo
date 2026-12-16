@@ -1,0 +1,205 @@
+{
+ "version": 1,
+ "doc": "Key2Text pre/post-processing (Sources/TaipoKey2Text ports): expected values from the Python reference.",
+ "cases": {
+  "strip_redundant_tone_spaces": {
+   "hi": "hi",
+   "no": "no",
+   "yes": "yes",
+   "run": "run",
+   "add": "add",
+   "bug": "bug",
+   "cli": "cli",
+   "dev": "dev",
+   "npm": "npm",
+   "yml": "yml",
+   "rex": "rex",
+   "youtube": "youtube",
+   "signup": "signup",
+   "hello world": "hello world",
+   "git push origin main": "git push origin main",
+   "thank you so much": "thank you so much",
+   "/catchup": "/catchup",
+   "0912345678": "0912345678",
+   "02-2345-6789": "02-2345-6789",
+   "2026": "2026",
+   "482910": "482910",
+   "184184": "184184",
+   "28604": "28604",
+   "6.3": "6.3",
+   "0.1.2": "0.1.2",
+   "o4": "o4",
+   "jo3": "jo3",
+   "su3cl3": "su3cl3",
+   "5.3": "5.3",
+   "ji32k7": "ji32k7",
+   "- hk4g4": "- hk4g4",
+   "2. hk4g4": "2. hk4g4",
+   "rup wu0 wu0 fu4cp3cl3": "rup wu0 wu0 fu4cp3cl3",
+   "ji3vu;3ck d8 zo ": "ji3vu;3ck d8 zo ",
+   "vu,4vu,4su3": "vu,4vu,4su3",
+   "5k4ek7 bug yp3ak7vu. ": "5k4ek7bug yp3ak7vu. ",
+   "ji3m/4 npm 5j; wl4ru04": "ji3m/4npm 5j; wl4ru04",
+   "au/6wu0 d9 cjo4": "au/6wu0 d9 cjo4",
+   "ji3ul4fm4 youtube d04u/3qu04": "ji3ul4fm4youtube d04u/3qu04",
+   "fu/31; ji3 signup 5;4cl4": "fu/31; ji3signup 5;4cl4",
+   "283d9 cli ej/ rm4": "283d9 cli ej/ rm4",
+   "1031p3 6.3 u3ru/ z8 1j4": "1031p36.3 u3ru/ z8 1j4",
+   "g;4 rate": "g;4rate",
+   "2k7 memory": "2k7memory",
+   "j06 conflict": "j06conflict",
+   "v4 test": "v4 test",
+   "HTTP 404": "HTTP 404",
+   "mp3 player": "mp3 player",
+   "2026 100": "2026 100",
+   "su3 cl3": "su3cl3",
+   "ji3 npm": "ji3npm",
+   "5j; wl4 ru04 abc": "5j; wl4ru04abc"
+  },
+  "output_filter": [
+   [
+    "consumergroup依然卡在",
+    "consumer group u b06d83y94",
+    "consumer group依然卡在"
+   ],
+   [
+    "KafkaStreams你",
+    "kafka streams su3",
+    "Kafka Streams你"
+   ],
+   [
+    "Key2Text",
+    "key2text su3",
+    "Key2Text"
+   ],
+   [
+    "- 測試",
+    "hk4g4",
+    "測試"
+   ],
+   [
+    "- 測試",
+    "- hk4g4",
+    "- 測試"
+   ],
+   [
+    "  我 覺得  ",
+    "ji3 eji6",
+    "我覺得"
+   ],
+   [
+    "我用 npm 裝套件",
+    "ji3m/4 npm 5j; wl4ru04",
+    "我用 npm 裝套件"
+   ],
+   [
+    "gitpushoriginmain",
+    "git push origin main",
+    "git push origin main"
+   ],
+   [
+    "HelloWorld好",
+    "hello world cl3",
+    "Hello World好"
+   ],
+   [
+    "youtube",
+    "youtube",
+    "youtube"
+   ]
+  ],
+  "collapse_inter_cjk_spaces": {
+   "我 覺得": "我覺得",
+   "我用 npm 裝套件": "我用 npm 裝套件",
+   "a b": "a b",
+   "中  文": "中文",
+   "中 a 文": "中 a 文"
+  },
+  "tone1_syllable": {
+   "su": true,
+   "wo": true,
+   "ji": true,
+   "go": true,
+   "to": true,
+   "up": true,
+   "npm": false,
+   "bug": false,
+   "kafka": false,
+   "group": false,
+   "a": true,
+   "5": true,
+   "ab1": false
+  },
+  "rerank": [
+   [
+    [
+     [
+      "我用裝套件",
+      -0.1
+     ],
+     [
+      "我用 npm 裝套件",
+      -0.5
+     ]
+    ],
+    "ji3m/4 npm 5j; wl4ru04",
+    [
+     [
+      "我用 npm 裝套件",
+      0.30000000000000004
+     ],
+     [
+      "我用裝套件",
+      -0.1
+     ]
+    ]
+   ],
+   [
+    [
+     [
+      "a",
+      -1.0
+     ],
+     [
+      "b",
+      -0.5
+     ]
+    ],
+    "su3",
+    [
+     [
+      "b",
+      -0.5
+     ],
+     [
+      "a",
+      -1.0
+     ]
+    ]
+   ],
+   [
+    [
+     [
+      "git 推",
+      -0.3
+     ],
+     [
+      "給推",
+      -0.2
+     ]
+    ],
+    "git wo4",
+    [
+     [
+      "git 推",
+      0.5
+     ],
+     [
+      "給推",
+      -0.2
+     ]
+    ]
+   ]
+  ]
+ }
+}

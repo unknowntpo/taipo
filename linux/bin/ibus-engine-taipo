@@ -1,0 +1,12 @@
+#!/bin/sh
+# Taipo IBus engine launcher. ibus-daemon starts it with --ibus (component XML <exec>).
+# Default: the native engine (libexec/taipo-ibus-engine on lib/libtaipo_core.so, no Python, no
+# ONNX Runtime). TAIPO_ENGINE=python, or a missing native build, selects the Python engine.
+ROOT=$(CDPATH= cd -- "$(dirname -- "$(readlink -f -- "$0")")/.." && pwd)
+LOG=${XDG_STATE_HOME:-$HOME/.local/state}/taipo
+mkdir -p "$LOG"
+if [ "${TAIPO_ENGINE:-native}" != python ] && [ -x "$ROOT/libexec/taipo-ibus-engine" ] && [ -f "$ROOT/lib/libtaipo_core.so" ]; then
+  exec "$ROOT/libexec/taipo-ibus-engine" "$@" >>"$LOG/engine.log" 2>&1
+fi
+. "$ROOT/bin/_taipo-python"
+exec "$PY" -I -u "$ROOT/src/taipo_linux/engine.py" "$@" >>"$LOG/engine.log" 2>&1

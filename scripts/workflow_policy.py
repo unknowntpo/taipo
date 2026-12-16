@@ -70,6 +70,8 @@ PUBLIC_JOBS = {
 CI_JOBS = {
     "changes": ("ubuntu-latest", None, None),
     "site-checks": ("ubuntu-latest", None, None),
+    # Both repos: the Linux module tests (linux/tests, the Rust core, the native builds, install.sh end to end).
+    "linux": ("ubuntu-24.04", None, None),
     "core": (CORE_RUNNER, ["changes"], NEEDS_SWIFT),
     "public-sync-dry-run": ("ubuntu-latest", None, "github.repository == 'unknowntpo/taipo-private'"),
     **PUBLIC_JOBS,

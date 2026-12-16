@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Taipo Settings
+Name[zh_TW]=Taipo 設定
+GenericName=Input Method Setup
+GenericName[zh_TW]=輸入法設定與檢查
+Comment=Set up Taipo, check its status and try typing
+Comment[zh_TW]=一鍵啟用 Taipo、檢查狀態、試打，以及選用離線語音
+Exec=@ROOT@/bin/taipo-settings
+Icon=dev.taipo.Settings
+Terminal=false
+Categories=Settings;GTK;
+Keywords=IBus;Fcitx5;input method;Zhuyin;Taipo;注音;輸入法;
+StartupNotify=true

@@ -1,0 +1,1722 @@
+{
+ "version": 1,
+ "doc": "Composer contract shared by the Python composer, the Rust core (C ABI), the IBus and Fcitx5 adapters. Steps run against a fake model: `table` answers Beam=4 requests, `sync` answers the 200 ms Greedy fallback; ['flush'] fires pending timers (150 ms pause, voice hold).",
+ "env": {
+  "table": {
+   "su3cl3": [
+    "你好",
+    "妳好",
+    "擬好"
+   ],
+   "rex": [
+    "re",
+    "rex"
+   ],
+   "ji3": [
+    "我",
+    "握"
+   ],
+   "hk4g4": [
+    "測試",
+    "策士"
+   ],
+   "184184": [
+    "爸爸",
+    "八八"
+   ],
+   "/catchup": [
+    "/catchup",
+    "ㄥcatchup"
+   ],
+   "https://taipo.dev": [
+    "https://taipo.dev"
+   ],
+   "abc": [
+    "候選0",
+    "候選1",
+    "候選2",
+    "候選3",
+    "候選4",
+    "候選5",
+    "候選6",
+    "候選7",
+    "候選8",
+    "候選9",
+    "候選10",
+    "候選11",
+    "候選12",
+    "候選13",
+    "候選14",
+    "候選15",
+    "候選16",
+    "候選17",
+    "候選18",
+    "候選19"
+   ],
+   "ji3cl3": [
+    "我好"
+   ],
+   "ji3m/4 npm 5j; wl4ru04": [
+    "我用 npm 裝套件",
+    "我用npm裝套件啦啦"
+   ]
+  },
+  "sync": {
+   "su3cl3": "你好"
+  },
+  "lexicon": "ji3\t我\t900\nji3\t握\t50\nji3\t婐\t0\nji3\t捰\t1\nji3cl3\t我好\t3\nji \t窩\t72\n"
+ },
+ "cases": [
+  {
+   "name": "learn_digit_pick_ranks_first",
+   "doc": "",
+   "steps": [
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Down"
+    ],
+    [
+     "key",
+     "2",
+     "2"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "妳好"
+      ],
+      "learned": {
+       "su3cl3": "妳好"
+      }
+     }
+    ],
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "expect",
+     {
+      "pre": "妳好",
+      "items_prefix": [
+       "妳好"
+      ],
+      "items_contains": [
+       "你好"
+      ]
+     }
+    ]
+   ]
+  },
+  {
+   "name": "learned_wins_fast_enter_without_model",
+   "doc": "",
+   "steps": [
+    [
+     "record",
+     "su3cl3",
+     "妳好"
+    ],
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "妳好"
+      ],
+      "model_calls": []
+     }
+    ]
+   ]
+  },
+  {
+   "name": "enter_on_top_row_does_not_learn",
+   "doc": "",
+   "steps": [
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你好"
+      ],
+      "dict_len": 0
+     }
+    ]
+   ]
+  },
+  {
+   "name": "user_json_0600_and_reset_clears",
+   "doc": "",
+   "steps": [
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Down"
+    ],
+    [
+     "key",
+     "Down"
+    ],
+    [
+     "key",
+     "space",
+     " "
+    ],
+    [
+     "expect",
+     {
+      "dict_mode": "0600",
+      "dict_len": 1
+     }
+    ],
+    [
+     "reset_dict"
+    ],
+    [
+     "expect",
+     {
+      "learned": {
+       "su3cl3": null
+      },
+      "dict_len": 0
+     }
+    ]
+   ]
+  },
+  {
+   "name": "learning_off_never_writes",
+   "doc": "",
+   "steps": [
+    [
+     "set",
+     "learning",
+     false
+    ],
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Down"
+    ],
+    [
+     "key",
+     "2",
+     "2"
+    ],
+    [
+     "expect",
+     {
+      "dict_exists": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "long_sentence_pick_not_learned",
+   "doc": "",
+   "steps": [
+    [
+     "type",
+     "ji3m/4 npm 5j; wl4ru04"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Down"
+    ],
+    [
+     "key",
+     "2",
+     "2"
+    ],
+    [
+     "expect",
+     {
+      "dict_len": 0
+     }
+    ]
+   ]
+  },
+  {
+   "name": "red_line_b_enter_on_bare_ascii_row",
+   "doc": "ADR-005: Enter never learns a bare single ASCII token",
+   "steps": [
+    [
+     "type",
+     "rex"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Down"
+    ],
+    [
+     "key",
+     "Down"
+    ],
+    [
+     "expect",
+     {
+      "cursor_item": "rex"
+     }
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "rex"
+      ],
+      "dict_len": 0
+     }
+    ]
+   ]
+  },
+  {
+   "name": "red_line_b_popup_closed_enter",
+   "doc": "",
+   "steps": [
+    [
+     "type",
+     "rex"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "rex"
+      ],
+      "dict_len": 0
+     }
+    ]
+   ]
+  },
+  {
+   "name": "red_line_b_explicit_digit_pick_learns",
+   "doc": "",
+   "steps": [
+    [
+     "type",
+     "rex"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Tab",
+     null
+    ],
+    [
+     "key",
+     "2",
+     "2"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "rex"
+      ],
+      "learned": {
+       "rex": "rex"
+      }
+     }
+    ]
+   ]
+  },
+  {
+   "name": "red_line_a_secure_passes_everything",
+   "doc": "IBus PASSWORD/PIN, Fcitx5 Password/Sensitive",
+   "steps": [
+    [
+     "secure",
+     true
+    ],
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "expect",
+     {
+      "handled": false
+     }
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "handled": false,
+      "keys": "",
+      "commits": [],
+      "model_calls": [],
+      "timers": 0,
+      "dict_exists": false,
+      "log_exists": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "red_line_a_secure_mid_buffer_drops",
+   "doc": "",
+   "steps": [
+    [
+     "type",
+     "su3"
+    ],
+    [
+     "secure",
+     true
+    ],
+    [
+     "expect",
+     {
+      "keys": "",
+      "pre": "",
+      "commits": []
+     }
+    ],
+    [
+     "inject",
+     "current",
+     "su3",
+     [
+      "你"
+     ]
+    ],
+    [
+     "expect",
+     {
+      "pre": ""
+     }
+    ]
+   ]
+  },
+  {
+   "name": "red_line_a_blocks_voice",
+   "doc": "",
+   "steps": [
+    [
+     "voice",
+     {
+      "text": "x",
+      "ok": true
+     }
+    ],
+    [
+     "set",
+     "voice_enabled",
+     true
+    ],
+    [
+     "secure",
+     true
+    ],
+    [
+     "key",
+     "Shift_R",
+     null
+    ],
+    [
+     "flush"
+    ],
+    [
+     "expect",
+     {
+      "voice_started": 0
+     }
+    ]
+   ]
+  },
+  {
+   "name": "red_line_a_off_types_again",
+   "doc": "",
+   "steps": [
+    [
+     "secure",
+     true
+    ],
+    [
+     "secure",
+     false
+    ],
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你好"
+      ]
+     }
+    ]
+   ]
+  },
+  {
+   "name": "commit_log_has_no_text",
+   "doc": "",
+   "steps": [
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "log_last_has_text": false,
+      "log_last_n_keys": 6
+     }
+    ]
+   ]
+  },
+  {
+   "name": "debug_log_never_holds_learned_text",
+   "doc": "TAIPO_LOG_TEXT=1 adds keys and text for debugging, but never for a personal-dictionary entry: an explicit pick that was just learned, or a learned row. The log file is created with mode 0600. An older log created 0644 is tightened to 0600 on the next write.",
+   "steps": [
+    [
+     "env",
+     "TAIPO_LOG_TEXT",
+     "1"
+    ],
+    [
+     "type",
+     "hk4g4"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "測試"
+      ],
+      "log_last_has_text": true,
+      "log_mode": "0600"
+     }
+    ],
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "select",
+     1
+    ],
+    [
+     "expect",
+     {
+      "learned": {
+       "su3cl3": "妳好"
+      },
+      "log_last_has_text": false
+     }
+    ],
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "log_last_has_text": false,
+      "log_absent": [
+       "妳好"
+      ]
+     }
+    ],
+    [
+     "chmod_log",
+     "0644"
+    ],
+    [
+     "type",
+     "hk4g4"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "log_mode": "0600"
+     }
+    ],
+    [
+     "env",
+     "TAIPO_LOG_TEXT",
+     null
+    ]
+   ]
+  },
+  {
+   "name": "debug_log_omits_text_for_any_learned_key",
+   "doc": "audit 2fb331d P2 (Astra's repro): TAIPO_LOG_TEXT=1 omits keys and text whenever the personal dictionary holds any entry for these keys, not only when the commit equals its top entry. rex -> re (old, also a model candidate) once and new twice; Down, Down, Return picks re. The pick is bare ASCII, so it is not learned, and the old check (top entry new != re) logged rex and re.",
+   "steps": [
+    [
+     "env",
+     "TAIPO_LOG_TEXT",
+     "1"
+    ],
+    [
+     "record",
+     "rex",
+     "re"
+    ],
+    [
+     "record",
+     "rex",
+     "new"
+    ],
+    [
+     "record",
+     "rex",
+     "new"
+    ],
+    [
+     "type",
+     "rex"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "re"
+      ],
+      "log_last_has_text": false,
+      "log_absent": [
+       "rex",
+       "\"re\""
+      ]
+     }
+    ],
+    [
+     "env",
+     "TAIPO_LOG_TEXT",
+     null
+    ]
+   ]
+  },
+  {
+   "name": "single_syllable_all_homophones",
+   "doc": "",
+   "steps": [
+    [
+     "type",
+     "ji3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Down"
+    ],
+    [
+     "expect",
+     {
+      "items": [
+       "我",
+       "握",
+       "捰",
+       "婐",
+       "ji3"
+      ]
+     }
+    ]
+   ]
+  },
+  {
+   "name": "multi_syllable_no_homophones",
+   "doc": "",
+   "steps": [
+    [
+     "type",
+     "ji3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "expect",
+     {
+      "items": [
+       "我好",
+       "ji3cl3"
+      ]
+     }
+    ]
+   ]
+  },
+  {
+   "name": "homophones_without_model_rows",
+   "doc": "",
+   "steps": [
+    [
+     "type",
+     "ji "
+    ],
+    [
+     "flush"
+    ],
+    [
+     "expect",
+     {
+      "items": [
+       "窩",
+       "ji "
+      ]
+     }
+    ]
+   ]
+  },
+  {
+   "name": "paging_page_relative_digit",
+   "doc": "",
+   "steps": [
+    [
+     "type",
+     "abc"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Down"
+    ],
+    [
+     "expect",
+     {
+      "items_len": 21
+     }
+    ],
+    [
+     "key",
+     "Right",
+     null
+    ],
+    [
+     "expect",
+     {
+      "cursor": 9
+     }
+    ],
+    [
+     "key",
+     "3",
+     "3"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "候選11"
+      ]
+     }
+    ]
+   ]
+  },
+  {
+   "name": "page_keys_wrap",
+   "doc": "",
+   "steps": [
+    [
+     "type",
+     "abc"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Tab",
+     null
+    ],
+    [
+     "key",
+     "Page_Up",
+     null
+    ],
+    [
+     "expect",
+     {
+      "cursor": 18
+     }
+    ],
+    [
+     "key",
+     "Page_Down",
+     null
+    ],
+    [
+     "expect",
+     {
+      "cursor": 0
+     }
+    ],
+    [
+     "set",
+     "page_size",
+     5
+    ],
+    [
+     "key",
+     "Next",
+     null
+    ],
+    [
+     "expect",
+     {
+      "cursor": 5
+     }
+    ]
+   ]
+  },
+  {
+   "name": "up_and_space_commit_highlight",
+   "doc": "",
+   "steps": [
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Down"
+    ],
+    [
+     "key",
+     "Down"
+    ],
+    [
+     "key",
+     "Down"
+    ],
+    [
+     "key",
+     "Up",
+     null
+    ],
+    [
+     "expect",
+     {
+      "cursor": 1
+     }
+    ],
+    [
+     "key",
+     "space",
+     " "
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "妳好"
+      ]
+     }
+    ]
+   ]
+  },
+  {
+   "name": "digits_are_keys_when_closed",
+   "doc": "",
+   "steps": [
+    [
+     "type",
+     "184184"
+    ],
+    [
+     "expect",
+     {
+      "keys": "184184"
+     }
+    ]
+   ]
+  },
+  {
+   "name": "protected_number_0912345678",
+   "doc": "",
+   "steps": [
+    [
+     "type",
+     "0912345678"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "0912345678"
+      ],
+      "model_calls": []
+     }
+    ]
+   ]
+  },
+  {
+   "name": "protected_number_02-2345-6789",
+   "doc": "",
+   "steps": [
+    [
+     "type",
+     "02-2345-6789"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "02-2345-6789"
+      ],
+      "model_calls": []
+     }
+    ]
+   ]
+  },
+  {
+   "name": "protected_number_2026",
+   "doc": "",
+   "steps": [
+    [
+     "type",
+     "2026"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "2026"
+      ],
+      "model_calls": []
+     }
+    ]
+   ]
+  },
+  {
+   "name": "protected_number_482910",
+   "doc": "",
+   "steps": [
+    [
+     "type",
+     "482910"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "482910"
+      ],
+      "model_calls": []
+     }
+    ]
+   ]
+  },
+  {
+   "name": "protected_number_pick_never_learns",
+   "doc": "",
+   "steps": [
+    [
+     "type",
+     "0912345678"
+    ],
+    [
+     "key",
+     "Down"
+    ],
+    [
+     "key",
+     "1",
+     "1"
+    ],
+    [
+     "expect",
+     {
+      "dict_len": 0
+     }
+    ]
+   ]
+  },
+  {
+   "name": "pure_digit_zhuyin_uses_model",
+   "doc": "",
+   "steps": [
+    [
+     "type",
+     "184184"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "expect",
+     {
+      "pre": "爸爸",
+      "model_calls": [
+       "184184"
+      ]
+     }
+    ]
+   ]
+  },
+  {
+   "name": "verbatim_first_catchup",
+   "doc": "",
+   "steps": [
+    [
+     "type",
+     "/catchup"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "expect",
+     {
+      "items_prefix": [
+       "/catchup"
+      ]
+     }
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "/catchup"
+      ]
+     }
+    ]
+   ]
+  },
+  {
+   "name": "verbatim_first_https",
+   "doc": "",
+   "steps": [
+    [
+     "type",
+     "https://taipo.dev"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "expect",
+     {
+      "items_prefix": [
+       "https://taipo.dev"
+      ]
+     }
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "https://taipo.dev"
+      ]
+     }
+    ]
+   ]
+  },
+  {
+   "name": "url_fast_enter_without_model",
+   "doc": "",
+   "steps": [
+    [
+     "type",
+     "https://example.com/a?b=1"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "https://example.com/a?b=1"
+      ],
+      "model_calls": []
+     }
+    ]
+   ]
+  },
+  {
+   "name": "voice_off_default_shift_r_tap_toggles",
+   "doc": "",
+   "steps": [
+    [
+     "voice",
+     {
+      "text": "x",
+      "ok": true
+     }
+    ],
+    [
+     "key",
+     "Shift_R",
+     null
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Shift_R",
+     null,
+     [],
+     true
+    ],
+    [
+     "expect",
+     {
+      "english": true,
+      "voice_started": 0
+     }
+    ]
+   ]
+  },
+  {
+   "name": "voice_hold_records_and_commits",
+   "doc": "",
+   "steps": [
+    [
+     "voice",
+     {
+      "text": "今天天氣很好",
+      "ok": true
+     }
+    ],
+    [
+     "set",
+     "voice_enabled",
+     true
+    ],
+    [
+     "key",
+     "Shift_R",
+     null
+    ],
+    [
+     "flush"
+    ],
+    [
+     "expect",
+     {
+      "recording": true,
+      "aux_contains": "錄音"
+     }
+    ],
+    [
+     "key",
+     "Shift_R",
+     null
+    ],
+    [
+     "expect",
+     {
+      "voice_started": 1
+     }
+    ],
+    [
+     "key",
+     "Shift_R",
+     null,
+     [],
+     true
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "今天天氣很好"
+      ],
+      "english": false,
+      "aux": ""
+     }
+    ]
+   ]
+  },
+  {
+   "name": "voice_short_tap_is_english",
+   "doc": "",
+   "steps": [
+    [
+     "voice",
+     {
+      "text": "x",
+      "ok": true
+     }
+    ],
+    [
+     "set",
+     "voice_enabled",
+     true
+    ],
+    [
+     "key",
+     "Shift_R",
+     null
+    ],
+    [
+     "key",
+     "Shift_R",
+     null,
+     [],
+     true
+    ],
+    [
+     "flush"
+    ],
+    [
+     "expect",
+     {
+      "english": true,
+      "voice_started": 0
+     }
+    ]
+   ]
+  },
+  {
+   "name": "voice_chord_cancels",
+   "doc": "",
+   "steps": [
+    [
+     "voice",
+     {
+      "text": "x",
+      "ok": true
+     }
+    ],
+    [
+     "set",
+     "voice_enabled",
+     true
+    ],
+    [
+     "key",
+     "Shift_R",
+     null
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "K",
+     "K"
+    ],
+    [
+     "expect",
+     {
+      "recording": false,
+      "voice_cancelled": 1
+     }
+    ]
+   ]
+  },
+  {
+   "name": "voice_not_started_while_composing",
+   "doc": "",
+   "steps": [
+    [
+     "voice",
+     {
+      "text": "x",
+      "ok": true
+     }
+    ],
+    [
+     "set",
+     "voice_enabled",
+     true
+    ],
+    [
+     "type",
+     "su3"
+    ],
+    [
+     "key",
+     "Shift_R",
+     null
+    ],
+    [
+     "flush"
+    ],
+    [
+     "expect",
+     {
+      "voice_started": 0
+     }
+    ]
+   ]
+  },
+  {
+   "name": "voice_unavailable_falls_back_to_tap",
+   "doc": "",
+   "steps": [
+    [
+     "voice",
+     {
+      "text": "x",
+      "ok": false
+     }
+    ],
+    [
+     "set",
+     "voice_enabled",
+     true
+    ],
+    [
+     "key",
+     "Shift_R",
+     null
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Shift_R",
+     null,
+     [],
+     true
+    ],
+    [
+     "expect",
+     {
+      "voice_started": 0,
+      "english": true
+     }
+    ]
+   ]
+  },
+  {
+   "name": "esc_backspace_passthrough",
+   "doc": "",
+   "steps": [
+    [
+     "type",
+     "su3"
+    ],
+    [
+     "key",
+     "BackSpace",
+     null
+    ],
+    [
+     "expect",
+     {
+      "keys": "su"
+     }
+    ],
+    [
+     "key",
+     "Escape",
+     null
+    ],
+    [
+     "expect",
+     {
+      "keys": "",
+      "commits": []
+     }
+    ],
+    [
+     "key",
+     "BackSpace",
+     null
+    ],
+    [
+     "expect",
+     {
+      "handled": false
+     }
+    ],
+    [
+     "key",
+     "c",
+     "c",
+     [
+      "ctrl"
+     ]
+    ],
+    [
+     "expect",
+     {
+      "handled": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "shift_letter_is_not_tap",
+   "doc": "",
+   "steps": [
+    [
+     "key",
+     "Shift_L",
+     null
+    ],
+    [
+     "key",
+     "K",
+     "K"
+    ],
+    [
+     "key",
+     "Shift_L",
+     null,
+     [],
+     true
+    ],
+    [
+     "expect",
+     {
+      "english": false,
+      "keys": "K"
+     }
+    ]
+   ]
+  },
+  {
+   "name": "shift_toggle_can_be_disabled",
+   "doc": "",
+   "steps": [
+    [
+     "set",
+     "shift_toggles_english",
+     false
+    ],
+    [
+     "key",
+     "Shift_L",
+     null
+    ],
+    [
+     "key",
+     "Shift_L",
+     null,
+     [],
+     true
+    ],
+    [
+     "expect",
+     {
+      "english": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "stale_result_ignored",
+   "doc": "",
+   "steps": [
+    [
+     "type",
+     "su3"
+    ],
+    [
+     "mark"
+    ],
+    [
+     "type",
+     "cl3"
+    ],
+    [
+     "inject",
+     "marked",
+     "su3",
+     [
+      "你"
+     ]
+    ],
+    [
+     "expect",
+     {
+      "pre": "su3cl3"
+     }
+    ]
+   ]
+  },
+  {
+   "name": "fail_open_when_no_greedy",
+   "doc": "",
+   "steps": [
+    [
+     "type",
+     "zzz"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "zzz"
+      ]
+     }
+    ]
+   ]
+  },
+  {
+   "name": "click_select_commits_and_learns_non_first",
+   "doc": "Candidate clicked in the panel (IBus candidate-clicked / Fcitx5 CandidateWord::select) is an explicit pick.",
+   "steps": [
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Down"
+    ],
+    [
+     "select",
+     2
+    ],
+    [
+     "expect",
+     {
+      "handled": true,
+      "commits": [
+       "擬好"
+      ],
+      "pre": "",
+      "items": [],
+      "learned": {
+       "su3cl3": "擬好"
+      }
+     }
+    ]
+   ]
+  },
+  {
+   "name": "click_select_out_of_range_or_empty_is_ignored",
+   "doc": "",
+   "steps": [
+    [
+     "select",
+     0
+    ],
+    [
+     "expect",
+     {
+      "handled": false,
+      "commits": []
+     }
+    ],
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "select",
+     99
+    ],
+    [
+     "expect",
+     {
+      "handled": false,
+      "commits": [],
+      "keys": "su3cl3"
+     }
+    ]
+   ]
+  },
+  {
+   "name": "click_select_ignored_in_secure_field",
+   "doc": "Red Line A: nothing is committed or learned from a password field.",
+   "steps": [
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "secure",
+     true
+    ],
+    [
+     "select",
+     1
+    ],
+    [
+     "expect",
+     {
+      "handled": false,
+      "commits": [],
+      "dict_exists": false
+     }
+    ]
+   ]
+  }
+ ]
+}

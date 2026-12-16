@@ -505,6 +505,30 @@ class PublicMatrixPolicyTests(unittest.TestCase):
                 self.assertIn("workflow-job", rules(self.check(text)))
         self.assertEqual(set(self.wp.CI_JOBS), set(self.wp.parse_yaml(REAL_CI)["jobs"]))
 
+    def test_G36_linux_job_runs_in_both_repos_without_setup_python(self):
+        self.assertEqual(self.wp.CI_JOBS["linux"], ("ubuntu-24.04", None, None))
+        head = "  linux:\n"
+        runner = "    runs-on: ubuntu-24.04\n    timeout-minutes: 20\n"
+        checkout = "      - uses: actions/checkout@v4\n        with:\n          persist-credentials: false\n      - name: Python 3.12 venv\n"
+        # mutate() changes the first match: the linux job is the first job with this runner and checkout.
+        self.assertLess(REAL_CI.index(head), REAL_CI.index(runner))
+        self.assertLess(REAL_CI.index(runner), REAL_CI.index("  site-checks:\n"))
+        self.assertLess(REAL_CI.index(checkout), REAL_CI.index("  site-checks:\n"))
+        cases = {
+            "public-only": (self.mutate(runner, "    if: github.repository == 'unknowntpo/taipo'\n" + runner), "workflow-job"),
+            "has-linux-needs": (self.mutate(runner, "    needs: [changes]\n" + runner), "workflow-job"),
+            "latest-runner": (self.mutate(runner, runner.replace("ubuntu-24.04", "ubuntu-latest")), "workflow-runner"),
+            "setup-python": (self.mutate(checkout, checkout.replace(
+                "      - name: Python 3.12 venv\n",
+                "      - uses: actions/setup-python@v5\n        with:\n          python-version: '3.12'\n"
+                "      - name: Python 3.12 venv\n")), "workflow-action"),
+            "checkout-credentials": (self.mutate(checkout, checkout.replace(
+                "        with:\n          persist-credentials: false\n", "")), "workflow-action"),
+        }
+        for name, (text, rule) in cases.items():
+            with self.subTest(name=name):
+                self.assertIn(rule, rules(self.check(text)))
+
     def test_G42_ios_sim_is_public_only_and_exact(self):
         head = ("  ios-sim:\n    needs: [changes]\n"
                 "    if: github.repository == 'unknowntpo/taipo' && needs.changes.outputs.needs_swift == 'true'\n"

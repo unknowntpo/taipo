@@ -1,0 +1,62 @@
+# TEMPLATE: not yet built in CI on Arch Linux. Check it with `makepkg` and `namcap` before you publish it.
+# Taipo for Linux: native IBus engine + Fcitx5 addon on the Rust core. No model weights are included:
+# after install, each user runs `taipo-setup model install --model-path <k2t-v42-int8.tpk>`, then
+# `taipo-setup enable`.
+pkgbase=taipo
+pkgname=(taipo-ibus fcitx5-taipo)
+pkgver=0.2.0
+pkgrel=1
+arch=(x86_64)
+url="https://taipo.dev"
+license=(Apache-2.0)
+makedepends=(cargo ibus glib2 fcitx5 cmake gcc)
+# Replace with the release source tarball and its SHA-256 when one is published.
+source=("taipo-$pkgver.tar.gz::https://example.invalid/taipo-$pkgver.tar.gz")
+sha256sums=(SKIP)
+
+build() {
+  cd "taipo-$pkgver/linux"
+  (cd rust && cargo build --release --locked)
+  make -C ibus CORE=../rust/target/release
+  cmake -S fcitx5 -B fcitx5/cbuild -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
+    -DTAIPO_CORE_DIR="$PWD/rust/target/release"
+  cmake --build fcitx5/cbuild
+}
+
+check() {
+  cd "taipo-$pkgver/linux"
+  (cd rust && cargo test --release --locked)
+}
+
+package_taipo-ibus() {
+  pkgdesc="Taipo Dachen Zhuyin + English mixed input method for IBus (native Key2Text core)"
+  depends=(ibus glib2 python python-gobject gtk4 libadwaita)
+  optdepends=('pipewire: offline voice recording')
+  cd "taipo-$pkgver/linux"
+  local lib="$pkgdir/usr/lib/taipo"
+  install -d "$lib/bin" "$lib/src/taipo_linux" "$lib/data" "$lib/lib" "$lib/libexec" "$pkgdir/usr/bin"
+  install -m755 bin/ibus-engine-taipo bin/taipo-settings bin/taipo-setup bin/taipo-uninstall bin/taipo-models \
+    bin/taipo-bootstrap bin/taipo-voice-helper "$lib/bin/"
+  install -m644 bin/_taipo-python "$lib/bin/"
+  install -m755 ibus/taipo-ibus-engine "$lib/libexec/"
+  install -m644 rust/target/release/libtaipo_core.so "$lib/lib/"
+  install -m644 src/taipo_linux/*.py "$lib/src/taipo_linux/"
+  install -m644 ../Sources/TaipoCore/Resources/zh.tsv data/taipo-settings.desktop.in data/dev.taipo.Settings.svg "$lib/data/"
+  sed -e "s#@ROOT@#/usr/lib/taipo#g" -e "s#@VERSION@#$pkgver#g" component/taipo.xml.in \
+    | install -Dm644 /dev/stdin "$pkgdir/usr/share/ibus/component/taipo.xml"
+  sed -e "s#@ROOT@#/usr/lib/taipo#g" data/taipo-settings.desktop.in \
+    | install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/dev.taipo.Settings.desktop"
+  install -Dm644 data/dev.taipo.Settings.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/dev.taipo.Settings.svg"
+  for b in taipo-settings taipo-setup taipo-uninstall taipo-models taipo-bootstrap; do
+    ln -s "../lib/taipo/bin/$b" "$pkgdir/usr/bin/$b"
+  done
+  install -Dm644 ../LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
+
+package_fcitx5-taipo() {
+  pkgdesc="Taipo Dachen Zhuyin + English mixed input method for Fcitx5 (native Key2Text core)"
+  depends=(fcitx5 "taipo-ibus=$pkgver")
+  cd "taipo-$pkgver/linux"
+  DESTDIR="$pkgdir" cmake --install fcitx5/cbuild
+  install -Dm644 ../LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

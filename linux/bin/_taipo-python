@@ -1,0 +1,8 @@
+#!/bin/sh
+# Shared by the launchers: pick the Python that has onnxruntime + tokenizers.
+# Order: $TAIPO_PYTHON, <root>/.venv, $XDG_DATA_HOME/taipo/venv (made by taipo-bootstrap), system python3.
+ROOT=$(CDPATH= cd -- "$(dirname -- "$(readlink -f -- "$0")")/.." && pwd)
+DATA=${XDG_DATA_HOME:-$HOME/.local/share}/taipo
+for p in "${TAIPO_PYTHON:-}" "$ROOT/.venv/bin/python" "$DATA/venv/bin/python" /usr/bin/python3; do
+  [ -n "$p" ] && [ -x "$p" ] && { PY=$p; break; }
+done

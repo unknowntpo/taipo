@@ -1,0 +1,20 @@
+[package]
+name = "taipo-core"
+version = "0.2.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Taipo native core: composer rules, personal dictionary, homophones and pure-Rust Key2Text inference behind a C ABI"
+publish = false
+
+[lib]
+name = "taipo_core"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+memmap2 = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[[bin]]
+name = "taipo-k2t"
+path = "src/bin/taipo-k2t.rs"

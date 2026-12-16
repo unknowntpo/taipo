@@ -11,7 +11,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   changes:
-    # Skip the Swift suite only when every changed file is site or prose. Anything else, or an unknown
+    # Skip the Swift suite only when every changed file is site, prose or linux/ (the Linux IME has its
+    # own job below and no Swift). Anything else, or an unknown
     # diff base, runs it (fail-safe). docs/specs/** runs it: traceability and the test plan read specs.
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -36,19 +37,63 @@ jobs:
           elif [ "$EVENT" = push ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             range="$BEFORE...$GITHUB_SHA"
           fi
-          needs_swift=true
-          if [ -n "$range" ] && files=$(git diff --name-only "$range") && [ -n "$files" ]; then
-            pattern='^(site/|README\.md$|CHANGELOG\.md$|LICENSE$|NOTICE$|MODEL_LICENSE\.md$|THIRD_PARTY_NOTICES\.md$|docs/pm/|docs/process/)'
-            if ! printf '%s\n' "$files" | grep -Evq "$pattern"; then needs_swift=false; fi
-          fi
-          printf '%s\n' "${files:-}"
-          echo "needs_swift=$needs_swift" | tee -a "$GITHUB_OUTPUT"
+          # Tested in linux/tests/test_ci_filter.py. Any doubt runs the Swift suite: a script error
+          # or unexpected output becomes needs_swift=true, so the output is always true or false.
+          out=$(scripts/ci-needs-swift.sh "$range") || out=""
+          case $out in needs_swift=true|needs_swift=false) ;; *) out=needs_swift=true ;; esac
+          echo "$out" | tee -a "$GITHUB_OUTPUT"
       # Spec 019 G36: the public Linux jobs light up once linux/ is on main.
       - id: linux
         run: |
           out=$(python3 -I scripts/ci_matrix.py has-linux)
           case $out in has_linux=true|has_linux=false) ;; *) echo "has-linux: unexpected output" >&2; exit 1 ;; esac
           echo "$out" | tee -a "$GITHUB_OUTPUT"
+  linux:
+    # Linux module (linux/): the Rust core (cargo test: unit, JSON contract fixtures, live driver), the
+    # native IBus engine and Fcitx5 addon builds with the C++ session tests, then the Python reference
+    # and the ctypes parity harness on the same fixtures (fails if the Rust rows would skip).
+    # install.sh runs end to end on the built .deb files into a prefix, with fake desktop tools.
+    # Model-backed, GTK, ibus-daemon and in-process Fcitx5 tests skip here (no weights, no display).
+    # Both repos. Python 3.12 is the system python3 of ubuntu-24.04; the test packages go into a venv
+    # (no setup-python: scripts/workflow_policy.py allows only the checkout and artifact actions).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Python 3.12 venv
+        run: |
+          python3 -c 'import sys; assert sys.version_info[:2] == (3, 12), sys.version'
+          python3 -m venv "$RUNNER_TEMP/venv"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      - name: Native build dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends libibus-1.0-dev libglib2.0-dev \
+            libfcitx5core-dev libfcitx5utils-dev libfcitx5config-dev
+      - run: python -m pip install --quiet "numpy>=1.26" "pytest>=8"
+      - name: Rust core tests
+        working-directory: linux/rust
+        run: cargo test --locked
+      - name: Rust core release build
+        working-directory: linux/rust
+        run: cargo build --release --locked
+      - name: Native IBus engine
+        working-directory: linux/ibus
+        run: make
+      - name: Fcitx5 addon and C++ tests
+        run: linux/fcitx5/build.sh && linux/fcitx5/build/test_session
+      - name: Packages for the installer end-to-end test
+        run: |
+          linux/packaging/build-native.sh "$RUNNER_TEMP/native"
+          TAIPO_NATIVE_DIR="$RUNNER_TEMP/native" linux/packaging/build-deb.sh "$RUNNER_TEMP/debs"
+          TAIPO_NATIVE_DIR="$RUNNER_TEMP/native" linux/packaging/build-fcitx5-deb.sh "$RUNNER_TEMP/debs"
+      - name: Linux tests (Python reference + ctypes parity, taipo-setup, install.sh)
+        working-directory: linux
+        env:
+          TAIPO_REQUIRE_CORE: '1'
+        run: TAIPO_TEST_DEB_DIR="$RUNNER_TEMP/debs" python -m pytest -q tests
   site-checks:
     runs-on: ubuntu-latest
     timeout-minutes: 5

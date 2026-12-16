@@ -1,0 +1,4 @@
+#!/bin/sh
+# Taipo settings (GTK4 + Libadwaita).
+. "$(dirname -- "$(readlink -f -- "$0")")/_taipo-python"
+exec "$PY" -I "$ROOT/src/taipo_linux/settings_app.py" "$@"

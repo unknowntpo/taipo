@@ -1,0 +1,6 @@
+#!/bin/sh
+# Setup, status and removal for the current desktop user (stdlib only, no venv needed):
+#   taipo-setup detect | model install | enable | disable | doctor | uninstall
+# shellcheck source=bin/_taipo-python disable=SC1091
+. "$(dirname -- "$(readlink -f -- "$0")")/_taipo-python"
+exec "$PY" -I "$ROOT/src/taipo_linux/setup_cli.py" "$@"

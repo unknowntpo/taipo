@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<component>
+    <name>org.freedesktop.IBus.Taipo</name>
+    <description>Taipo (Key2Text, native core)</description>
+    <version>@VERSION@</version>
+    <license>Apache-2.0</license>
+    <author>Taipo</author>
+    <homepage>https://taipo.dev</homepage>
+    <exec>@ROOT@/bin/ibus-engine-taipo --ibus</exec>
+    <textdomain>taipo</textdomain>
+    <engines>
+        <engine>
+            <name>taipo</name>
+            <longname>Taipo</longname>
+            <description>Taipo 大千注音＋英文混打</description>
+            <language>zh_TW</language>
+            <license>Apache-2.0</license>
+            <author>Taipo</author>
+            <layout>us</layout>
+            <rank>0</rank>
+            <symbol>T</symbol>
+            <setup>@ROOT@/bin/taipo-settings</setup>
+        </engine>
+    </engines>
+</component>

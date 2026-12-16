@@ -1,0 +1,15 @@
+[project]
+name = "taipo-linux"
+version = "0.2.0"
+description = "Taipo Dachen Zhuyin + English mixed input method for IBus and Fcitx5 (native Key2Text core)"
+license = "Apache-2.0"
+requires-python = ">=3.10"
+# PyGObject (IBus, GTK4, Libadwaita) comes from the system: create the venv with --system-site-packages.
+dependencies = ["onnxruntime>=1.20", "tokenizers>=0.20", "numpy>=1.26"]
+
+[project.optional-dependencies]
+voice = ["sherpa-onnx>=2.0.4", "opencc>=1.1"]
+test = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
