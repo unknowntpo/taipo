@@ -66,6 +66,7 @@ jobs:
           python3 -I scripts/test_public_leak_gate.py
           python3 -I scripts/test_check_release_consistency.py
           python3 -I scripts/test_ci_matrix.py
+          python3 -I scripts/test_k2t_snapshot_bench.py
       - name: Site script syntax
         run: node --check site/app.js
   core:

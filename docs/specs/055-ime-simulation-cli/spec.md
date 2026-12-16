@@ -39,6 +39,7 @@ Builds on: Spec 036（段落編輯）、Spec 043／046（Key2Text、Beam=4／Gre
 - SM9：未知 action 在執行前被拒；iOS profile 沒有 Mac priors。
 - SM11：guard 只列最後 buffer 的；`re` 有 `withMacPhysicalKeyboardPriors`，`rel` 沒有。
 - SM12：`expectTop4Contains` 只看 #1–#4；fast-enter 的 Greedy 答案改變列表時回報 `Key2Text`。
+- SM13：每個 `SimResult` 帶 `elapsedMs`（該 case 探測與主流程的總毫秒數），`--format json` 輸出可見；`scripts/k2t_snapshot_bench.py` 以它計算 p50／p95。
 
 ### Budget
 - SM10: [measure] 附帶回歸組（41 個 case）在 release build、真模型下一次執行（模型載入一次）3 秒內跑完：`.build/release/taipo sim Tests/TaipoSimTests/Cases/macos-threads-regression.json --model <dir> --domain mac`。2026-12-15 實測：load average 約 8 時 v4.2 `--domain mac` 執行 1616 ms、載入 138 ms，int4 `--domain none` 執行 1739 ms、載入 130 ms；load average 約 50–100 時兩者約 2.5 秒。

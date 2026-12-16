@@ -173,6 +173,16 @@ let jo3Beams = ["尾", "唯", "偉", "我"]
         #expect(fast.guards.contains("Key2Text"), "\(fast.guards)")
     }
 
+    @Test("SM13: every result carries elapsedMs, and the JSON report shows it")
+    func sm13ElapsedMs() throws {
+        let mock = MockModel(["jo3": jo3Beams])
+        let result = try runner(mock).run(SimCase(id: "jo3", keys: "jo3"))
+        let ms = try #require(result.elapsedMs)
+        #expect(ms >= 0)
+        let summary = SimSummary(results: [result], errors: [], modelCalls: 1, loadMs: 0, runMs: ms, header: [:])
+        #expect(SimReport.render([result], summary: summary, format: .json).contains("\"elapsedMs\""))
+    }
+
     @Test("SM9: unknown actions are rejected before anything runs; the iOS profile has no Mac priors")
     func sm9ActionsAndProfiles() throws {
         #expect(throws: SimError.self) { try runner(nil).run(SimCase(id: "x", keys: "hi", actions: ["jump"])) }

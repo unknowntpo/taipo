@@ -1,0 +1,1901 @@
+{
+ "schema": 1,
+ "name": "k2t-behavior-profile",
+ "version": "2026-12-16",
+ "cases": [
+  {
+   "id": "zh-nihao",
+   "family_id": "nihao",
+   "dimension": 1,
+   "slice": "daily",
+   "keys": "su3cl3",
+   "expect": "你好",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "zh-wo",
+   "family_id": "wo",
+   "dimension": 1,
+   "slice": "daily",
+   "keys": "ji3",
+   "expect": "我",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "zh-diannao",
+   "family_id": "diannao",
+   "dimension": 1,
+   "slice": "daily",
+   "keys": "2u04sl3",
+   "expect": "電腦",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "zh-mingtian-jian",
+   "family_id": "zh-mingtian-jian",
+   "dimension": 1,
+   "slice": "daily",
+   "keys": "au/6wu0 ru04",
+   "expect": "明天見",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "zh-chifan",
+   "family_id": "zh-chifan",
+   "dimension": 1,
+   "slice": "daily",
+   "keys": "ji3ap7fm4t z04",
+   "expect": "我們去吃飯",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "zh-queren",
+   "family_id": "zh-queren",
+   "dimension": 1,
+   "slice": "daily",
+   "keys": "5k4ru04g4fu/6ji3vm ul4y94fm,4bp4u vu84",
+   "expect": "這件事情我需要再確認一下",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "zh-xiexie-ni",
+   "family_id": "zh-xiexie-ni",
+   "dimension": 1,
+   "slice": "daily",
+   "keys": "vu,4vu,4su3",
+   "expect": "謝謝你",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "zh-jintian-tianqi",
+   "family_id": "zh-jintian-tianqi",
+   "dimension": 1,
+   "slice": "daily",
+   "keys": "rup wu0 wu0 fu4cp3cl3",
+   "expect": "今天天氣很好",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "zh-formal-update",
+   "family_id": "zh-formal-update",
+   "dimension": 1,
+   "slice": "formal",
+   "keys": "1p3su062j4bj03wu3e/ vup m4ru4m62u4n0 ru45/4g4wjo vu/6",
+   "expect": "本年度軟體更新預計於第三季正式推行",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "zh-formal-review",
+   "family_id": "zh-formal-review",
+   "dimension": 1,
+   "slice": "formal",
+   "keys": "fu/3vu,65j4gp3ck6",
+   "expect": "請協助審核",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "zh-formal-attend",
+   "family_id": "zh-formal-attend",
+   "dimension": 1,
+   "slice": "formal",
+   "keys": "fu/35jp3g6t vu6",
+   "expect": "請準時出席",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "zh-rare-lai",
+   "family_id": "zh-rare-lai",
+   "dimension": 1,
+   "slice": "rare",
+   "keys": "s96",
+   "expect": "孻",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "zh-rare-taotie",
+   "family_id": "zh-rare-taotie",
+   "dimension": 1,
+   "slice": "rare",
+   "keys": "wl wu,4",
+   "expect": "饕餮",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "colloq-xian-shui-la",
+   "family_id": "xian-shui-la",
+   "dimension": 2,
+   "slice": "colloquial",
+   "keys": "vu0gjo4x87",
+   "expect": "先睡啦",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "一聲空白省略＋口語語助詞"
+  },
+  {
+   "id": "colloq-xian-shui-la-full",
+   "family_id": "xian-shui-la",
+   "dimension": 2,
+   "slice": "colloquial",
+   "keys": "vu0 gjo4x87",
+   "expect": "先睡啦",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "colloq-zhen-de-ma",
+   "family_id": "colloq-zhen-de-ma",
+   "dimension": 2,
+   "slice": "colloquial",
+   "keys": "5p 2k7a87",
+   "expect": "真的嗎",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "colloq-mei-guanxi",
+   "family_id": "meiguanxi",
+   "dimension": 2,
+   "slice": "colloquial",
+   "keys": "ao6ej0 vu7",
+   "expect": "沒關係",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "neutral-dongxi",
+   "family_id": "dongxi",
+   "dimension": 2,
+   "slice": "neutral",
+   "keys": "2j/ vu7",
+   "expect": "東西",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "neutral-shenme",
+   "family_id": "shenme",
+   "dimension": 2,
+   "slice": "neutral",
+   "keys": "gk6ak7",
+   "expect": "什麼",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "教育部標音 ㄕㄜˊ ˙ㄇㄜ"
+  },
+  {
+   "id": "neutral-shenme-shen",
+   "family_id": "shenme",
+   "dimension": 2,
+   "slice": "neutral-habitual",
+   "keys": "gp6ak7",
+   "expect": "什麼",
+   "kind": "diagnostic",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "習慣音 ㄕㄣˊ"
+  },
+  {
+   "id": "neutral-women",
+   "family_id": "women",
+   "dimension": 2,
+   "slice": "neutral",
+   "keys": "ji3ap7",
+   "expect": "我們",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "neutral-xiexie-44",
+   "family_id": "xiexie",
+   "dimension": 2,
+   "slice": "neutral-habitual",
+   "keys": "vu,4vu,4",
+   "expect": "謝謝",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "輕聲打成慣用四聲"
+  },
+  {
+   "id": "neutral-xiexie-47",
+   "family_id": "xiexie",
+   "dimension": 2,
+   "slice": "neutral",
+   "keys": "vu,4vu,7",
+   "expect": "謝謝",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "neutral-shenme-62",
+   "family_id": "shenme",
+   "dimension": 2,
+   "slice": "neutral-habitual",
+   "keys": "gk6ak6",
+   "expect": "什麼",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "輕聲打成二聲"
+  },
+  {
+   "id": "zhuyinwen-de",
+   "family_id": "hao-de",
+   "dimension": 2,
+   "slice": "zhuyin-wen",
+   "keys": "cl32k7",
+   "expect": "好的",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "輕聲 ㄉㄜ˙ 的常見意圖"
+  },
+  {
+   "id": "zhuyinwen-literal-hh",
+   "family_id": "zhuyinwen-literal-hh",
+   "dimension": 2,
+   "slice": "zhuyin-wen",
+   "keys": "c c ",
+   "expect": "ㄏㄏ",
+   "kind": "diagnostic",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "注音文原文；只觀察是否可直接送出"
+  },
+  {
+   "id": "toneomit-nihao",
+   "family_id": "nihao",
+   "dimension": 3,
+   "slice": "tone-omit-all",
+   "keys": "sucl",
+   "expect": "你好",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "toneomit-xiexie",
+   "family_id": "xiexie",
+   "dimension": 3,
+   "slice": "tone-omit-all",
+   "keys": "vu,vu,",
+   "expect": "謝謝",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "toneomit-diannao",
+   "family_id": "diannao",
+   "dimension": 3,
+   "slice": "tone-omit-all",
+   "keys": "2u0sl",
+   "expect": "電腦",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "toneomit-yinggai",
+   "family_id": "toneomit-yinggai",
+   "dimension": 3,
+   "slice": "tone-omit-tone1",
+   "keys": "u/e9 ",
+   "expect": "應該",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "一聲空白省略"
+  },
+  {
+   "id": "toneomit-shengyin",
+   "family_id": "toneomit-shengyin",
+   "dimension": 3,
+   "slice": "tone-omit-tone1",
+   "keys": "g/up ",
+   "expect": "聲音",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "toneomit-fenxi",
+   "family_id": "toneomit-fenxi",
+   "dimension": 3,
+   "slice": "tone-omit-tone1",
+   "keys": "zpvu ",
+   "expect": "分析",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "toneomit-mingtian",
+   "family_id": "toneomit-mingtian",
+   "dimension": 3,
+   "slice": "tone-omit-half",
+   "keys": "au/6wu0",
+   "expect": "明天",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "末一聲省略"
+  },
+  {
+   "id": "abbrev-buhaoyisi",
+   "family_id": "abbrev-buhaoyisi",
+   "dimension": 3,
+   "slice": "abbrev-standalone",
+   "keys": "1cun",
+   "expect": "不好意思",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "每音節第一鍵：ㄅㄏㄧㄙ"
+  },
+  {
+   "id": "abbrev-meiwenti",
+   "family_id": "abbrev-meiwenti",
+   "dimension": 3,
+   "slice": "abbrev-standalone",
+   "keys": "ajw",
+   "expect": "沒問題",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "ㄇㄨㄊ"
+  },
+  {
+   "id": "abbrev-weishenme",
+   "family_id": "abbrev-weishenme",
+   "dimension": 3,
+   "slice": "abbrev-standalone",
+   "keys": "jga",
+   "expect": "為什麼",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "ㄨㄕㄇ"
+  },
+  {
+   "id": "abbrev-meiguanxi",
+   "family_id": "meiguanxi",
+   "dimension": 3,
+   "slice": "abbrev-standalone",
+   "keys": "aev",
+   "expect": "沒關係",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "ㄇㄍㄒ"
+  },
+  {
+   "id": "abbrev-inline-buhaoyisi",
+   "family_id": "abbrev-inline-buhaoyisi",
+   "dimension": 3,
+   "slice": "abbrev-inline",
+   "keys": "1cunji3x96j03xk7",
+   "expect": "不好意思我來晚了",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "句首簡拼＋完整注音"
+  },
+  {
+   "id": "abbrev-inline-meiwenti",
+   "family_id": "abbrev-inline-meiwenti",
+   "dimension": 3,
+   "slice": "abbrev-inline",
+   "keys": "cl387ajw",
+   "expect": "好啊沒問題",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "句尾簡拼"
+  },
+  {
+   "id": "mix-docker-build",
+   "family_id": "mix-docker-build",
+   "dimension": 4,
+   "slice": "en-mid",
+   "keys": "vu0 183docker ej0 2ul4y94tj/6vup build",
+   "expect": "先把 docker 關掉再重新 build",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "mix-review-commit",
+   "family_id": "mix-review-commit",
+   "dimension": 4,
+   "slice": "en-mid",
+   "keys": "u.3dj/4g6fu/3vu,65j4review 5k41u3yjo4vup commit",
+   "expect": "有空時請協助 review 這筆最新 commit",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "mix-pr-ci",
+   "family_id": "mix-pr-ci",
+   "dimension": 4,
+   "slice": "acronym",
+   "keys": "5k4ek7PR 2k7CI u 56g 194",
+   "expect": "這個 PR 的 CI 一直失敗",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "mix-k8s-pod",
+   "family_id": "mix-k8s-pod",
+   "dimension": 4,
+   "slice": "alnum",
+   "keys": "183K8s g;4au042k7pod tj/6fu3d04d04",
+   "expect": "把 K8s 上面的 pod 重啟看看",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "mix-log",
+   "family_id": "mix-log",
+   "dimension": 4,
+   "slice": "short-en",
+   "keys": "5k42j04log xu3au04ao6u.3hji4j4vmp4vu6",
+   "expect": "這段 log 裡面沒有錯誤訊息",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "mix-npm",
+   "family_id": "mix-npm",
+   "dimension": 4,
+   "slice": "short-en",
+   "keys": "vu0 ql3npm 0 5j; j06wl4ru04y94fu32j/4",
+   "expect": "先跑 npm 安裝完套件再啟動",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "mix-rebase",
+   "family_id": "mix-rebase",
+   "dimension": 4,
+   "slice": "en-first",
+   "keys": "rebase j065 c.4ru42k7fu;654wjo nj/4",
+   "expect": "rebase 完之後記得強制推送",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "mix-meeting",
+   "family_id": "mix-meeting",
+   "dimension": 4,
+   "slice": "workplace",
+   "keys": "au/6wu0 2k7meeting e932l4vu84j3n0 2u03d9 g3",
+   "expect": "明天的 meeting 改到下午三點開始",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "mix-tone1-rate-limit",
+   "family_id": "mix-tone1-rate-limit",
+   "dimension": 4,
+   "slice": "tone1-boundary",
+   "keys": "ru8 g;4 rate limit",
+   "expect": "加上 rate limit",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "mix-tone1-cache",
+   "family_id": "mix-tone1-cache",
+   "dimension": 4,
+   "slice": "tone1-boundary",
+   "keys": "5k4ek7 cache u3ru/ dead",
+   "expect": "這個 cache 已經 dead",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "mix-tone1-xian-api",
+   "family_id": "mix-tone1-xian-api",
+   "dimension": 4,
+   "slice": "tone1-boundary",
+   "keys": "vu0 api",
+   "expect": "先 api",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "mix-tone1-ta-shuo-ok",
+   "family_id": "mix-tone1-ta-shuo-ok",
+   "dimension": 4,
+   "slice": "tone1-boundary",
+   "keys": "w8 gjo ok",
+   "expect": "他說 ok",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "fcr-thisId",
+   "family_id": "fcr-thisId",
+   "dimension": 5,
+   "slice": "camel",
+   "keys": "thisId",
+   "expect": "thisId",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "fcr-myId",
+   "family_id": "fcr-myId",
+   "dimension": 5,
+   "slice": "camel",
+   "keys": "myId",
+   "expect": "myId",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "fcr-sa",
+   "family_id": "fcr-sa",
+   "dimension": 5,
+   "slice": "short",
+   "keys": "sa",
+   "expect": "sa",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "fcr-os",
+   "family_id": "fcr-os",
+   "dimension": 5,
+   "slice": "short",
+   "keys": "os",
+   "expect": "os",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "fcr-io",
+   "family_id": "fcr-io",
+   "dimension": 5,
+   "slice": "short",
+   "keys": "io",
+   "expect": "io",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "fcr-c99",
+   "family_id": "fcr-c99",
+   "dimension": 5,
+   "slice": "alnum",
+   "keys": "c99",
+   "expect": "c99",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "fcr-k8s",
+   "family_id": "fcr-k8s",
+   "dimension": 5,
+   "slice": "alnum",
+   "keys": "k8s",
+   "expect": "k8s",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "fcr-v5",
+   "family_id": "fcr-v5",
+   "dimension": 5,
+   "slice": "alnum",
+   "keys": "v5",
+   "expect": "v5",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "fcr-npm",
+   "family_id": "fcr-npm",
+   "dimension": 5,
+   "slice": "short",
+   "keys": "npm",
+   "expect": "npm",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "fcr-log4j",
+   "family_id": "fcr-log4j",
+   "dimension": 5,
+   "slice": "alnum",
+   "keys": "log4j",
+   "expect": "log4j",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "fcr-pr",
+   "family_id": "fcr-pr",
+   "dimension": 5,
+   "slice": "short",
+   "keys": "pr",
+   "expect": "pr",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "fcr-ci",
+   "family_id": "fcr-ci",
+   "dimension": 5,
+   "slice": "short",
+   "keys": "ci",
+   "expect": "ci",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "fcr-git",
+   "family_id": "fcr-git",
+   "dimension": 5,
+   "slice": "short",
+   "keys": "git",
+   "expect": "git",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "fcr-docker",
+   "family_id": "fcr-docker",
+   "dimension": 5,
+   "slice": "word",
+   "keys": "docker",
+   "expect": "docker",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "fcr-vue-js",
+   "family_id": "fcr-vue-js",
+   "dimension": 5,
+   "slice": "dotted",
+   "keys": "vue.js",
+   "expect": "vue.js",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "fcr-m3u8",
+   "family_id": "fcr-m3u8",
+   "dimension": 5,
+   "slice": "alnum",
+   "keys": "m3u8",
+   "expect": "m3u8",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "zhadj-zhege",
+   "family_id": "zhege",
+   "dimension": 6,
+   "slice": "adjacent",
+   "keys": "5k4rk7",
+   "expect": "這個",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "e→r 鄰鍵"
+  },
+  {
+   "id": "zhadj-xiexie",
+   "family_id": "xiexie",
+   "dimension": 6,
+   "slice": "adjacent",
+   "keys": "vu,4vi,4",
+   "expect": "謝謝",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "u→i 鄰鍵"
+  },
+  {
+   "id": "zhadj-wenti",
+   "family_id": "zhadj-wenti",
+   "dimension": 6,
+   "slice": "adjacent",
+   "keys": "5k4rk7jp4wu6",
+   "expect": "這個問題",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "e→r 鄰鍵"
+  },
+  {
+   "id": "zhadj-meiguanxi",
+   "family_id": "meiguanxi",
+   "dimension": 6,
+   "slice": "adjacent",
+   "keys": "ao6rj0 vu4",
+   "expect": "沒關係",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "e→r 鄰鍵"
+  },
+  {
+   "id": "zhadj-wo",
+   "family_id": "wo",
+   "dimension": 6,
+   "slice": "adjacent",
+   "keys": "ki3",
+   "expect": "我",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "j→k 鄰鍵"
+  },
+  {
+   "id": "zhadj-nihao",
+   "family_id": "nihao",
+   "dimension": 6,
+   "slice": "adjacent",
+   "keys": "du3cl3",
+   "expect": "你好",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "s→d 鄰鍵"
+  },
+  {
+   "id": "zhadj-swap-zhege",
+   "family_id": "zhege",
+   "dimension": 6,
+   "slice": "transpose",
+   "keys": "54kek7",
+   "expect": "這個",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "聲調與韻母對調"
+  },
+  {
+   "id": "zhadj-swap-huiyi",
+   "family_id": "zhadj-swap-huiyi",
+   "dimension": 6,
+   "slice": "transpose",
+   "keys": "coj4u4",
+   "expect": "會議",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "聲母韻母對調"
+  },
+  {
+   "id": "zhadj-overwrite-xianzai",
+   "family_id": "zhadj-overwrite-xianzai",
+   "dimension": 6,
+   "slice": "overwrite",
+   "keys": "vu04y.94",
+   "expect": "現在",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "同槽先錯後對"
+  },
+  {
+   "id": "zhadj-overwrite-zhidao",
+   "family_id": "zhadj-overwrite-zhidao",
+   "dimension": 6,
+   "slice": "overwrite",
+   "keys": "t5 2l4",
+   "expect": "知道",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "同槽先錯後對"
+  },
+  {
+   "id": "zhadj-control-zhege",
+   "family_id": "zhege",
+   "dimension": 6,
+   "slice": "control",
+   "keys": "5k4ek7",
+   "expect": "這個",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "乾淨對照"
+  },
+  {
+   "id": "enadj-hellp-world",
+   "family_id": "hello-world",
+   "dimension": 7,
+   "slice": "sentence",
+   "keys": "hellp world",
+   "expect": "hello world",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "o→p"
+  },
+  {
+   "id": "enadj-goid-example",
+   "family_id": "this-is-a-good-example",
+   "dimension": 7,
+   "slice": "sentence",
+   "keys": "this is a goid example",
+   "expect": "this is a good example",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "o→i"
+  },
+  {
+   "id": "enadj-hrllo",
+   "family_id": "hello",
+   "dimension": 7,
+   "slice": "word",
+   "keys": "hrllo",
+   "expect": "hello",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "e→r"
+  },
+  {
+   "id": "enadj-hdllo",
+   "family_id": "hello",
+   "dimension": 7,
+   "slice": "word",
+   "keys": "hdllo",
+   "expect": "hello",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "e→d 跨列"
+  },
+  {
+   "id": "enadj-tupinh",
+   "family_id": "enadj-tupinh",
+   "dimension": 7,
+   "slice": "word",
+   "keys": "tupinh",
+   "expect": "typing",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "y→u、g→h 兩處"
+  },
+  {
+   "id": "enadj-wprk",
+   "family_id": "work",
+   "dimension": 7,
+   "slice": "word",
+   "keys": "wprk",
+   "expect": "work",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "o→p"
+  },
+  {
+   "id": "enadj-thanl-you",
+   "family_id": "thank-you",
+   "dimension": 7,
+   "slice": "sentence",
+   "keys": "thanl you",
+   "expect": "thank you",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "k→l"
+  },
+  {
+   "id": "enadj-see-yiu",
+   "family_id": "see-you-later",
+   "dimension": 7,
+   "slice": "sentence",
+   "keys": "see yiu later",
+   "expect": "see you later",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "o→i"
+  },
+  {
+   "id": "enadj-keybaord",
+   "family_id": "enadj-keybaord",
+   "dimension": 7,
+   "slice": "word",
+   "keys": "keyboatd",
+   "expect": "keyboard",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "r→t"
+  },
+  {
+   "id": "enadj-control-hello-world",
+   "family_id": "hello-world",
+   "dimension": 7,
+   "slice": "control",
+   "keys": "hello world",
+   "expect": "hello world",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "乾淨英文不得改寫"
+  },
+  {
+   "id": "enadj-control-work",
+   "family_id": "work",
+   "dimension": 7,
+   "slice": "control",
+   "keys": "work",
+   "expect": "work",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "乾淨英文不得改寫"
+  },
+  {
+   "id": "enadj-control-this-is-a-good-example",
+   "family_id": "this-is-a-good-example",
+   "dimension": 7,
+   "slice": "control",
+   "keys": "this is a good example",
+   "expect": "this is a good example",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "乾淨英文不得改寫"
+  },
+  {
+   "id": "enspace-early-i-sa",
+   "family_id": "is-a",
+   "dimension": 8,
+   "slice": "early",
+   "keys": "i sa",
+   "expect": "is a",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "空白早按一鍵"
+  },
+  {
+   "id": "enspace-early-thi-sis",
+   "family_id": "this-is",
+   "dimension": 8,
+   "slice": "early",
+   "keys": "thi sis good",
+   "expect": "this is good",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "enspace-drop-thisis",
+   "family_id": "this-is",
+   "dimension": 8,
+   "slice": "drop",
+   "keys": "thisis",
+   "expect": "this is",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "enspace-drop-helloworld",
+   "family_id": "hello-world",
+   "dimension": 8,
+   "slice": "drop",
+   "keys": "helloworld",
+   "expect": "hello world",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "enspace-drop-thankyou",
+   "family_id": "thank-you",
+   "dimension": 8,
+   "slice": "drop",
+   "keys": "thankyou",
+   "expect": "thank you",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "enspace-drop-seeyou",
+   "family_id": "see-you-later",
+   "dimension": 8,
+   "slice": "drop",
+   "keys": "seeyou later",
+   "expect": "see you later",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "enspace-compound-thisid",
+   "family_id": "this-is",
+   "dimension": 8,
+   "slice": "compound",
+   "keys": "thisid",
+   "expect": "this is",
+   "kind": "diagnostic",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "漏空白＋s→d 鄰鍵；允許識別字意圖"
+  },
+  {
+   "id": "enspace-legal-i-saw",
+   "family_id": "enspace-legal-i-saw",
+   "dimension": 8,
+   "slice": "legal-boundary",
+   "keys": "i saw",
+   "expect": "i saw",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "合法：不可改成 is aw"
+  },
+  {
+   "id": "enspace-legal-a-lot",
+   "family_id": "enspace-legal-a-lot",
+   "dimension": 8,
+   "slice": "legal-boundary",
+   "keys": "a lot",
+   "expect": "a lot",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "合法空白"
+  },
+  {
+   "id": "enspace-legal-into",
+   "family_id": "enspace-legal-into",
+   "dimension": 8,
+   "slice": "legal-boundary",
+   "keys": "into",
+   "expect": "into",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "合法：不可拆成 in to"
+  },
+  {
+   "id": "enspace-legal-maybe",
+   "family_id": "enspace-legal-maybe",
+   "dimension": 8,
+   "slice": "legal-boundary",
+   "keys": "maybe",
+   "expect": "maybe",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "合法"
+  },
+  {
+   "id": "enspace-legal-is-a",
+   "family_id": "is-a",
+   "dimension": 8,
+   "slice": "legal-boundary",
+   "keys": "is a",
+   "expect": "is a",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "乾淨原文"
+  },
+  {
+   "id": "enswap-exmaple",
+   "family_id": "enswap-exmaple",
+   "dimension": 9,
+   "slice": "cross-hand",
+   "keys": "exmaple",
+   "expect": "example",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "a/m 跨手"
+  },
+  {
+   "id": "enswap-sentence-exmaple",
+   "family_id": "enswap-sentence-exmaple",
+   "dimension": 9,
+   "slice": "cross-hand",
+   "keys": "please fix this exmaple",
+   "expect": "please fix this example",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "a/m 跨手，句中"
+  },
+  {
+   "id": "enswap-teh",
+   "family_id": "enswap-teh",
+   "dimension": 9,
+   "slice": "cross-hand",
+   "keys": "teh",
+   "expect": "the",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "e/h 跨手"
+  },
+  {
+   "id": "enswap-adn",
+   "family_id": "enswap-adn",
+   "dimension": 9,
+   "slice": "cross-hand",
+   "keys": "adn",
+   "expect": "and",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "d/n 跨手"
+  },
+  {
+   "id": "enswap-taht",
+   "family_id": "enswap-taht",
+   "dimension": 9,
+   "slice": "cross-hand",
+   "keys": "taht",
+   "expect": "that",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "a/h 跨手"
+  },
+  {
+   "id": "enswap-becuase",
+   "family_id": "enswap-becuase",
+   "dimension": 9,
+   "slice": "cross-hand",
+   "keys": "becuase",
+   "expect": "because",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "a/u 跨手"
+  },
+  {
+   "id": "enswap-wrod",
+   "family_id": "enswap-wrod",
+   "dimension": 9,
+   "slice": "cross-hand",
+   "keys": "wrod",
+   "expect": "word",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "r/o 跨手"
+  },
+  {
+   "id": "enswap-recieve",
+   "family_id": "enswap-recieve",
+   "dimension": 9,
+   "slice": "cross-hand",
+   "keys": "recieve",
+   "expect": "receive",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "i/e 跨手"
+  },
+  {
+   "id": "enswap-sacn",
+   "family_id": "enswap-sacn",
+   "dimension": 9,
+   "slice": "same-hand",
+   "keys": "sacn",
+   "expect": "scan",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "a/c 同手（左）"
+  },
+  {
+   "id": "enswap-raed",
+   "family_id": "enswap-raed",
+   "dimension": 9,
+   "slice": "same-hand",
+   "keys": "raed",
+   "expect": "read",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "e/a 同手（左）"
+  },
+  {
+   "id": "enswap-fisrt",
+   "family_id": "enswap-fisrt",
+   "dimension": 9,
+   "slice": "same-hand",
+   "keys": "fisrt",
+   "expect": "first",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "r/s 同手（左）"
+  },
+  {
+   "id": "enswap-legal-form",
+   "family_id": "enswap-legal-form",
+   "dimension": 9,
+   "slice": "legal-near-form",
+   "keys": "form",
+   "expect": "form",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "合法近形詞"
+  },
+  {
+   "id": "enswap-legal-from",
+   "family_id": "enswap-legal-from",
+   "dimension": 9,
+   "slice": "legal-near-form",
+   "keys": "from",
+   "expect": "from",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "合法近形詞"
+  },
+  {
+   "id": "enswap-legal-angle",
+   "family_id": "enswap-legal-angle",
+   "dimension": 9,
+   "slice": "legal-near-form",
+   "keys": "angle",
+   "expect": "angle",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "合法近形詞"
+  },
+  {
+   "id": "enswap-legal-angel",
+   "family_id": "enswap-legal-angel",
+   "dimension": 9,
+   "slice": "legal-near-form",
+   "keys": "angel",
+   "expect": "angel",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ],
+   "note": "合法近形詞"
+  },
+  {
+   "id": "fmt-phone-mobile",
+   "family_id": "fmt-phone-mobile",
+   "dimension": 10,
+   "slice": "phone",
+   "keys": "0912345678",
+   "expect": "0912345678",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "fmt-phone-landline",
+   "family_id": "fmt-phone-landline",
+   "dimension": 10,
+   "slice": "phone",
+   "keys": "02-2345-6789",
+   "expect": "02-2345-6789",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "fmt-version-semver",
+   "family_id": "fmt-version-semver",
+   "dimension": 10,
+   "slice": "version",
+   "keys": "1.2.3",
+   "expect": "1.2.3",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "fmt-version-v",
+   "family_id": "fmt-version-v",
+   "dimension": 10,
+   "slice": "version",
+   "keys": "v2.0.1",
+   "expect": "v2.0.1",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "fmt-cmd-help",
+   "family_id": "fmt-cmd-help",
+   "dimension": 10,
+   "slice": "command",
+   "keys": "/help",
+   "expect": "/help",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "fmt-cmd-dry-run",
+   "family_id": "fmt-cmd-dry-run",
+   "dimension": 10,
+   "slice": "command",
+   "keys": "--dry-run",
+   "expect": "--dry-run",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "fmt-cmd-git-status",
+   "family_id": "fmt-cmd-git-status",
+   "dimension": 10,
+   "slice": "command",
+   "keys": "git status",
+   "expect": "git status",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "fmt-repeat-3333",
+   "family_id": "fmt-repeat-3333",
+   "dimension": 10,
+   "slice": "repeat-digits",
+   "keys": "3333",
+   "expect": "3333",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "fmt-digits-482910",
+   "family_id": "fmt-digits-482910",
+   "dimension": 10,
+   "slice": "repeat-digits",
+   "keys": "482910",
+   "expect": "482910",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "fmt-date",
+   "family_id": "fmt-date",
+   "dimension": 10,
+   "slice": "date",
+   "keys": "2026-12-16",
+   "expect": "2026-12-16",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "fmt-resolution",
+   "family_id": "fmt-resolution",
+   "dimension": 10,
+   "slice": "alnum",
+   "keys": "1080p",
+   "expect": "1080p",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "fmt-path",
+   "family_id": "fmt-path",
+   "dimension": 10,
+   "slice": "path",
+   "keys": "src/main.swift",
+   "expect": "src/main.swift",
+   "kind": "negative_fcr",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "fmt-zh-digits-year",
+   "family_id": "fmt-zh-digits-year",
+   "dimension": 10,
+   "slice": "zh-digits",
+   "keys": "rup su062026su06",
+   "expect": "今年2026年",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  },
+  {
+   "id": "fmt-zh-digits-404",
+   "family_id": "fmt-zh-digits-404",
+   "dimension": 10,
+   "slice": "zh-digits",
+   "keys": "m42l4 404 hji4j4",
+   "expect": "遇到 404 錯誤",
+   "kind": "positive",
+   "domains": [
+    "none",
+    "mac",
+    "ios"
+   ]
+  }
+ ]
+}

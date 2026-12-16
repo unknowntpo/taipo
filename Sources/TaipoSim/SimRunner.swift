@@ -82,6 +82,8 @@ public struct SimResult: Codable, Sendable {
     public var guards: [String]
     public var key2text: [String]
     public var failures: [String]
+    /// Wall-clock milliseconds for the whole case (probe session plus main session); SM13.
+    public var elapsedMs: Double? = nil
     public var passed: Bool { failures.isEmpty }
 }
 
@@ -119,6 +121,7 @@ public final class SimRunner {
         let seeds = config.seeds + (c.seedLearned ?? [])
         let actions = c.actions ?? (mode == .pause ? ["pause", "enter"] : ["enter"])
         for action in actions where !Self.isKnown(action) { throw SimError.badAction(action) }
+        let started = Date()
 
         // Probe: type, read the rule-engine list, pause (pause mode), read `↓`, press `Tab`.
         let probe = try Drive(runner: self, profile: profile, learning: learning, seeds: seeds)
@@ -151,6 +154,7 @@ public final class SimRunner {
             tabCandidates: tabCandidates, guards: main.finalGuards, key2text: main.events, failures: []
         )
         result.failures = Self.check(c, result)
+        result.elapsedMs = Date().timeIntervalSince(started) * 1000
         return result
     }
 
