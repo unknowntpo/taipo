@@ -14,3 +14,17 @@
 - Before you commit: run the relevant `swift test --filter ...`, `swift run taipo-dev check-traceability`,
   and `scripts/public-sync.sh --dry-run` (it gates the committed tree; it must report 0 findings).
 - Specs live in `docs/specs/NNN-name/spec.md`; every untagged acceptance ID needs a test named with it.
+
+## Asset durability and visibility
+
+A laptop is a single point of failure. Every durable artifact must live in a pushed git repository or a backed-up store.
+
+- **Public durable** (`Sources/`, `docs/`, `scripts/`, `benchmarks/`): commit to `main`. The public mirror receives it through `scripts/public-sync.sh`.
+- **Private durable** (`private/`, excluded by `.public-exclude`): commit and push to the private repository before you close a task.
+  Never leave it only in local agent memory, `~/.cache/`, or an unpushed local branch.
+  This covers training recipes (`private/training/`), snapshot benchmark scorecards (`private/benchmarks/`),
+  research and Forces reports (`private/research/`), private eval sets, and release notes. See `private/README.md`.
+- **Secrets and large binaries** (never in git): keep signing keys and certificates (`.p8`, `.p12`) in the Keychain
+  with an encrypted password-manager backup. Keep multi-GB weights and datasets in object or volume storage,
+  and record their SHA-256 manifests under `private/`.
+- **Local agent and scratch memory**: ephemeral working notes only. It is never the sole source of truth for a durable artifact.
