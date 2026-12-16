@@ -434,7 +434,7 @@ class WorkflowGateTests(GateCase):
     """G30: the gate runs the workflow policy on the generated tree in public mode."""
 
     def test_G30_gate_rejects_unknown_and_unsafe_workflows(self):
-        ok = ("name: ci\non:\n  pull_request:\npermissions:\n  contents: read\njobs:\n  a:\n"
+        ok = ("name: ci\non:\n  pull_request:\npermissions:\n  contents: read\njobs:\n  site-checks:\n"
               "    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n"
               "          persist-credentials: false\n")
         self.assertClean(run_gate({".github/workflows/ci.yml": ok}))

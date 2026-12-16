@@ -19,7 +19,7 @@ final class IOSKey2TextABTests: XCTestCase {
         // iOS 1.0.0 locks v4 as the sole variant (zero v3.1).
         XCTAssertEqual(IOSKey2TextModelVariant.allCases, [.v4])
         XCTAssertEqual(IOSKey2TextModelVariant.defaultVariant, .v4)
-        XCTAssertEqual(IOSKey2TextEngine.bundledVariants, [.v4])
+        // The bundled set is checked in IOSKey2TextSmokeTests.testBundledModelSubsetExcludesDesktopB4.
         XCTAssertNil(settings.storedModelVariant)
         XCTAssertEqual(settings.modelVariant(bundled: [.v4]), .v4)
         XCTAssertNil(settings.modelVariant(bundled: []))

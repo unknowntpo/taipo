@@ -6,6 +6,15 @@ import TaipoKey2Text
 import TaipoKey2TextCoreML
 import XCTest
 
+/// Skips a test that needs the real Key2Text v4 CoreML model when it is not bundled: the public ios-sim CI job
+/// (Spec 019 G42) builds without iOS/Vendor/. Releases check the bundled model in scripts/ios/upload-testflight.sh.
+func requireBundledKey2TextV4() throws -> URL {
+    guard let directory = IOSKey2TextEngine.bundledModelDirectory else {
+        throw XCTSkip("needs iOS/Vendor/key2text-v4 bundled (scripts/ios/prepare-assets.sh)")
+    }
+    return directory
+}
+
 /// Real CoreML Smoke Benchmark & Integration Tests running on iOS Simulator.
 /// Verifies the bundled 5-file Key2Text subset (~26.58 MiB), measures real latency (ms)
 /// and `phys_footprint` (MiB) for Beam=1 (Greedy) and Beam=2, and tests memory-warning unload.
@@ -21,8 +30,9 @@ final class IOSKey2TextSmokeTests: XCTestCase {
     }
 
     func testBundledModelSubsetExcludesDesktopB4() throws {
-        let modelDir = try XCTUnwrap(IOSKey2TextEngine.bundledModelDirectory, "Bundled key2text-v4 folder missing from TaipoKey2TextCoreML.framework")
+        let modelDir = try requireBundledKey2TextV4()
         XCTAssertEqual(modelDir.lastPathComponent, "key2text-v4")
+        XCTAssertEqual(IOSKey2TextEngine.bundledVariants, [.v4])
         XCTAssertTrue(Key2TextModelFiles.missing(in: modelDir).isEmpty)
 
         // Legacy v3.1 (key2text-v2) MUST NOT be bundled in iOS 1.0.0 (~25 MB IPA reduction).
@@ -66,6 +76,7 @@ final class IOSKey2TextSmokeTests: XCTestCase {
     }
 
     func testCoreMLSmokeBenchmarkBeam1AndBeam2() throws {
+        _ = try requireBundledKey2TextV4()
         let baselineMiB = iosPhysFootprintMiB()
         let engine = IOSKey2TextEngine(settings: nil)
         XCTAssertTrue(engine.isModelBundled)
@@ -237,6 +248,7 @@ final class IOSKey2TextSmokeTests: XCTestCase {
     /// Named `test0…` so XCTest runs it first and `empty_baseline_mb` is measured before any test
     /// in this process has loaded a Key2Text model.
     func test0SustainedTypingMemoryStability() throws {
+        _ = try requireBundledKey2TextV4()
         let emptyBaseline = iosPhysFootprintMiB()
         let engine = IOSKey2TextEngine(settings: nil)
         XCTAssertTrue(engine.isModelBundled)
@@ -327,6 +339,7 @@ final class IOSKey2TextSmokeTests: XCTestCase {
 /// Spec 051 Behavior 12 (SE28 on iOS): forced-prefix tail regeneration through the keyboard engine.
 final class IOSKey2TextPrefixRedecodeTests: XCTestCase {
     func testForcedPrefixRegenerationLatencyAndMemory() throws {
+        _ = try requireBundledKey2TextV4()
         let engine = IOSKey2TextEngine(settings: nil)
         XCTAssertTrue(engine.isModelBundled)
         XCTAssertNotNil(engine.convertSync(keys: "xuvu0mup", beamSize: 1, timeout: 15.0))

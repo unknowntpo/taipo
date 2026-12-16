@@ -1,0 +1,8 @@
+{
+  "cases": [
+    {"id": "compat-en-hello", "keys": "hello world", "expectCommit": "hello world"},
+    {"id": "compat-en-git", "keys": "git push origin main", "expectCommit": "git push origin main"},
+    {"id": "compat-digits", "keys": "2026", "expectCommit": "2026"},
+    {"id": "compat-slash", "keys": "/catchup", "expectCommit": "/catchup"}
+  ]
+}

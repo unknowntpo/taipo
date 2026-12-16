@@ -69,6 +69,7 @@ final class IOSMemoryHardeningTests: XCTestCase {
 
     @MainActor
     func testIdleCoreMLUnloadTimerCancelsOnAttachAndFiresWhenEmpty() throws {
+        _ = try requireBundledKey2TextV4()
         KeyboardViewController.resetAttachedControllersForTesting()
         defer { KeyboardViewController.resetAttachedControllersForTesting() }
 
@@ -138,6 +139,7 @@ final class IOSMemoryHardeningTests: XCTestCase {
     }
 
     func testIdleUnloadHasZeroRaceWithConcurrentDecode() throws {
+        _ = try requireBundledKey2TextV4()
         let engine = IOSKey2TextEngine(settings: nil, idleUnloadTimeout: 0.03)
         XCTAssertNotNil(engine.convertSync(keys: "ji3", beamSize: 1, timeout: 15.0))
         XCTAssertTrue(engine.isLoaded)
@@ -164,6 +166,7 @@ final class IOSMemoryHardeningTests: XCTestCase {
     // MARK: - 3. Decode Telemetry Throttling
 
     func testDecodeTelemetryThrottledInNormalModeAndLiveInDeveloperMode() throws {
+        _ = try requireBundledKey2TextV4()
         let suiteName = "com.unknowntpo.taipo.ios.test.telemetry.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }

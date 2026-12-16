@@ -30,7 +30,7 @@ on:
 permissions:
   contents: read
 jobs:
-  checks:
+  site-checks:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -125,10 +125,10 @@ class ParserTests(unittest.TestCase):
     def test_G30_parses_mappings_sequences_flow_and_block_scalars(self):
         doc = self.wp.parse_yaml(CI)
         self.assertEqual(doc["on"]["push"]["branches"], ["main"])
-        self.assertEqual(doc["jobs"]["checks"]["steps"][0]["uses"], "actions/checkout@v4")
-        run = doc["jobs"]["checks"]["steps"][1]["run"]
+        self.assertEqual(doc["jobs"]["site-checks"]["steps"][0]["uses"], "actions/checkout@v4")
+        run = doc["jobs"]["site-checks"]["steps"][1]["run"]
         self.assertIn('echo "a: b" # not a comment', run)
-        self.assertEqual(doc["jobs"]["checks"]["runs-on"].line, 10)
+        self.assertEqual(doc["jobs"]["site-checks"]["runs-on"].line, 10)
 
     def test_G30_unsupported_yaml_fails_closed(self):
         bad = {
@@ -145,6 +145,111 @@ class ParserTests(unittest.TestCase):
             with self.subTest(name=name):
                 with self.assertRaises(self.wp.YamlError):
                     self.wp.parse_yaml(text)
+
+
+    def test_G30_unquoted_colon_space_fails(self):
+        # 8f41cb7 ci.yml:271: GitHub's parser reads `.deb: the` as a second mapping and rejects the whole file.
+        line_271 = "      - name: Native release build (no .deb: the packaging scripts are amd64 only)\n"
+        bad = {
+            "ci-yml-271": CI.replace("      - name: Test\n", line_271 + "        run: 'true'\n      - name: Test\n"),
+            "trailing-colon": CI.replace("      - name: Test\n", "      - name: Test:\n"),
+            "flow-item": CI.replace("branches: [main]", "branches: [main, a: b]"),
+        }
+        for name, text in bad.items():
+            with self.subTest(name=name):
+                with self.assertRaises(self.wp.YamlError):
+                    self.wp.parse_yaml(text)
+                self.assertIn("workflow-parse", rules(self.wp.check_workflow("ci.yml", text, public=True)))
+        quoted = CI.replace("      - name: Test\n", "      - name: 'Native release build (no .deb: the scripts)'\n"
+                                                       "        run: 'true'\n      - name: Test\n")
+        self.assertEqual(self.wp.check_workflow("ci.yml", quoted, public=True), [])
+
+    def test_G30_folded_scalars_match_yaml(self):
+        text = CI.replace("      - name: Test\n", "      - name: >-\n          a\n          b\n\n          c\n        run: 'true'\n"
+                                                       "      - name: Test\n")
+        self.assertEqual(self.wp.parse_yaml(text)["jobs"]["site-checks"]["steps"][1]["name"], "a b\nc")
+        self.assertEqual(self.wp.check_workflow("ci.yml", text, public=True), [])
+        deeper = text.replace("          b\n", "            b\n")
+        with self.assertRaises(self.wp.YamlError):
+            self.wp.parse_yaml(deeper)
+
+    def test_G30_standard_yaml_parser_cross_checks_every_workflow(self):
+        parsers = self.wp.standard_parsers()
+        self.assertIn("ruby", parsers)  # macOS and ubuntu-latest both ship ruby; the gate needs one parser
+        for parser in parsers:
+            with self.subTest(parser=parser):
+                self.assertEqual(cross_check_workflows(self.wp, ROOT, parser), [])
+                bad = CI.replace("      - name: Test\n", "      - name: no .deb: the scripts\n        run: 'true'\n"
+                                                           "      - name: Test\n")
+                with self.assertRaises(self.wp.YamlError):
+                    self.wp.standard_tree(bad, parser)
+        # A value both parsers accept but read differently (a \t escape) fails closed.
+        escape = CI.replace("      - name: Test\n", '      - name: "a\\tb"\n        run: \'true\'\n      - name: Test\n')
+        self.assertIn("workflow-parse", rules(self.wp.check_workflow("ci.yml", escape, public=True)))
+        # No standard parser on the machine: fail closed instead of trusting the subset parser alone.
+        saved = self.wp.standard_parsers
+        try:
+            self.wp.standard_parsers = lambda: []
+            self.assertIn("workflow-parse", rules(self.wp.check_workflow("ci.yml", CI, public=True)))
+        finally:
+            self.wp.standard_parsers = saved
+
+
+    def test_G30_cross_check_tells_private_from_public_checkouts(self):
+        # The private repo (.public-exclude present) must hold all three workflows; the public copy must hold
+        # ci.yml and pages.yml and must not hold the excluded public-sync.yml. A missing file is a problem, not a skip.
+        parser = self.wp.standard_parsers()[0]
+        texts = {"ci.yml": CI, "pages.yml": PAGES, "public-sync.yml": SYNC}
+        cases = {
+            "private-complete": (True, ("ci.yml", "pages.yml", "public-sync.yml"), []),
+            "private-without-sync": (True, ("ci.yml", "pages.yml"), ["public-sync.yml: missing"]),
+            "private-without-pages": (True, ("ci.yml", "public-sync.yml"), ["pages.yml: missing"]),
+            "public-complete": (False, ("ci.yml", "pages.yml"), []),
+            "public-with-sync": (False, ("ci.yml", "pages.yml", "public-sync.yml"),
+                                 ["public-sync.yml: present in a public checkout"]),
+            "public-without-ci": (False, ("pages.yml",), ["ci.yml: missing"]),
+        }
+        for name, (private, files, expected) in cases.items():
+            with self.subTest(name=name), tempfile.TemporaryDirectory(prefix="taipo-wf-") as d:
+                os.makedirs(os.path.join(d, ".github", "workflows"))
+                if private:
+                    with open(os.path.join(d, ".public-exclude"), "w") as f:
+                        f.write("private/\n.public-exclude\n.github/workflows/public-sync.yml\n")
+                for w in files:
+                    with open(os.path.join(d, ".github", "workflows", w), "w") as f:
+                        f.write(texts[w])
+                self.assertEqual(cross_check_workflows(self.wp, d, parser), expected)
+        with tempfile.TemporaryDirectory(prefix="taipo-wf-") as d:
+            os.makedirs(os.path.join(d, ".github", "workflows"))
+            for w, text in (("ci.yml", CI.replace("      - name: Test\n", "      - name: no .deb: x\n        run: 'true'\n"
+                                                                     "      - name: Test\n")), ("pages.yml", PAGES)):
+                with open(os.path.join(d, ".github", "workflows", w), "w") as f:
+                    f.write(text)
+            self.assertEqual([p.split(":")[0] for p in cross_check_workflows(self.wp, d, parser)], ["ci.yml"])
+
+
+def cross_check_workflows(wp, root, parser):
+    """Problems of the standard YAML parser cross-check of root's workflows. A checkout with .public-exclude is the
+    private repo: ci.yml, pages.yml and public-sync.yml must all exist. Without it the checkout is the public copy:
+    ci.yml and pages.yml must exist and public-sync.yml, which the export excludes, must not."""
+    folder = os.path.join(root, ".github", "workflows")
+    private = os.path.exists(os.path.join(root, ".public-exclude"))
+    problems = []
+    for name in ("ci.yml", "pages.yml") + (("public-sync.yml",) if private else ()):
+        path = os.path.join(folder, name)
+        if not os.path.isfile(path):
+            problems.append(f"{name}: missing")
+            continue
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        try:
+            if wp.standard_tree(text, parser) != wp.plain(wp.parse_yaml(text)):
+                problems.append(f"{name}: the standard parser reads it differently")
+        except wp.YamlError as e:
+            problems.append(f"{name}: {e}")
+    if not private and os.path.lexists(os.path.join(folder, "public-sync.yml")):
+        problems.append("public-sync.yml: present in a public checkout")
+    return problems
 
 
 class PublicPolicyTests(unittest.TestCase):
@@ -267,6 +372,222 @@ class PublicPolicyTests(unittest.TestCase):
         findings = self.check("ci.yml", CI + "      - run: echo ${{ secrets.ZORBLE_TOKEN }}\n")
         self.assertTrue(findings)
         self.assertFalse(any("ZORBLE" in f for f in findings), findings)
+
+
+with open(os.path.join(ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8") as _f:
+    REAL_CI = _f.read()
+
+
+class PublicMatrixPolicyTests(unittest.TestCase):
+    """G37 and G36: the public matrix jobs, their runners and conditions, and the artifact steps are exactly
+    the ones in PUBLIC_JOBS and ARTIFACTS; any other use fails."""
+
+    def setUp(self):
+        self.wp = load()
+
+    def check(self, text):
+        return self.wp.check_workflow("ci.yml", text, public=True)
+
+    def mutate(self, old, new, count=1):
+        self.assertIn(old, REAL_CI)
+        return REAL_CI.replace(old, new, count)
+
+    def test_G37_real_ci_passes(self):
+        self.assertEqual(self.check(REAL_CI), [])
+        self.assertEqual(self.wp.policy_problems(), [])
+
+    def test_G37_artifact_scope(self):
+        files = "          path: |\n            ci-artifacts/macos-cli/taipo-cli.tar\n            ci-artifacts/macos-cli/SHA256SUMS\n"
+        cli = "          name: taipo-cli-macos-arm64\n" + files + "          retention-days: 1\n"
+        cases = {
+            "whole-checkout": self.mutate(files, "          path: .\n"),
+            "build-folder": self.mutate(files, "          path: .build/release\n"),
+            "extra-file": self.mutate(files, files + "            ci-artifacts/macos-cli/all.tar\n"),
+            "long-retention": self.mutate(cli, cli.replace("retention-days: 1", "retention-days: 30")),
+            "no-retention": self.mutate(cli, cli.replace("          retention-days: 1\n", "")),
+            "extra-input": self.mutate(cli, cli + "          include-hidden-files: true\n"),
+            "other-name": self.mutate(cli, cli.replace("taipo-cli-macos-arm64", "everything")),
+            # core also runs in the private repo, so its upload step must be public only.
+            "private-upload": self.mutate("        if: github.repository == 'unknowntpo/taipo'\n        uses: actions/upload-artifact@v4",
+                                          "        uses: actions/upload-artifact@v4"),
+            "either-repo": self.mutate("        if: github.repository == 'unknowntpo/taipo'\n        uses: actions/upload-artifact@v4",
+                                       "        if: github.repository == 'unknowntpo/taipo' || true\n        uses: actions/upload-artifact@v4"),
+            "download-path": self.mutate("          path: ci-artifacts/debs\n      - name: Verify",
+                                         "          path: /tmp\n      - name: Verify"),
+        }
+        for name, text in cases.items():
+            with self.subTest(name=name):
+                self.assertIn("workflow-upload", rules(self.check(text)))
+        other_job = REAL_CI.replace("  public-sync-dry-run:\n",
+                                    "  extra:\n    runs-on: ubuntu-latest\n    steps:\n"
+                                    "      - uses: actions/download-artifact@v4\n        with:\n"
+                                    "          name: taipo-debs-2204\n          path: ci-artifacts/debs\n"
+                                    "  public-sync-dry-run:\n")
+        self.assertIn("workflow-upload", rules(self.check(other_job)))
+        old_action = self.mutate("uses: actions/upload-artifact@v4", "uses: actions/upload-artifact@v3")
+        self.assertIn("workflow-action", rules(self.check(old_action)))
+
+    def test_G37_no_continue_on_error(self):
+        cases = {
+            "job": self.mutate("    runs-on: ubuntu-24.04-arm\n", "    runs-on: ubuntu-24.04-arm\n    continue-on-error: true\n"),
+            "step": self.mutate("      - name: Architecture\n", "      - name: Architecture\n        continue-on-error: true\n"),
+        }
+        for name, text in cases.items():
+            with self.subTest(name=name):
+                self.assertIn("workflow-job", rules(self.check(text)))
+
+    def test_G37_nothing_runs_between_pack_and_upload(self):
+        # Astra: a step before ci.yml:106 wrote the whole checkout into the approved folder as all.tar.
+        upload = "      - name: Upload CLI\n"
+        smuggle = ("      - name: Extra\n        if: github.repository == 'unknowntpo/taipo'\n"
+                   "        run: tar -cf ci-artifacts/macos-cli/all.tar .\n")
+        pack_run = "          python3 -I scripts/ci_matrix.py pack --out ci-artifacts/macos-cli --name taipo-cli \\\n"
+        cases = {
+            "all-tar-before-upload": self.mutate(upload, smuggle + upload),
+            "pack-changed": self.mutate(pack_run, pack_run.replace("--name taipo-cli", "--name taipo-cli-x")),
+            "pack-extra-path": self.mutate('"$bin/Taipo_TaipoCore.bundle"\n', '"$bin/Taipo_TaipoCore.bundle" .\n'),
+            "pack-private-too": self.mutate("      - name: Pack CLI for macos-15-compat\n        if: github.repository == 'unknowntpo/taipo'\n",
+                                            "      - name: Pack CLI for macos-15-compat\n"),
+            "folder-upload": self.mutate("          path: |\n            ci-artifacts/macos-cli/taipo-cli.tar\n"
+                                         "            ci-artifacts/macos-cli/SHA256SUMS\n",
+                                         "          path: ci-artifacts/macos-cli\n"),
+            "debs-before-upload": self.mutate("      - uses: actions/upload-artifact@v4\n        with:\n          name: taipo-debs-2204\n",
+                                              "      - run: cp -r . ci-artifacts/debs/\n"
+                                              "      - uses: actions/upload-artifact@v4\n        with:\n          name: taipo-debs-2204\n"),
+        }
+        for name, text in cases.items():
+            with self.subTest(name=name):
+                self.assertIn("workflow-upload", rules(self.check(text)))
+
+
+    def test_G36_public_jobs_are_exact(self):
+        cond = "    if: github.repository == 'unknowntpo/taipo' && needs.changes.outputs.has_linux == 'true'\n    runs-on: ubuntu-24.04-arm\n"
+        cases = {
+            "private-too": self.mutate(cond, cond.replace("github.repository == 'unknowntpo/taipo' && ", "")),
+            "no-linux-gate": self.mutate(cond, cond.replace(" && needs.changes.outputs.has_linux == 'true'", "")),
+            "or": self.mutate(cond, cond.replace(" && needs", " || needs")),
+            "needs": self.mutate("    needs: [changes, core]\n", "    needs: [changes]\n"),
+            "swift-gate": self.mutate("    if: github.repository == 'unknowntpo/taipo' && needs.changes.outputs.needs_swift == 'true'\n    runs-on: macos-15\n    timeout-minutes: 45\n",
+                                      "    if: github.repository == 'unknowntpo/taipo'\n    runs-on: macos-15\n    timeout-minutes: 45\n"),
+        }
+        for name, text in cases.items():
+            with self.subTest(name=name):
+                self.assertIn("workflow-job", rules(self.check(text)))
+
+    def test_G36_every_ci_job_is_listed_exactly(self):
+        # Another runner for a listed job, including the public-only macos-15, macos-26 and ubuntu-24.04-arm.
+        for runner in ("macos-15", "macos-26", "ubuntu-24.04-arm", "ubuntu-24.04"):
+            with self.subTest(runner=runner):
+                text = CI.replace("runs-on: ubuntu-latest", f"runs-on: {runner}")
+                self.assertIn("workflow-runner", rules(self.check(text)))
+        arm = self.mutate("    runs-on: ubuntu-24.04-arm\n", "    runs-on: ubuntu-24.04\n")
+        self.assertIn("workflow-runner", rules(self.check(arm)))
+        for runner in ("macos-15-xlarge", "ubuntu-22.04", "macos-14", "macos-26"):
+            with self.subTest(runner=runner):
+                text = self.mutate("    runs-on: macos-15\n", f"    runs-on: {runner}\n")
+                self.assertIn("workflow-runner", rules(self.check(text)))
+        unlisted = self.mutate("  public-sync-dry-run:\n", "  extra:\n    runs-on: ubuntu-latest\n    steps:\n"
+                               "      - run: 'true'\n  public-sync-dry-run:\n")
+        cases = {
+            "unlisted-job": unlisted,
+            "renamed-job": self.mutate("  linux-arm64:\n", "  linux-arm:\n"),
+            "core-condition": self.mutate("    if: needs.changes.outputs.needs_swift == 'true'\n",
+                                          "    if: needs.changes.outputs.needs_swift != 'false'\n"),
+            "condition-added": self.mutate("  site-checks:\n    runs-on: ubuntu-latest\n",
+                                           "  site-checks:\n    if: github.event_name == 'push'\n    runs-on: ubuntu-latest\n"),
+            "needs-added": self.mutate("  site-checks:\n    runs-on: ubuntu-latest\n",
+                                       "  site-checks:\n    needs: [changes]\n    runs-on: ubuntu-latest\n"),
+            "dry-run-public": self.mutate("    if: github.repository == 'unknowntpo/taipo-private'\n    runs-on: ubuntu-latest\n",
+                                          "    runs-on: ubuntu-latest\n"),
+        }
+        for name, text in cases.items():
+            with self.subTest(name=name):
+                self.assertIn("workflow-job", rules(self.check(text)))
+        self.assertEqual(set(self.wp.CI_JOBS), set(self.wp.parse_yaml(REAL_CI)["jobs"]))
+
+    def test_G42_ios_sim_is_public_only_and_exact(self):
+        head = ("  ios-sim:\n    needs: [changes]\n"
+                "    if: github.repository == 'unknowntpo/taipo' && needs.changes.outputs.needs_swift == 'true'\n"
+                "    runs-on: macos-26\n    timeout-minutes: 30\n")
+        last = "      - name: iOS unit tests on a simulator without models\n        run: scripts/ci-ios-sim.sh\n"
+        self.assertIn(head, REAL_CI)
+        self.assertIn(last, REAL_CI)
+        job_rule = {
+            "private-repo": head.replace("'unknowntpo/taipo'", "'unknowntpo/taipo-private'"),
+            "either-repo": head.replace("github.repository == 'unknowntpo/taipo' && ", ""),
+            "or": head.replace(" && needs", " || needs"),
+            "not-false": head.replace("needs_swift == 'true'", "needs_swift != 'false'"),
+            "no-swift-gate": head.replace(" && needs.changes.outputs.needs_swift == 'true'", ""),
+            "needs-core": head.replace("needs: [changes]", "needs: [changes, core]"),
+            "job-continue-on-error": head + "    continue-on-error: true\n",
+            "renamed": head.replace("  ios-sim:", "  ios-simulator:"),
+        }
+        for name, new in job_rule.items():
+            with self.subTest(name=name):
+                self.assertIn("workflow-job", rules(self.check(self.mutate(head, new))))
+        step_rule = self.mutate(last, last + "        continue-on-error: true\n")
+        self.assertIn("workflow-job", rules(self.check(step_rule)))
+        for runner in ("macos-15", "macos-26-xlarge", "self-hosted", "ubuntu-24.04"):
+            with self.subTest(runner=runner):
+                text = self.mutate(head, head.replace("runs-on: macos-26", f"runs-on: {runner}"))
+                self.assertIn("workflow-runner", rules(self.check(text)))
+        secrets = {
+            "step-env": last + "        env:\n          ASC_KEY: ${{ secrets.ASC_KEY }}\n",
+            "in-run": last.replace("scripts/ci-ios-sim.sh", "scripts/ci-ios-sim.sh ${{ secrets.MATCH_PASSWORD }}"),
+            "github-token": last + "        env:\n          GH: ${{ secrets.GITHUB_TOKEN }}\n",
+        }
+        for name, new in secrets.items():
+            with self.subTest(name=name):
+                self.assertIn("workflow-secret", rules(self.check(self.mutate(last, new))))
+        self.assertIn("workflow-secret", rules(self.check(self.mutate(head, head + "    secrets: inherit\n"))))
+        uploads = {
+            "xcresult": last + ("      - uses: actions/upload-artifact@v4\n        with:\n          name: ios-sim\n"
+                                "          path: ${{ runner.temp }}/ios-sim/ios-sim.xcresult\n"),
+            "reuse-cli-name": last + ("      - uses: actions/upload-artifact@v4\n        with:\n"
+                                      "          name: taipo-cli-macos-arm64\n          path: |\n"
+                                      "            ci-artifacts/macos-cli/taipo-cli.tar\n"
+                                      "            ci-artifacts/macos-cli/SHA256SUMS\n"
+                                      "          retention-days: 1\n          if-no-files-found: error\n"),
+            "cache": last + "      - uses: actions/cache@v4\n        with:\n          path: iOS/Vendor\n          key: k\n",
+        }
+        for name, new in uploads.items():
+            with self.subTest(name=name):
+                self.assertIn("workflow-upload", rules(self.check(self.mutate(last, new))))
+        checkout = ("      - uses: actions/checkout@v4\n        with:\n          persist-credentials: false\n"
+                    "      - name: Toolchain\n        run: |\n          sw_vers\n          xcodebuild -version\n")
+        self.assertEqual(REAL_CI.count(checkout), 1)
+        self.assertIn("workflow-action", rules(self.check(self.mutate(checkout, checkout.replace(
+            "          persist-credentials: false\n", "          persist-credentials: true\n")))))
+        self.assertEqual(self.wp.PUBLIC_JOBS["ios-sim"],
+                         ("macos-26", ["changes"], f"{self.wp.PUBLIC_REPO} && {self.wp.NEEDS_SWIFT}"))
+
+    def test_G37_policy_tables_check_themselves(self):
+        artifacts = dict(self.wp.ARTIFACTS)
+        key = ("core", "actions/upload-artifact@v4")
+        try:
+            for bad in ({"retention-days": "7"}, {"retention-days": "0"}, {"path": "."}, {"path": "ci-artifacts/../x"},
+                        {"path": "ci-artifacts/macos-cli"}, {"path": "ci-artifacts/macos-cli/taipo-cli.tar\n"},
+                        {"path": "ci-artifacts/macos-cli/a.tar\nci-artifacts/other/SHA256SUMS\n"}):
+                with self.subTest(bad=bad):
+                    self.wp.ARTIFACTS[key] = dict(artifacts[key], **bad)
+                    self.assertTrue(self.wp.policy_problems())
+            self.wp.ARTIFACTS[key] = artifacts[key]
+            down = ("macos-15-compat", "actions/download-artifact@v4")
+            self.wp.ARTIFACTS[down] = dict(artifacts[down], path="ci-artifacts/other")
+            self.assertTrue(self.wp.policy_problems())  # download folder is not the upload folder
+            self.wp.ARTIFACTS[down] = artifacts[down]
+            self.wp.ARTIFACTS[("site-checks", "actions/upload-artifact@v4")] = artifacts[key]
+            self.assertTrue(self.wp.policy_problems())
+        finally:
+            self.wp.ARTIFACTS.clear()
+            self.wp.ARTIFACTS.update(artifacts)
+        jobs = dict(self.wp.PUBLIC_JOBS)
+        try:
+            self.wp.PUBLIC_JOBS["linux-simd"] = ("ubuntu-24.04", ["changes"], "needs.changes.outputs.has_linux == 'true'")
+            self.assertTrue(self.wp.policy_problems())
+        finally:
+            self.wp.PUBLIC_JOBS.clear()
+            self.wp.PUBLIC_JOBS.update(jobs)
 
 
 class PrivatePolicyTests(unittest.TestCase):

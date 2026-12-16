@@ -26,6 +26,8 @@ __pycache__/
 # Spec 037: iOS assets from scripts/ios/prepare-assets.sh and the generated Xcode project
 iOS/Vendor/
 iOS/*.xcodeproj/
+# Spec 019 G42: the project scripts/ci-ios-sim.sh generates from the CI-only overlay
+scripts/ci-ios-sim/*.xcodeproj/
 *.xcframework/
 *.xcarchive/
 *.ipa

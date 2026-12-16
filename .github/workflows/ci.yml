@@ -17,6 +17,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       needs_swift: ${{ steps.filter.outputs.needs_swift }}
+      has_linux: ${{ steps.linux.outputs.has_linux }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,6 +43,12 @@ jobs:
           fi
           printf '%s\n' "${files:-}"
           echo "needs_swift=$needs_swift" | tee -a "$GITHUB_OUTPUT"
+      # Spec 019 G36: the public Linux jobs light up once linux/ is on main.
+      - id: linux
+        run: |
+          out=$(python3 -I scripts/ci_matrix.py has-linux)
+          case $out in has_linux=true|has_linux=false) ;; *) echo "has-linux: unexpected output" >&2; exit 1 ;; esac
+          echo "$out" | tee -a "$GITHUB_OUTPUT"
   site-checks:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -52,12 +59,13 @@ jobs:
       - name: Release consistency
         run: python3 scripts/check-release-consistency.py
       - name: Workflow policy (Spec 019 Behavior 14)
-        run: python3 -I scripts/workflow_policy.py
+        run: python3 -I scripts/workflow_policy.py  # also parses every workflow with Ruby's standard YAML parser
       - name: Leak gate and workflow policy unit tests (Spec 019)
         run: |
           python3 -I scripts/test_workflow_policy.py
           python3 -I scripts/test_public_leak_gate.py
           python3 -I scripts/test_check_release_consistency.py
+          python3 -I scripts/test_ci_matrix.py
       - name: Site script syntax
         run: node --check site/app.js
   core:
@@ -73,6 +81,11 @@ jobs:
         with:
           persist-credentials: false
       - run: swift --version
+      # Y4 scores through scripts/asr/s2twp.py, which runs with uv; without uv the verdict is UNDERPOWERED_INCONCLUSIVE.
+      # scripts/ci-uv.sh installs one pinned uv release after a SHA-256 check (Spec 019 G38).
+      - name: Pinned uv for scripts/asr/s2twp.py
+        if: github.repository == 'unknowntpo/taipo'
+        run: scripts/ci-uv.sh
       - name: Unit tests
         run: swift test --no-parallel
       - name: Release consistency
@@ -83,12 +96,212 @@ jobs:
         run: swift run taipo-dev render-test-plan --check
       - name: Budgets (M1–M3)
         run: swift run -c release taipo-bench
+      # Spec 019 G37: only the CLI and its resource bundle go to macos-15-compat, public repo only. The upload
+      # follows the pack step directly and lists both files by name (scripts/workflow_policy.py PRODUCERS).
+      - name: Pack CLI for macos-15-compat
+        if: github.repository == 'unknowntpo/taipo'
+        run: |
+          swift build -c release --product taipo
+          bin=$(swift build -c release --show-bin-path)
+          python3 -I scripts/ci_matrix.py pack --out ci-artifacts/macos-cli --name taipo-cli \
+            "$bin/taipo" "$bin/Taipo_TaipoCore.bundle"
+      - name: Upload CLI
+        if: github.repository == 'unknowntpo/taipo'
+        uses: actions/upload-artifact@v4
+        with:
+          name: taipo-cli-macos-arm64
+          path: |
+            ci-artifacts/macos-cli/taipo-cli.tar
+            ci-artifacts/macos-cli/SHA256SUMS
+          retention-days: 1
+          if-no-files-found: error
       # xcodebuild compiles MLX and its Metal shaders (~10 min), so only on demand.
       - name: Build input method bundle
         if: github.event_name == 'workflow_dispatch'
         run: |
           xcodebuild -downloadComponent MetalToolchain
           scripts/install-ime.sh --build
+  # Public cross-device matrix (Spec 019 G36–G40). Public repo only: GitHub-hosted standard runners are free
+  # there. Each job, its runner, needs and condition are fixed in scripts/workflow_policy.py PUBLIC_JOBS.
+  macos-15-compat:
+    needs: [changes, core]
+    if: github.repository == 'unknowntpo/taipo' && needs.changes.outputs.needs_swift == 'true'
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: taipo-cli-macos-arm64
+          path: ci-artifacts/macos-cli
+      - name: Verify and unpack the CLI
+        run: |
+          sw_vers
+          uname -m
+          python3 -I scripts/ci_matrix.py verify ci-artifacts/macos-cli --expect taipo-cli.tar
+          python3 -I scripts/ci_matrix.py unpack ci-artifacts/macos-cli/taipo-cli.tar "$RUNNER_TEMP/cli"
+      - name: Minimum macOS and dylibs
+        run: python3 -I scripts/ci_matrix.py macos-compat --min 14.0 "$RUNNER_TEMP/cli/taipo"
+      - name: Run the CLI without a model
+        run: |
+          cases="$PWD/scripts/ci-fixtures/macos-compat-no-model.json"
+          cd "$(mktemp -d)"
+          "$RUNNER_TEMP/cli/taipo" sim "$cases" --no-model
+  macos-15-build:
+    needs: [changes]
+    if: github.repository == 'unknowntpo/taipo' && needs.changes.outputs.needs_swift == 'true'
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: |
+          test -d "$DEVELOPER_DIR" || { echo "Xcode 26.3 is not on this image" >&2; exit 1; }
+          sw_vers
+          uname -m
+          xcodebuild -version
+          swift --version
+      # Y4 scores through scripts/asr/s2twp.py, which runs with uv; without uv the verdict is UNDERPOWERED_INCONCLUSIVE.
+      # scripts/ci-uv.sh installs one pinned uv release after a SHA-256 check (Spec 019 G38).
+      - name: Pinned uv for scripts/asr/s2twp.py
+        run: scripts/ci-uv.sh
+      - name: Unit tests
+        run: swift test --no-parallel
+  # Spec 019 G42: the iOS unit tests on an iOS Simulator with no model, no signing and no secret. The project comes
+  # from the CI-only overlay scripts/ci-ios-sim/project.yml (SherpaOnnxC link stub, no iOS/Vendor/); XcodeGen is
+  # one pinned release after a SHA-256 check. The run must pass at least one test, fail none and skip only the
+  # model tests (scripts/ci_matrix.py ios-results).
+  ios-sim:
+    needs: [changes]
+    if: github.repository == 'unknowntpo/taipo' && needs.changes.outputs.needs_swift == 'true'
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+      - name: Pinned XcodeGen
+        run: scripts/ci-xcodegen.sh
+      - name: iOS unit tests on a simulator without models
+        run: scripts/ci-ios-sim.sh
+  linux-simd:
+    needs: [changes]
+    if: github.repository == 'unknowntpo/taipo' && needs.changes.outputs.has_linux == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Kernel tests in three processes (auto, no VNNI, scalar)
+        working-directory: linux/rust
+        run: |
+          python3 -I ../../scripts/ci_matrix.py simd --mode auto -- cargo test --locked -- --show-output
+          python3 -I ../../scripts/ci_matrix.py simd --mode no-vnni -- cargo test --locked -- --show-output
+          python3 -I ../../scripts/ci_matrix.py simd --mode scalar -- cargo test --locked -- --show-output
+  linux-deb-2204:
+    needs: [changes]
+    if: github.repository == 'unknowntpo/taipo' && needs.changes.outputs.has_linux == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build both packages in Ubuntu 22.04 (glibc 2.35)
+        env:
+          IMAGE: ubuntu:22.04@sha256:a0b716734eb8e9685ff19798fd8a66c14d38b58ecc58a297e15adf5e10af012d
+        run: |
+          docker run --rm -v "$PWD:/src:ro" -v "$RUNNER_TEMP/out:/out" "$IMAGE" sh -euc '
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -q
+            apt-get install -y -q --no-install-recommends ca-certificates curl build-essential pkg-config git \
+              libibus-1.0-dev libglib2.0-dev libfcitx5core-dev libfcitx5utils-dev libfcitx5config-dev
+            curl -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal
+            . "$HOME/.cargo/env"
+            cp -r /src /build
+            cd /build
+            linux/packaging/build-native.sh /tmp/native
+            TAIPO_NATIVE_DIR=/tmp/native linux/packaging/build-deb.sh /tmp/debs
+            TAIPO_NATIVE_DIR=/tmp/native linux/packaging/build-fcitx5-deb.sh /tmp/debs
+            cp /tmp/debs/*.deb /out/'
+      - name: Package list
+        run: |
+          python3 -I scripts/ci_matrix.py sums --out ci-artifacts/debs --from "$RUNNER_TEMP/out" \
+            'taipo-ibus.deb=taipo-ibus_*.deb' 'fcitx5-taipo.deb=fcitx5-taipo_*.deb'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: taipo-debs-2204
+          path: |
+            ci-artifacts/debs/taipo-ibus.deb
+            ci-artifacts/debs/fcitx5-taipo.deb
+            ci-artifacts/debs/SHA256SUMS
+          retention-days: 1
+          if-no-files-found: error
+  linux-install-matrix:
+    needs: [changes, linux-deb-2204]
+    if: github.repository == 'unknowntpo/taipo' && needs.changes.outputs.has_linux == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - ubuntu:22.04@sha256:a0b716734eb8e9685ff19798fd8a66c14d38b58ecc58a297e15adf5e10af012d
+          - ubuntu:24.04@sha256:71ce974fca8456629225ce15108a7d8907a5a24da3afc1d45936d043dbf0d8eb
+          - debian:12@sha256:1d04200c2ece1d4d75a2a6f8e11ebce7d86a2ae28b34bb2c9cbb3ee9f4953e75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: taipo-debs-2204
+          path: ci-artifacts/debs
+      - name: Verify the package list
+        run: python3 -I scripts/ci_matrix.py verify ci-artifacts/debs --expect taipo-ibus.deb --expect fcitx5-taipo.deb
+      - name: Install, glibc limit, ldd and doctor in a clean container
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          docker run --rm -v "$PWD/ci-artifacts/debs:/debs:ro" -v "$PWD/scripts:/scripts:ro" "$IMAGE" sh -euc '
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -q
+            apt-get install -y -q --no-install-recommends binutils python3 /debs/taipo-ibus.deb /debs/fcitx5-taipo.deb
+            python3 -I /scripts/ci_matrix.py elf --max-glibc 2.35 --machine x86_64 --package-file fcitx5-taipo:fcitx5-taipo.so \
+              /usr/lib/taipo/libexec/taipo-ibus-engine /usr/lib/taipo/lib/libtaipo_core.so
+            useradd -m tester
+            su - tester -c "taipo-setup doctor --framework ibus --json > /tmp/doctor.json" || true
+            python3 -I /scripts/ci_matrix.py doctor /tmp/doctor.json'
+  linux-arm64:
+    needs: [changes]
+    if: github.repository == 'unknowntpo/taipo' && needs.changes.outputs.has_linux == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Architecture
+        run: test "$(uname -m)" = aarch64
+      - name: Rust toolchain
+        run: command -v cargo || { curl -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal && echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"; }
+      - name: Rust tests (scalar kernels on aarch64)
+        working-directory: linux/rust
+        run: python3 -I ../../scripts/ci_matrix.py simd --mode auto -- cargo test --locked -- --show-output
+      - name: "Native release build (no .deb: the packaging scripts are amd64 only)"
+        working-directory: linux/rust
+        run: cargo build --release --locked
   public-sync-dry-run:
     # Spec 019 (Behavior 13): a PR that would leak private data fails here, before merge.
     if: github.repository == 'unknowntpo/taipo-private'

@@ -926,3 +926,50 @@ func g35NoDiagnostics() throws {
         }
     }
 }
+
+@Test("G36: the public matrix jobs, runners and conditions are exact; the Linux jobs wait for has_linux")
+func g36PublicMatrixJobs() throws {
+    for (file, testClass) in [("test_ci_matrix.py", "HasLinuxTests"), ("test_ci_matrix.py", "WorkflowAlignmentTests"),
+                              ("test_workflow_policy.py", "PublicMatrixPolicyTests")] {
+        let suite = try pythonSuite(file, testClass)
+        #expect(suite.status == 0, "\(testClass): \(suite.all)")
+    }
+}
+
+@Test("G37: artifacts hold only listed files with an exact SHA-256 list, from the public repo, for one day")
+func g37Artifacts() throws {
+    for (file, testClass) in [("test_ci_matrix.py", "ArtifactTests"), ("test_workflow_policy.py", "PublicMatrixPolicyTests")] {
+        let suite = try pythonSuite(file, testClass)
+        #expect(suite.status == 0, "\(testClass): \(suite.all)")
+    }
+}
+
+@Test("G38: the macOS 26 CLI targets macOS 14 and links only system or relative dylibs")
+func g38MacosCompat() throws {
+    let suite = try pythonSuite("test_ci_matrix.py", "MacosCompatTests")
+    #expect(suite.status == 0, "\(suite.all)")
+}
+
+@Test("G39: Linux packages need at most GLIBC_2.35, load cleanly and report the expected doctor checks")
+func g39LinuxPackages() throws {
+    for testClass in ["ElfTests", "DoctorTests"] {
+        let suite = try pythonSuite("test_ci_matrix.py", testClass)
+        #expect(suite.status == 0, "\(testClass): \(suite.all)")
+    }
+}
+
+@Test("G40: the three SIMD processes get exactly their variables and must run both kernel tests")
+func g40SimdProcesses() throws {
+    let suite = try pythonSuite("test_ci_matrix.py", "SimdTests")
+    #expect(suite.status == 0, "\(suite.all)")
+}
+
+@Test("G42: ios-sim picks an available iPhone, passes only with real passing tests and model-only skips, and stays public")
+func g42IosSimulator() throws {
+    for (file, testClass) in [("test_ci_matrix.py", "IosSimulatorTests"), ("test_ci_matrix.py", "IosResultsTests"),
+                              ("test_ci_matrix.py", "IosOverlayTests"), ("test_ci_matrix.py", "WorkflowAlignmentTests"),
+                              ("test_workflow_policy.py", "PublicMatrixPolicyTests")] {
+        let suite = try pythonSuite(file, testClass)
+        #expect(suite.status == 0, "\(testClass): \(suite.all)")
+    }
+}

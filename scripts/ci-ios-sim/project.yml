@@ -1,0 +1,36 @@
+# Spec 019 G42: CI-only XcodeGen overlay for the public ios-sim job (scripts/ci-ios-sim.sh). It includes the
+# shipping spec iOS/project.yml unchanged and replaces only what needs iOS/Vendor/ (never present in CI):
+#   - the app's SherpaOnnxC.xcframework -> the CI-only link stub target SherpaOnnxC (stub/, every create = NULL);
+#   - the Key2Text v4 model folder of TaipoKey2TextCoreML and the UI-test model and corpus folders -> dropped.
+# Every other dependency is the shipping list, in order (scripts/test_ci_matrix.py checks both lists).
+# Releases never use this file: scripts/ios/upload-testflight.sh generates from iOS/project.yml.
+include:
+  - path: ../../iOS/project.yml
+    relativePaths: true
+targetTemplates:
+  VoiceApp:
+    dependencies:REPLACE:
+      - target: TaipoCore
+      - target: TaipoVoiceHelperProtocol
+      - target: TaipoKey2Text
+      - target: TaipoKey2TextCoreML
+      - target: TaipoIME
+      - target: TaipoVoiceIPC
+      - target: TaipoOpenCC
+      - target: TaipoIOSShared
+      - target: SherpaOnnxC
+        embed: true
+targets:
+  SherpaOnnxC:
+    templates: [KitFramework]
+    sources:
+      - path: stub/SherpaOnnxCStub.c
+      - path: stub/SherpaOnnxC.h
+        headerVisibility: public
+  TaipoKey2TextCoreML:
+    sources:REPLACE:
+      - path: ../../Sources/TaipoKey2TextCoreML
+      - path: ../../iOS/Shims/BundleModule.swift
+  TaipoUITestApp:
+    sources:REPLACE:
+      - path: ../../iOS/TestSupport

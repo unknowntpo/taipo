@@ -368,6 +368,7 @@ final class IOSTouchProfilingTests: XCTestCase {
     /// candidate insertion can never select a shifted wrong chip.
     @MainActor
     func testCandidateSelectOrderingAndSnapshotTextResolution_Issue52() throws {
+        _ = try requireBundledKey2TextV4()
         let suite = "com.unknowntpo.taipo.ios.test.issue52.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
