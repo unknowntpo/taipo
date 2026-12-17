@@ -178,6 +178,22 @@ pub extern "C" fn taipo_core_preedit(c: *mut Core) -> *mut c_char {
     core(c).map(|x| out(x.composer.ui.preedit.clone())).unwrap_or(std::ptr::null_mut())
 }
 
+/// Review mode: the focused segment or character in the preedit, as char (code point) offsets
+/// [*start, *end). Returns 1 and fills both when there is a focus, else 0 (pointers untouched).
+#[no_mangle]
+pub extern "C" fn taipo_core_preedit_focus(c: *mut Core, start: *mut u32, end: *mut u32) -> i32 {
+    let Some((a, b)) = core(c).and_then(|x| x.composer.ui.focus) else { return 0 };
+    if start.is_null() || end.is_null() {
+        return 0;
+    }
+    // SAFETY: the adapter passes two valid u32 out-pointers.
+    unsafe {
+        *start = a as u32;
+        *end = b as u32;
+    }
+    1
+}
+
 #[no_mangle]
 pub extern "C" fn taipo_core_aux(c: *mut Core) -> *mut c_char {
     core(c).map(|x| out(x.composer.ui.aux.clone())).unwrap_or(std::ptr::null_mut())

@@ -1,6 +1,6 @@
 {
  "version": 1,
- "doc": "Composer contract shared by the Python composer, the Rust core (C ABI), the IBus and Fcitx5 adapters. Steps run against a fake model: `table` answers Beam=4 requests, `sync` answers the 200 ms Greedy fallback; ['flush'] fires pending timers (150 ms pause, voice hold).",
+ "doc": "Composer contract shared by the Python composer, the Rust core (C ABI), the IBus and Fcitx5 adapters. Steps run against a fake model: `table` answers Beam=4 requests, `sync` answers the 200 ms Greedy fallback; ['flush'] fires pending timers (150 ms pause, voice hold). A case with \"impls\" runs only on those implementations: the review / selection mode (focus, retype, Vim keys, -/= paging) is native only (\"rust\"), and the Python fallback engine keeps Left/Right paging (\"python\").",
  "env": {
   "table": {
    "su3cl3": [
@@ -62,9 +62,10 @@
    ]
   },
   "sync": {
-   "su3cl3": "你好"
+   "su3cl3": "你好",
+   "su3cl3ji3": "你好我"
   },
-  "lexicon": "ji3\t我\t900\nji3\t握\t50\nji3\t婐\t0\nji3\t捰\t1\nji3cl3\t我好\t3\nji \t窩\t72\n"
+  "lexicon": "ji3\t我\t900\nji3\t握\t50\nji3\t婐\t0\nji3\t捰\t1\nji3cl3\t我好\t3\nji \t窩\t72\nsu3\t你\t900\nsu3\t妳\t300\nsu3\t擬\t100\nsu3\t尼\t10\ncl3\t好\t900\ncl3\t郝\t10\nm/4\t用\t500\n5j; \t裝\t500\nwl4\t套\t500\nru04\t件\t500\n"
  },
  "cases": [
   {
@@ -283,7 +284,7 @@
   },
   {
    "name": "red_line_b_enter_on_bare_ascii_row",
-   "doc": "ADR-005: Enter never learns a bare single ASCII token",
+   "doc": "ADR-005: Enter never learns a bare single ASCII token. Python fallback engine: model order (re, rex).",
    "steps": [
     [
      "type",
@@ -320,6 +321,53 @@
       "dict_len": 0
      }
     ]
+   ],
+   "impls": [
+    "python"
+   ]
+  },
+  {
+   "name": "red_line_b_enter_on_bare_ascii_row_typed_first",
+   "impls": [
+    "rust"
+   ],
+   "doc": "ADR-005: Enter never learns a bare single ASCII token. Native engines keep the typed initial-consonant token rex #1 (Item #232 PD-02 owner ruling, macOS Safeguard 3), so the second row is the model's re.",
+   "steps": [
+    [
+     "type",
+     "rex"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Down"
+    ],
+    [
+     "key",
+     "Down"
+    ],
+    [
+     "expect",
+     {
+      "cursor_item": "re"
+     }
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "re"
+      ],
+      "dict_len": 0
+     }
+    ]
    ]
   },
   {
@@ -348,7 +396,7 @@
   },
   {
    "name": "red_line_b_explicit_digit_pick_learns",
-   "doc": "",
+   "doc": "Python fallback engine: model order (re, rex), so row 2 is rex.",
    "steps": [
     [
      "type",
@@ -375,6 +423,46 @@
       ],
       "learned": {
        "rex": "rex"
+      }
+     }
+    ]
+   ],
+   "impls": [
+    "python"
+   ]
+  },
+  {
+   "name": "red_line_b_explicit_digit_pick_learns_typed_first",
+   "impls": [
+    "rust"
+   ],
+   "doc": "An explicit digit pick of a bare ASCII row still learns. Native engines keep the typed token rex #1 (Item #232 PD-02 owner ruling), so row 2 is the model's re.",
+   "steps": [
+    [
+     "type",
+     "rex"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Tab",
+     null
+    ],
+    [
+     "key",
+     "2",
+     "2"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "re"
+      ],
+      "learned": {
+       "rex": "re"
       }
      }
     ]
@@ -584,6 +672,11 @@
      "flush"
     ],
     [
+     "key",
+     "Down",
+     null
+    ],
+    [
      "select",
      1
     ],
@@ -784,7 +877,7 @@
   },
   {
    "name": "paging_page_relative_digit",
-   "doc": "",
+   "doc": "Python fallback engine: Right pages the open list. The native engines page with = (paging_equal_minus_page_relative_digit).",
    "steps": [
     [
      "type",
@@ -827,6 +920,9 @@
       ]
      }
     ]
+   ],
+   "impls": [
+    "python"
    ]
   },
   {
@@ -881,6 +977,1727 @@
      "expect",
      {
       "cursor": 5
+     }
+    ]
+   ]
+  },
+  {
+   "name": "paging_equal_minus_page_relative_digit",
+   "impls": [
+    "rust"
+   ],
+   "doc": "macOS ReviewSettings parity: -/= page the open list, freeing Left/Right for cursor moves; digits stay page-relative. The typed initial-consonant token abc is row 1 (Item #232 PD-02 owner ruling), so page 2 row 3 is 候選10.",
+   "steps": [
+    [
+     "type",
+     "abc"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "key",
+     "equal",
+     "="
+    ],
+    [
+     "expect",
+     {
+      "cursor": 9
+     }
+    ],
+    [
+     "key",
+     "minus",
+     "-"
+    ],
+    [
+     "expect",
+     {
+      "cursor": 0
+     }
+    ],
+    [
+     "key",
+     "minus",
+     "-"
+    ],
+    [
+     "expect",
+     {
+      "cursor": 18
+     }
+    ],
+    [
+     "key",
+     "equal",
+     "="
+    ],
+    [
+     "expect",
+     {
+      "cursor": 0
+     }
+    ],
+    [
+     "key",
+     "equal",
+     "="
+    ],
+    [
+     "key",
+     "3",
+     "3"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "候選10"
+      ]
+     }
+    ]
+   ]
+  },
+  {
+   "name": "review_arrows_noop_when_keys_do_not_align",
+   "impls": [
+    "rust"
+   ],
+   "doc": "Left/Right on a sentence the keys cannot be aligned to (no tone keys): consumed, the list stays.",
+   "steps": [
+    [
+     "type",
+     "abc"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "key",
+     "Right",
+     null
+    ],
+    [
+     "expect",
+     {
+      "handled": true,
+      "cursor": 0,
+      "visible": true,
+      "focus": null
+     }
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "expect",
+     {
+      "handled": true,
+      "cursor": 0,
+      "focus": null
+     }
+    ]
+   ]
+  },
+  {
+   "name": "review_left_focus_down_homophones_drill_and_edit",
+   "impls": [
+    "rust"
+   ],
+   "doc": "Left focuses the last segment; Down opens it with every exact single-syllable homophone; Left with the list open walks to the previous character (keeping the highlighted 郝); = and - page; a digit replaces only the focused character; Enter commits the edited sentence and learns it.",
+   "steps": [
+    [
+     "set",
+     "page_size",
+     2
+    ],
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "expect",
+     {
+      "pre": "你好",
+      "focus": null
+     }
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "expect",
+     {
+      "pre": "你好",
+      "focus": [
+       1,
+       2
+      ],
+      "visible": false
+     }
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "expect",
+     {
+      "items": [
+       "好",
+       "郝"
+      ],
+      "cursor": 0,
+      "visible": true,
+      "focus": [
+       1,
+       2
+      ]
+     }
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "expect",
+     {
+      "pre": "你郝",
+      "cursor": 1
+     }
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "expect",
+     {
+      "pre": "你郝",
+      "focus": [
+       0,
+       1
+      ],
+      "items": [
+       "你",
+       "妳",
+       "擬",
+       "尼"
+      ],
+      "cursor": 0,
+      "visible": true
+     }
+    ],
+    [
+     "key",
+     "equal",
+     "="
+    ],
+    [
+     "expect",
+     {
+      "cursor": 2,
+      "pre": "擬郝"
+     }
+    ],
+    [
+     "key",
+     "minus",
+     "-"
+    ],
+    [
+     "expect",
+     {
+      "cursor": 0,
+      "pre": "你郝"
+     }
+    ],
+    [
+     "key",
+     "2",
+     "2"
+    ],
+    [
+     "expect",
+     {
+      "pre": "妳郝",
+      "focus": [
+       0,
+       1
+      ],
+      "visible": false,
+      "commits": []
+     }
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "妳郝"
+      ],
+      "keys": "",
+      "focus": null,
+      "learned": {
+       "su3cl3": "妳郝"
+      }
+     }
+    ]
+   ]
+  },
+  {
+   "name": "review_escape_reverts_preview_space_confirms_right_exits",
+   "impls": [
+    "rust"
+   ],
+   "doc": "Esc closes the focused list and drops the highlighted row; Space confirms it; Right past the last segment leaves review and keeps the edit.",
+   "steps": [
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "expect",
+     {
+      "pre": "你郝"
+     }
+    ],
+    [
+     "key",
+     "Escape",
+     null
+    ],
+    [
+     "expect",
+     {
+      "pre": "你好",
+      "focus": [
+       1,
+       2
+      ],
+      "visible": false
+     }
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "key",
+     "space",
+     " "
+    ],
+    [
+     "expect",
+     {
+      "pre": "你郝",
+      "focus": [
+       1,
+       2
+      ],
+      "visible": false,
+      "commits": []
+     }
+    ],
+    [
+     "key",
+     "Right",
+     null
+    ],
+    [
+     "expect",
+     {
+      "pre": "你郝",
+      "focus": null
+     }
+    ],
+    [
+     "key",
+     "Escape",
+     null
+    ],
+    [
+     "expect",
+     {
+      "keys": "",
+      "commits": []
+     }
+    ]
+   ]
+  },
+  {
+   "name": "review_click_replaces_only_focused_char",
+   "impls": [
+    "rust"
+   ],
+   "doc": "A panel click on a focused list replaces that character and keeps composing.",
+   "steps": [
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "expect",
+     {
+      "focus": [
+       0,
+       1
+      ]
+     }
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "select",
+     3
+    ],
+    [
+     "expect",
+     {
+      "handled": true,
+      "pre": "尼好",
+      "commits": [],
+      "visible": false
+     }
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "尼好"
+      ]
+     }
+    ]
+   ]
+  },
+  {
+   "name": "review_backspace_retypes_slot_in_place",
+   "impls": [
+    "rust"
+   ],
+   "doc": "Backspace on a focused character retypes it in place; Esc cancels the retype; a finished retype re-embeds the new character and keeps the rest of the sentence.",
+   "steps": [
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "BackSpace",
+     null
+    ],
+    [
+     "expect",
+     {
+      "pre": "你",
+      "focus": [
+       1,
+       1
+      ]
+     }
+    ],
+    [
+     "type",
+     "ji3"
+    ],
+    [
+     "expect",
+     {
+      "pre": "你ji3",
+      "focus": [
+       1,
+       4
+      ],
+      "keys": "su3cl3"
+     }
+    ],
+    [
+     "key",
+     "Escape",
+     null
+    ],
+    [
+     "expect",
+     {
+      "pre": "你好",
+      "focus": [
+       1,
+       2
+      ]
+     }
+    ],
+    [
+     "key",
+     "BackSpace",
+     null
+    ],
+    [
+     "type",
+     "ji3"
+    ],
+    [
+     "key",
+     "space",
+     " "
+    ],
+    [
+     "expect",
+     {
+      "pre": "你我",
+      "focus": [
+       1,
+       2
+      ],
+      "keys": "su3ji3",
+      "visible": false
+     }
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "expect",
+     {
+      "items_prefix": [
+       "我",
+       "握"
+      ],
+      "visible": true
+     }
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你我"
+      ],
+      "keys": ""
+     }
+    ]
+   ]
+  },
+  {
+   "name": "review_retype_then_late_reply_for_old_keys_dropped",
+   "impls": [
+    "rust"
+   ],
+   "doc": "After a retype the keys and generation changed, so a late model reply for the old keys is ignored.",
+   "steps": [
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "mark"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "BackSpace",
+     null
+    ],
+    [
+     "type",
+     "ji3"
+    ],
+    [
+     "key",
+     "space",
+     " "
+    ],
+    [
+     "inject",
+     "marked",
+     "su3cl3",
+     [
+      "錯誤"
+     ]
+    ],
+    [
+     "expect",
+     {
+      "pre": "你我",
+      "keys": "su3ji3"
+     }
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你我"
+      ]
+     }
+    ]
+   ]
+  },
+  {
+   "name": "review_lock_survives_more_typing",
+   "impls": [
+    "rust"
+   ],
+   "doc": "An edit is locked by its keys: typing on re-applies it to the next sentence where the same keys align.",
+   "steps": [
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "key",
+     "space",
+     " "
+    ],
+    [
+     "key",
+     "Right",
+     null
+    ],
+    [
+     "expect",
+     {
+      "pre": "你郝",
+      "focus": null
+     }
+    ],
+    [
+     "type",
+     "ji3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "inject",
+     "current",
+     "su3cl3ji3",
+     [
+      "你好我",
+      "妳好我"
+     ]
+    ],
+    [
+     "expect",
+     {
+      "pre": "你郝我"
+     }
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你郝我"
+      ]
+     }
+    ]
+   ]
+  },
+  {
+   "name": "review_fast_enter_keeps_confirmed_edit",
+   "impls": [
+    "rust"
+   ],
+   "doc": "A confirmed edit survives fast Enter: typing on and pressing Enter before the next sentence arrives commits the greedy sentence with the edit applied where the keys align.",
+   "steps": [
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "key",
+     "space",
+     " "
+    ],
+    [
+     "key",
+     "Right",
+     null
+    ],
+    [
+     "expect",
+     {
+      "pre": "你郝",
+      "focus": null
+     }
+    ],
+    [
+     "type",
+     "ji3"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你郝我"
+      ]
+     }
+    ]
+   ]
+  },
+  {
+   "name": "review_list_after_right_keeps_edit",
+   "impls": [
+    "rust"
+   ],
+   "doc": "Reopening the sentence list after leaving review shows and commits the rows with the confirmed edit, not the unedited sentence.",
+   "steps": [
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "key",
+     "space",
+     " "
+    ],
+    [
+     "key",
+     "Right",
+     null
+    ],
+    [
+     "expect",
+     {
+      "pre": "你郝",
+      "focus": null
+     }
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "expect",
+     {
+      "pre": "你郝",
+      "cursor_item": "你郝",
+      "visible": true
+     }
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你郝"
+      ]
+     }
+    ]
+   ]
+  },
+  {
+   "name": "debug_log_omits_retyped_dictionary_piece",
+   "impls": [
+    "rust"
+   ],
+   "doc": "TAIPO_LOG_TEXT=1 never logs a commit whose retyped piece came from the personal dictionary.",
+   "steps": [
+    [
+     "env",
+     "TAIPO_LOG_TEXT",
+     "1"
+    ],
+    [
+     "record",
+     "ji3",
+     "婐"
+    ],
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "BackSpace",
+     null
+    ],
+    [
+     "type",
+     "ji3"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你婐"
+      ],
+      "log_last_has_text": false,
+      "log_absent": [
+       "婐",
+       "su3ji3"
+      ]
+     }
+    ],
+    [
+     "env",
+     "TAIPO_LOG_TEXT",
+     null
+    ]
+   ]
+  },
+  {
+   "name": "debug_log_omits_learned_segment_pick",
+   "impls": [
+    "rust"
+   ],
+   "doc": "TAIPO_LOG_TEXT=1 never logs a commit with a segment picked from the personal dictionary, even when the sentence is too long to be learned itself.",
+   "steps": [
+    [
+     "env",
+     "TAIPO_LOG_TEXT",
+     "1"
+    ],
+    [
+     "record",
+     "ru04",
+     "鍵"
+    ],
+    [
+     "type",
+     "ji3m/4 npm 5j; wl4ru04"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "expect",
+     {
+      "pre": "我用 npm 裝套鍵"
+     }
+    ],
+    [
+     "key",
+     "space",
+     " "
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "我用 npm 裝套鍵"
+      ],
+      "log_last_has_text": false,
+      "log_absent": [
+       "鍵"
+      ]
+     }
+    ],
+    [
+     "env",
+     "TAIPO_LOG_TEXT",
+     null
+    ]
+   ]
+  },
+  {
+   "name": "debug_log_omits_retype_inside_learned_sentence",
+   "impls": [
+    "rust"
+   ],
+   "doc": "TAIPO_LOG_TEXT=1: a sentence that came from the personal dictionary stays omitted after one of its characters is retyped (the rest of the learned sentence is kept, the keys change).",
+   "steps": [
+    [
+     "env",
+     "TAIPO_LOG_TEXT",
+     "1"
+    ],
+    [
+     "type",
+     "su3cl3ji3"
+    ],
+    [
+     "inject",
+     "current",
+     "su3cl3ji3",
+     [
+      "你好我",
+      "妳郝我"
+     ]
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "key",
+     "2",
+     "2"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "妳郝我"
+      ],
+      "learned": {
+       "su3cl3ji3": "妳郝我"
+      }
+     }
+    ],
+    [
+     "type",
+     "su3cl3ji3"
+    ],
+    [
+     "inject",
+     "current",
+     "su3cl3ji3",
+     [
+      "你好我"
+     ]
+    ],
+    [
+     "expect",
+     {
+      "pre": "妳郝我"
+     }
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "BackSpace",
+     null
+    ],
+    [
+     "type",
+     "cl3"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "妳郝我",
+       "妳郝好"
+      ],
+      "log_last_has_text": false,
+      "log_absent": [
+       "su3cl3cl3",
+       "妳郝好"
+      ]
+     }
+    ],
+    [
+     "env",
+     "TAIPO_LOG_TEXT",
+     null
+    ]
+   ]
+  },
+  {
+   "name": "review_list_rows_deduplicated_after_locks",
+   "impls": [
+    "rust"
+   ],
+   "doc": "Sentence rows that become equal once the locks apply are shown once; committing that row is not a change from the top sentence, so nothing is learned.",
+   "steps": [
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "key",
+     "space",
+     " "
+    ],
+    [
+     "key",
+     "Right",
+     null
+    ],
+    [
+     "expect",
+     {
+      "pre": "你郝",
+      "focus": null
+     }
+    ],
+    [
+     "type",
+     "ji3"
+    ],
+    [
+     "inject",
+     "current",
+     "su3cl3ji3",
+     [
+      "你郝我",
+      "你好我"
+     ]
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "expect",
+     {
+      "items": [
+       "你郝我",
+       "su3cl3ji3"
+      ],
+      "cursor": 0,
+      "visible": true
+     }
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "expect",
+     {
+      "cursor_item": "su3cl3ji3"
+     }
+    ],
+    [
+     "key",
+     "Up",
+     null
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你郝我"
+      ],
+      "learned": {
+       "su3cl3ji3": null
+      }
+     }
+    ]
+   ]
+  },
+  {
+   "name": "click_on_hidden_list_keeps_retype",
+   "impls": [
+    "rust"
+   ],
+   "doc": "A candidate click while no sentence list is shown (here: retyping in review) does nothing; the retype goes on.",
+   "steps": [
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "BackSpace",
+     null
+    ],
+    [
+     "type",
+     "ji3"
+    ],
+    [
+     "select",
+     1
+    ],
+    [
+     "expect",
+     {
+      "handled": false,
+      "commits": []
+     }
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你我"
+      ],
+      "learned": {
+       "su3cl3": null
+      }
+     }
+    ]
+   ]
+  },
+  {
+   "name": "review_cached_preedit_keeps_edit",
+   "impls": [
+    "rust"
+   ],
+   "doc": "Typing a key and erasing it again shows the cached sentence with the confirmed edit at once, before the pause timer.",
+   "steps": [
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "key",
+     "space",
+     " "
+    ],
+    [
+     "key",
+     "Right",
+     null
+    ],
+    [
+     "expect",
+     {
+      "pre": "你郝",
+      "focus": null
+     }
+    ],
+    [
+     "type",
+     "j"
+    ],
+    [
+     "key",
+     "BackSpace",
+     null
+    ],
+    [
+     "expect",
+     {
+      "pre": "你郝"
+     }
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你郝"
+      ]
+     }
+    ]
+   ]
+  },
+  {
+   "name": "review_typing_leaves_focus_and_keeps_edit",
+   "impls": [
+    "rust"
+   ],
+   "doc": "Without Vim keys, a printable key in review leaves the focus and composes (h is a Zhuyin key).",
+   "steps": [
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "key",
+     "h",
+     "h"
+    ],
+    [
+     "expect",
+     {
+      "keys": "su3cl3h",
+      "focus": null,
+      "visible": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "review_mixed_sentence_aligns_around_english",
+   "impls": [
+    "rust"
+   ],
+   "doc": "Mixed Chinese + English keys: the English run is one opaque slot, so Left walks only the Chinese characters.",
+   "steps": [
+    [
+     "type",
+     "ji3m/4 npm 5j; wl4ru04"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "expect",
+     {
+      "pre": "我用 npm 裝套件"
+     }
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "expect",
+     {
+      "focus": [
+       9,
+       10
+      ]
+     }
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "expect",
+     {
+      "focus": [
+       7,
+       8
+      ]
+     }
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "expect",
+     {
+      "focus": [
+       1,
+       2
+      ]
+     }
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "expect",
+     {
+      "items_prefix": [
+       "用"
+      ]
+     }
+    ]
+   ]
+  },
+  {
+   "name": "vim_keys_type_normally_outside_review",
+   "impls": [
+    "rust"
+   ],
+   "doc": "vim_mode never takes h/j/k/l while typing: they are Zhuyin keys until review starts.",
+   "steps": [
+    [
+     "set",
+     "vim_mode",
+     true
+    ],
+    [
+     "type",
+     "hk4g4"
+    ],
+    [
+     "expect",
+     {
+      "keys": "hk4g4"
+     }
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "測試"
+      ]
+     }
+    ]
+   ]
+  },
+  {
+   "name": "vim_mode_hjkl_tab_space_in_review",
+   "impls": [
+    "rust"
+   ],
+   "doc": "macOS 改字模式啟用 Vim 鍵位: with a list open or a focus, Tab jumps to the next ambiguous segment, h/l move, j/k open and step the list, Space commits.",
+   "steps": [
+    [
+     "set",
+     "vim_mode",
+     true
+    ],
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Tab",
+     null
+    ],
+    [
+     "expect",
+     {
+      "visible": true,
+      "cursor": 0,
+      "focus": null
+     }
+    ],
+    [
+     "key",
+     "Tab",
+     null
+    ],
+    [
+     "expect",
+     {
+      "focus": [
+       0,
+       1
+      ],
+      "visible": false
+     }
+    ],
+    [
+     "key",
+     "l",
+     "l"
+    ],
+    [
+     "expect",
+     {
+      "focus": [
+       1,
+       2
+      ]
+     }
+    ],
+    [
+     "key",
+     "h",
+     "h"
+    ],
+    [
+     "expect",
+     {
+      "focus": [
+       0,
+       1
+      ]
+     }
+    ],
+    [
+     "key",
+     "j",
+     "j"
+    ],
+    [
+     "expect",
+     {
+      "items": [
+       "你",
+       "妳",
+       "擬",
+       "尼"
+      ],
+      "visible": true
+     }
+    ],
+    [
+     "key",
+     "j",
+     "j"
+    ],
+    [
+     "expect",
+     {
+      "pre": "妳好"
+     }
+    ],
+    [
+     "key",
+     "k",
+     "k"
+    ],
+    [
+     "expect",
+     {
+      "pre": "你好"
+     }
+    ],
+    [
+     "key",
+     "j",
+     "j"
+    ],
+    [
+     "key",
+     "Tab",
+     null
+    ],
+    [
+     "expect",
+     {
+      "focus": [
+       0,
+       1
+      ],
+      "visible": false,
+      "pre": "妳好"
+     }
+    ],
+    [
+     "key",
+     "l",
+     "l"
+    ],
+    [
+     "key",
+     "j",
+     "j"
+    ],
+    [
+     "key",
+     "j",
+     "j"
+    ],
+    [
+     "expect",
+     {
+      "pre": "妳郝"
+     }
+    ],
+    [
+     "key",
+     "space",
+     " "
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "妳郝"
+      ],
+      "keys": ""
+     }
+    ]
+   ]
+  },
+  {
+   "name": "vim_mode_off_by_default_h_types",
+   "impls": [
+    "rust"
+   ],
+   "doc": "Vim keys are off by default: h in review composes.",
+   "steps": [
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Tab",
+     null
+    ],
+    [
+     "key",
+     "h",
+     "h"
+    ],
+    [
+     "expect",
+     {
+      "keys": "su3cl3h"
      }
     ]
    ]
@@ -1175,7 +2992,7 @@
   },
   {
    "name": "url_fast_enter_without_model",
-   "doc": "",
+   "doc": "Python fallback engine: = is an ordinary key, so the whole URL commits.",
    "steps": [
     [
      "type",
@@ -1193,6 +3010,77 @@
        "https://example.com/a?b=1"
       ],
       "model_calls": []
+     }
+    ]
+   ],
+   "impls": [
+    "python"
+   ]
+  },
+  {
+   "name": "url_fast_enter_without_model_native",
+   "impls": [
+    "rust"
+   ],
+   "doc": "Fast Enter on a URL commits it verbatim without a model call. Native engines: = commits the shown text and passes = to the app (Item #232 PD-05 owner ruling, macOS parity), so a URL with = is committed in two parts; this URL has none.",
+   "steps": [
+    [
+     "type",
+     "https://example.com/a?b"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "https://example.com/a?b"
+      ],
+      "model_calls": []
+     }
+    ]
+   ]
+  },
+  {
+   "name": "equal_commits_shown_and_passes",
+   "impls": [
+    "rust"
+   ],
+   "doc": "Item #232 PD-05/PD-27 owner ruling (macOS parity): = while composing commits the shown text without learning and passes = to the app; with nothing composing it passes.",
+   "steps": [
+    [
+     "type",
+     "https://example.com/a?b"
+    ],
+    [
+     "key",
+     "equal",
+     "="
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "https://example.com/a?b"
+      ],
+      "handled": false,
+      "keys": "",
+      "dict_len": 0
+     }
+    ],
+    [
+     "key",
+     "equal",
+     "="
+    ],
+    [
+     "expect",
+     {
+      "handled": false,
+      "keys": ""
      }
     ]
    ]

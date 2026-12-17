@@ -165,7 +165,8 @@ struct CursorWordMatchTests {
         #expect(decoder.listPersonalEntries().contains { $0.keys == "g4283" && $0.text == "試打" },
                 "retype overlap correction must learn g4283 -> 試打: \(decoder.listPersonalEntries())")
 
-        // 2. Secure Input Red Line A: identical flow with Secure Input ON commits cleanly but NEVER learns!
+        // 2. Secure Input Red Line A (Item #232 PD-04 owner ruling): with Secure Input ON every key
+        //    passes through to the app, so nothing composes, nothing commits and nothing is learned.
         let secureFlag = CwmBoolFlag(true)
         let (secSession, secDecoder, secDir) = try makeCwmSession(
             wholeSentence: true,
@@ -175,20 +176,10 @@ struct CursorWordMatchTests {
         )
         defer { try? FileManager.default.removeItem(at: secDir) }
 
-        for key in parseKeys("give{Space}me{Space}g4283") { _ = secSession.handle(key) }
-        _ = secSession.insertGenerated(["give me 是打"], ifBuffer: secSession.buffer)
-        _ = secSession.handle(.left)
-        while let c = secSession.segmentCursor, secSession.segmentTexts[c] != "是" {
-            let prev = c
-            _ = secSession.handle(.left)
-            if secSession.segmentCursor == prev { break }
+        for key in parseKeys("give{Space}me{Space}g4283{Left}{BS}g4283{Down}{Enter}") {
+            #expect(secSession.handle(key) == Response(consumed: false, commit: nil))
         }
-        try #require(secSession.segmentCursor.map { secSession.segmentTexts[$0] } == "是")
-        _ = secSession.handle(.backspace)
-        for key in parseKeys("g4283") { _ = secSession.handle(key) }
-        let secShidaIdx = try #require(secSession.displayCandidates.firstIndex(of: "試打"))
-        for _ in 0 ... secShidaIdx { _ = secSession.handle(.down) }  // 1st ↓ opens the list (Spec 014 v0.1.3)
-        #expect(secSession.handle(.enter) == Response(consumed: true, commit: "give me 試打"))
+        #expect(secSession.buffer.isEmpty && !secSession.isRetyping)
         #expect(secDecoder.listPersonalEntries().isEmpty, "Secure Input must block learning on retype suffix overlap")
 
         // 3. Real bundled zh.tsv lexicon: 是場 (g4 + t;3) -> Backspace 是 -> type g4t;3 (市場) -> 市場 (NOT 市場場)!
@@ -298,15 +289,13 @@ struct CursorWordMatchTests {
         let secPinFlag = CwmBoolFlag(true)
         let (s4, d4, dir4) = try makeCwmSession(wholeSentence: true, learning: true, secure: secPinFlag, lexicon: sharedLexicon.get())
         defer { try? FileManager.default.removeItem(at: dir4) }
-        for key in parseKeys("g4283") { _ = s4.handle(key) }
-        _ = s4.handle(.left)
-        _ = s4.handle(.left)
-        _ = s4.handle(.backspace)
-        for key in parseKeys("hk4g4") { _ = s4.handle(key) }
+        // Item #232 PD-04: under Secure Input the keys pass through; there is no retype slot to pick in.
+        for key in parseKeys("g4283{Left}{Left}{BS}hk4g4") {
+            #expect(s4.handle(key) == Response(consumed: false, commit: nil))
+        }
         #expect(s4.select(1) == nil)
-        #expect(s4.markedText == "試打")
-        #expect(s4.buffer == "g4283")
-        #expect(s4.handle(.enter) == Response(consumed: true, commit: "試打"))
+        #expect(s4.buffer.isEmpty && s4.markedText.isEmpty)
+        #expect(s4.handle(.enter) == Response(consumed: false, commit: nil))
         #expect(d4.listPersonalEntries().isEmpty, "Secure Input must block learning pinpoint char")
     }
 
@@ -328,6 +317,9 @@ struct CursorWordMatchTests {
         #expect(list1.first == "是", "Spec 036 invariant: #1 must stay current segment text")
         #expect(list1.prefix(3).contains("市場"), "multi-segment lexicon phrase 市場 must appear in top choices: \(list1.prefix(6))")
         let marketIdx = try #require(list1.firstIndex(of: "市場"))
+        // Item #232 PD-08: ← leaves the list closed; ↓ opens it on 是 before the digit picks.
+        #expect(s1.handle(.down) == Response(consumed: true, commit: nil))
+        #expect(s1.markedText == "是場")
         #expect(s1.handle(.char(Character(String(marketIdx + 1)))) == Response(consumed: true, commit: nil))
         #expect(s1.markedText == "市場")
         #expect(s1.segmentTexts == ["市場"])
@@ -358,7 +350,10 @@ struct CursorWordMatchTests {
         let singleAlt = try #require(list2.dropFirst(2).first)
         #expect(singleAlt.count == 1, "single-char homophones must follow multi-segment phrases: \(list2.prefix(5))")
 
-        // ↓ previews span-2 phrase 試打; ↓ again previews span-1 singleAlt without losing 打; ↑ returns to 試打; Esc restores 是 + 打!
+        // The first ↓ opens the list on 是 (Item #232 PD-08/PD-09); ↓ previews span-2 phrase 試打;
+        // ↓ again previews span-1 singleAlt without losing 打; ↑ returns to 試打; Esc restores 是 + 打!
+        #expect(s2.handle(.down) == Response(consumed: true, commit: nil))
+        #expect(s2.markedText == "give me 是打")
         #expect(s2.handle(.down) == Response(consumed: true, commit: nil))
         #expect(s2.markedText == "give me 試打")
         #expect(s2.segmentTexts == ["give", "me", "試打"])
@@ -381,7 +376,8 @@ struct CursorWordMatchTests {
         #expect(s2.segmentTexts == ["give", "me", "是", "打"])
         #expect(s2.lockedSegments.isEmpty)
 
-        // Now confirm #2 ("試打") via digit '2' and commit!
+        // Now reopen the list and confirm #2 ("試打") via digit '2' and commit!
+        #expect(s2.handle(.down) == Response(consumed: true, commit: nil))
         #expect(s2.handle(.char("2")) == Response(consumed: true, commit: nil))
         #expect(s2.markedText == "give me 試打")
         #expect(s2.segmentTexts == ["give", "me", "試打"])
@@ -398,22 +394,22 @@ struct CursorWordMatchTests {
         try #require(s3.segmentTexts == ["我", "以", "經"] && s3.segmentCursor == 1)
         let beamList = s3.currentList.map(\.text)
         #expect(beamList.prefix(2) == ["以", "已京"], "multi-segment Beam alternative 已京 must appear at #2: \(beamList)")
+        #expect(s3.handle(.down) == Response(consumed: true, commit: nil)) // open the closed list (PD-08)
         #expect(s3.handle(.char("2")) == Response(consumed: true, commit: nil))
         #expect(s3.markedText == "我已京")
         #expect(s3.segmentTexts == ["我", "已京"])
         #expect(s3.handle(.enter) == Response(consumed: true, commit: "我已京"))
 
-        // 4. Secure Input Red Line A: selecting multi-segment phrase 市場 under Secure Input NEVER learns!
+        // 4. Secure Input Red Line A (Item #232 PD-04): under Secure Input the keys pass through, so
+        //    there is no cursor to pick 市場 on and nothing is learned.
         let secFlag = CwmBoolFlag(true)
         let (s5, d5, dir5) = try makeCwmSession(wholeSentence: true, learning: true, secure: secFlag, lexicon: sharedLexicon.get())
         defer { try? FileManager.default.removeItem(at: dir5) }
-        for key in parseKeys("g4t;3") { _ = s5.handle(key) }
-        #expect(s5.insertGenerated(["是場"], ifBuffer: s5.buffer))
-        _ = s5.handle(.left)
-        _ = s5.handle(.left)
-        let secMarketIdx = try #require(s5.currentList.firstIndex { $0.text == "市場" })
-        _ = s5.handle(.char(Character(String(secMarketIdx + 1))))
-        #expect(s5.handle(.enter) == Response(consumed: true, commit: "市場"))
+        for key in parseKeys("g4t;3{Left}{Left}{Down}2{Enter}") {
+            #expect(s5.handle(key) == Response(consumed: false, commit: nil))
+        }
+        #expect(!s5.insertGenerated(["是場"], ifBuffer: s5.buffer))
+        #expect(s5.buffer.isEmpty)
         #expect(d5.listPersonalEntries().isEmpty, "Secure Input must block learning multi-segment cursor selection")
     }
 }

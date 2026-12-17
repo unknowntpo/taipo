@@ -3,6 +3,7 @@ models/ and data/). Per-user state follows the XDG base directories:
 
 - config  $XDG_CONFIG_HOME/taipo/config.json          (settings; no typed text)
 - data    $XDG_DATA_HOME/taipo/user.json              (personal dictionary, mode 0600)
+          $XDG_DATA_HOME/taipo/k2t/k2t-v42-<variant>.tpk (your own typing model; wins over the bundled one)
           $XDG_DATA_HOME/taipo/models/<voice model>/  (opt-in voice weights)
 - state   $XDG_STATE_HOME/taipo/commits.jsonl         (latency log; no text unless TAIPO_LOG_TEXT=1)
 """
@@ -56,6 +57,24 @@ def k2t_model_dir() -> Path:
         return Path(env)
     local = install_root() / "models"
     return local if local.is_dir() else data_dir() / "k2t"
+
+
+BUNDLED_PACK = "taipo-typing.tpk"
+SYSTEM_MODEL_DIR = Path("/usr/share/taipo/models")
+
+
+def system_pack() -> Path | None:
+    """The typing model a package bundles. Same order as rust/taipo-core/src/paths.rs system_pack:
+    TAIPO_SYSTEM_MODEL_DIR, else <install root>/../../share/taipo/models (so /usr/lib/taipo ->
+    /usr/share/taipo/models), else /usr/share/taipo/models."""
+    env = os.environ.get("TAIPO_SYSTEM_MODEL_DIR")
+    if env:
+        p = Path(env) / BUNDLED_PACK
+        return p if p.is_file() else None
+    for d in (install_root() / ".." / ".." / "share" / "taipo" / "models", SYSTEM_MODEL_DIR):
+        if (d / BUNDLED_PACK).is_file():
+            return d / BUNDLED_PACK
+    return None
 
 
 def lexicon_file() -> Path | None:

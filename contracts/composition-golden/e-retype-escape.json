@@ -1,0 +1,435 @@
+{
+ "schema": 1,
+ "group": "retype-escape",
+ "cases": [
+  {
+   "id": "RET-01",
+   "group": "retype-escape",
+   "description": "Backspace on a walked character opens an in-place slot; the retyped syllable replaces only that character.",
+   "force": "In-place retype",
+   "source": "composer_cases.json review_backspace_retypes_slot_in_place",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "type": "ji3"
+    },
+    {
+     "key": "Space"
+    }
+   ],
+   "expect": {
+    "preedit": "我好"
+   }
+  },
+  {
+   "id": "RET-02",
+   "group": "retype-escape",
+   "description": "Esc in the retype slot cancels it losslessly; a second Esc leaves review with the sentence intact.",
+   "force": "Lossless Esc",
+   "source": "composer_cases.json review_backspace_retypes_slot_in_place",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "type": "ji3"
+    },
+    {
+     "key": "Esc"
+    },
+    {
+     "expect": {
+      "preedit": "你好",
+      "focus_text": "你"
+     }
+    },
+    {
+     "key": "Esc"
+    }
+   ],
+   "expect": {
+    "preedit": "你好",
+    "focus_text": null,
+    "committed": []
+   }
+  },
+  {
+   "id": "RET-03",
+   "group": "retype-escape",
+   "description": "Enter in the retype slot commits the sentence with the retyped character.",
+   "force": "In-place retype",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "type": "ji3"
+    },
+    {
+     "key": "Space"
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "我好"
+    ],
+    "preedit": ""
+   }
+  },
+  {
+   "id": "RET-04",
+   "group": "retype-escape",
+   "description": "Esc on a plain composition clears it and commits nothing.",
+   "force": "Lossless Esc",
+   "source": "composer_cases.json esc_backspace_passthrough",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Esc"
+    }
+   ],
+   "expect": {
+    "preedit": "",
+    "committed": []
+   }
+  },
+  {
+   "id": "RET-05",
+   "group": "retype-escape",
+   "description": "Esc with nothing composing passes through to the app.",
+   "force": "Lossless Esc",
+   "source": "composer_cases.json esc_backspace_passthrough",
+   "steps": [
+    {
+     "key": "Esc"
+    }
+   ],
+   "expect": {
+    "handled": false,
+    "committed": []
+   }
+  },
+  {
+   "id": "RET-07",
+   "group": "retype-escape",
+   "description": "Backspace removes the last key; retyping it and pausing restores the sentence.",
+   "force": "In-place retype",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "type": "3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "你好"
+    ]
+   }
+  },
+  {
+   "id": "RET-08",
+   "group": "retype-escape",
+   "description": "Retype slot: Backspace inside the slot deletes a retyped key; the rest of the sentence stays.",
+   "force": "In-place retype",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "type": "ji33"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Space"
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "我好"
+    ]
+   }
+  },
+  {
+   "id": "RET-09",
+   "group": "retype-escape",
+   "description": "Retype with Zhuyin digit keys commits the converted character.",
+   "force": "In-place retype",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Right"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "type": "184"
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "你爸"
+    ]
+   }
+  },
+  {
+   "id": "RET-10",
+   "group": "retype-escape",
+   "description": "Enter with an empty retype slot (Backspace on a focused character) cancels the retype and commits the original text.",
+   "force": "PD-23 ruling (lossless: never a silent delete)",
+   "control": "negative",
+   "source": "Item #232 owner ruling PD-23 (adopt Rust)",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "你好"
+    ],
+    "user_dict_entries": 0
+   }
+  },
+  {
+   "id": "RET-11",
+   "group": "retype-escape",
+   "description": "Enter with an empty retype slot on a one-character composition keeps the character (no empty commit).",
+   "force": "PD-23 ruling (lossless: never a silent delete)",
+   "control": "negative",
+   "source": "Item #232 owner ruling PD-23",
+   "steps": [
+    {
+     "type": "ji3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "我"
+    ],
+    "preedit": ""
+   }
+  },
+  {
+   "id": "RET-12",
+   "group": "retype-escape",
+   "description": "Positive control for RET-10: a non-empty retype slot replaces the character on Enter.",
+   "force": "PD-23 ruling",
+   "control": "positive",
+   "source": "Item #232 owner ruling PD-23",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "type": "ji3"
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "你我"
+    ]
+   }
+  },
+  {
+   "id": "RET-13",
+   "group": "retype-escape",
+   "description": "An unconfirmed highlight on the focused character is discarded when Backspace opens the retype slot; Enter on the empty slot restores the original character and learns nothing.",
+   "force": "PD-23 ruling (lossless: never a silent delete)",
+   "control": "negative",
+   "source": "Item #232 Gate-2 audit (175c62f) P1 PD-23",
+   "steps": [
+    {
+     "type": "ji3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "expect": {
+    "preedit": "",
+    "committed": [
+     "我"
+    ],
+    "user_dict_entries": 0
+   }
+  },
+  {
+   "id": "RET-14",
+   "group": "retype-escape",
+   "description": "Same as RET-13 on the second character of a two-character composition: the original sentence is restored.",
+   "force": "PD-23 ruling (lossless: never a silent delete)",
+   "control": "negative",
+   "source": "Item #232 Gate-2 audit (175c62f) P1 PD-23",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "expect": {
+    "preedit": "",
+    "committed": [
+     "你好"
+    ],
+    "user_dict_entries": 0
+   }
+  }
+ ]
+}

@@ -51,10 +51,10 @@ Section: utils
 Priority: optional
 Homepage: https://taipo.dev
 Description: Taipo Dachen Zhuyin + English mixed input method for Fcitx5
- Fcitx5 addon on the same native core as the Taipo IBus engine: Key2Text
- sentence conversion in pure Rust, personal dictionary, single-syllable
- homophones. Password and sensitive fields bypass the input method.
- Model weights are not included in this package.
+ Fcitx5 addon on the same native core as the Taipo IBus engine: offline
+ neural sentence conversion in pure Rust (~50 MB RAM), personal dictionary,
+ exact single-character homophones. Password and sensitive fields bypass the
+ input method. The offline typing model comes with taipo-ibus.
 CTL
 cat > "$R/DEBIAN/postinst" <<'PI'
 #!/bin/sh

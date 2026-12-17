@@ -18,6 +18,7 @@
 | [ADR-004](./004-voice-hotwords-scale-down-later-1p7b.md) | 語音個人熱詞改採 macOS 先大後小（Qwen3-ASR 1.7B）與靜音裁切 | 2026-12-04 | Accepted | 語音熱詞、Qwen3-ASR 模型選型、記憶體上限與靜音閘門 | Spec 034、Spec 045（PR #56、#59） | — |
 | [ADR-005](./005-hint-driven-auto-learning-and-privacy-redlines.md) | 以提示資訊驅動的跨模態自動學習與隱私紅線 | 2026-12-04 | Accepted Direction (Spec Pending) | 打字與語音共用個人記憶、本機適應、隱私保護 | Spec 008、Spec 010、Spec 036、Spec 044、Spec 045 | — |
 | [ADR-006](./006-typing-accuracy-upgrade-path-beam4-before-llm.md) | 打字準確率分階段升級：先出貨 Beam=4 再評估語言模型解碼器 | 2026-12-03（2026-12-04 修訂） | Accepted | Key2Text 打字解碼、候選列體驗、本機軌跡收集、後續訓練投資 | Spec 043、Spec 044（PR #49）、Spec 046（PR #57、#58） | — |
+| [ADR-008](./008-unified-rust-core-and-golden-contracts.md) | 以單一 Rust 核心統一五平台組字行為，並以黃金行為合約為唯一行為依據 | 2026-12-17 | Proposed | 五平台組字狀態機、個人詞庫與隱私紅線、`InferenceBackend` 推論介面、UniFFI 綁定、行為驗收 | Item #232 Phase 0（`contracts/composition-golden/`）；規格待起草 | — |
 
 ## 生命週期狀態
 

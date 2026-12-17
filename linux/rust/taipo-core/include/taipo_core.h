@@ -61,11 +61,16 @@ void taipo_core_set_secure(TaipoCore *c, int32_t on);
 int32_t taipo_core_is_secure(TaipoCore *c);
 void taipo_core_focus_in(TaipoCore *c); /* re-reads config.json if it changed */
 void taipo_core_reset(TaipoCore *c);    /* focus-out / reset / disable */
-/* Candidate i clicked in the panel: commits it as an explicit pick. Returns 1 when committed. */
+/* Candidate i clicked in the panel: commits it as an explicit pick (in review mode it replaces only
+ * the focused segment or character and keeps composing). Returns 1 when handled. */
 int32_t taipo_core_select_candidate(TaipoCore *c, uint32_t i);
 
 uint32_t taipo_core_take_changes(TaipoCore *c);
 char *taipo_core_preedit(TaipoCore *c);
+/* Review / selection mode: the focused segment or character in the preedit, as char (Unicode code
+ * point) offsets [*start, *end). 1 when there is a focus (highlight it), else 0. A retype in place
+ * may give an empty range (start == end). */
+int32_t taipo_core_preedit_focus(TaipoCore *c, uint32_t *start, uint32_t *end);
 char *taipo_core_aux(TaipoCore *c);
 uint32_t taipo_core_candidate_count(TaipoCore *c);
 char *taipo_core_candidate(TaipoCore *c, uint32_t i);

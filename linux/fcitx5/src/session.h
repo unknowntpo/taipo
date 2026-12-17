@@ -14,6 +14,10 @@ namespace taipo {
 struct Snapshot {
     std::vector<std::string> commits; // in order; commit these first
     std::string preedit;
+    // Review mode: the focused segment / character as UTF-8 byte offsets [focusStart, focusEnd) in
+    // preedit (empty range during a retype in place). hasFocus is false outside review.
+    bool hasFocus = false;
+    size_t focusStart = 0, focusEnd = 0;
     std::vector<std::string> candidates;
     unsigned cursor = 0; // global index into candidates
     bool visible = false;
@@ -52,6 +56,9 @@ private:
     TaipoCore *core_;
     uint32_t pending_ = 0;
 };
+
+// Byte offset of code point `chars` in UTF-8 `s` (clamped to the end).
+size_t utf8Offset(const std::string &s, size_t chars);
 
 // Printable ASCII only: the composer buffers Zhuyin keys and English letters, nothing else.
 inline uint32_t printable(uint32_t u) { return (u >= 0x20 && u <= 0x7e) ? u : 0; }

@@ -1,0 +1,554 @@
+{
+ "schema": 1,
+ "group": "sentence-navigation",
+ "cases": [
+  {
+   "id": "NAV-01",
+   "group": "sentence-navigation",
+   "description": "↓ opens the sentence list; ← (list open) walks onto the first character and lists its homophones.",
+   "force": "Whole-sentence review",
+   "source": "v0.1.3 TB23 character walk",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "expect": {
+      "candidate_window_visible": true,
+      "focus_text": null
+     }
+    },
+    {
+     "key": "Left"
+    }
+   ],
+   "expect": {
+    "preedit": "你好",
+    "focus_text": "你",
+    "candidate_window_visible": true
+   }
+  },
+  {
+   "id": "NAV-02",
+   "group": "sentence-navigation",
+   "description": "→ in the character walk moves the focus to the next character.",
+   "force": "Whole-sentence review",
+   "source": "v0.1.3 TB23 character walk",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Right"
+    }
+   ],
+   "expect": {
+    "focus_text": "好",
+    "candidates_contain": [
+     "好",
+     "郝"
+    ]
+   }
+  },
+  {
+   "id": "NAV-03",
+   "group": "sentence-navigation",
+   "description": "↓ ↓ highlights the second sentence row in place; Enter commits it and learns it.",
+   "force": "Only an explicit non-first choice learns",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "expect": {
+      "preedit": "妳好"
+     }
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "妳好"
+    ],
+    "user_dict_entries": 1,
+    "learned": {
+     "su3cl3": "妳好"
+    }
+   }
+  },
+  {
+   "id": "NAV-04",
+   "group": "sentence-navigation",
+   "description": "↓ on a walked character previews its second homophone in the sentence.",
+   "force": "Whole-sentence review",
+   "source": "composer_cases.json review_left_focus_down_homophones_drill_and_edit",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Right"
+    },
+    {
+     "key": "Down"
+    }
+   ],
+   "expect": {
+    "preedit": "你郝",
+    "focus_text": "郝"
+   }
+  },
+  {
+   "id": "NAV-06",
+   "group": "sentence-navigation",
+   "description": "A digit on a walked character replaces only that character and keeps composing.",
+   "force": "Locked confirmed edits",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Right"
+    },
+    {
+     "key": "2"
+    }
+   ],
+   "expect": {
+    "preedit": "你郝",
+    "committed": []
+   }
+  },
+  {
+   "id": "NAV-07",
+   "group": "sentence-navigation",
+   "description": "Enter after a character edit commits the edited sentence and writes one personal entry. The key of that entry differs between the engines (pending PD-18), so only the count is shared.",
+   "force": "Locked confirmed edits",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Right"
+    },
+    {
+     "key": "2"
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "你郝"
+    ],
+    "user_dict_entries": 1
+   }
+  },
+  {
+   "id": "NAV-08",
+   "group": "sentence-navigation",
+   "description": "Fast Enter after an edit and more typing keeps the confirmed edit.",
+   "force": "Locked confirmed edits",
+   "source": "composer_cases.json review_fast_enter_keeps_confirmed_edit",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Right"
+    },
+    {
+     "key": "2"
+    },
+    {
+     "key": "Right"
+    },
+    {
+     "type": "ji3"
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "你郝我"
+    ]
+   }
+  },
+  {
+   "id": "NAV-09",
+   "group": "sentence-navigation",
+   "description": "The confirmed edit survives more typing and a new pause reply.",
+   "force": "Locked confirmed edits",
+   "source": "composer_cases.json review_lock_survives_more_typing",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Right"
+    },
+    {
+     "key": "2"
+    },
+    {
+     "key": "Esc"
+    },
+    {
+     "type": "ji3"
+    },
+    {
+     "flush": true
+    }
+   ],
+   "expect": {
+    "preedit": "你郝我"
+   }
+  },
+  {
+   "id": "NAV-10",
+   "group": "sentence-navigation",
+   "description": "= while composing with the list closed commits the shown text without learning and passes = to the app.",
+   "force": "PD-05 ruling (= is not a Zhuyin key on the standard layout)",
+   "control": "negative",
+   "source": "Item #232 owner ruling PD-05 (adopt Swift)",
+   "steps": [
+    {
+     "type": "ji3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "="
+    }
+   ],
+   "expect": {
+    "preedit": "",
+    "committed": [
+     "我"
+    ],
+    "handled": false,
+    "user_dict_entries": 0
+   }
+  },
+  {
+   "id": "NAV-11",
+   "group": "sentence-navigation",
+   "description": "= with nothing composing passes through to the app.",
+   "force": "PD-27 ruling (with PD-05)",
+   "control": "negative",
+   "source": "Item #232 owner ruling PD-27 (adopt Swift)",
+   "steps": [
+    {
+     "type": "ji3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Enter"
+    },
+    {
+     "key": "="
+    }
+   ],
+   "expect": {
+    "preedit": "",
+    "committed": [
+     "我"
+    ],
+    "handled": false
+   }
+  },
+  {
+   "id": "NAV-12",
+   "group": "sentence-navigation",
+   "description": "Positive control for NAV-10: with the sentence list open, = pages the list and stays in the composition.",
+   "force": "PD-05 ruling (= pages only an open list)",
+   "control": "positive",
+   "source": "Item #232 owner ruling PD-05",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "="
+    }
+   ],
+   "expect": {
+    "committed": [],
+    "handled": true,
+    "candidate_window_visible": true
+   }
+  },
+  {
+   "id": "NAV-13",
+   "group": "sentence-navigation",
+   "description": "← with the list closed focuses the last character and keeps the list closed.",
+   "force": "PD-08 ruling (single-character focus)",
+   "source": "Item #232 owner ruling PD-08 (adopt Rust, single character)",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Left"
+    }
+   ],
+   "expect": {
+    "preedit": "你好",
+    "focus_text": "好",
+    "candidate_window_visible": false,
+    "committed": []
+   }
+  },
+  {
+   "id": "NAV-14",
+   "group": "sentence-navigation",
+   "description": "← on a word whose Beam alternatives differ on every character still focuses one character (測試 → 試).",
+   "force": "PD-08 ruling (single-character focus)",
+   "source": "Item #232 owner ruling PD-08 (option A: always one character)",
+   "steps": [
+    {
+     "type": "hk4g4"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "expect": {
+      "focus_text": "試",
+      "candidate_window_visible": false
+     }
+    },
+    {
+     "key": "Left"
+    }
+   ],
+   "expect": {
+    "preedit": "測試",
+    "focus_text": "測",
+    "candidate_window_visible": false
+   }
+  },
+  {
+   "id": "NAV-15",
+   "group": "sentence-navigation",
+   "description": "The first ↓ on the focused character opens its homophone list without changing it; the next ↓ steps.",
+   "force": "PD-08 ruling; PD-09 (open first, step second)",
+   "source": "Item #232 owner ruling PD-08/PD-09",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "expect": {
+      "preedit": "你好",
+      "focus_text": "好",
+      "candidate_window_visible": true,
+      "candidates_contain": [
+       "好",
+       "郝"
+      ]
+     }
+    },
+    {
+     "key": "Down"
+    }
+   ],
+   "expect": {
+    "preedit": "你郝",
+    "focus_text": "郝",
+    "candidate_window_visible": true
+   }
+  },
+  {
+   "id": "NAV-16",
+   "group": "sentence-navigation",
+   "description": "A digit on a focused character with its list closed picks nothing.",
+   "force": "PD-08 ruling (no hidden pick)",
+   "control": "negative",
+   "source": "Item #232 owner ruling PD-08",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "2"
+    }
+   ],
+   "expect": {
+    "preedit": "你好",
+    "focus_text": "好",
+    "committed": [],
+    "user_dict_entries": 0
+   }
+  },
+  {
+   "id": "NAV-17",
+   "group": "sentence-navigation",
+   "description": "→ past the last character leaves review with the composition kept.",
+   "force": "PD-08 ruling",
+   "source": "Item #232 owner ruling PD-08",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Right"
+    }
+   ],
+   "expect": {
+    "preedit": "你好",
+    "focus_text": null,
+    "candidate_window_visible": false
+   }
+  },
+  {
+   "id": "NAV-18",
+   "group": "sentence-navigation",
+   "description": "= on an empty retype slot cancels the retype, commits the shown text without learning, and passes = through.",
+   "force": "PD-05/PD-27 ruling (= commits without learning and passes through unless a list is open)",
+   "control": "negative",
+   "source": "Item #232 Gate-2 audit (175c62f) P1 PD-05",
+   "steps": [
+    {
+     "type": "ji3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "="
+    }
+   ],
+   "expect": {
+    "preedit": "",
+    "committed": [
+     "握"
+    ],
+    "handled": false,
+    "user_dict_entries": 0
+   }
+  }
+ ]
+}

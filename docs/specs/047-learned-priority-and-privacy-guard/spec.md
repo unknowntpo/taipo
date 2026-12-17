@@ -31,6 +31,7 @@ Builds on: ADR-005、Spec 002（`CompositionSession`）、Spec 008（學習開�
    - `CompositionSession.init` 注入純 Swift `isSecureInput: () -> Bool = { false }`；`TaipoIMEApp/main.swift` 接線為 `{ IsSecureEventInputEnabled() }`。
    - 任何按鍵、候選高亮（`highlight`）或選取（`select`）在 `isSecureInput() == true` 時即標記當前 buffer 受污染（`bufferTaintedBySecureInput = true`），直到 `clear()` 或 Backspace 刪空 buffer 才解除；158 鍵整句溢位啟動的新 buffer 若該溢位鍵於安全輸入下按下亦會受污染；空 buffer 的放行鍵不污染後續乾淨 buffer。
    - `commitShown` 於 `bufferTaintedBySecureInput || isSecureInput()` 為真時，一律不學習任何鎖定段或尾段候選。
+   - **Item #232 PD-04 Owner 裁決（2026-12-17，採 Rust）取代上兩點的「仍組字」**：`isSecureInput() == true` 時，`handle(_:)` 對每個按鍵回傳放行（`consumed == false`），不組字、不送出、不學習；按下時若有組字中的 buffer，直接清空、不送出（Rust `Composer::set_secure` 同樣丟棄）。`select`、`selectInCandidateWindow`、`highlight` 在安全輸入下不改變候選；但若有組字中的 buffer，會將其標記為受污染（`bufferTaintedBySecureInput = true`），安全輸入關閉後該 buffer 也不學習（SEC-18；正向對照 SEC-19）。`bufferTaintedBySecureInput` 另作防禦性用途（例如失焦 `commitComposition()`）。共用契約：`contracts/composition-golden` SEC-12、SEC-13、SEC-14、SEC-18、SEC-19。
 3. **紅線 B：單一純 ASCII 英文詞按 Enter 不自動學習（FL3）**：
    - 定義 `CompositionSession.isBareSingleTokenASCII(_ text: String) -> Bool`：去除前後空白後非空、所有字元皆為 ASCII 且不含內部空白字元（純 ASCII 空白字串亦回傳 `true`）。
    - 經由 `.enter` 觸發 `commitShown(..., blockBareASCII: true)` 時，若 `isBareSingleTokenASCII(markedText)` 為真，跳過鎖定段與尾段的所有 `learn` 呼叫（Spec 048 OD-1 進一步將同一個 `blockBareASCII: true` 防護延伸至 Tab／`.other`、非鍵位 `.char` 與失焦 `commitComposition()`）。
@@ -41,12 +42,12 @@ Builds on: ADR-005、Spec 002（`CompositionSession`）、Spec 008（學習開�
 ### Behavior
 - LP1: `.learned` 候選在 `insertGenerated` 收到不同 Key2Text 候選時維持於 `#1`（`selectedIndex == 0`）、生成候選緊接於 `#2..` 且無重複（含同文去重、Backspace 還原與 >32 鍵錨點前綴）。
 - LP2: `#1` 為 `.learned` 時，Enter 與標點 `Key2TextPolicy.finishBeforeCommit` 直接回傳 `.skipped`（0 次 helper 呼叫）並送出 `.learned`；正向對照：非 `.learned` 緩衝區照常執行 commit-wait。
-- LP3: 紅線 A：`isSecureInput()` 於緩衝區首鍵、中途（含 `highlight`／鎖定段 `select`）或送出當下（Enter／點擊／數字／標點／Space／`commitComposition`）為 `true` 時絕不呼叫 `learn` 亦不建立 `user.json`（即使安全輸入於送出前關閉）；正向對照：安全輸入為 `false` 或結束後的新緩衝區皆正常學習。
+- LP3: 紅線 A：`isSecureInput()` 於緩衝區首鍵、中途（含 `highlight`／鎖定段 `select`）或送出當下（Enter／點擊／數字／標點／Space／`commitComposition`）為 `true` 時絕不呼叫 `learn` 亦不建立 `user.json`（即使安全輸入於送出前關閉）；Item #232 PD-04 起，安全輸入下的按鍵一律放行、不進 buffer，送出鍵丟棄組字中的 buffer，點選不做事；正向對照：安全輸入為 `false` 或結束後的新緩衝區皆正常學習。
 - LP4: 接線與 iOS 可攜性：`Sources/TaipoIMEApp/main.swift` 以 `isSecureInput: { IsSecureEventInputEnabled() }` 建立 `CompositionSession`，且 `CompositionSession.swift` 與 `UserDictionary.swift` 不含 `import Carbon`、`import AppKit`、`import InputMethodKit`。
 - LP5: 紅線 B：單一純 ASCII 英文詞（`teh`、`Hell`、`unknowntpo`、`admin123`，含鎖定段）經 Enter 送出絕不寫入 `UserDictionary`；正向對照：中文詞、中英混排、多詞英文片語經 Enter，以及英文詞經 Space 送出皆正常學習。
 
 ### Failure and retry
-- LP6: Secure Input 邊界防護：空 buffer 放行鍵（Enter／Space）不污染後續乾淨 buffer；受污染 buffer 經 Backspace 刪空後新 buffer 恢復學習；158 鍵整句溢位鍵於安全輸入下按下時，新起始的 buffer 保持污染不學習。
+- LP6: Secure Input 邊界防護：空 buffer 放行鍵（Enter／Space）不污染後續乾淨 buffer；安全輸入下的打字與 Backspace 皆放行，之後的乾淨 buffer 正常學習；已有 158 鍵 buffer 時，安全輸入下按下的鍵放行並丟棄該 buffer，不送出、不學習（Item #232 PD-04）。
 
 ### Budget
 - 不適用：純記憶體狀態旗標與 O(N) 字串掃描（N ≤ 158），無額外 I/O 或模型呼叫。

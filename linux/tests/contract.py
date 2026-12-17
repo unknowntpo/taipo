@@ -74,7 +74,8 @@ class PyComposer:
         return {"commits": self.ui.commits, "pre": self.ui.pre, "items": self.ui.items, "cursor": self.ui.cursor,
                 "visible": self.ui.visible, "english": self.c.english, "keys": self.c.keys, "aux": self.ui.aux,
                 "recording": self.c.recording, "model_calls": self.be.calls, "timers": len(self.be.timers),
-                "voice_started": v.started if v else 0, "voice_cancelled": v.cancelled if v else 0}
+                "voice_started": v.started if v else 0, "voice_cancelled": v.cancelled if v else 0,
+                "focus": None}  # review / selection mode is native only
 
 
 def core_lib_path() -> Path | None:
@@ -218,7 +219,7 @@ def check(impl, exp: dict, last, name: str) -> None:
     where = f"{name}: {exp}"
     for k, v in exp.items():
         if k in ("commits", "pre", "items", "cursor", "english", "keys", "aux", "recording", "model_calls",
-                 "timers", "voice_started", "voice_cancelled", "visible"):
+                 "timers", "voice_started", "voice_cancelled", "visible", "focus"):
             assert st[k] == v, f"{where} -> {k}={st[k]!r}"
         elif k == "items_prefix":
             assert st["items"][:len(v)] == v, f"{where} -> items={st['items']!r}"

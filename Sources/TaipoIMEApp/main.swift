@@ -444,7 +444,7 @@ final class TaipoInputController: IMKInputController {
         let traceKeys = session.buffer
         let trace = MainActor.assumeIsolated { TypingTraceState.recorder }
         let traceRows = trace == nil ? [] : TypingTraceRecord.rows(session.candidates)
-        let commit = session.select(index)
+        let commit = session.selectInCandidateWindow(index)
         if let text = commit {
             trace?.record(.commit(keys: traceKeys, text: text, rows: traceRows, how: "mouse", rest: session.buffer))
         }

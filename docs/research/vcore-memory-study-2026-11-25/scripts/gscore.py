@@ -7,7 +7,7 @@ cc=opencc.OpenCC('s2twp')
 root=os.path.expanduser('~/Library/Application Support/Taipo/asr-eval-public/ascend_mixed')
 def toks(s):
     s=cc.convert(s).lower()
-    return re.findall(r"[㐀-鿿]|[a-z0-9']+",s)
+    return re.findall(r"[\u3400-\u9fff]|[a-z0-9']+",s)
 refs=[]; cur=[]; n=0
 for line in open(root+'/sentences.tsv',encoding='utf-8'):
     p=line.rstrip('\n').split('\t')

@@ -112,7 +112,8 @@ struct Milestone1Tests {
         #expect(!session.isRetyping)
         #expect(session.markedText == "蟑握政治權利")
         #expect(session.segmentCursor == 0)
-        #expect(session.showsCandidateWindow)
+        // Item #232 PD-08: back on the focused segment with its list closed.
+        #expect(!session.showsCandidateWindow)
     }
 
     @Test("RT3: in-place retype supports ↓/1-9 candidate selection (with learning), tone-1 Space, and →/Space merge-to-next")

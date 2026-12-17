@@ -606,11 +606,12 @@ public final class CompositionSession {
     public private(set) var isSelecting = false
     /// Stage 2 (Whole-Sentence Review / Segment Edit) is active whenever selecting candidates or editing a segment.
     public var isReviewing: Bool { isSelecting || cursor != nil }
-    /// Candidate window visibility: hidden in Stage 1 composing, shown in Stage 2 review when at least one candidate exists.
-    /// Item #179 two-layer Vim mode: with `vimEditNavigation` on, the window shows only in Popup
-    /// mode (`isSelecting`); Normal mode (`cursor != nil`, not selecting) keeps it closed.
+    /// Candidate window visibility: hidden in Stage 1 composing, shown while a list is open
+    /// (`isSelecting`) and holds at least one candidate. A focused segment or character with its
+    /// list closed (`cursor != nil`, not selecting) keeps the window closed in both the regular and
+    /// the Vim layer (Item #232 PD-08 owner ruling: `←` focuses a character, `↓` opens its list).
     public var showsCandidateWindow: Bool {
-        isComposing && (vimEditNavigation() ? isSelecting : isReviewing) && currentCount >= 1
+        isComposing && isSelecting && currentCount >= 1
     }
     /// True when Scheme A (`twoStageEnterReview`) is active and pressing Enter now opens Stage 2
     /// whole-sentence review instead of committing immediately. Unambiguous single bare-ASCII
@@ -663,11 +664,15 @@ public final class CompositionSession {
     public func handle(_ key: Key) -> Response {
         if isEnglishMode { return pass() }
         let secureNow = isSecureInput()
+        // Item #232 PD-04 owner ruling (ADR-005 Red Line A): under Secure Input every key passes
+        // through to the app. Nothing composes and nothing learns; a composition that was open when
+        // Secure Input turned on is discarded without a commit (the Rust core drops it the same way).
+        if secureNow {
+            if isComposing { clear() }
+            return pass()
+        }
         if !isComposing {
             bufferTaintedBySecureInput = false
-        }
-        if secureNow {
-            bufferTaintedBySecureInput = true
         }
         let wholeSentence = wholeSentenceKey2Text()
         if retype != nil {
@@ -687,6 +692,11 @@ public final class CompositionSession {
             selectDigit = d
         default:
             selectDigit = nil
+        }
+        if selectDigit != nil, cursor != nil, !isSelecting {
+            // Item #232 PD-08: a focused segment with its list closed shows no rows, so a digit
+            // picks nothing (the Vim Normal-mode rule); it is swallowed.
+            return Response(consumed: true, commit: nil)
         }
         if let digit = selectDigit {
             // Spec 014 Behavior 2: a row past the last candidate swallows the key.
@@ -823,6 +833,15 @@ public final class CompositionSession {
         case .backspace:
             guard !buffer.isEmpty else { return pass() }
             if let cursor {
+                // Item #232 PD-23: an unconfirmed highlight on the focused segment is discarded
+                // first (as Esc does), so an empty retype slot restores the original text.
+                if isSelecting, let snap = selectingSnapshot, snap.cursor == cursor {
+                    fixed = snap.fixed
+                    tail = snap.tail
+                    candidates = snap.candidates
+                    selectedIndex = snap.selectedIndex
+                }
+                endSelecting()
                 beginRetype(at: cursor)
                 return Response(consumed: true, commit: nil)
             }
@@ -842,7 +861,13 @@ public final class CompositionSession {
         case .up, .down:
             guard !buffer.isEmpty else { return pass() }
             let step = key == .down ? 1 : -1
-            if let cursor {
+            if let cursor, !isSelecting {
+                // Item #232 PD-08/PD-09: the first `↓`/`↑` on a focused segment only opens its list
+                // on the current text (like the sentence list, Spec 014); the next one steps.
+                beginSegmentSelecting(at: cursor)
+                visitedUncertainSegments.insert(cursor)
+                isSelecting = true
+            } else if let cursor {
                 // Spec 036 Behavior 4: the highlighted segment candidate is the segment's text at once.
                 stepSegmentChoice(at: cursor, delta: step, wrap: false)
             } else if !candidates.isEmpty {
@@ -870,7 +895,8 @@ public final class CompositionSession {
                 pageCandidates(delta: Self.pageSize)
                 return Response(consumed: true, commit: nil)
             }
-            return Response(consumed: false, commit: commitShown(learnLocked: false, blockBareASCII: true))
+            // Item #232 PD-05: `=` passing through is not the user's choice, so it never learns.
+            return Response(consumed: false, commit: commitShown(learnLocked: false, learnTail: key != .equals, blockBareASCII: true))
         case .tab:
             guard !buffer.isEmpty else { return pass() }
             if let cursor {
@@ -929,7 +955,11 @@ public final class CompositionSession {
                 commitActiveSelectionMergeIfNeeded()
             }
             if key == .left, cursor == nil {
-                prepareSegmentsForReview()
+                // Item #232 PD-08 owner ruling: on a model sentence (the shared core's input), the
+                // first `←` focuses the last character, not the whole word, and keeps the list
+                // closed; ←/→ then walk characters. A rule-engine reading (no model) keeps its
+                // lexicon word segments (Spec 036, TB21 word-level learning); it has no Rust analog.
+                prepareSegmentsForReview(perCharacter: hasModelReplyForTail)
             }
             // Spec 036 Behavior 2: move between editable segments; unfinished tails and punctuation are not stops.
             let stops = editableStops
@@ -1105,8 +1135,9 @@ public final class CompositionSession {
     /// Row `index` of the current list was clicked in the candidate window. At the end it commits
     /// (Spec 014); on a segment (or inside an in-place retype slot) it changes that segment and keeps composing.
     public func select(_ index: Int) -> String? {
+        // Item #232 PD-04: under Secure Input nothing composes, so a click does nothing.
+        guard !secureInputTouch() else { return nil }
         guard currentList.indices.contains(index) else { return nil }
-        if isSecureInput() { bufferTaintedBySecureInput = true }
         if retype != nil {
             selectedIndex = index
             syncTail()
@@ -1125,10 +1156,29 @@ public final class CompositionSession {
         return commitShown(learnLocked: true)
     }
 
+    /// A click on row `index` of the macOS candidate window. Item #232 PD-06 owner ruling: a click
+    /// can only target a shown window, so a stray click while the window is hidden is a no-op (no
+    /// commit, no state change, no learning). The iOS candidate bar is always shown and keeps
+    /// `select(_:)`.
+    public func selectInCandidateWindow(_ index: Int) -> String? {
+        guard !secureInputTouch() else { return nil }
+        guard showsCandidateWindow else { return nil }
+        return select(index)
+    }
+
+    /// Item #232 PD-04 + Spec 047 FL2 / LP3: true while Secure Input is active. A click or highlight
+    /// then does nothing, but the open composition was touched under Secure Input, so it is tainted
+    /// and never learns, even after Secure Input turns off.
+    private func secureInputTouch() -> Bool {
+        guard isSecureInput() else { return false }
+        if isComposing { bufferTaintedBySecureInput = true }
+        return true
+    }
+
     /// Moves the highlight without committing (e.g. highlight in the candidate window).
     public func highlight(_ index: Int) {
+        guard !secureInputTouch() else { return }
         guard currentList.indices.contains(index) else { return }
-        if isSecureInput() { bufferTaintedBySecureInput = true }
         if let cursor {
             if var snap = selectingSnapshot, snap.cursor == cursor, snap.choices.indices.contains(index) {
                 snap.choiceIndex = index
@@ -1752,8 +1802,14 @@ public final class CompositionSession {
     /// multi-character Chinese piece is then split into single-syllable pieces when its keys align
     /// 1:1 with its characters. `Tab`, the closed-list `←`, punctuation and the iOS panel keep
     /// word-level pieces (TB21, word-level learning).
+    /// The Key2Text model answered for the current tail (the shown sentence is a model sentence,
+    /// even when its text equals a lexicon reading).
+    private var hasModelReplyForTail: Bool {
+        canConvertActiveTail && lastGenerated?.fixedCount == fixed.count && lastGenerated?.tailKeys == tailKeys
+    }
+
     private func prepareSegmentsForReview(perCharacter: Bool = false) {
-        let beamTexts = (canConvertActiveTail && lastGenerated?.fixedCount == fixed.count && lastGenerated?.tailKeys == tailKeys)
+        let beamTexts = hasModelReplyForTail
             ? (lastGenerated?.texts ?? [])
             : []
         splitMonolithicTailIfNeeded()
@@ -2903,7 +2959,8 @@ public final class CompositionSession {
                 return Response(consumed: true, commit: nil)
             }
             finishRetype(moveCursor: .none)
-            return Response(consumed: false, commit: commitShown(learnLocked: false, blockBareASCII: true))
+            // Item #232 PD-05: `=` passing through is not the user's choice, so it never learns.
+            return Response(consumed: false, commit: commitShown(learnLocked: false, learnTail: key != .equals, blockBareASCII: true))
         case let .char(c) where Key.isLayoutCharacter(c):
             appendToBuffer(c, wholeSentence: wholeSentence, secure: secureNow)
             refreshRetypeSlot()
@@ -3076,6 +3133,9 @@ public final class CompositionSession {
 
     private func finishRetype(moveCursor: RetypeFinishCursor) {
         guard let state = retype else { return }
+        // Item #232 PD-23 owner ruling: an empty retype slot (cleared with Backspace) cancels the
+        // retype and restores the original text; it never deletes the focused range.
+        guard !tailKeys.isEmpty else { return cancelRetype() }
         retype = nil
 
         var slotPieces = tail

@@ -212,6 +212,7 @@ final class Drive {
     private let dir: URL
     private let model: SimKey2Text?
     private let pauseBeam: Int
+    private let profile: SimProfile
     private(set) var committed = ""
     /// Every firing, stamped with the buffer it fired for (prefixes such as `re` of `rex` included).
     private(set) var guardLog: [(name: String, buffer: String)] = []
@@ -237,6 +238,7 @@ final class Drive {
         decoder = try Decoder(lexicon: runner.lexicon, userDictionaryURL: userURL)
         model = runner.model
         pauseBeam = runner.config.pauseBeam
+        self.profile = profile
         let wholeSentence = runner.model != nil
         switch profile {
         case .mac:
@@ -287,7 +289,9 @@ final class Drive {
         if action == "pause" { return pause() }
         if action.hasPrefix("type:") { return type(String(action.dropFirst(5))) }
         if action.hasPrefix("select:"), let n = Int(action.dropFirst(7)) {
-            if let text = session.select(n - 1) { committed += text }
+            // The macOS window ignores clicks while hidden (Item #232 PD-06); the iOS bar is always shown.
+            let text = profile == .mac ? session.selectInCandidateWindow(n - 1) : session.select(n - 1)
+            if let text { committed += text }
             return
         }
         if let key = SimRunner.namedKeys[action] { press(key) }

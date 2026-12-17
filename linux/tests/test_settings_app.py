@@ -39,7 +39,10 @@ def act(app):
             return True
         rows = {k: (r.get_title(), r.get_subtitle()) for k, r in w.setup_rows.items()}
         res.update(rows=rows, enable_visible=w.enable_btn.get_visible(), hint=w.try_entry.get_placeholder_text(),
-                   pick=w.model_pick_btn.get_label(), dl_visible=w.model_dl_btn.get_visible())
+                   pick=w.model_pick_btn.get_label(), dl_visible=w.model_dl_btn.get_visible(),
+                   pick_visible=w.model_pick_btn.get_visible())
+        if len(sys.argv) > 3:  # bundled model: nothing else to drive
+            app.quit(); return False
         w.try_entry.set_text("中 cli")
         res["typed"] = w.try_entry.get_text()
         w.enable_btn.emit("clicked")
@@ -67,9 +70,7 @@ print(repr(res))
 '''
 
 
-def test_setup_card_and_try_box_headless_broadway(tmp_path, monkeypatch):
-    """Setup & Status card on a private Broadway display: three status rows, the try-typing box, the
-    「啟用 Taipo」 button (against fake gsettings / ibus on PATH) and picking a local .tpk file."""
+def _setup_smoke(tmp_path, bundled: bool):
     import ast
     import os
     import shutil
@@ -92,18 +93,31 @@ def test_setup_card_and_try_box_headless_broadway(tmp_path, monkeypatch):
     (tmp_path / "no-component").mkdir()
     env.update(IBUS_COMPONENT_PATH=str(tmp_path / "no-component"), XDG_DATA_DIRS=str(tmp_path / "no-component"))
     pack = dummy_pack(tmp_path / "picked.tpk")
+    extra = []
+    if bundled:
+        sysdir = tmp_path / "system-models"
+        sysdir.mkdir()
+        dummy_pack(sysdir / "taipo-typing.tpk")
+        env["TAIPO_SYSTEM_MODEL_DIR"] = str(sysdir)
+        extra = ["bundled"]
     bw = subprocess.Popen(["gtk4-broadwayd", disp], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
     try:
         time.sleep(1)
         script = tmp_path / "setup_smoke.py"
         script.write_text(SETUP_SMOKE, encoding="utf-8")
-        r = subprocess.run([sys.executable, "-I", str(script), str(ROOT / "src"), str(pack)], capture_output=True,
-                           text=True, timeout=90, env=env)
+        r = subprocess.run([sys.executable, "-I", str(script), str(ROOT / "src"), str(pack), *extra],
+                           capture_output=True, text=True, timeout=90, env=env)
         assert r.returncode == 0 and r.stdout.strip(), r.stderr[-2000:]
-        res = ast.literal_eval(r.stdout.strip().splitlines()[-1])
+        return ast.literal_eval(r.stdout.strip().splitlines()[-1])
     finally:
         bw.kill()
         bw.wait()
+
+
+def test_setup_card_and_try_box_headless_broadway(tmp_path, monkeypatch):
+    """Setup & Status card on a private Broadway display: three status rows, the try-typing box, the
+    「啟用 Taipo」 button (against fake gsettings / ibus on PATH) and picking a local .tpk file."""
+    res = _setup_smoke(tmp_path, bundled=False)
     assert [t for t, _ in res["rows"].values()] == ["① 引擎狀態", "② 打字模型", "③ 系統輸入來源"]
     assert "taipo-setup model install" in res["rows"]["model"][1], res
     assert res["rows"]["engine"][1].startswith("IBus 元件未註冊"), res
@@ -114,6 +128,15 @@ def test_setup_card_and_try_box_headless_broadway(tmp_path, monkeypatch):
     assert "已在 GNOME 輸入來源" in res["after_sub"] and res["after_visible"] is False
     assert "k2t-v42-int8.tpk" in res["model_after"]
     assert (tmp_path / "xdg_data_home" / "taipo" / "k2t" / "k2t-v42-int8.tpk").is_file()
+    assert res["pick_visible"] is True  # weight-free dev build keeps the manual .tpk import
+
+
+def test_setup_card_bundled_model_hides_manual_import(tmp_path):
+    """A package with the bundled typing model (macOS DMG parity): 「離線模型：已內建就緒」, and no
+    download or .tpk buttons."""
+    res = _setup_smoke(tmp_path, bundled=True)
+    assert res["rows"]["model"][1] == "離線模型：已內建就緒", res
+    assert res["pick_visible"] is False and res["dl_visible"] is False, res
 
 
 SMOKE = r'''
@@ -127,11 +150,14 @@ res = {}
 def act(app):
     w = settings_app.SettingsWindow(app); w.present()
     def probe():
-        res.update(title=w.get_title(), voice=w.voice_switch.get_active(), model=w.model_row.get_subtitle())
+        res.update(title=w.get_title(), voice=w.voice_switch.get_active(), model=w.model_row.get_subtitle(),
+                   vim=w.vim_switch.get_active(), vim_title=w.vim_switch.get_title())
         w.voice_switch.set_active(True)  # no model yet: must bounce back OFF
+        w.vim_switch.set_active(True)
         GLib.timeout_add(300, finish); return False
     def finish():
-        res.update(after=w.voice_switch.get_active(), cfg_voice=config.load().voice_enabled)
+        res.update(after=w.voice_switch.get_active(), cfg_voice=config.load().voice_enabled,
+                   cfg_vim=config.load().vim_mode)
         app.quit(); return False
     GLib.timeout_add(500, probe)
 app = Adw.Application(application_id="dev.taipo.SettingsSmoke")
@@ -171,4 +197,5 @@ def test_settings_window_headless_broadway(tmp_path):
         bw.wait()
     assert res["title"] == "Taipo 設定"
     assert res["voice"] is False and res["after"] is False and res["cfg_voice"] is False
+    assert res["vim"] is False and res["vim_title"] == "改字模式啟用 Vim 鍵位" and res["cfg_vim"] is True
     assert "941 MiB" in res["model"]

@@ -349,6 +349,36 @@ def test_doctor_reports_each_missing_piece_with_a_fix(fake):
     assert checks["voice"]["ok"] and checks["voice"]["state"] == "關閉（預設）"
 
 
+def test_bundled_model_is_found_and_reported_ready(fake, tmp_path, monkeypatch):
+    """The package's /usr/share/taipo/models/taipo-typing.tpk (here TAIPO_SYSTEM_MODEL_DIR) loads with
+    no user step; the doctor says 「離線模型：已內建就緒」; a user pack in ~/.local/share/taipo/k2t wins."""
+    sysdir = tmp_path / "system-models"
+    sysdir.mkdir()
+    bundled = dummy_pack(sysdir / "taipo-typing.tpk")
+    monkeypatch.setenv("TAIPO_SYSTEM_MODEL_DIR", str(sysdir))
+    assert S.find_pack("int8_lmfp32") == bundled and S.is_bundled(bundled)
+    checks = {c["id"]: c for c in S.doctor("ibus")}
+    assert checks["model"]["ok"] and checks["model"]["state"] == "離線模型：已內建就緒", checks["model"]
+    own = S.install_model(model_path=str(dummy_pack(tmp_path / "own.tpk")))
+    assert S.find_pack("int8_lmfp32") == own and not S.is_bundled(own)
+    checks = {c["id"]: c for c in S.doctor("ibus")}
+    assert checks["model"]["ok"] and "k2t-v42-int8.tpk" in checks["model"]["state"]
+
+
+def test_bundled_model_next_to_the_install_root(fake, tmp_path, monkeypatch):
+    """Without TAIPO_SYSTEM_MODEL_DIR: <root>/../../share/taipo/models (/usr/lib/taipo -> /usr/share),
+    so an `install.sh --prefix DIR` unpack finds its own bundled copy."""
+    root = tmp_path / "pfx" / "usr" / "lib" / "taipo"
+    root.mkdir(parents=True)
+    share = tmp_path / "pfx" / "usr" / "share" / "taipo" / "models"
+    share.mkdir(parents=True)
+    dummy_pack(share / "taipo-typing.tpk")
+    monkeypatch.setenv("TAIPO_HOME", str(root))
+    monkeypatch.delenv("TAIPO_SYSTEM_MODEL_DIR")
+    got = S.find_pack()
+    assert got is not None and got.resolve() == (share / "taipo-typing.tpk").resolve()
+
+
 def test_doctor_all_green_after_setup(fake, tmp_path, monkeypatch):
     root = Path(fake["root"])
     (root / "libexec").mkdir()
@@ -423,6 +453,11 @@ def test_install_sh_refuses_unset_base_url(fake, tmp_path):
     assert r.returncode != 0 and "no download location yet" in r.stderr
 
 
+def _bundles_model(deb: Path) -> bool:
+    out = subprocess.run(["dpkg-deb", "-c", str(deb)], capture_output=True, text=True, check=True).stdout
+    return "./usr/share/taipo/models/taipo-typing.tpk" in out
+
+
 def _release_dir(tmp_path):
     debs = os.environ.get("TAIPO_TEST_DEB_DIR")
     if not debs or not shutil.which("dpkg-deb") or os.uname().machine != "x86_64":
@@ -431,7 +466,6 @@ def _release_dir(tmp_path):
     rel.mkdir()
     for f in Path(debs).glob("*.deb"):
         shutil.copy(f, rel)
-    dummy_pack(rel / "k2t-v42-int8.tpk")
     lines = [f"{hashlib.sha256(f.read_bytes()).hexdigest()}  {f.name}" for f in sorted(rel.iterdir())]
     (rel / "SHA256SUMS").write_text("\n".join(lines) + "\n")
     osr = tmp_path / "os-release"
@@ -447,15 +481,25 @@ def test_install_sh_end_to_end_prefix(fake, tmp_path, fw):
     prefix = tmp_path / "prefix"
     env = dict(os.environ, TAIPO_OS_RELEASE=str(osr))
     env.pop("TAIPO_HOME")
+    env.pop("TAIPO_SYSTEM_MODEL_DIR")  # the prefix's own usr/share/taipo/models
     # doctor must find the IBus component and the Fcitx5 addon where the prefix install put them.
     env.update(IBUS_COMPONENT_PATH=str(prefix / "usr/share/ibus/component"), XDG_DATA_DIRS=str(prefix / "usr/share"))
-    r = subprocess.run(["sh", str(INSTALL), "--local-dir", str(rel), "--prefix", str(prefix), "--framework", fw],
-                       capture_output=True, text=True, env=env, timeout=120)
+    # A release package bundles the typing model: nothing else to fetch. A weight-free dev package
+    # needs the developer's --model-path.
+    bundled = _bundles_model(next(rel.glob("taipo-ibus_*.deb")))
+    extra = [] if bundled else ["--model-path", str(dummy_pack(tmp_path / "dev.tpk"))]
+    r = subprocess.run(["sh", str(INSTALL), "--local-dir", str(rel), "--prefix", str(prefix), "--framework", fw,
+                        *extra], capture_output=True, text=True, env=env, timeout=120)
     assert r.returncode == 0, r.stdout + r.stderr
     assert "SHA-256 ok" in r.stdout and "doctor found problems" not in r.stderr
     root = prefix / "usr" / "lib" / "taipo"
     assert (root / "libexec" / "taipo-ibus-engine").is_file() and (root / "bin" / "taipo-setup").is_file()
-    assert (Path(os.environ["XDG_DATA_HOME"]) / "taipo" / "k2t" / "k2t-v42-int8.tpk").is_file()
+    user_pack = Path(os.environ["XDG_DATA_HOME"]) / "taipo" / "k2t" / "k2t-v42-int8.tpk"
+    if bundled:
+        assert (prefix / "usr/share/taipo/models/taipo-typing.tpk").is_file() and not user_pack.exists()
+        assert "離線模型：已內建就緒" in r.stdout
+    else:
+        assert user_pack.is_file()
     desk = Path(os.environ["XDG_DATA_HOME"]) / "applications" / "dev.taipo.Settings.desktop"
     assert f"Exec={root}/bin/taipo-settings" in desk.read_text()
     if fw == "ibus":
@@ -928,10 +972,14 @@ def test_sums_manifest_is_parsed_strictly(text, why):
         S.parse_sums(text)
 
 
-def test_install_sh_offline_passes_the_verified_hash():
+def test_install_sh_installs_only_the_packages_by_default():
+    """The model is inside taipo-ibus (macOS DMG parity): install.sh never looks for a .tpk in the
+    release or in SHA256SUMS; only an explicit --model-path / --model-url adds one."""
     text = INSTALL.read_text()
     assert '--local-dir "$SRC"' not in text
-    assert '--model-path "$SRC/$PACK" --sha256 "$(expected_sha "$WORK/SHA256SUMS" "$PACK")"' in text
+    assert ".tpk" not in text.split("main() {", 1)[1].replace("<file.tpk>", "")
+    assert 'if [ -n "$MODEL" ]; then "$SETUP" model install --model-path "$MODEL"; fi' in text
+    assert 'if [ -n "$MODEL_URL" ]; then "$SETUP" model install --url "$MODEL_URL"; fi' in text
 
 
 def test_bootstrap_curl_examples_pin_https():

@@ -15,6 +15,8 @@ pub struct Config {
     pub voice_hotkey: String,
     pub voice_hold_ms: u64,
     pub voice_provider: String,
+    /// Review / selection mode keys h/l/j/k and Tab (macOS 「改字模式啟用 Vim 鍵位」). Off by default.
+    pub vim_mode: bool,
 }
 
 impl Default for Config {
@@ -29,6 +31,7 @@ impl Default for Config {
             voice_hotkey: "Shift_R".into(),
             voice_hold_ms: 350,
             voice_provider: "auto".into(),
+            vim_mode: false,
         }
     }
 }
@@ -53,10 +56,11 @@ impl Config {
                 Some(n @ 1..=9) if v.is_u64() => self.page_size = n as usize,
                 _ => return false,
             },
-            "shift_toggles_english" | "learning" | "voice_enabled" => match v.as_bool() {
+            "shift_toggles_english" | "learning" | "voice_enabled" | "vim_mode" => match v.as_bool() {
                 Some(b) => match key {
                     "shift_toggles_english" => self.shift_toggles_english = b,
                     "learning" => self.learning = b,
+                    "vim_mode" => self.vim_mode = b,
                     _ => self.voice_enabled = b,
                 },
                 None => return false,
@@ -133,6 +137,9 @@ mod tests {
         let mut c = Config::default();
         assert!(c.set("page_size", &json!(5)) && c.page_size == 5);
         assert!(!c.set("learning", &json!(0)) && c.learning);
+        assert!(!d.vim_mode, "Vim keys are off by default");
+        assert!(!c.set("vim_mode", &json!(1)) && !c.vim_mode);
+        assert!(c.set("vim_mode", &json!(true)) && c.vim_mode);
     }
 
     #[test]

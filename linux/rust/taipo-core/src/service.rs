@@ -529,6 +529,7 @@ impl Service {
             let m = match paths::k2t_pack(&inn.root, &cfg.variant) {
                 Some(p) => match Model::open(&p, inn.threads, "mac") {
                     Ok(m) => {
+                        eprintln!("taipo: typing model {}", p.display());
                         let _ = m.convert("su3cl3", &|| false); // warm-up: page in the weights
                         Some(Arc::new(m))
                     }

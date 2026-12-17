@@ -342,13 +342,14 @@ import Testing
         _ = one.handle(.escape)
         #expect(one.segmentCursor == nil && !one.isSelecting && one.markedText == "尾" && one.buffer == "jo3")
 
-        // Non-Vim default: ← shows the window on a segment, h types, Esc behaviour is the old one.
+        // Non-Vim default: ← focuses a segment with the window closed (Item #232 PD-08, the same
+        // window rule as Vim Normal mode), h types, Esc behaviour is the old one.
         let (n, _, nDir, _) = try makeSession(vim: false)
         defer { try? FileManager.default.removeItem(at: nDir) }
         typeRaw(Self.sentenceKeys, into: n)
         #expect(n.insertGenerated(Self.sentenceBeams, ifBuffer: n.buffer))
         _ = n.handle(.left)
-        #expect(n.segmentCursor != nil && !n.isSelecting && n.showsCandidateWindow)
+        #expect(n.segmentCursor != nil && !n.isSelecting && !n.showsCandidateWindow)
         _ = n.handle(.tab)
         #expect(n.isSelecting && n.showsCandidateWindow)
         _ = n.handle(.char("h"))

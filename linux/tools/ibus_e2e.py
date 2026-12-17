@@ -18,10 +18,25 @@ print("taipo listed by daemon:", "taipo" in [e.get_name() for e in bus.list_engi
 ic = bus.create_input_context("taipo-e2e")
 ic.set_capabilities(IBus.Capabilite.PREEDIT_TEXT | IBus.Capabilite.LOOKUP_TABLE | IBus.Capabilite.FOCUS
                     | IBus.Capabilite.AUXILIARY_TEXT)
-commits, state = [], {"pre": "", "table": [], "cursor": 0, "aux": ""}
+commits, state = [], {"pre": "", "table": [], "cursor": 0, "aux": "", "focus": None}
 ic.connect("commit-text", lambda _ic, t: commits.append(t.get_text()))
-ic.connect("update-preedit-text", lambda _ic, t, c, v: state.__setitem__("pre", t.get_text() if v else ""))
-ic.connect("hide-preedit-text", lambda _ic: state.__setitem__("pre", ""))
+
+
+def _preedit(_ic, t, _c, v):
+    state["pre"] = t.get_text() if v else ""
+    state["caret"] = _c
+    state["focus"] = None  # review mode: the focused range carries a background attribute
+    attrs = t.get_attributes()
+    for i in range(64):
+        a = attrs.get(i) if attrs else None
+        if a is None:
+            break
+        if a.get_attr_type() == IBus.AttrType.BACKGROUND:
+            state["focus"] = (a.get_start_index(), a.get_end_index())
+
+
+ic.connect("update-preedit-text", _preedit)
+ic.connect("hide-preedit-text", lambda _ic: state.update(pre="", focus=None))
 
 
 def _table(_ic, tb, v):
@@ -115,12 +130,164 @@ key("Down")
 pump(0.2)
 table = list(state["table"])
 check("homophones su3", len(table) > 9 and "妳" in table and table[0] == "你", f"n={len(table)} first={table[:5]}")
-key("Right")
+key("=")
 pump(0.1)
-check("page right", state["cursor"] == 9, f"cursor={state['cursor']}")
+check("page with = (macOS parity)", state["cursor"] == 9, f"cursor={state['cursor']}")
+key("-")
+pump(0.1)
+check("page back with -", state["cursor"] == 0, f"cursor={state['cursor']}")
+key("=")
+pump(0.1)
 key("1")
 pump(0.2)
 check("page-relative digit", commits and commits[-1] == table[9], f"commit={commits[-1:]} want={table[9:10]}")
+
+# ---- review / selection mode (macOS desktop parity, native core)
+commits.clear()
+typ("su3cl3")
+pump(0.6)
+top = state["pre"]
+key("Left")
+pump(0.1)
+check("review: Left focuses the last character", state["focus"] == (1, 2) and state["table"] == [],
+      f"pre={state['pre']!r} focus={state['focus']}")
+key("Down")
+pump(0.1)
+cl3 = list(state["table"])
+check("review: Down lists exact homophones of the focused character", "郝" in cl3 and cl3[0] == top[1:], f"{cl3[:6]}")
+if "郝" in cl3 and cl3.index("郝") < 9:
+    key(str(cl3.index("郝") + 1))
+pump(0.1)
+check("review: digit replaces only the focused character", state["pre"] == top[:1] + "郝" and not commits,
+      f"pre={state['pre']!r} commits={commits}")
+key("Left")
+pump(0.1)
+check("review: Left moves to the previous segment", state["focus"] == (0, 1), f"focus={state['focus']}")
+key("Return")
+pump(0.2)
+check("review: Enter commits the edited sentence", commits[-1:] == [top[:1] + "郝"], f"{commits[-1:]}")
+
+commits.clear()
+typ("su3cl3")
+pump(0.6)
+key("Down")
+pump(0.1)
+key("Right")  # list open: walk characters (drill), the list follows the character
+pump(0.1)
+check("review: Right with the list open drills to a character", state["focus"] == (1, 2) and "郝" in state["table"],
+      f"focus={state['focus']} table={state['table'][:4]}")
+key("Left")
+pump(0.1)
+check("review: Left walks to the first character, its homophones listed",
+      state["focus"] == (0, 1) and "妳" in state["table"], f"focus={state['focus']} table={state['table'][:4]}")
+key("Escape")
+key("Escape")
+key("Escape")
+pump(0.1)
+check("review: Esc steps out (list, focus, composition)", state["pre"] == "" and not commits, f"pre={state['pre']!r}")
+
+# The edit above was learned (妳郝), so 你好 and 妳郝 now differ in both characters: su3cl3 may be one
+# word segment. Use the focus the core reports instead of assuming single characters.
+commits.clear()
+typ("su3cl3")
+pump(0.6)
+top3 = state["pre"]
+key("Left")
+pump(0.1)
+fa, fb = state["focus"] or (0, 0)
+key("BackSpace")
+pump(0.1)
+# A retype slot has zero width, so it carries no background attribute; the caret marks it.
+check("review: Backspace retypes the focused segment in place", fb > fa and state["pre"] == top3[:fa] + top3[fb:]
+      and state["focus"] is None and (state.get("caret") == fa or not state["pre"]), f"pre={state['pre']!r} focus={state['focus']} was={top3!r}[{fa}:{fb}]")
+typ("ji3")
+key("space")
+pump(0.3)
+want = top3[:fa] + "我" + top3[fb:]
+check("review: retyped keys re-embed", state["pre"] == want and state["focus"] == (fa, fa + 1),
+      f"pre={state['pre']!r} want={want!r} focus={state['focus']}")
+key("Return")
+pump(0.2)
+check("review: commit after retype", commits[-1:] == [want], f"{commits[-1:]}")
+
+# Retype a slot that is not the whole sentence: the rest of the preedit must stay in place.
+commits.clear()
+typ("ji3m/4 npm 5j; wl4ru04")
+pump(0.6)
+mixed = state["pre"]
+key("Left")
+pump(0.1)
+ma, mb = state["focus"] or (0, 0)
+key("BackSpace")
+pump(0.1)
+check("review: Backspace on the last segment keeps the rest of the sentence", 0 < ma < mb
+      and state["pre"] == mixed[:ma] + mixed[mb:] and state["focus"] is None and state.get("caret") == ma,
+      f"pre={state['pre']!r} focus={state['focus']} caret={state.get('caret')} was={mixed!r}[{ma}:{mb}]")
+typ("ji3")
+key("space")
+pump(0.3)
+want = mixed[:ma] + "我" + mixed[mb:]
+check("review: retyped slot re-embeds mid-sentence", state["pre"] == want and state["focus"] == (ma, ma + 1),
+      f"pre={state['pre']!r} want={want!r} focus={state['focus']}")
+key("Escape")
+key("Escape")
+key("Escape")
+pump(0.2)
+state.update(pre="", focus=None)
+
+# Vim keys (config vim_mode, off by default): only in review, never while typing.
+cfg_file = Path(os.environ["XDG_CONFIG_HOME"]) / "taipo" / "config.json"
+cfg_file.parent.mkdir(parents=True, exist_ok=True)
+cfg_file.write_text('{"vim_mode": true}\n', encoding="utf-8")
+ic.focus_out()
+ic.focus_in()
+pump(0.3)
+commits.clear()
+handled.clear()
+typ("hk4g4")
+pump(0.6)
+check("vim: h/k still type Zhuyin while composing", all(handled) and state["focus"] is None and state["pre"] != "",
+      f"pre={state['pre']!r}")
+key("Return")
+pump(0.2)
+check("vim: Enter outside review commits as usual", len(commits) == 1 and len(commits[0]) == 2, f"{commits}")
+commits.clear()
+typ("ji3m/4 npm 5j; wl4ru04")  # at least two Chinese segments around the English run
+pump(0.6)
+key("Tab")  # not in review yet: opens the sentence list as usual
+key("Tab")  # in review: jump to the next ambiguous segment (else the first), list closed
+pump(0.1)
+f0 = state["focus"]
+key("h")  # back to the previous segment (or stays on the first)
+key("l")
+pump(0.1)
+f1 = state["focus"]
+key("h")
+pump(0.1)
+f2 = state["focus"]
+check("vim: Tab focuses a segment, h/l move it", f0 is not None and f1 is not None and f2 is not None
+      and f2[0] < f1[0] and not state["table"], f"tab={f0} l={f1} h={f2}")
+key("j")
+pump(0.1)
+check("vim: j opens the focused list", len(state["table"]) >= 1, f"table={state['table'][:4]}")
+key("j")
+key("k")
+key("j")
+pump(0.1)
+shown = state["pre"]
+key("space")
+pump(0.2)
+check("vim: Space commits the shown sentence", commits == [shown] and "npm" in shown, f"{commits} shown={shown!r}")
+cfg_file.write_text("{}\n", encoding="utf-8")
+ic.focus_out()
+ic.focus_in()
+pump(0.3)
+
+want_model = os.environ.get("TAIPO_E2E_EXPECT_MODEL")
+if want_model:
+    log_txt = (Path(os.environ["XDG_STATE_HOME"]) / "taipo" / "engine.log").read_text(encoding="utf-8", errors="replace")
+    check("bundled typing model auto-loaded", f"taipo: typing model {want_model}" in log_txt,
+          [x for x in log_txt.splitlines() if "typing model" in x or "pack" in x][-2:])
 
 # personal learning: explicit pick of row 2, then fast Enter returns it
 row2 = case("pick row 2", "hk4g4", ["pause", "Tab", "2"], None)

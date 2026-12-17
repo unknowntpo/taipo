@@ -71,7 +71,7 @@ Engine::Engine(fcitx::Instance *instance)
         return;
     }
     if (!taipo_service_model_loaded(service_))
-        FCITX_WARN() << "taipo: Key2Text pack not loaded; learned rows, homophones and raw keys only";
+        FCITX_WARN() << "taipo: typing model not loaded; learned rows, homophones and raw keys only";
     instance_->inputContextManager().registerProperty("taipoState", &factory_);
     wake_ = instance_->eventLoop().addIOEvent(taipo_service_fd(service_), fcitx::IOEventFlag::In,
                                               [this](fcitx::EventSourceIO *, int, fcitx::IOEventFlags) { return onWake(); });
@@ -172,8 +172,19 @@ void Engine::update(fcitx::InputContext *ic, Session *s) {
     auto &panel = ic->inputPanel();
     panel.reset();
     if (!snap.preedit.empty()) {
-        fcitx::Text t(snap.preedit, fcitx::TextFormatFlag::Underline);
-        t.setCursor(static_cast<int>(snap.preedit.size()));
+        fcitx::Text t;
+        if (snap.hasFocus) {
+            // Review mode: highlight the focused segment / character; the cursor sits after it.
+            const std::string &p = snap.preedit;
+            t.append(p.substr(0, snap.focusStart), fcitx::TextFormatFlag::Underline);
+            t.append(p.substr(snap.focusStart, snap.focusEnd - snap.focusStart),
+                     fcitx::TextFormatFlags{fcitx::TextFormatFlag::Underline, fcitx::TextFormatFlag::HighLight});
+            t.append(p.substr(snap.focusEnd), fcitx::TextFormatFlag::Underline);
+            t.setCursor(static_cast<int>(snap.focusEnd));
+        } else {
+            t.append(snap.preedit, fcitx::TextFormatFlag::Underline);
+            t.setCursor(static_cast<int>(snap.preedit.size()));
+        }
         if (ic->capabilityFlags().test(fcitx::CapabilityFlag::Preedit))
             panel.setClientPreedit(t);
         else

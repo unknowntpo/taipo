@@ -272,6 +272,7 @@ Owner 問：「有辦法 Tab 來自動更正補全嗎？」以下是分析與決
    - 移動段游標時，結束選字狀態（`isSelecting = false`）。目前段保留選字狀態中顯示的文字，不改回。
    - **Item #179（v0.1.2）取代**：候選列表開啟時（`isSelecting == true`），←／→ 改為翻頁，不移動段游標（見 Spec 049 TB19）。要保留選字再換段，先按數字鍵或 `Space` 確認；按 `Esc` 會還原選字並關閉列表。只有列表關閉時，←／→ 才移動段游標。
    - 只有一個可停的段時，← 從結尾移到這一段，→ 回到結尾。
+   - **Item #232 PD-08 Owner 裁決（2026-12-17）**：段游標在某段、列表關閉時（`isSelecting == false`），候選窗不顯示（`showsCandidateWindow` 只看 `isSelecting`，與 Vim Normal 模式同一條規則）。Key2Text 模型已回覆的整句，第一下 ← 逐字切開並停在最後一個字（不是整個詞），之後 ←／→ 逐字移動；沒有模型回覆的規則引擎讀音仍以詞庫詞為段（TB21 詞級學習）。共用契約：`contracts/composition-golden` NAV-13、NAV-14、NAV-16、NAV-17。
    - buffer 為空時，←／→ 交給 App（Spec 002 I30 不變）。
 3. **顯示**（F5、F15；OD6）：
    - `CompositionSession` 提供每一段在顯示的文字中的 UTF-16 範圍，以及目前段的索引（段游標在結尾時為 nil）。`TaipoIMEApp` 只把它們轉成屬性。
@@ -285,10 +286,11 @@ Owner 問：「有辦法 Tab 來自動更正補全嗎？」以下是分析與決
    - 段候選在第一次需要時（↓／↑、Tab、數字鍵、點選、候選窗）建立。之後到 buffer 改變之前不重建，順序固定。尾段候選也一樣，在 Behavior 1 的時機才重建。
    - 反白從目前文字在目前清單中的位置開始。例子：「她在」是段候選第 2 個；第一段已經是「她在」時按 ↓，反白移到第 3 個；按 `1` 選回第 1 個「他在」。
    - ↓／↑ 在目前清單中移動反白（不循環，與 Spec 002 Behavior 7 相同），並進入選字狀態。反白的候選立刻成為該段（段上）或尾段（結尾）的文字；其他段不變。顯示的文字就是之後送出的文字。
+   - **Item #232 PD-08／PD-09**：段上列表關閉時，第一下 ↓／↑ 只打開該段列表、反白停在目前文字，不改字；第二下起才移動反白（與 Spec 014 整句列表相同）。列表關閉時按數字鍵不選字（沒有可見的列），按鍵被吃掉。
    - 候選窗反白改變（`highlight`）與 ↓／↑ 相同，只是不進入選字狀態（與今天相同）。索引超出目前清單時不變。
    - 候選窗顯示目前清單的那一頁；數字鍵 1–9 依 Spec 014 選那一頁的列（Behavior 5）。
 5. **改選與鎖定**（F2、F3；OD3）：
-   - 段游標在某段時，以數字鍵或點選選一個段候選：該段換成這個文字，結束選字狀態，段游標停在該段，**不送出**。
+   - 段游標在某段時，以數字鍵或點選選一個段候選：該段換成這個文字，結束選字狀態，段游標停在該段，**不送出**。結束選字狀態後列表關閉，候選窗隱藏（Item #232 PD-08）。macOS 候選窗的點選改走 `selectInCandidateWindow`：候選窗隱藏時點選不做事（Item #232 PD-06）；iOS 候選列一直顯示，仍用 `select`。
    - 段游標在結尾時，以數字鍵或點選選目前清單的一列：照 Spec 014 送出（OD3 建議 A）。送出的是換上這一列之後顯示的文字；學習見 Behavior 11、12。
    - 一段的文字不等於原文字時，它是鎖定段。選回原文字時，它不再是鎖定段。
    - buffer 改變使該段的按鍵改變時（Behavior 9），原文字與鎖定一起丟掉。
@@ -499,7 +501,7 @@ Stage 1 實作者的決定（2026-11-30）：CE 的 case row 放在新檔 `Tests
 | CE24 | auto-commit-24-keys-with-lock | `w8{Space}y94{Left}{Down}2ej/{Space}m06n041j4ji3cl` | 組字區 = 她在公園三不我cl; 送出 = （無）; 鎖定段 = 0 |
 | CE24 | auto-commit-25-keys-with-lock | `w8{Space}y94{Left}{Down}2ej/{Space}m06n041j4ji3cl3` | 組字區 = 三不我好; 送出 = `她在公園`; 沒有鎖定段; 不學習 |
 | CE24 | auto-commit-25-keys-no-lock | `w8{Space}y94ej/{Space}m06n041j4ji3cl3` | 組字區 = 三不我好; 送出 = `他在公園`; 不學習 |
-| CE32 | down-then-enter-sends-shown | `w8{Space}y94ej/{Space}m06n041j4{Left}{Left}{Left}{Left}{Down}{Enter}` | 送出 = `她在公園三不`; 學習 `w8␣y94`→她在 |
+| CE32 | down-then-enter-sends-shown | `w8{Space}y94ej/{Space}m06n041j4{Left}{Left}{Left}{Left}{Down}{Down}{Enter}` | 送出 = `她在公園三不`; 學習 `w8␣y94`→她在 |
 | CE32 | down-up-then-enter | `w8{Space}y94ej/{Space}m06n041j4{Left}{Left}{Left}{Left}{Down}{Up}{Enter}` | 送出 = `他在公園三不`; 不學習 |
 | CE32 | whole-candidate-arrows-walk-characters | `w8{Space}y94ej/{Space}m06n041j4{Down}{Left}{Right}` | 組字區 = 他在公園三不; 送出 = （無）; 段 = 他｜在｜公｜園｜三｜不; 段游標 = 第 5 段; 選字狀態中; 不學習 |
 | CE33 | move-after-down-keeps-text | `w8{Space}y94ej/{Space}m06n041j4{Left}{Left}{Left}{Left}{Down}2{Right}` | 組字區 = 她在公園三不; 送出 = （無）; 段游標 = 第 1 段; 不在選字狀態; 不學習 |

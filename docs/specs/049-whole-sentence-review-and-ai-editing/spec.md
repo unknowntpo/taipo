@@ -71,7 +71,7 @@ Supersedes: Spec 002 Behavior 5–6（選字態 Esc 退回階段 1 與句中 Bac
 ## Behavior
 
 1. **Stage 1 / Stage 2 整句審閱、九宮格與翻頁、長整句防污染（FC1、FC2、FC7）**：
-   - `CompositionSession.isReviewing` 定義為 `isSelecting || cursor != nil`；`showsCandidateWindow` 定義為 `isComposing && isReviewing && currentCount >= 1`。Stage 1 組字期（`!isReviewing`）隱藏候選窗，`Enter` 立即送出整句（僅在內部測試閉包 `twoStageEnterReview() == true` 且非無歧義純 ASCII 單詞時，第 1 下 `Enter` 進入 Stage 2）。
+   - `CompositionSession.isReviewing` 定義為 `isSelecting || cursor != nil`；`showsCandidateWindow` 原定義為 `isComposing && isReviewing && currentCount >= 1`，Item #232 PD-08 Owner 裁決（2026-12-17）改為 `isComposing && isSelecting && currentCount >= 1`：段游標在段上但列表關閉時（非 Vim 也一樣）候選窗隱藏，`↓`／`↑` 先開列表。原地重打時，重打欄位被 `Backspace` 刪空後按 `Enter`（或其他結束重打的鍵）會取消重打並還原原字，不刪除該段（Item #232 PD-23，採 Rust）。Stage 1 組字期（`!isReviewing`）隱藏候選窗，`Enter` 立即送出整句（僅在內部測試閉包 `twoStageEnterReview() == true` 且非無歧義純 ASCII 單詞時，第 1 下 `Enter` 進入 Stage 2）。
    - Stage 1 按 `↓`/`↑` 進入整句候選 Stage 2；按 `←` 或 `Tab` 直接切入詞段改字 Stage 2，若尾段為單段 `.generated` 或超長 `.partial` 則呼叫 `splitMonolithicTailIfNeeded()` 依規則引擎分塊（支援超過 `Decoder.maxKeys = 32` 鍵與錯字混合句）對齊文字保留 Key2Text 每字，必要時回退大千音節切分（`splitByZhuyinSyllables`）。
    - Stage 2 下主鍵盤與九宮格 `1–9`（`Key.keypadDigit(1...9)`）直接選字（段游標上選字鎖定該段並維持 `isReviewing == true` 與 `showsCandidateWindow == true`，同步更新 `currentIndex`）；`PageDown`/`=` 向後翻 `pageSize`（`9`）、`PageUp`/`-` 向前翻 `pageSize`。Stage 1 與空緩衝區下九宮格與 `=`/`PageUp`/`PageDown` 放行，Stage 1 下 `-` 維持大千注音 `ㄦ` 組字。
    - `CompositionSession.isShortAutoLearnableTail(keys:text:)` 限制自動學習上限為 `maxAutoLearnTailChars = 6`（非 ASCII 字元數）且 `maxAutoLearnTailKeys = 20`（UTF-8 鍵長與字元數）。選擇較長的非 `#1` 規則引擎整句時絕不整句寫入 `user.json`；若與 `#1` 僅在單一鍵位對齊之 `1–4` 字短段不同（`learnChangedTailSegmentIfAligned`），僅學習該短段與其緊鄰前文。

@@ -166,7 +166,15 @@ def find_pack(variant: str | None = None) -> Path | None:
         for p in (root / "models" / pack_name(v), k2t_user_dir() / pack_name(v)):
             if p.is_file():
                 return p
-    return None
+    return paths.system_pack()
+
+
+BUNDLED_READY = "離線模型：已內建就緒"
+
+
+def is_bundled(pack: Path | None) -> bool:
+    """True when `pack` is the typing model the package installed (not one the user added)."""
+    return pack is not None and pack.name == paths.BUNDLED_PACK and pack == paths.system_pack()
 
 
 _ELEM = {"f32": 4, "u32": 4, "i32": 4, "i8": 1, "u8": 1, "q4": 1}
@@ -1199,15 +1207,16 @@ def doctor(framework: str | None = None) -> list[dict]:
         fix = f"安裝 fcitx5-taipo 套件：sudo apt install ./fcitx5-taipo_{__version__}_amd64.deb"
     out.append(_check("engine", "引擎", ok, state, fix))
     pack = find_pack()
+    fix = "taipo-setup model install --model-path <file.tpk>"
     if pack is None:
-        out.append(_check("model", "打字模型", False, "找不到 Key2Text 模型檔（.tpk），整句轉換停用",
-                          "taipo-setup model install --model-path <k2t-v42-int8.tpk>"))
+        out.append(_check("model", "打字模型", False, "找不到離線模型，整句轉換停用", fix))
     else:
         try:
             validate_pack(pack)
-            out.append(_check("model", "打字模型", True, f"{pack.name}（{pack.stat().st_size >> 20} MiB，{pack.parent}）"))
+            out.append(_check("model", "打字模型", True, BUNDLED_READY if is_bundled(pack) else
+                              f"{pack.name}（{pack.stat().st_size >> 20} MiB，{pack.parent}）"))
         except SetupError as e:
-            out.append(_check("model", "打字模型", False, str(e), "taipo-setup model install --model-path <k2t-v42-int8.tpk>"))
+            out.append(_check("model", "打字模型", False, str(e), fix))
     en = ibus_enabled(env) if fw == "ibus" else fcitx5_enabled()
     if en:
         src = ("已在 GNOME 輸入來源；按 Super+Space 切到 T" if fw == "ibus"
@@ -1262,7 +1271,7 @@ def main(argv=None) -> int:
             print(json.dumps(detect(), ensure_ascii=False, indent=2))
         elif a.cmd == "model" and a.action == "status":
             p = find_pack()
-            print(p if p else "no Key2Text pack")
+            print(p if p else "no typing model")
             return 0 if p else 1
         elif a.cmd == "model":
             def bar(done, total):

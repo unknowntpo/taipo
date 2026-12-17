@@ -1,0 +1,180 @@
+{
+ "schema": 1,
+ "group": "homophone-fallback",
+ "cases": [
+  {
+   "id": "HOM-01",
+   "group": "homophone-fallback",
+   "description": "↓ on a one-syllable composition lists every lexicon homophone, including zero-frequency rows.",
+   "force": "Exact single-character homophone fallback",
+   "source": "composer_cases.json single_syllable_all_homophones",
+   "steps": [
+    {
+     "type": "ji3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    }
+   ],
+   "expect": {
+    "candidates_contain": [
+     "我",
+     "握",
+     "捰",
+     "婐"
+    ],
+    "candidate_window_visible": true
+   }
+  },
+  {
+   "id": "HOM-03",
+   "group": "homophone-fallback",
+   "description": "↓ ← lists every homophone of the first character, including low-frequency rows.",
+   "force": "Exact single-character homophone fallback",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Left"
+    }
+   ],
+   "expect": {
+    "candidates_contain": [
+     "你",
+     "妳",
+     "擬",
+     "尼"
+    ]
+   }
+  },
+  {
+   "id": "HOM-04",
+   "group": "homophone-fallback",
+   "description": "↓ on a walked first character previews its second homophone; the sentence keeps the second character.",
+   "force": "Exact single-character homophone fallback",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Down"
+    }
+   ],
+   "expect": {
+    "preedit": "妳好",
+    "committed": []
+   }
+  },
+  {
+   "id": "HOM-05",
+   "group": "homophone-fallback",
+   "description": "A digit on the walked first character picks its homophone and keeps composing.",
+   "force": "Exact single-character homophone fallback",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "2"
+    }
+   ],
+   "expect": {
+    "preedit": "妳好",
+    "committed": []
+   }
+  },
+  {
+   "id": "HOM-06",
+   "group": "homophone-fallback",
+   "description": "↓ → ← into the word reaches the same character homophones.",
+   "force": "Exact single-character homophone fallback",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Right"
+    },
+    {
+     "key": "Left"
+    }
+   ],
+   "expect": {
+    "candidates_contain": [
+     "你",
+     "妳",
+     "擬",
+     "尼"
+    ]
+   }
+  },
+  {
+   "id": "HOM-07",
+   "group": "homophone-fallback",
+   "description": "A homophone pick followed by Enter commits the edited word and learns it.",
+   "force": "Exact single-character homophone fallback",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "2"
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "妳好"
+    ],
+    "learned": {
+     "su3cl3": "妳好"
+    }
+   }
+  }
+ ]
+}

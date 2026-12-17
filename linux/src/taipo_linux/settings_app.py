@@ -1,9 +1,11 @@
 """taipo-settings: GNOME settings app (GTK4 + Libadwaita, system PyGObject; no extra packages).
 
 Pages:
-- 設定 Setup & status: engine, Key2Text pack (download or pick a local .tpk), system input source
-  (one-click 「啟用 Taipo」 via setup_cli), and a try-typing box.
-- 打字 Typing: model variant, candidate layout, Shift-tap English toggle, learning, reset dictionary.
+- 設定 Setup & status: engine, typing model (the bundled one shows 「離線模型：已內建就緒」; a
+  weight-free dev build offers download or a local .tpk), system input source (one-click
+  「啟用 Taipo」 via setup_cli), and a try-typing box.
+- 打字 Typing: candidate layout, Shift-tap English toggle, Vim keys in review, learning, reset
+  dictionary (model precision only without a bundled model).
 - 語音 Offline voice (opt-in, default OFF): enable switch, hardware hint, model download/verify/delete
   with progress, hold-to-talk key.
 
@@ -24,13 +26,16 @@ from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from taipo_linux import __version__, config, hardware, setup_cli, userdict, voice, voice_models  # noqa: E402
+from taipo_linux import __version__, config, hardware, paths, setup_cli, userdict, voice, voice_models  # noqa: E402
 
 APP_ID = "dev.taipo.Settings"
 VARIANT_LABELS = {"int8_lmfp32": "int8 + fp32 輸出層（建議，較準）", "int8": "int8（較小，較快）"}
 ORIENT_LABELS = {"vertical": "直排（預設）", "horizontal": "橫排"}
 HOTKEY_LABELS = {"Shift_R": "右 Shift（預設）", "Control_R": "右 Ctrl", "Alt_R": "右 Alt"}
 TRY_HINT = "按 Super+Space 切到 T，試打：5j/ cli"
+REVIEW_HINT = ("←/→ 移到上一個或下一個詞，↓ 打開候選字；選單開著時 ←/→ 逐字移動並列出同音字。"
+               "-/= 翻頁，1–9 只換掉選中的字，Backspace 就地重打，Esc 退出，Enter 送出整句。")
+VIM_HINT = "只在改字或選字時生效：h/l 換字、j/k 選字、Tab 跳到下一個不確定的詞、Space/Enter 送出；打字時 h/j/k/l 仍是注音"
 SETUP_ROWS = (("engine", "① 引擎狀態"), ("model", "② 打字模型"), ("input_source", "③ 系統輸入來源"))
 
 
@@ -135,7 +140,11 @@ class SettingsWindow(Adw.ApplicationWindow):
             self.setup_icons[cid].set_from_icon_name("emblem-ok-symbolic" if c["ok"] else "dialog-warning-symbolic")
         self.enable_btn.set_visible(not checks.get("input_source", {}).get("ok"))
         model_ok = checks.get("model", {}).get("ok")
+        # The package ships the model (macOS DMG parity): no manual .tpk steps unless this is a
+        # weight-free dev build, where the download / pick buttons stay.
+        bundled = model_ok and checks.get("model", {}).get("state") == setup_cli.BUNDLED_READY
         self.model_dl_btn.set_visible(not model_ok and setup_cli.model_url_known())
+        self.model_pick_btn.set_visible(not bundled)
         self.model_pick_btn.set_label("更換 .tpk 檔" if model_ok else "選擇 .tpk 檔")
         return False
 
@@ -171,7 +180,7 @@ class SettingsWindow(Adw.ApplicationWindow):
                         lambda p: f"模型已就緒：{p.name}")
 
     def _model_pick(self):
-        dialog = Gtk.FileDialog(title="選擇 Key2Text 模型檔（.tpk）")
+        dialog = Gtk.FileDialog(title="選擇離線模型檔（.tpk）")
         filt = Gtk.FileFilter(name="Taipo 模型（*.tpk）")
         filt.add_pattern("*.tpk")
         store = Gio.ListStore.new(Gtk.FileFilter)
@@ -193,13 +202,19 @@ class SettingsWindow(Adw.ApplicationWindow):
     def _typing_page(self):
         page = Adw.PreferencesPage()
         g = Adw.PreferencesGroup(title="輸入", description="變更在下次切回輸入框時生效。")
-        g.add(_combo("模型精度", "Key2Text 權重 k2t-v42-<精度>.tpk；沒有這個檔時用 int8", VARIANT_LABELS, self.cfg.variant,
-                     lambda v: self._set(variant=v)))
-        g.add(_combo("候選字排列", "直排或橫排；←/→ 或 PgUp/PgDn 換頁，1–9 選字", ORIENT_LABELS,
+        if paths.system_pack() is None:  # weight-free dev build: the user picks which pack to load
+            g.add(_combo("模型精度", "模型檔 k2t-v42-<精度>.tpk；沒有這個檔時用 int8", VARIANT_LABELS, self.cfg.variant,
+                         lambda v: self._set(variant=v)))
+        g.add(_combo("候選字排列", "直排或橫排；-/= 或 PgUp/PgDn 換頁，←/→ 換字，1–9 選字", ORIENT_LABELS,
                      self.cfg.orientation, lambda v: self._set(orientation=v)))
         g.add(_switch("單按 Shift 切換英文", "放開 Shift 前沒有按其他鍵時才算", self.cfg.shift_toggles_english,
                       lambda v: self._set(shift_toggles_english=v)))
         page.add(g)
+
+        r = Adw.PreferencesGroup(title="改字", description=REVIEW_HINT)
+        self.vim_switch = _switch("改字模式啟用 Vim 鍵位", VIM_HINT, self.cfg.vim_mode, lambda v: self._set(vim_mode=v))
+        r.add(self.vim_switch)
+        page.add(r)
 
         g2 = Adw.PreferencesGroup(title="個人字典",
                                   description="只從你明確選取的候選字學習；密碼欄與單一英文字 Enter 送出不會學習。")
@@ -212,7 +227,7 @@ class SettingsWindow(Adw.ApplicationWindow):
         page.add(g2)
 
         about = Adw.PreferencesGroup(title="關於")
-        about.add(Adw.ActionRow(title=f"Taipo for Linux {__version__}", subtitle="IBus / Fcitx5 · 原生核心（Rust）· Key2Text"))
+        about.add(Adw.ActionRow(title=f"Taipo for Linux {__version__}", subtitle="IBus / Fcitx5 · 原生核心（Rust）· 離線整句轉換"))
         page.add(about)
         return page
 

@@ -182,6 +182,7 @@ impl Core {
             "model_calls": calls, "timers": timers,
             "voice_started": vc.started.load(Ordering::Relaxed),
             "voice_cancelled": vc.cancelled.load(Ordering::Relaxed),
+            "focus": c.ui.focus.map(|(a, b)| vec![a, b]),
         })
     }
 }

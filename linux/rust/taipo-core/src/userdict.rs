@@ -35,6 +35,8 @@ pub struct UserDict {
     entries: BTreeMap<(String, String), Entry>,
     stamp: Option<(SystemTime, u64)>,
     pub clock: fn() -> f64,
+    /// Test-only (`fork_in_memory`): `save` keeps the entries in memory and succeeds.
+    memory_only: bool,
 }
 
 fn now() -> f64 {
@@ -48,7 +50,7 @@ fn stamp(p: &Path) -> Option<(SystemTime, u64)> {
 
 impl UserDict {
     pub fn open(path: PathBuf) -> Self {
-        let mut d = UserDict { path, entries: BTreeMap::new(), stamp: None, clock: now };
+        let mut d = UserDict { path, entries: BTreeMap::new(), stamp: None, clock: now, memory_only: false };
         d.reload();
         d
     }
@@ -125,7 +127,44 @@ impl UserDict {
         self.entries.len()
     }
 
+    /// Test-only copy whose writes never reach a disk: `save` succeeds without touching a file, so
+    /// the learning path runs as in production (the BFS explorer forks thousands of composers).
+    /// The clock is a process-wide counter, so recency order is exact and never ties.
+    #[cfg(test)]
+    pub fn fork_in_memory(&self) -> UserDict {
+        fn tick() -> f64 {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static T: AtomicU64 = AtomicU64::new(1);
+            T.fetch_add(1, Ordering::Relaxed) as f64
+        }
+        UserDict {
+            path: PathBuf::from("/dev/null/taipo-explore/user.json"),
+            entries: self.entries.clone(),
+            stamp: None,
+            clock: tick,
+            memory_only: true,
+        }
+    }
+
+    /// Test-only: every entry as (keys, text, count, recency rank), sorted by (keys, text). The rank
+    /// is the entry's place in last-use order (0 = oldest), so equal histories compare equal.
+    #[cfg(test)]
+    pub fn snapshot(&self) -> Vec<(String, String, i64, usize)> {
+        let mut by_last: Vec<&Entry> = self.entries.values().collect();
+        by_last.sort_by(|a, b| a.last.partial_cmp(&b.last).unwrap());
+        self.entries
+            .values()
+            .map(|e| {
+                let rank = by_last.iter().position(|x| std::ptr::eq(*x, e)).unwrap();
+                (e.keys.clone(), e.text.clone(), e.count, rank)
+            })
+            .collect()
+    }
+
     fn save(&mut self) -> std::io::Result<()> {
+        if self.memory_only {
+            return Ok(());
+        }
         let dir = self.path.parent().unwrap_or(Path::new("."));
         if !dir.exists() {
             fs::create_dir_all(dir)?;

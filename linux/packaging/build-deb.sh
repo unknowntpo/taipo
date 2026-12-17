@@ -1,17 +1,37 @@
 #!/bin/sh
 # Rootless, reproducible .deb for Taipo on IBus:
-#   linux/packaging/build-deb.sh [out-dir]          (default: linux/dist)
+#   linux/packaging/build-deb.sh [--bundle-model FILE.tpk] [out-dir]          (default: linux/dist)
 # Contents under /usr/lib/taipo: the native IBus engine (libexec/taipo-ibus-engine on
 # lib/libtaipo_core.so: no Python, no ONNX Runtime while typing), the Python fallback engine,
 # taipo-settings + .desktop + icon, taipo-setup / taipo-uninstall (per-user setup and removal),
-# taipo-models, taipo-bootstrap and taipo-voice-helper; plus the IBus component. fcitx5-taipo (build-fcitx5-deb.sh) reuses this root. No model weights: Key2Text goes in
-# ~/.local/share/taipo/k2t/ (then `taipo-models k2t pack`), and the opt-in voice model is downloaded
-# on demand by taipo-settings or `taipo-models voice download`.
+# taipo-models, taipo-bootstrap and taipo-voice-helper; plus the IBus component. fcitx5-taipo
+# (build-fcitx5-deb.sh) reuses this root.
+# Typing model: without --bundle-model the package is weight-free (the default for git and public
+# CI; a developer adds a pack with `taipo-setup model install`). With --bundle-model FILE.tpk the
+# release package ships it as /usr/share/taipo/models/taipo-typing.tpk plus
+# /usr/share/doc/taipo-ibus/MODEL_LICENSE.md, and the engines load it with no user step (macOS DMG
+# parity). The opt-in voice model is always downloaded on demand (taipo-settings or
+# `taipo-models voice download`).
 # Native binaries: TAIPO_NATIVE_DIR=<dir from build-native.sh>, else they are built here.
 # Reproducible: fixed mtimes (SOURCE_DATE_EPOCH), root:root ownership, no __pycache__, sorted input.
 set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-OUT=${1:-$HERE/dist}
+MODEL=""
+OUT=""
+while [ $# -gt 0 ]; do
+  case $1 in
+    --bundle-model) MODEL=${2:?--bundle-model needs a .tpk file}; shift ;;
+    --bundle-model=*) MODEL=${1#--bundle-model=} ;;
+    -*) echo "unknown option: $1" >&2; exit 2 ;;
+    *) [ -z "$OUT" ] || { echo "one out-dir only" >&2; exit 2; }; OUT=$1 ;;
+  esac
+  shift
+done
+OUT=${OUT:-$HERE/dist}
+if [ -n "$MODEL" ]; then
+  [ -f "$MODEL" ] || { echo "--bundle-model: $MODEL not found" >&2; exit 1; }
+  [ "$(head -c 4 "$MODEL")" = TPK1 ] || { echo "--bundle-model: $MODEL is not a Taipo weight pack (no TPK1 header)" >&2; exit 1; }
+fi
 VERSION=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' "$HERE/src/taipo_linux/__init__.py")
 ARCH=amd64
 PKG=taipo-ibus
@@ -30,6 +50,10 @@ LEX=$(first "${TAIPO_LEXICON:-}" "$HERE/../Sources/TaipoCore/Resources/zh.tsv" "
 LIC=$(first "$HERE/../LICENSE" "$HERE/doc/LICENSE") || { echo "LICENSE not found" >&2; exit 1; }
 TPN=$(first "$HERE/../THIRD_PARTY_NOTICES.md" "$HERE/doc/THIRD_PARTY_NOTICES.md") \
   || { echo "THIRD_PARTY_NOTICES.md not found" >&2; exit 1; }
+MLIC=""
+if [ -n "$MODEL" ]; then
+  MLIC=$(first "$HERE/../MODEL_LICENSE.md" "$HERE/doc/MODEL_LICENSE.md") || { echo "MODEL_LICENSE.md not found" >&2; exit 1; }
+fi
 
 STAGE=$(mktemp -d "${TMPDIR:-/tmp}/taipo-deb.XXXXXX")
 trap 'rm -rf "$STAGE"' EXIT
@@ -61,14 +85,25 @@ sed -e "s#@ROOT@#/usr/lib/taipo#g" "$HERE/data/taipo-settings.desktop.in" \
 for b in taipo-settings taipo-setup taipo-uninstall taipo-models taipo-bootstrap; do ln -s "../lib/taipo/bin/$b" "$R/usr/bin/$b"; done
 install -m 644 "$HERE/README.md" "$R/usr/share/doc/$PKG/README.md"
 install -m 644 "$TPN" "$R/usr/share/doc/$PKG/THIRD_PARTY_NOTICES.md"
+if [ -n "$MODEL" ]; then
+  install -d "$R/usr/share/taipo/models"
+  install -m 644 "$MODEL" "$R/usr/share/taipo/models/taipo-typing.tpk"
+  install -m 644 "$MLIC" "$R/usr/share/doc/$PKG/MODEL_LICENSE.md"
+fi
 { printf 'Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/\n'
   printf 'Upstream-Name: Taipo\nSource: https://taipo.dev\n\nFiles: *\nLicense: Apache-2.0\n\n'
   printf 'Files: usr/lib/taipo/data/zh.tsv\nLicense: MIT and BSD (see THIRD_PARTY_NOTICES.md)\n\n'
+  if [ -n "$MODEL" ]; then
+    printf 'Files: usr/share/taipo/models/*\nLicense: Taipo-Model\n'
+    printf ' Proprietary model weights, not Apache-2.0: see /usr/share/doc/%s/MODEL_LICENSE.md.\n\n' "$PKG"
+  fi
   printf 'License: Apache-2.0\n'; sed 's/^/ /; s/^ $/ ./' "$LIC"; } > "$R/usr/share/doc/$PKG/copyright"
 chmod 644 "$R/usr/share/ibus/component/taipo.xml" "$R/usr/share/applications/dev.taipo.Settings.desktop" \
   "$R/usr/share/doc/$PKG/copyright"
 
 SIZE=$(du -sk --apparent-size "$R/usr" | cut -f1)
+if [ -n "$MODEL" ]; then MODEL_LINE="The offline typing model is included (see MODEL_LICENSE.md)."
+else MODEL_LINE="Developer build: the offline typing model is not included."; fi
 cat > "$R/DEBIAN/control" <<CTL
 Package: $PKG
 Version: $VERSION
@@ -81,11 +116,10 @@ Section: utils
 Priority: optional
 Homepage: https://taipo.dev
 Description: Taipo Dachen Zhuyin + English mixed input method for IBus
- Native engine: Key2Text sentence conversion in pure Rust (int8 weights, about
- 50 MB resident), personal dictionary, single-syllable homophones. GTK4/Libadwaita
- settings app; opt-in offline voice (Qwen3-ASR 0.6B via sherpa-onnx in a separate
- helper process, downloaded on demand; off by default).
- Model weights are not included in this package.
+ Offline neural sentence conversion in pure Rust (~50 MB RAM), personal
+ dictionary, exact single-character homophones, GTK settings app, and
+ optional offline voice input (off by default).
+ $MODEL_LINE
 CTL
 cat > "$R/DEBIAN/postinst" <<'PI'
 #!/bin/sh
@@ -95,12 +129,14 @@ if [ "$1" = configure ]; then
   cat <<'MSG'
 Taipo installed. As your desktop user (no sudo), run once:
   taipo-setup enable      # adds Taipo to your input sources and restarts IBus; then Super+Space
-Or open 「Taipo 設定」 from the app launcher and press 「啟用 Taipo」.
-Key2Text pack: taipo-setup model install --model-path <k2t-v42-int8.tpk>   Status: taipo-setup doctor
+Or open 「Taipo 設定」 from the app launcher and press 「啟用 Taipo」.   Status: taipo-setup doctor
 MSG
+@DEV_NOTE@
 fi
 exit 0
 PI
+if [ -n "$MODEL" ]; then sed -i '/@DEV_NOTE@/d' "$R/DEBIAN/postinst"
+else sed -i 's#@DEV_NOTE@#  echo "Developer build without the typing model: taipo-setup model install --model-path <file.tpk>"#' "$R/DEBIAN/postinst"; fi
 chmod 755 "$R/DEBIAN/postinst"
 
 find "$R" -name __pycache__ -prune -exec rm -rf {} +

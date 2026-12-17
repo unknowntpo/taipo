@@ -63,7 +63,7 @@ fn check(case: &Case, exp: &Value, last: Option<bool>, name: &str, data: &Path, 
         let at = format!("{name}: {k} expected {v} state {st}");
         match k.as_str() {
             "commits" | "pre" | "items" | "cursor" | "english" | "keys" | "aux" | "recording" | "model_calls" | "timers"
-            | "voice_started" | "voice_cancelled" | "visible" => assert_eq!(&st[k], v, "{at}"),
+            | "voice_started" | "voice_cancelled" | "visible" | "focus" => assert_eq!(&st[k], v, "{at}"),
             "items_prefix" => {
                 let n = v.as_array().unwrap().len();
                 assert_eq!(&st["items"].as_array().unwrap()[..n.min(st["items"].as_array().unwrap().len())], v.as_array().unwrap().as_slice(), "{at}")
@@ -118,6 +118,11 @@ fn composer_cases() {
     let mut n = 0;
     for case in spec["cases"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
+        if let Some(impls) = case.get("impls").and_then(|x| x.as_array()) {
+            if !impls.iter().any(|x| x == "rust") {
+                continue;
+            }
+        }
         let dir = base.join(name);
         let _ = std::fs::remove_dir_all(&dir);
         xdg(&dir, "XDG_CONFIG_HOME");

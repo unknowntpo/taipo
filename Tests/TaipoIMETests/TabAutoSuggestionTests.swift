@@ -412,15 +412,16 @@ struct TabAutoSuggestionTests {
         let (session, decoder, dir) = try makeTabSession(wholeSentence: true, learning: true, secure: secure, lexicon: spec049MinimalLexicon.get())
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        for key in parseKeys("vu0{Space}b;4gk42u/4u,4s/6ru6g6e/4vup{Space}") { _ = session.handle(key) }
-        #expect(session.insertGenerated(["先讓設定業能及時更新", "先讓設定頁能及時更新"], ifBuffer: session.buffer))
-        // Even if Secure Input turns off before Tab/Enter, bufferTaintedBySecureInput must block learning!
+        // Item #232 PD-04 owner ruling: under Secure Input every key passes through to the app, so
+        // nothing composes, Tab has nothing to swap, and nothing can be learned.
+        for key in parseKeys("vu0{Space}b;4gk42u/4u,4s/6ru6g6e/4vup{Space}") {
+            #expect(session.handle(key) == Response(consumed: false, commit: nil))
+        }
+        #expect(session.buffer.isEmpty && session.markedText.isEmpty)
+        #expect(session.handle(.tab) == Response(consumed: false, commit: nil))
+        #expect(session.handle(.enter) == Response(consumed: false, commit: nil))
         secure.value = false
-        #expect(session.handle(.tab) == Response(consumed: true, commit: nil))
-        #expect(session.handle(.tab) == Response(consumed: true, commit: nil))
-        #expect(session.markedText == "先讓設定頁能及時更新")
-        #expect(session.handle(.enter) == Response(consumed: true, commit: "先讓設定頁能及時更新"))
-        #expect(decoder.listPersonalEntries().isEmpty, "Red Line A must block all learning on tainted buffer")
+        #expect(decoder.listPersonalEntries().isEmpty, "Red Line A must block all learning under Secure Input")
 
         // Positive control: fresh buffer with Secure Input OFF on the exact same input path learns "頁".
         for key in parseKeys("vu0{Space}b;4gk42u/4u,4s/6ru6g6e/4vup{Space}") { _ = session.handle(key) }
@@ -529,9 +530,14 @@ struct TabAutoSuggestionTests {
                 #expect(session.segmentTexts[yiCursor] == "以", "method=\(method) segments=\(session.segmentTexts)")
                 #expect(session.currentList.prefix(2).map(\.text) == ["以", "已"])
                 switch method {
+                // Item #232 PD-08/PD-09: the focused segment's list is closed after ←; the first ↓
+                // opens it on the current text, then a digit or the next ↓ changes the segment.
                 case "digit2":
+                    #expect(session.handle(.down) == Response(consumed: true, commit: nil))
+                    #expect(session.markedText == "我以經祭出信件")
                     #expect(session.handle(.char("2")) == Response(consumed: true, commit: nil))
                 case "down":
+                    #expect(session.handle(.down) == Response(consumed: true, commit: nil))
                     #expect(session.handle(.down) == Response(consumed: true, commit: nil))
                 case "click":
                     #expect(session.select(1) == nil)
@@ -582,7 +588,8 @@ struct TabAutoSuggestionTests {
         #expect(main.contains("AppState.candidatePanel.show("))
         #expect(main.contains("session.currentIndex - session.pageStart"))
         #expect(main.contains("AppState.candidatePanel.hide()"))
-        #expect(main.contains("let commit = session.select(index)"), "mouse click via CandidatePanel onSelect must still select")
+        #expect(main.contains("let commit = session.selectInCandidateWindow(index)"),
+                "mouse click via CandidatePanel onSelect must still select (only rows of the shown window, Item #232 PD-06)")
         #expect(main.contains("how: \"mouse\""), "mouse click selection must keep typing trace mouse attribution")
     }
 
@@ -736,7 +743,7 @@ struct TabAutoSuggestionTests {
         #expect(s1.segmentCursor == nil)
     }
 
-    @Test("TB13: Digit 2 selection on a segment updates currentIndex == 1 while keeping isReviewing and showsCandidateWindow true")
+    @Test("TB13: Digit 2 selection on a segment updates currentIndex == 1 while keeping isReviewing; the pick closes the list and ↓ reopens it (Item #232 PD-08)")
     func digitSelectionOnSegmentTracksCurrentIndexAndCandidateWindow() throws {
         let (session, _, dir) = try makeTabSession(wholeSentence: true, learning: true, lexicon: spec049MinimalLexicon.get())
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -758,7 +765,8 @@ struct TabAutoSuggestionTests {
         let secondCandidate = try #require(session.visibleCandidates.dropFirst().first)
         #expect(["經寄", "寄", "寄出"].contains(secondCandidate))
 
-        // Pressing digit '2' updates marked text, moves currentIndex to 1, and keeps review + candidate window open.
+        // Pressing digit '2' updates marked text, moves currentIndex to 1, and keeps review on the
+        // segment. Item #232 PD-08: the pick closes the list (the window hides, like the Rust core).
         #expect(session.handle(.char("2")) == Response(consumed: true, commit: nil))
         #expect(session.markedText == "我已經寄出信件")
         #expect(session.segmentCursor == targetCursor)
@@ -766,15 +774,18 @@ struct TabAutoSuggestionTests {
         #expect(session.pageStart == 0)
         #expect(session.currentIndex - session.pageStart == 1)
         #expect(session.isReviewing)
-        #expect(session.showsCandidateWindow)
+        #expect(!session.showsCandidateWindow)
+        // ↓ reopens the segment list on the current text (row 2).
+        #expect(session.handle(.down) == Response(consumed: true, commit: nil))
+        #expect(session.showsCandidateWindow && session.currentIndex == 1)
         #expect(session.visibleCandidates[1] == secondCandidate)
 
-        // Pressing digit '1' returns currentIndex to 0 while staying on the same segment with candidate window visible.
+        // Pressing digit '1' returns currentIndex to 0 while staying on the same segment.
         #expect(session.handle(.char("1")) == Response(consumed: true, commit: nil))
         #expect(session.markedText == "我已經祭出信件")
         #expect(session.segmentCursor == targetCursor)
         #expect(session.currentIndex == 0)
         #expect(session.isReviewing)
-        #expect(session.showsCandidateWindow)
+        #expect(!session.showsCandidateWindow)
     }
 }

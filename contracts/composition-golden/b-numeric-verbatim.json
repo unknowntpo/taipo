@@ -1,0 +1,330 @@
+{
+ "schema": 1,
+ "group": "numeric-verbatim",
+ "cases": [
+  {
+   "id": "NUM-01",
+   "group": "numeric-verbatim",
+   "description": "A mobile number stays verbatim after the pause even when the model answers Chinese.",
+   "force": "Protected digits stay verbatim",
+   "control": "negative",
+   "source": "composer_cases.json protected_number_0912345678",
+   "steps": [
+    {
+     "type": "0912345678"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "0912345678"
+    ]
+   }
+  },
+  {
+   "id": "NUM-02",
+   "group": "numeric-verbatim",
+   "description": "A mobile number stays verbatim on a fast Enter.",
+   "force": "Protected digits stay verbatim",
+   "source": "composer_cases.json protected_number_0912345678",
+   "steps": [
+    {
+     "type": "0912345678"
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "0912345678"
+    ]
+   }
+  },
+  {
+   "id": "NUM-03",
+   "group": "numeric-verbatim",
+   "description": "A landline number with dashes stays verbatim.",
+   "force": "Protected digits stay verbatim",
+   "source": "composer_cases.json protected_number_02-2345-6789",
+   "steps": [
+    {
+     "type": "02-2345-6789"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "02-2345-6789"
+    ]
+   }
+  },
+  {
+   "id": "NUM-04",
+   "group": "numeric-verbatim",
+   "description": "A year stays verbatim.",
+   "force": "Protected digits stay verbatim",
+   "source": "composer_cases.json protected_number_2026",
+   "steps": [
+    {
+     "type": "2026"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "2026"
+    ]
+   }
+  },
+  {
+   "id": "NUM-06",
+   "group": "numeric-verbatim",
+   "description": "Positive control: digit keys that spell Zhuyin (184184) convert to 爸爸 after the pause.",
+   "force": "Protected digits stay verbatim",
+   "control": "positive",
+   "source": "composer_cases.json pure_digit_zhuyin_uses_model",
+   "steps": [
+    {
+     "type": "184184"
+    },
+    {
+     "flush": true
+    }
+   ],
+   "expect": {
+    "preedit": "爸爸",
+    "candidates_first": "爸爸"
+   }
+  },
+  {
+   "id": "NUM-07",
+   "group": "numeric-verbatim",
+   "description": "Positive control on a fast Enter: 184184 commits 爸爸.",
+   "force": "Protected digits stay verbatim",
+   "control": "positive",
+   "steps": [
+    {
+     "type": "184184"
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "爸爸"
+    ]
+   }
+  },
+  {
+   "id": "NUM-08",
+   "group": "numeric-verbatim",
+   "description": "A protected number is never learned, even from an explicit pick.",
+   "force": "Protected digits stay verbatim",
+   "source": "composer_cases.json protected_number_pick_never_learns",
+   "steps": [
+    {
+     "type": "0912345678"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "1"
+    }
+   ],
+   "expect": {
+    "user_dict_entries": 0
+   }
+  },
+  {
+   "id": "NUM-09",
+   "group": "numeric-verbatim",
+   "description": "Mid-sentence retype (↓ ← walk, Backspace) with Zhuyin digit keys (184) converts the slot to 爸.",
+   "force": "Protected digits stay verbatim",
+   "control": "positive",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "type": "184"
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "爸好"
+    ]
+   }
+  },
+  {
+   "id": "NUM-10",
+   "group": "numeric-verbatim",
+   "description": "Normal typing: a protected number stays verbatim and is never sent to the model (fast Enter after a pause on a different composition).",
+   "force": "Protected digits stay verbatim",
+   "control": "negative",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Enter"
+    },
+    {
+     "type": "0912345678"
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "你好",
+     "0912345678"
+    ]
+   }
+  },
+  {
+   "id": "NUM-11",
+   "group": "numeric-verbatim",
+   "description": "A typed initial-consonant English token with no Chinese reading stays first after the model reply (the model answer re follows).",
+   "force": "PD-02 ruling (typed English token #1, macOS Safeguard 3)",
+   "control": "negative",
+   "source": "Item #232 owner ruling PD-02 (adopt Swift)",
+   "steps": [
+    {
+     "type": "rex"
+    },
+    {
+     "flush": true
+    }
+   ],
+   "expect": {
+    "preedit": "rex",
+    "candidates_prefix": [
+     "rex",
+     "re"
+    ],
+    "candidate_window_visible": false
+   }
+  },
+  {
+   "id": "NUM-12",
+   "group": "numeric-verbatim",
+   "description": "A fast Enter on a typed initial-consonant English token commits it verbatim (not the Greedy answer re) and learns nothing.",
+   "force": "PD-03 ruling; Red Line B (bare English Enter never learns)",
+   "control": "negative",
+   "source": "Item #232 owner ruling PD-03 (adopt Swift)",
+   "steps": [
+    {
+     "type": "rex"
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "rex"
+    ],
+    "user_dict_entries": 0,
+    "learned": {
+     "rex": null
+    }
+   }
+  },
+  {
+   "id": "NUM-13",
+   "group": "numeric-verbatim",
+   "description": "Enter after the pause on the typed token commits rex and learns nothing.",
+   "force": "PD-03 ruling; Red Line B (bare English Enter never learns)",
+   "control": "negative",
+   "source": "Item #232 owner ruling PD-02/PD-03",
+   "steps": [
+    {
+     "type": "rex"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "rex"
+    ],
+    "user_dict_entries": 0
+   }
+  },
+  {
+   "id": "NUM-14",
+   "group": "numeric-verbatim",
+   "description": "Positive control for NUM-11/12: an explicit digit pick of the model row re commits it and learns it.",
+   "force": "PD-02 ruling; only an explicit non-first choice learns",
+   "control": "positive",
+   "source": "Item #232 owner ruling PD-02",
+   "steps": [
+    {
+     "type": "rex"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "2"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "re"
+    ],
+    "user_dict_entries": 1,
+    "learned": {
+     "rex": "re"
+    }
+   }
+  }
+ ]
+}

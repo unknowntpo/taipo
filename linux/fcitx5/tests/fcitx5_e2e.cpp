@@ -154,10 +154,19 @@ int main(int argc, char **argv) {
         key("Down");
         auto *l = list();
         check("homophones su3 with paging", l && l->totalSize() > 9, l ? std::to_string(l->totalSize()) : "none");
-        key("Right");
+        key("equal"); // -/= page (macOS parity); Left/Right move the review focus
         l = list();
-        check("page right", l && l->globalCursorIndex() == 9 && l->currentPage() == 1,
+        check("page with =", l && l->globalCursorIndex() == 9 && l->currentPage() == 1,
               l ? std::to_string(l->globalCursorIndex()) : "none");
+        key("Left"); // review: focus the character, list of its exact homophones stays open
+        auto &p = ic->inputPanel();
+        const Text &t = p.clientPreedit().toString().empty() ? p.preedit() : p.clientPreedit();
+        bool hl = false;
+        for (size_t i = 0; i < t.size(); i++)
+            hl = hl || (t.formatAt(i) & TextFormatFlag::HighLight);
+        check("review focus highlighted in the preedit", hl && list() && list()->totalSize() > 9, t.toString());
+        key("Escape"); // close the list
+        key("Escape"); // leave the focus
         key("Escape");
         // Red Line A: password field.
         commits.clear();

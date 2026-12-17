@@ -1,0 +1,61 @@
+{
+ "doc": "Deterministic mock model shared by the Swift and Rust golden runners. `beam` answers the Beam=4 request after a pause (Rust 150 ms timer / Swift schedulePause); `sync` answers the Greedy commit wait (Enter before the pause reply; Swift finishBeforeCommit, Rust convert_sync). `lexicon_zh` feeds the Swift rule engine (Lexicon zh.tsv) and the Rust single-syllable homophone table; rows are grouped by key. The lexicon top row for each key equals the `sync` answer so both engines see one consistent model.",
+ "beam": {
+  "su3cl3": [
+   "你好",
+   "妳好",
+   "擬好"
+  ],
+  "ji3": [
+   "我",
+   "握"
+  ],
+  "hk4g4": [
+   "測試",
+   "策士"
+  ],
+  "184184": [
+   "爸爸",
+   "八八"
+  ],
+  "rex": [
+   "re",
+   "rex"
+  ],
+  "ji3cl3": [
+   "我好"
+  ],
+  "su3cl3ji3": [
+   "你好我"
+  ],
+  "/catchup": [
+   "/catchup",
+   "ㄥcatchup"
+  ],
+  "https://taipo.dev": [
+   "https://taipo.dev"
+  ],
+  "0912345678": [
+   "零九一二"
+  ],
+  "02-2345-6789": [
+   "零二"
+  ],
+  "cat": [
+   "cat",
+   "cart"
+  ]
+ },
+ "sync": {
+  "su3cl3": "你好",
+  "su3cl3ji3": "你好我",
+  "ji3": "我",
+  "hk4g4": "測試",
+  "184184": "爸爸",
+  "rex": "re",
+  "ji3cl3": "我好",
+  "cat": "cat"
+ },
+ "lexicon_zh": "184\t爸\t500\n184\t霸\t200\n184184\t爸爸\t900\n5j; \t裝\t500\ncl3\t好\t900\ncl3\t郝\t10\ng4\t試\t500\ng4\t士\t300\nhk4\t測\t500\nhk4\t策\t300\nhk4g4\t測試\t900\nhk4g4\t策士\t100\nji3\t我\t900\nji3\t握\t50\nji3\t捰\t1\nji3\t婐\t0\nji3cl3\t我好\t3\nm/4\t用\t500\nru04\t件\t500\nsu3\t你\t900\nsu3\t妳\t300\nsu3\t擬\t100\nsu3\t尼\t10\nsu3cl3\t你好\t900\nsu3cl3\t妳好\t300\nwl4\t套\t500\n",
+ "lexicon_en": "hello\t35\nthe\t35\n"
+}

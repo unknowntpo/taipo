@@ -56,9 +56,16 @@ static void apply(TaipoEngine *e, guint changes) {
         char *s = taipo_core_preedit(e->core);
         glong n = s ? g_utf8_strlen(s, -1) : 0;
         IBusText *t = text_take(s);
+        uint32_t fs = 0, fe = 0;
+        gboolean focus = taipo_core_preedit_focus(e->core, &fs, &fe) && fs <= fe && fe <= (uint32_t)n;
         if (n > 0)
             ibus_text_append_attribute(t, IBUS_ATTR_TYPE_UNDERLINE, IBUS_ATTR_UNDERLINE_SINGLE, 0, (gint)n);
-        ibus_engine_update_preedit_text(ie, t, (guint)n, n > 0);
+        if (focus && fe > fs) {
+            /* Review mode: the focused segment / character (attribute offsets are in characters). */
+            ibus_text_append_attribute(t, IBUS_ATTR_TYPE_BACKGROUND, 0x3584e4, (gint)fs, (gint)fe);
+            ibus_text_append_attribute(t, IBUS_ATTR_TYPE_FOREGROUND, 0xffffff, (gint)fs, (gint)fe);
+        }
+        ibus_engine_update_preedit_text(ie, t, focus ? (guint)fe : (guint)n, n > 0);
     }
     if (changes & TAIPO_CHANGED_CANDIDATES) {
         guint n = taipo_core_candidate_count(e->core);
@@ -242,7 +249,7 @@ int main(int argc, char **argv) {
                                                          "textdomain", "taipo", NULL);
         ibus_component_add_engine(
             comp, ibus_engine_desc_new_varargs("name", "taipo", "longname", "Taipo", "description",
-                                               "Taipo 大千注音＋英文混打（Key2Text, native core）", "language", "zh_TW",
+                                               "Taipo 大千注音＋英文混打（離線整句轉換）", "language", "zh_TW",
                                                "license", "Apache-2.0", "author", "Taipo", "icon", "", "layout", "us",
                                                "rank", 0, "symbol", "T", "setup", setup, NULL));
         ibus_bus_register_component(bus, comp);

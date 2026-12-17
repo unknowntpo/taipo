@@ -55,7 +55,11 @@ private func readOnlyDictionary() throws -> (URL, () -> Void) {
 
 @Test("CE3: ↓ on a segment lists that segment's candidates and changes only that segment")
 func segmentCandidates() throws {
-    let r = try Recorded(sceneA + toFirst + "{Down}")
+    // Item #232 PD-08/PD-09: the first ↓ on a focused segment only opens its list; the second steps.
+    let opened = try Recorded(sceneA + toFirst + "{Down}")
+    #expect(opened.session.markedText == "他在公園三不")
+    #expect(opened.session.isSelecting && opened.session.showsCandidateWindow)
+    let r = try Recorded(sceneA + toFirst + "{Down}{Down}")
     let list = r.session.currentList
     #expect(list.first?.text == "他在")
     #expect(list.contains { $0.text == "她在" })
@@ -66,7 +70,7 @@ func segmentCandidates() throws {
     #expect(r.session.isSelecting)
 
     // The highlight starts at the current text: on a segment already showing 她在 (2nd), ↓ goes to the 3rd.
-    let locked = try Recorded(lock + "{Down}")
+    let locked = try Recorded(lock + "{Down}{Down}")
     #expect(locked.session.segmentTexts.first == list[2].text)
     #expect(locked.session.currentIndex == 2)
 }
@@ -116,7 +120,7 @@ func pickBackReleases() throws {
 
 @Test("CE11: Esc steps out of a segment (OD2 C) and clears only at the end")
 func escapeLayers() throws {
-    let r = try Recorded(sceneA + toFirst + "{Down}")
+    let r = try Recorded(sceneA + toFirst + "{Down}{Down}")
     #expect(r.session.markedText == "她在公園三不")
     r.type("{Esc}")
     #expect(r.session.markedText == "他在公園三不", "selection on a segment: back to the text before ↓")
@@ -189,7 +193,7 @@ func literalOnlySegment() throws {
     #expect(r.session.currentList.map(\.text) == ["你"])
     #expect(r.session.markedText == "我你")
     // Item #179: Esc closes the open list so ← walks segments again.
-    r.type("{Esc}{Left}{Down}")
+    r.type("{Esc}{Left}{Down}{Down}")
     #expect(r.session.markedText != "我你", "positive control: the first segment has another candidate")
 }
 
@@ -252,7 +256,7 @@ func diagnosticsAreTextFree() throws {
 
 @Test("CE34: punctuation sends the whole shown composition, then the mark (OD4 A, OD13 A)")
 func punctuationSendsShown() throws {
-    let r = try Recorded(sceneA + toFirst + "{Down}")
+    let r = try Recorded(sceneA + toFirst + "{Down}{Down}")
     r.press(.punctuation("<"))
     #expect(r.last == Response(consumed: true, commit: "她在公園三不，"))
     #expect(r.learned == [["w8 y94", "她在"]])

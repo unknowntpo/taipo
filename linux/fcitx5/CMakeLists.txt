@@ -3,7 +3,7 @@
 #   cmake -B build -DCMAKE_INSTALL_PREFIX=/usr && cmake --build build && ctest --test-dir build
 # Hosts without CMake: build.sh does the same with g++.
 cmake_minimum_required(VERSION 3.16)
-project(fcitx5-taipo VERSION 0.2.0 LANGUAGES CXX)
+project(fcitx5-taipo VERSION 0.2.1 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_VISIBILITY_PRESET hidden)

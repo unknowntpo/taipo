@@ -62,47 +62,59 @@ private let privacyRepoRoot = URL(fileURLWithPath: #filePath)
         for key in parseKeys("g4cl3") { _ = control.handle(key) }
         #expect(control.markedText == "示好")
 
-        // 2. Secure Input true on the entire buffer -> never learns, no user.json created.
+        // Item #232 PD-04 owner ruling (ADR-005 Red Line A): under Secure Input every key passes
+        // through to the app. Nothing composes, so nothing can be learned; a composition that is
+        // open when Secure Input turns on is discarded without a commit.
+
+        // 2. Secure Input true on the entire buffer -> every key passes, nothing commits or learns.
         let alwaysFlag = SecureInputFlag(true)
         let (always, alwaysURL, alwaysLearned) = try makeGuardSession(secure: alwaysFlag)
         defer { try? FileManager.default.removeItem(at: alwaysURL.deletingLastPathComponent()) }
         committed = ""
-        for key in parseKeys("up{Space}{Down}{Down}{Enter}") { committed += always.handle(key).commit ?? "" }
-        #expect(committed == "音")
+        for key in parseKeys("up{Space}{Down}{Down}{Enter}") {
+            let r = always.handle(key)
+            #expect(!r.consumed)
+            committed += r.commit ?? ""
+        }
+        #expect(committed == "")
+        #expect(always.buffer.isEmpty)
         #expect(alwaysLearned().isEmpty)
         #expect(!FileManager.default.fileExists(atPath: alwaysURL.path))
 
-        // 3. Secure Input true ONLY on the first key, then false before Down + Enter -> STILL never learns!
-        //    AND the next clean buffer after Secure Input ends DOES learn (positive control).
+        // 3. Secure Input true ONLY on the first key: that key goes to the app, not into a
+        //    composition. The next buffer typed after Secure Input ends is clean and learns.
         let startOnlyFlag = SecureInputFlag(true)
         let (startOnly, startOnlyURL, startOnlyLearned) = try makeGuardSession(secure: startOnlyFlag)
         defer { try? FileManager.default.removeItem(at: startOnlyURL.deletingLastPathComponent()) }
-        _ = startOnly.handle(.char("u"))
+        #expect(startOnly.handle(.char("u")) == Response(consumed: false, commit: nil))
+        #expect(startOnly.buffer.isEmpty)
         startOnlyFlag.value = false
         committed = ""
-        for key in parseKeys("p{Space}{Down}{Down}{Enter}") { committed += startOnly.handle(key).commit ?? "" }
+        for key in parseKeys("up{Space}{Down}{Down}{Enter}") { committed += startOnly.handle(key).commit ?? "" }
         #expect(committed == "音")
-        #expect(startOnlyLearned().isEmpty)
-        #expect(!FileManager.default.fileExists(atPath: startOnlyURL.path))
-
-        // Next fresh buffer with Secure Input off learns normally.
-        for key in parseKeys("up{Space}{Down}{Down}{Enter}") { _ = startOnly.handle(key) }
         #expect(startOnlyLearned().count == 1)
         #expect(FileManager.default.fileExists(atPath: startOnlyURL.path))
 
-        // 4. Secure Input turns on mid-buffer (on highlight or key), then turns off before commit -> STILL never learns.
+        // 4. Row 2 (音) is highlighted outside Secure Input; Enter on it learns (step 3 is the
+        //    positive control). A highlight while Secure Input is active is a no-op, but it taints
+        //    the composition: Enter after Secure Input turns off sends 音 and learns nothing
+        //    (Spec 047 FL2; Item #232 Gate-2 P0).
         let midFlag = SecureInputFlag(false)
         let (mid, midURL, midLearned) = try makeGuardSession(secure: midFlag)
         defer { try? FileManager.default.removeItem(at: midURL.deletingLastPathComponent()) }
-        for key in parseKeys("up{Space}") { _ = mid.handle(key) }
+        for key in parseKeys("up{Space}{Down}{Down}") { _ = mid.handle(key) }
+        #expect(mid.markedText == "音")
         midFlag.value = true
-        mid.highlight(1)
+        mid.highlight(0)
+        #expect(mid.markedText == "音", "a highlight under Secure Input changes nothing")
         midFlag.value = false
         #expect(mid.handle(.enter).commit == "音")
         #expect(midLearned().isEmpty)
         #expect(!FileManager.default.fileExists(atPath: midURL.path))
 
-        // 5. Secure Input turns on ONLY at commit time across Enter, select(click), digit, punctuation, Space, and focus-loss commitComposition.
+        // 5. Secure Input turns on at commit time: a commit key passes through and discards the
+        //    composition; a click does nothing; focus-loss commitComposition still sends the text
+        //    and does not learn.
         for commitAction in ["enter", "select", "digit", "punctuation", "space", "commitComposition"] {
             let flag = SecureInputFlag(false)
             let (s, url, learned) = try makeGuardSession(secure: flag)
@@ -110,63 +122,104 @@ private let privacyRepoRoot = URL(fileURLWithPath: #filePath)
             for key in parseKeys("up{Space}{Down}{Down}") { _ = s.handle(key) }
             flag.value = true
             switch commitAction {
-            case "enter": #expect(s.handle(.enter).commit == "音")
-            case "select": #expect(s.select(1) == "音")
-            case "digit": #expect(s.handle(.char("2")).commit == "音")
-            case "punctuation": #expect(s.handle(.punctuation("<")).commit == "音，")
-            case "space": #expect(s.handle(.space).commit == "音")
+            case "enter": #expect(s.handle(.enter) == Response(consumed: false, commit: nil))
+            case "select":
+                #expect(s.select(1) == nil)
+                #expect(s.buffer == "up ", "a click under Secure Input changes nothing")
+                #expect(s.selectInCandidateWindow(1) == nil)
+                flag.value = false
+                #expect(s.handle(.enter).commit == "音", "the clicked composition stays, but it is tainted")
+            case "digit": #expect(s.handle(.char("2")) == Response(consumed: false, commit: nil))
+            case "punctuation": #expect(s.handle(.punctuation("<")) == Response(consumed: false, commit: nil))
+            case "space": #expect(s.handle(.space) == Response(consumed: false, commit: nil))
             case "commitComposition": #expect(s.commitComposition() == "音")
             default: break
+            }
+            if !["select", "commitComposition"].contains(commitAction) {
+                #expect(s.buffer.isEmpty, "commitAction=\(commitAction) discards the composition")
             }
             #expect(learned().isEmpty, "commitAction=\(commitAction) must not learn while Secure Input is active")
             #expect(!FileManager.default.fileExists(atPath: url.path))
         }
 
-        // 6. Spec 036 locked segment created while Secure Input is active, then Secure Input turns off before Enter -> never learns.
+        // 6. Spec 036 locked segment: segment 0 is locked to the learnable non-first choice 她
+        //    outside Secure Input. Positive control: Enter learns it. Negative: a click and a
+        //    highlight under Secure Input do nothing but taint the composition, so Enter after
+        //    Secure Input turns off sends the same sentence and learns nothing.
+        let lockKeys = "w8{Space}y94ej/{Space}m06n041j4{Left}{Left}{Left}{Left}"
+        let lockControlFlag = SecureInputFlag(false)
+        let (lockControl, lockControlURL, lockControlLearned) = try makeGuardSession(secure: lockControlFlag)
+        defer { try? FileManager.default.removeItem(at: lockControlURL.deletingLastPathComponent()) }
+        for key in parseKeys(lockKeys) { _ = lockControl.handle(key) }
+        #expect(lockControl.select(1) == nil)
+        #expect(!lockControl.lockedSegments.isEmpty)
+        #expect(lockControl.handle(.enter).commit == "她在公園三不")
+        #expect(!lockControlLearned().isEmpty, "positive control: the locked 她 is learnable")
+
         let lockFlag = SecureInputFlag(false)
         let (locked, lockedURL, lockedLearned) = try makeGuardSession(secure: lockFlag)
         defer { try? FileManager.default.removeItem(at: lockedURL.deletingLastPathComponent()) }
-        for key in parseKeys("w8{Space}y94ej/{Space}m06n041j4{Left}{Left}{Left}{Left}") { _ = locked.handle(key) }
+        for key in parseKeys(lockKeys) { _ = locked.handle(key) }
+        #expect(locked.select(1) == nil)
+        #expect(!locked.lockedSegments.isEmpty)
         lockFlag.value = true
-        #expect(locked.select(1) == nil) // lock segment 0 while secure input is active
+        #expect(locked.select(0) == nil)
+        locked.highlight(0)
         lockFlag.value = false
         #expect(locked.handle(.enter).commit == "她在公園三不")
         #expect(lockedLearned().isEmpty)
         #expect(!FileManager.default.fileExists(atPath: lockedURL.path))
     }
 
-    @Test("LP3: Secure Input active only on a non-append key ({Down}) taints buffer and blocks learning")
+    @Test("LP3: a composition tainted by a click under Secure Input stays tainted through an in-place retype (Item #232 Gate-2 P0)")
+    func secureTaintSurvivesRetype() throws {
+        let flag = SecureInputFlag(false)
+        let (session, url, learned) = try makeGuardSession(secure: flag)
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        for key in parseKeys("up{Space}{Down}{Down}") { _ = session.handle(key) }
+        flag.value = true
+        #expect(session.select(1) == nil)
+        flag.value = false
+        for key in parseKeys("{Left}{BS}") { _ = session.handle(key) }
+        #expect(session.isRetyping)
+        var committed = ""
+        for key in parseKeys("up{Space}{Down}{Down}{Enter}") { committed += session.handle(key).commit ?? "" }
+        #expect(!committed.isEmpty)
+        #expect(!session.isRetyping)
+        #expect(learned().isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+    }
+
+    @Test("LP3: Secure Input active only on a non-append key ({Down}) passes it through and discards the composition (Item #232 PD-04)")
     func secureInputOnNonAppendKeyBlocksLearning() throws {
         let flag = SecureInputFlag(false)
         let (session, url, learned) = try makeGuardSession(secure: flag)
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         for key in parseKeys("up{Space}") { _ = session.handle(key) }
         flag.value = true
-        _ = session.handle(.down)
+        #expect(session.handle(.down) == Response(consumed: false, commit: nil))
+        #expect(session.buffer.isEmpty)
         flag.value = false
-        _ = session.handle(.down)  // 1st ↓ only opened the list (Spec 014 v0.1.3)
-        #expect(session.handle(.enter).commit == "音")
+        #expect(session.handle(.down) == Response(consumed: false, commit: nil))
+        #expect(session.handle(.enter) == Response(consumed: false, commit: nil))
         #expect(learned().isEmpty)
         #expect(!FileManager.default.fileExists(atPath: url.path))
     }
 
-    @Test("LP3: Backspace leaving a non-empty buffer retains Secure Input taint")
+    @Test("LP3: keys typed under Secure Input never reach a buffer, so Backspace afterwards passes through (Item #232 PD-04)")
     func backspaceLeavingNonEmptyBufferRetainsTaint() throws {
         let flag = SecureInputFlag(true)
         let (session, url, learned) = try makeGuardSession(secure: flag)
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-        for key in parseKeys("up") { _ = session.handle(key) }
+        for key in parseKeys("up") { #expect(session.handle(key) == Response(consumed: false, commit: nil)) }
         flag.value = false
-        _ = session.handle(.backspace)
-        #expect(session.buffer == "u")
-        var committed = ""
-        for key in parseKeys("p{Space}{Down}{Down}{Enter}") { committed += session.handle(key).commit ?? "" }
-        #expect(committed == "音")
+        #expect(session.handle(.backspace) == Response(consumed: false, commit: nil))
+        #expect(session.buffer.isEmpty)
         #expect(learned().isEmpty)
         #expect(!FileManager.default.fileExists(atPath: url.path))
     }
 
-    @Test("LP3: Whole-sentence 158-key overflow clear() resets taint so the fresh clean buffer learns")
+    @Test("LP3: Secure Input keys never accumulate (no 158-key overflow), so the next clean buffer learns (Item #232 PD-04)")
     func overflowClearResetsTaintForFreshCleanBuffer() throws {
         let flag = SecureInputFlag(true)
         let (session, url, learned) = try makeGuardSession(secure: flag, wholeSentence: true, minimalLexicon: true)
@@ -176,11 +229,11 @@ private let privacyRepoRoot = URL(fileURLWithPath: #filePath)
         let chunk = String(repeating: "/", count: CompositionSession.wholeSentenceMaxKeys)
         try #require(chunk.utf8.count == CompositionSession.wholeSentenceMaxKeys)
         for c in chunk {
-            _ = session.handle(.char(c))
+            #expect(session.handle(.char(c)) == Response(consumed: false, commit: nil))
         }
         flag.value = false
         let overflow = session.handle(.char("u"))
-        #expect(overflow.commit != nil)
+        #expect(overflow.commit == nil)
         #expect(session.buffer == "u")
         var committed = ""
         for key in parseKeys("p{Space}{Down}{Down}{Enter}") { committed += session.handle(key).commit ?? "" }
@@ -316,7 +369,7 @@ private let privacyRepoRoot = URL(fileURLWithPath: #filePath)
         #expect(FileManager.default.fileExists(atPath: spaceEnURL.path))
     }
 
-    @Test("LP6: Secure Input edge cases (empty-buffer pass-through, Backspace to empty, and 158-key whole-sentence overflow)")
+    @Test("LP6: Secure Input edge cases (empty-buffer pass-through, Backspace pass-through, and a 158-key buffer discarded by a key under Secure Input)")
     func secureInputEdgeCases() throws {
         // 1. Empty-buffer pass-through keys under Secure Input do NOT poison the next clean buffer.
         let flag = SecureInputFlag(true)
@@ -329,18 +382,19 @@ private let privacyRepoRoot = URL(fileURLWithPath: #filePath)
         #expect(learned1().count == 1)
         #expect(FileManager.default.fileExists(atPath: url1.path))
 
-        // 2. Typing under Secure Input, backspacing all keys to empty, then typing cleanly learns normally.
+        // 2. Typing and Backspace under Secure Input pass through, then typing cleanly learns normally.
         let flag2 = SecureInputFlag(true)
         let (s2, url2, learned2) = try makeGuardSession(secure: flag2)
         defer { try? FileManager.default.removeItem(at: url2.deletingLastPathComponent()) }
-        _ = s2.handle(.char("u"))
-        _ = s2.handle(.backspace)
+        #expect(s2.handle(.char("u")) == Response(consumed: false, commit: nil))
+        #expect(s2.handle(.backspace) == Response(consumed: false, commit: nil))
         #expect(s2.buffer.isEmpty)
         flag2.value = false
         for key in parseKeys("up{Space}{Down}{Down}{Enter}") { _ = s2.handle(key) }
         #expect(learned2().count == 1)
 
-        // 3. Whole-sentence 158-key overflow: key #159 typed under Secure Input taints the newly started buffer!
+        // 3. Whole-sentence 158-key buffer, then Secure Input turns on: key #159 passes through and
+        //    discards the open buffer (Item #232 PD-04); nothing is committed or learned.
         let flag3 = SecureInputFlag(false)
         let (s3, url3, learned3) = try makeGuardSession(secure: flag3, wholeSentence: true, minimalLexicon: true)
         defer { try? FileManager.default.removeItem(at: url3.deletingLastPathComponent()) }
@@ -350,14 +404,11 @@ private let privacyRepoRoot = URL(fileURLWithPath: #filePath)
         try #require(chunk.utf8.count == CompositionSession.wholeSentenceMaxKeys)
         for c in chunk { _ = s3.handle(.char(c)) }
         flag3.value = true
-        let overflow = s3.handle(.char("u")) // key #159 starts fresh buffer "u" while Secure Input is active
-        #expect(overflow.commit != nil)
-        #expect(s3.buffer == "u")
+        let overflow = s3.handle(.char("u")) // key #159 while Secure Input is active
+        #expect(overflow == Response(consumed: false, commit: nil))
+        #expect(s3.buffer.isEmpty)
         flag3.value = false
-        var committed = ""
-        for key in parseKeys("p{Space}{Down}{Down}{Enter}") { committed += s3.handle(key).commit ?? "" }
-        #expect(committed == "音")
-        #expect(learned3().isEmpty, "new buffer started by overflow key under Secure Input must stay tainted")
+        #expect(learned3().isEmpty)
         #expect(!FileManager.default.fileExists(atPath: url3.path))
     }
 }

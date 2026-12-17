@@ -10,6 +10,16 @@ std::string own(char *s) {
 }
 } // namespace
 
+size_t utf8Offset(const std::string &s, size_t chars) {
+    size_t i = 0;
+    for (; i < s.size() && chars > 0; chars--) {
+        i++;
+        while (i < s.size() && (static_cast<unsigned char>(s[i]) & 0xC0) == 0x80)
+            i++; // continuation bytes
+    }
+    return i;
+}
+
 Session::Session(TaipoCore *core) : core_(core) {}
 
 Session::~Session() {
@@ -61,6 +71,12 @@ Snapshot Session::take() {
     for (char *c; (c = taipo_core_pop_commit(core_)) != nullptr;)
         s.commits.push_back(own(c));
     s.preedit = own(taipo_core_preedit(core_));
+    uint32_t fs = 0, fe = 0;
+    if (taipo_core_preedit_focus(core_, &fs, &fe) && fs <= fe) {
+        s.hasFocus = true;
+        s.focusStart = utf8Offset(s.preedit, fs);
+        s.focusEnd = utf8Offset(s.preedit, fe);
+    }
     unsigned n = taipo_core_candidate_count(core_);
     s.candidates.reserve(n);
     for (unsigned i = 0; i < n; i++)

@@ -44,6 +44,10 @@
      "expectCommit": "生育", "expectCandidateContains": "npm", "note": "a learned entry is #1; the literal stays reachable"},
     {"id": "dirty-npm-no-leak-hi", "keys": "hi", "seedLearned": [{"keys": "npm", "text": "生育"}], "expectCommit": "hi"},
     {"id": "dirty-npm-no-leak-digits", "keys": "184184", "seedLearned": [{"keys": "npm", "text": "生育"}], "expectCommit": "爸爸"},
-    {"id": "dirty-jo3-manual", "keys": "jo3", "seedLearned": [{"keys": "jo3", "text": "煒", "manual": true}], "expectCommit": "煒"}
+    {"id": "dirty-jo3-manual", "keys": "jo3", "seedLearned": [{"keys": "jo3", "text": "煒", "manual": true}], "expectCommit": "煒"},
+    {"id": "pd23-preview-backspace-enter-restores-original", "keys": "ji3", "actions": ["pause", "left", "down", "down", "backspace", "enter"],
+     "expectCommit": "我", "note": "Item #232 PD-23: Backspace discards the unconfirmed highlight; Enter on the empty retype slot restores the original"},
+    {"id": "pd23-preview-backspace-enter-restores-sentence", "keys": "su3cl3", "actions": ["pause", "left", "down", "down", "backspace", "enter"],
+     "expectCommit": "你好", "note": "Item #232 PD-23: same on the last character of a two-character sentence"}
   ]
 }

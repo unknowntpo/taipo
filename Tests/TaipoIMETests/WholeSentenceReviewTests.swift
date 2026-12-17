@@ -154,7 +154,7 @@ struct WholeSentenceReviewTests {
         #expect(session.handle(.enter).commit == "我", "Scheme A commits on 2nd Enter")
     }
 
-    @Test("WR2: Scheme B hides candidate window while composing, shows on ↓ or ←, and commits immediately on 1st Enter")
+    @Test("WR2: Scheme B hides candidate window while composing, shows on ↓ (← focuses with the list closed), and commits immediately on 1st Enter")
     func schemeBBehavior() throws {
         let (session, _, dir, _) = try makeReviewSession(twoStageEnter: false)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -176,11 +176,16 @@ struct WholeSentenceReviewTests {
         #expect(session.selectedIndex == 0)
         #expect(session.markedText == "他在公園三不")
 
-        // Pressing ← enters Stage 2 directly (no ↓ needed!) and shows segment candidates.
+        // Pressing ← enters Stage 2 directly (no ↓ needed) on a segment; Item #232 PD-08: the list
+        // stays closed until ↓.
         #expect(session.handle(.left) == Response(consumed: true, commit: nil))
-        #expect(session.segmentCursor != nil && session.isReviewing && session.showsCandidateWindow)
+        #expect(session.segmentCursor != nil && session.isReviewing && !session.showsCandidateWindow)
+        #expect(session.handle(.down) == Response(consumed: true, commit: nil))
+        #expect(session.showsCandidateWindow)
+        #expect(session.markedText == "他在公園三不", "the first ↓ only opens the list")
 
-        // In Stage 1 (after stepping back out), 1st Enter commits immediately.
+        // In Stage 1 (after stepping back out: Esc closes the list, Esc leaves the segment), 1st Enter commits immediately.
+        #expect(session.handle(.escape) == Response(consumed: true, commit: nil))
         #expect(session.handle(.escape) == Response(consumed: true, commit: nil))
         #expect(session.segmentCursor == nil && !session.showsCandidateWindow)
         #expect(session.handle(.enter).commit == "他在公園三不")
@@ -253,7 +258,7 @@ struct WholeSentenceReviewTests {
         }
     }
 
-    @Test("WR4: Key2Text monolithic .generated sentence splits on ← preserving characters, allows direct 1-9 fix (業→頁) without ↓, and learns ONLY the edited segment with CJK context")
+    @Test("WR4: Key2Text monolithic .generated sentence splits on ← into characters with the list closed, ↓ opens the focused character's list, a 1-9 fix (業→頁) changes only it, and learns ONLY the edited segment with CJK context")
     func key2TextGeneratedSentenceLeftSplitAndCleanLearn() throws {
         let (session, decoder, dir, _) = try makeReviewSession(wholeSentence: true, twoStageEnter: false, learning: true, lexicon: spec049MinimalLexicon.get())
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -274,7 +279,9 @@ struct WholeSentenceReviewTests {
         #expect(session.segmentTexts.count > 1, "monolithic .generated sentence must split on ←: \(session.segmentTexts)")
         #expect(session.markedText == "先讓設定業能及時更新")
         #expect(session.segmentCursor == session.segmentTexts.indices.last)
-        #expect(session.isReviewing && session.showsCandidateWindow)
+        // Item #232 PD-08 owner ruling: ← focuses the last character and keeps the list closed.
+        #expect(session.segmentTexts.last == "新")
+        #expect(session.isReviewing && !session.showsCandidateWindow)
 
         // Segment ranges cover markedText contiguously.
         let ranges = session.segmentRanges
@@ -289,9 +296,17 @@ struct WholeSentenceReviewTests {
         }
         let yeCursor = try #require(session.segmentCursor)
         #expect(session.segmentTexts[yeCursor] == "業", "segments: \(session.segmentTexts)")
-        #expect(session.isReviewing && session.showsCandidateWindow)
+        #expect(session.isReviewing && !session.showsCandidateWindow)
+        // A digit with the list closed picks nothing (no rows are shown).
+        #expect(session.handle(.char("2")) == Response(consumed: true, commit: nil))
+        #expect(session.markedText == "先讓設定業能及時更新")
 
-        // Select "頁" directly with main-keyboard 1-9 WITHOUT pressing ↓ first!
+        // The first ↓ opens the focused character's list without changing it (PD-09).
+        #expect(session.handle(.down) == Response(consumed: true, commit: nil))
+        #expect(session.markedText == "先讓設定業能及時更新")
+        #expect(session.showsCandidateWindow)
+
+        // Select "頁" with main-keyboard 1-9.
         let pageIdx = try #require(session.currentList.firstIndex { $0.text == "頁" }, "candidates for 業: \(session.currentList.map(\.text))")
         while pageIdx >= session.pageStart + CompositionSession.pageSize {
             _ = session.handle(.pageDown)
@@ -301,11 +316,11 @@ struct WholeSentenceReviewTests {
         #expect(session.markedText == "先讓設定頁能及時更新")
         #expect(session.segmentCursor == yeCursor)
         #expect(session.lockedSegments == [yeCursor])
-        #expect(session.isReviewing && session.showsCandidateWindow)
+        #expect(session.isReviewing && !session.showsCandidateWindow)
 
         // Commit via Enter: sends fixed sentence and learns ONLY ("u,4", "頁") with preceding context "設定".
         #expect(session.handle(.enter).commit == "先讓設定頁能及時更新")
-        #expect(learnedCalls.count == 1)
+        try #require(learnedCalls.count == 1)
         #expect(learnedCalls[0] == ("u,4", "頁"))
         let entries = decoder.listPersonalEntries()
         try #require(entries.count == 1)
@@ -341,6 +356,7 @@ struct WholeSentenceReviewTests {
         #expect(session.segmentCursor == 1)
         _ = session.handle(.left)
         #expect(session.segmentCursor == 0)
+        _ = session.handle(.down) // Item #232 PD-08/PD-09: open the closed list first
         let niIdx = try #require(session.currentList.firstIndex { $0.text == "你" })
         #expect(session.handle(.char(Character(String(niIdx + 1)))) == Response(consumed: true, commit: nil))
         #expect(session.markedText == "你好")
@@ -394,9 +410,13 @@ struct WholeSentenceReviewTests {
         let third = session.displayCandidates[2]
         #expect(session.handle(.keypadDigit(3)) == Response(consumed: true, commit: third))
 
-        // Stage 2 (segment editing via ←): keypadDigit directly selects segment candidate without ↓.
+        // Stage 2 (segment editing via ←): Item #232 PD-08: with the list closed a keypad digit
+        // picks nothing; after ↓ opens the segment list, keypadDigit selects a segment candidate.
         for key in parseKeys("w8{Space}y94ej/{Space}m06n041j4{Left}{Left}{Left}{Left}") { _ = session.handle(key) }
         #expect(session.segmentCursor == 0 && session.isReviewing)
+        #expect(session.handle(.keypadDigit(2)) == Response(consumed: true, commit: nil))
+        #expect(session.markedText == "他在公園三不")
+        _ = session.handle(.down)
         #expect(session.handle(.keypadDigit(2)) == Response(consumed: true, commit: nil))
         #expect(session.markedText == "她在公園三不")
         #expect(session.lockedSegments == [0])

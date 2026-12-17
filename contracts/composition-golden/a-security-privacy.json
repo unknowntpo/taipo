@@ -1,0 +1,612 @@
+{
+ "schema": 1,
+ "group": "security-privacy",
+ "cases": [
+  {
+   "id": "SEC-01",
+   "group": "security-privacy",
+   "description": "Secure Input: a digit pick of a non-first row writes nothing to the personal dictionary.",
+   "force": "Red Line A (Secure Input never learns)",
+   "control": "negative",
+   "source": "composer_cases.json red_line_a_secure_passes_everything",
+   "steps": [
+    {
+     "secure": true
+    },
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "2"
+    }
+   ],
+   "expect": {
+    "user_dict_entries": 0,
+    "learned": {
+     "su3cl3": null
+    }
+   }
+  },
+  {
+   "id": "SEC-02",
+   "group": "security-privacy",
+   "description": "Positive control for SEC-01: the same digit pick outside Secure Input learns.",
+   "force": "Red Line A (Secure Input never learns)",
+   "control": "positive",
+   "source": "composer_cases.json learn_digit_pick_ranks_first",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "2"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "妳好"
+    ],
+    "user_dict_entries": 1,
+    "learned": {
+     "su3cl3": "妳好"
+    }
+   }
+  },
+  {
+   "id": "SEC-03",
+   "group": "security-privacy",
+   "description": "Leaving Secure Input restores learning for the next composition.",
+   "force": "Red Line A (Secure Input never learns)",
+   "source": "composer_cases.json red_line_a_off_types_again",
+   "steps": [
+    {
+     "secure": true
+    },
+    {
+     "type": "su3cl3"
+    },
+    {
+     "key": "Esc"
+    },
+    {
+     "secure": false
+    },
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "2"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "妳好"
+    ],
+    "learned": {
+     "su3cl3": "妳好"
+    }
+   }
+  },
+  {
+   "id": "SEC-04",
+   "group": "security-privacy",
+   "description": "A click in a Secure Input field never learns.",
+   "force": "Red Line A (Secure Input never learns)",
+   "source": "composer_cases.json click_select_ignored_in_secure_field",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "secure": true
+    },
+    {
+     "select": 2
+    }
+   ],
+   "expect": {
+    "user_dict_entries": 0
+   }
+  },
+  {
+   "id": "SEC-05",
+   "group": "security-privacy",
+   "description": "Bare English token committed with Enter from a highlighted non-first row is not learned.",
+   "force": "Red Line B (bare English Enter never learns)",
+   "control": "negative",
+   "source": "composer_cases.json red_line_b_enter_on_bare_ascii_row",
+   "steps": [
+    {
+     "type": "cat"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "expect": {
+      "preedit": "cart"
+     }
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "cart"
+    ],
+    "user_dict_entries": 0,
+    "learned": {
+     "cat": null
+    }
+   }
+  },
+  {
+   "id": "SEC-06",
+   "group": "security-privacy",
+   "description": "Positive control for SEC-05: an explicit digit pick of the same non-first English row learns.",
+   "force": "Red Line B (bare English Enter never learns)",
+   "control": "positive",
+   "source": "composer_cases.json red_line_b_explicit_digit_pick_learns",
+   "steps": [
+    {
+     "type": "cat"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "2"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "cart"
+    ],
+    "user_dict_entries": 1,
+    "learned": {
+     "cat": "cart"
+    }
+   }
+  },
+  {
+   "id": "SEC-07",
+   "group": "security-privacy",
+   "description": "Enter on the top row commits it and learns nothing.",
+   "force": "Only an explicit non-first choice learns",
+   "control": "negative",
+   "source": "composer_cases.json enter_on_top_row_does_not_learn",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "你好"
+    ],
+    "user_dict_entries": 0
+   }
+  },
+  {
+   "id": "SEC-08",
+   "group": "security-privacy",
+   "description": "Learning switched off: an explicit pick commits but writes nothing (positive control: SEC-02).",
+   "force": "Learning switch",
+   "control": "negative",
+   "source": "composer_cases.json learning_off_never_writes",
+   "config": {
+    "learning": false
+   },
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "2"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "妳好"
+    ],
+    "user_dict_entries": 0
+   }
+  },
+  {
+   "id": "SEC-09",
+   "group": "security-privacy",
+   "description": "A learned entry ranks first after the pause reply.",
+   "force": "Personal memory ranks first",
+   "source": "composer_cases.json learn_digit_pick_ranks_first",
+   "steps": [
+    {
+     "seed": {
+      "keys": "su3cl3",
+      "text": "妳好"
+     }
+    },
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    }
+   ],
+   "expect": {
+    "preedit": "妳好",
+    "candidates_first": "妳好",
+    "candidates_contain": [
+     "你好"
+    ]
+   }
+  },
+  {
+   "id": "SEC-10",
+   "group": "security-privacy",
+   "description": "A learned entry wins a fast Enter (before the pause reply).",
+   "force": "Personal memory ranks first",
+   "source": "composer_cases.json learned_wins_fast_enter_without_model",
+   "steps": [
+    {
+     "seed": {
+      "keys": "su3cl3",
+      "text": "妳好"
+     }
+    },
+    {
+     "type": "su3cl3"
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "妳好"
+    ]
+   }
+  },
+  {
+   "id": "SEC-11",
+   "group": "security-privacy",
+   "description": "A click on a non-first row commits it and learns it.",
+   "force": "Only an explicit non-first choice learns",
+   "control": "positive",
+   "source": "composer_cases.json click_select_commits_and_learns_non_first",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "select": 3
+    }
+   ],
+   "expect": {
+    "committed": [
+     "擬好"
+    ],
+    "preedit": "",
+    "learned": {
+     "su3cl3": "擬好"
+    }
+   }
+  },
+  {
+   "id": "SEC-12",
+   "group": "security-privacy",
+   "description": "Secure Input: every key passes through to the app; nothing composes, commits or learns.",
+   "force": "Red Line A (Secure Input never learns); PD-04 ruling (pass every key through)",
+   "control": "negative",
+   "source": "Item #232 owner ruling PD-04 (adopt Rust)",
+   "steps": [
+    {
+     "secure": true
+    },
+    {
+     "type": "su3cl3"
+    },
+    {
+     "expect": {
+      "preedit": "",
+      "handled": false,
+      "candidate_window_visible": false
+     }
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "2"
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "expect": {
+    "preedit": "",
+    "committed": [],
+    "handled": false,
+    "candidate_window_visible": false,
+    "user_dict_entries": 0,
+    "learned": {
+     "su3cl3": null
+    }
+   }
+  },
+  {
+   "id": "SEC-13",
+   "group": "security-privacy",
+   "description": "Positive control for SEC-12: the same keys outside Secure Input compose, commit and learn.",
+   "force": "Red Line A (Secure Input never learns); PD-04 ruling (pass every key through)",
+   "control": "positive",
+   "source": "Item #232 owner ruling PD-04",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "2"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "妳好"
+    ],
+    "handled": true,
+    "user_dict_entries": 1
+   }
+  },
+  {
+   "id": "SEC-14",
+   "group": "security-privacy",
+   "description": "Secure Input turning on while composing discards the composition without a commit; the next key passes through.",
+   "force": "Red Line A (Secure Input never learns); PD-04 ruling",
+   "control": "negative",
+   "source": "Item #232 owner ruling PD-04",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "secure": true
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "expect": {
+    "preedit": "",
+    "committed": [],
+    "handled": false,
+    "user_dict_entries": 0
+   }
+  },
+  {
+   "id": "SEC-15",
+   "group": "security-privacy",
+   "description": "A click on a candidate row while the candidate window is hidden does nothing: no commit, no change, no learning.",
+   "force": "PD-06 ruling (a click can only target a shown window)",
+   "control": "negative",
+   "source": "Item #232 owner ruling PD-06 (adopt Rust)",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "expect": {
+      "candidate_window_visible": false
+     }
+    },
+    {
+     "select": 2
+    }
+   ],
+   "expect": {
+    "preedit": "你好",
+    "committed": [],
+    "candidate_window_visible": false,
+    "user_dict_entries": 0,
+    "learned": {
+     "su3cl3": null
+    }
+   }
+  },
+  {
+   "id": "SEC-16",
+   "group": "security-privacy",
+   "description": "Positive control for SEC-15: the same click on the shown list commits the row and learns.",
+   "force": "PD-06 ruling (a click can only target a shown window)",
+   "control": "positive",
+   "source": "Item #232 owner ruling PD-06",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "expect": {
+      "candidate_window_visible": true
+     }
+    },
+    {
+     "select": 2
+    }
+   ],
+   "expect": {
+    "preedit": "",
+    "committed": [
+     "妳好"
+    ],
+    "user_dict_entries": 1
+   }
+  },
+  {
+   "id": "SEC-17",
+   "group": "security-privacy",
+   "description": "A click on a hidden focused character's list does nothing (the list closed after ←).",
+   "force": "PD-06 ruling (a click can only target a shown window)",
+   "control": "negative",
+   "source": "Item #232 owner ruling PD-06 + PD-08",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "select": 2
+    }
+   ],
+   "expect": {
+    "preedit": "你好",
+    "focus_text": "好",
+    "committed": [],
+    "user_dict_entries": 0
+   }
+  },
+  {
+   "id": "SEC-18",
+   "group": "security-privacy",
+   "description": "A row highlighted before Secure Input, then a click under Secure Input: the composition never learns, even after Secure Input turns off before Enter.",
+   "force": "Red Line A (Secure Input never learns)",
+   "control": "negative",
+   "source": "Item #232 Gate-2 audit (175c62f) P0 PD-04",
+   "steps": [
+    {
+     "type": "ji3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "secure": true
+    },
+    {
+     "select": 2
+    },
+    {
+     "secure": false
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "expect": {
+    "user_dict_entries": 0,
+    "learned": {
+     "ji3": null
+    }
+   }
+  },
+  {
+   "id": "SEC-19",
+   "group": "security-privacy",
+   "description": "Positive control for SEC-18: the same highlighted row committed with Enter outside Secure Input learns.",
+   "force": "Red Line A (Secure Input never learns)",
+   "control": "positive",
+   "source": "Item #232 Gate-2 audit (175c62f) P0 PD-04",
+   "steps": [
+    {
+     "type": "ji3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "握"
+    ],
+    "user_dict_entries": 1
+   }
+  }
+ ]
+}

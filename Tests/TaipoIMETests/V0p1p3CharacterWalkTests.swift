@@ -181,14 +181,21 @@ import Testing
         if !t.buffer.isEmpty { #expect(t.handle(.enter).commit == "5.3") }
     }
 
-    @Test("TB23: the closed-list ← still walks word segments (no per-character split)")
+    @Test("TB23 / Item #232 PD-08: on a model sentence the closed-list ← focuses the last character with the list closed; a rule-engine reading keeps word segments")
     func closedListLeftKeepsWords() throws {
         let (s, _, dir) = try makeSession()
         defer { try? FileManager.default.removeItem(at: dir) }
         typeRaw(Self.keys, into: s)
         #expect(s.insertGenerated(Self.beams, ifBuffer: Self.keys))
         _ = s.handle(.left)
-        #expect(s.segmentTexts == ["我的"] && s.segmentCursor == 0 && !s.isSelecting)
+        #expect(s.segmentTexts == ["我", "的"] && s.segmentCursor == 1 && !s.isSelecting && !s.showsCandidateWindow)
+
+        // Without a model reply (rule engine only) the word stays one segment (Spec 036, TB21).
+        let (r, _, rDir) = try makeSession()
+        defer { try? FileManager.default.removeItem(at: rDir) }
+        typeRaw(Self.keys, into: r)
+        _ = r.handle(.left)
+        #expect(r.segmentTexts == ["我的"] && r.segmentCursor == 0 && !r.isSelecting && !r.showsCandidateWindow)
     }
 
     @Test("TB23: -/=/PageUp/PageDown page the open list (Vim: h/l); - during plain typing stays a key (ㄦ)", arguments: [false, true])

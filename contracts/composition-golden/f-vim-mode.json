@@ -1,0 +1,265 @@
+{
+ "schema": 1,
+ "group": "vim-mode",
+ "cases": [
+  {
+   "id": "VIM-01",
+   "group": "vim-mode",
+   "description": "Vim mode off (default): h, k and g type normally and the sentence converts.",
+   "force": "Vim mode never hijacks typing",
+   "control": "negative",
+   "source": "composer_cases.json vim_mode_off_by_default_h_types",
+   "config": {
+    "vim_mode": false
+   },
+   "steps": [
+    {
+     "type": "hk4g4"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "測試"
+    ]
+   }
+  },
+  {
+   "id": "VIM-02",
+   "group": "vim-mode",
+   "description": "Vim mode on: h, k and g still type normally outside review.",
+   "force": "Vim mode never hijacks typing",
+   "control": "positive",
+   "source": "composer_cases.json vim_keys_type_normally_outside_review",
+   "config": {
+    "vim_mode": true
+   },
+   "steps": [
+    {
+     "type": "hk4g4"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "測試"
+    ]
+   }
+  },
+  {
+   "id": "VIM-03",
+   "group": "vim-mode",
+   "description": "Vim mode on, list open: h walks onto the first character, l moves right.",
+   "force": "Vim review keys",
+   "source": "composer_cases.json vim_mode_hjkl_tab_space_in_review",
+   "config": {
+    "vim_mode": true
+   },
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "h"
+    },
+    {
+     "expect": {
+      "focus_text": "你"
+     }
+    },
+    {
+     "key": "l"
+    }
+   ],
+   "expect": {
+    "focus_text": "好"
+   }
+  },
+  {
+   "id": "VIM-04",
+   "group": "vim-mode",
+   "description": "Vim mode on: j previews the walked character's second homophone, k goes back.",
+   "force": "Vim review keys",
+   "source": "composer_cases.json vim_mode_hjkl_tab_space_in_review",
+   "config": {
+    "vim_mode": true
+   },
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "h"
+    },
+    {
+     "key": "j"
+    },
+    {
+     "expect": {
+      "preedit": "妳好"
+     }
+    },
+    {
+     "key": "k"
+    }
+   ],
+   "expect": {
+    "preedit": "你好"
+   }
+  },
+  {
+   "id": "VIM-05",
+   "group": "vim-mode",
+   "description": "Vim mode off: h is never navigation; with the list open it does not walk onto a character.",
+   "force": "Vim mode never hijacks typing",
+   "control": "negative",
+   "config": {
+    "vim_mode": false
+   },
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "h"
+    }
+   ],
+   "expect": {
+    "focus_text": null
+   }
+  },
+  {
+   "id": "VIM-06",
+   "group": "vim-mode",
+   "description": "Vim mode on: = and - page the walked character's list.",
+   "force": "Vim review keys",
+   "config": {
+    "vim_mode": true
+   },
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "h"
+    },
+    {
+     "key": "="
+    },
+    {
+     "key": "-"
+    }
+   ],
+   "expect": {
+    "candidate_window_visible": true,
+    "preedit": "你好",
+    "focus_text": "你"
+   }
+  },
+  {
+   "id": "VIM-07",
+   "group": "vim-mode",
+   "description": "Vim mode on: j then Space on a single word commits the picked homophone and learns it.",
+   "force": "Vim review keys",
+   "source": "composer_cases.json vim_mode_hjkl_tab_space_in_review",
+   "config": {
+    "vim_mode": true
+   },
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "h"
+    },
+    {
+     "key": "j"
+    },
+    {
+     "key": "Space"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "妳好"
+    ],
+    "learned": {
+     "su3cl3": "妳好"
+    }
+   }
+  },
+  {
+   "id": "VIM-08",
+   "group": "vim-mode",
+   "description": "Vim mode on: Esc in the character list reverts the j preview.",
+   "force": "Lossless Esc",
+   "config": {
+    "vim_mode": true
+   },
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "h"
+    },
+    {
+     "key": "j"
+    },
+    {
+     "key": "Esc"
+    }
+   ],
+   "expect": {
+    "preedit": "你好",
+    "committed": []
+   }
+  }
+ ]
+}

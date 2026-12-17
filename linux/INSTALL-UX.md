@@ -1,6 +1,6 @@
 # Taipo for Linux: install and onboarding spec
 
-Status: v0.2.0, 2026-12-15. This file decides how users install and enable Taipo on Linux.
+Status: v0.2.1, 2026-12-17. This file decides how users install and enable Taipo on Linux.
 Code: `install.sh`, `src/taipo_linux/setup_cli.py` (`taipo-setup`), the Setup page in
 `src/taipo_linux/settings_app.py`, and `packaging/`.
 
@@ -58,13 +58,15 @@ curl --proto '=https' --tlsv1.2 -fsSL https://taipo.dev/install.sh | sh -s -- --
    Framework order: the running daemon, then the IM module variables, then `XDG_CURRENT_DESKTOP` (KDE means
    fcitx5). The `--framework` option overrides this.
 2. Download `SHA256SUMS` and the packages (`taipo-ibus`, plus `fcitx5-taipo` for Fcitx5).
-   Check every SHA-256 and stop on a mismatch.
+   Check every SHA-256 and stop on a mismatch. The release `taipo-ibus` contains the offline typing model
+   (`/usr/share/taipo/models/taipo-typing.tpk`), so there is no separate model download (macOS DMG parity).
 3. Run `sudo apt-get install -y ./…deb`. This is the only root step:
    - IBus needs its component file in the system directory (see section 2).
    - The desktop Fcitx5 loads addon libraries from its system addon directory, unless `FCITX_ADDON_DIRS`
      is set. A desktop session does not set it; the in-process test `fcitx5/e2e.sh` does.
 4. As the user, never as root:
-   - `taipo-setup model install` (SHA-256 checked)
+   - `taipo-setup model install`, only when a developer passes `--model-path FILE` or `--model-url URL`
+     (for a weight-free build; SHA-256 checked)
    - `taipo-setup enable`
    - `taipo-setup doctor`
 
@@ -102,7 +104,8 @@ Rules:
 
 **B. Clickable `.deb`**
 
-1. Double-click `taipo-ibus_0.2.0_amd64.deb` (and `fcitx5-taipo_…deb` for Fcitx5).
+1. Double-click `taipo-ibus_0.2.1_amd64.deb` (and `fcitx5-taipo_…deb` for Fcitx5). The typing model comes
+   with it; the user never downloads or picks a `.tpk` file.
 2. `postinst` runs as root, so it does not touch any user's settings. It prints one line:
    `taipo-setup enable`.
 3. The package adds 「Taipo 設定」 to the app launcher. Its first page has a 「啟用 Taipo」 button.
@@ -126,16 +129,17 @@ Rules:
 | Command | What it does |
 | --- | --- |
 | `detect` | JSON: distro, family, arch, framework, and the reason for the framework choice. |
-| `model install [--url U [--sha256 H]] [--model-path F] [--local-dir D]` | Writes `~/.local/share/taipo/k2t/k2t-v42-int8.tpk`. Data goes to a new temp file in that directory first: random name, created with `O_EXCL`, so a planted symlink is never written through. The SHA-256 is checked: `--sha256`, else the `SHA256SUMS` next to the URL or in the directory. A download without a known SHA-256 is refused. The whole pack is checked like the native core checks it at open: every tensor inside the file, aligned, sizes match, dims, vocabulary and special ids. Rename happens only after the checks, so a bad download never replaces a good pack. URLs follow the `install.sh` rules, and a redirect is followed only to a URL that passes them and never from https to http. The URL is saved in `~/.config/taipo/model-source.json`, so the settings app can download again. |
+| `model install [--url U [--sha256 H]] [--model-path F] [--local-dir D]` | Developers and weight-free builds only (a release package bundles the model, which this command never touches; a user pack wins over it). Writes `~/.local/share/taipo/k2t/k2t-v42-int8.tpk`. Data goes to a new temp file in that directory first: random name, created with `O_EXCL`, so a planted symlink is never written through. The SHA-256 is checked: `--sha256`, else the `SHA256SUMS` next to the URL or in the directory. A download without a known SHA-256 is refused. The whole pack is checked like the native core checks it at open: every tensor inside the file, aligned, sizes match, dims, vocabulary and special ids. Rename happens only after the checks, so a bad download never replaces a good pack. URLs follow the `install.sh` rules, and a redirect is followed only to a URL that passes them and never from https to http. The URL is saved in `~/.config/taipo/model-source.json`, so the settings app can download again. |
 | `enable [--framework F] [--dry-run]` | **GNOME/IBus:** reads `gsettings get org.gnome.desktop.input-sources sources`. Saves the original once to `~/.config/taipo/pre-install-input-sources.txt` (0600). Appends `('ibus', 'taipo')` only if it is missing. On an empty list, it first adds the system layout from `/etc/default/keyboard` and records that layout in `~/.config/taipo/gnome-sources.synthesized` (this enable only; `disable` removes that one layout and the record, so an explicitly set layout survives later cycles). Then it runs `ibus restart` with `DBUS_SESSION_BUS_ADDRESS` (from `$XDG_RUNTIME_DIR/bus` when it is not set). **Fcitx5:** edits `~/.config/fcitx5/profile` with an order-preserving parser and adds `taipo` to the active group. It saves the original once to `pre-install-fcitx5-profile`, and creates a minimal profile when there is none. When fcitx5 is running, the change goes through its D-Bus controller (`SetInputMethodGroupInfo` + `Save`), because a running fcitx5 writes its in-memory groups back to the profile on exit. Without `gdbus` it falls back to `fcitx5-remote -r`. **Source installs** also get `~/.local/share/applications/dev.taipo.Settings.desktop`. Refuses to run as root. |
 | `disable [--purge]` / `taipo-uninstall` | Removes only `('ibus', 'taipo')` or the `taipo` profile item; other input sources stay as they are. Removes the user launcher. Keeps `user.json` and the settings unless `--purge` is given. `taipo-uninstall` also prints how to remove the program (`sudo apt remove …` or `rm -rf <prefix>`). |
 | `doctor [--json]` | Five checks: framework, engine (native core version and IBus component / Fcitx5 addon), model pack, system input source, voice (OFF by default). Each failed check has a one-line fix. Exit code 1 when something needs a fix. |
 
 ## 5. 「Taipo 設定」 first page: 設定（快速設定與檢查）
 
-- **① 引擎狀態:** IBus or Fcitx5, native core `v0.2.0`, and the component or addon path.
-- **② 打字模型:** the `.tpk` file and its size.
-  - 「下載」 appears only when a download URL is known.
+- **① 引擎狀態:** IBus or Fcitx5, native core `v0.2.1`, and the component or addon path.
+- **② 打字模型:** with the bundled model: 「離線模型：已內建就緒」 and no `.tpk` controls. Otherwise
+  (a weight-free dev build, or the user's own pack) the `.tpk` file and its size:
+  - 「下載」 appears only when a download URL is known and no model is found.
   - 「選擇 .tpk 檔」 opens a file dialog and installs through `taipo-setup model install --model-path`.
 - **③ 系統輸入來源:** 「啟用 Taipo」 runs `taipo-setup enable` in the background, then checks again.
 - **試打框:** an entry with the hint 「按 Super+Space 切到 T，試打：5j/ cli」. `5j/ cli` converts to
@@ -187,7 +191,11 @@ directories and a fake `/proc`.
   - signature hook with a fake `minisign`: no signature, `--require-signature`, good, bad
 - Broadway (private GTK display):
   - Setup page rows, try box, 「啟用 Taipo」 against fake gsettings
-  - picking a local `.tpk`
+  - picking a local `.tpk` (weight-free build)
+  - bundled model: 「離線模型：已內建就緒」, no download or `.tpk` buttons
+- Packages (`tests/test_build_deb.py`, needs `TAIPO_TEST_NATIVE_DIR`): weight-free by default; with
+  `--bundle-model` (a synthetic TPK1 file in CI) the model and `MODEL_LICENSE.md` are inside, and both
+  descriptions are free of internal model names
   - the window builds without numpy
 
 **Not covered by automation** (manual check on a real desktop):

@@ -108,6 +108,17 @@ pub fn is_verbatim_first(keys: &str) -> bool {
     is_url(keys) || is_slash_command(keys)
 }
 
+/// Daqian initial-consonant letter keys: no medial, final or tone key is in this set.
+const INITIAL_KEYS: &[u8] = b"qazwsxedcrfvtgbyhn";
+
+/// macOS Safeguard 3 (`CompositionSession.withMacPhysicalKeyboardPriors`, Item #232 PD-02/PD-03
+/// owner ruling): 2-5 letters, all Daqian initial-consonant keys (`rex`, `zsh`, `ssh`). Such keys
+/// cannot be one Zhuyin reading, so when no exact Chinese reading exists the typed token ranks #1
+/// and a fast Enter commits it verbatim.
+pub fn is_initial_consonant_token(keys: &str) -> bool {
+    (2..=5).contains(&keys.len()) && keys.bytes().all(|c| INITIAL_KEYS.contains(&c.to_ascii_lowercase()) && c.is_ascii_alphabetic())
+}
+
 /// One ASCII token without inner spaces (ADR-005 Red Line B).
 pub fn is_bare_single_token_ascii(text: &str) -> bool {
     let t = text.trim();

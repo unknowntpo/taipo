@@ -32,6 +32,7 @@ class Config:
     voice_hotkey: str = "Shift_R"         # hold to talk
     voice_hold_ms: int = 350              # a press shorter than this is a tap, not voice
     voice_provider: str = "auto"          # auto | cpu | cuda
+    vim_mode: bool = False                # h/l/j/k and Tab in review / selection mode (native engines)
 
     def normalized(self) -> "Config":
         d = Config()
@@ -47,7 +48,7 @@ class Config:
             self.voice_hold_ms = d.voice_hold_ms
         if self.voice_provider not in ("auto", "cpu", "cuda"):
             self.voice_provider = d.voice_provider
-        for f in ("shift_toggles_english", "learning", "voice_enabled"):
+        for f in ("shift_toggles_english", "learning", "voice_enabled", "vim_mode"):
             if not isinstance(getattr(self, f), bool):
                 setattr(self, f, getattr(d, f))
         return self

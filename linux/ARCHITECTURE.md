@@ -16,7 +16,8 @@ the fallback engine, the settings app, the voice helper and the model tools.
                      │  taipo_core.h
                      ▼
                libtaipo_core (Rust)
-                 ├─ composer.rs   state machine (port of composer.py; Red Lines A/B, learning, paging, voice hotkey)
+                 ├─ composer.rs   state machine (from composer.py; Red Lines A/B, learning, paging, voice hotkey,
+                 │                and the native-only review mode: segment/character focus, retype, Vim keys)
                  ├─ guards.rs, text.rs, lexicon.rs, userdict.rs, config.rs, paths.rs
                  ├─ service.rs    one per process: Key2Text worker, timer thread, wake fd, config, dictionary,
                  │                voice helper process
@@ -124,8 +125,11 @@ Voice is not in these numbers: the recognizer (about 2.6 GB on the N150) lives i
   hidden) and its two `.conf` files. It depends on `taipo-ibus` of the same version for `/usr/lib/taipo`.
 - `packaging/build-native.sh` builds the native pieces with build paths remapped; both `.deb`s are
   reproducible (fixed mtimes, root ownership, sorted input).
-- Key2Text weights are proprietary (`MODEL_LICENSE.md`). The owner must decide how Linux users get them.
-  Until then a pack is installed with `taipo-setup model install --model-path <file.tpk>` (or `--url`
-  with a SHA-256), or converted locally with `taipo-models k2t pack`.
+- Key2Text weights are proprietary (`MODEL_LICENSE.md`). The release `taipo-ibus` bundles one pack
+  (`build-deb.sh --bundle-model`) as `/usr/share/taipo/models/taipo-typing.tpk` with `MODEL_LICENSE.md`,
+  and the engines load it with no user step. git and public CI stay weight-free: the default build has
+  no model, and a developer installs one with `taipo-setup model install --model-path <file.tpk>` (or
+  `--url` with a SHA-256), or converts one locally with `taipo-models k2t pack`. A user pack wins over
+  the bundled one.
 - The Qwen3-ASR weights are Apache-2.0 and are downloaded on demand with pinned SHA-256 values.
 - Exporting ONNX from training checkpoints uses the private training code and is not part of this module.

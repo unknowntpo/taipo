@@ -137,3 +137,13 @@ def test_watcher_sees_changes():
     config.save(c)
     os.utime(paths.config_file(), (1, 1))
     assert w.poll().orientation == "horizontal"
+
+
+def test_config_vim_mode_off_by_default_and_bool_only(tmp_path):
+    """vim_mode (review / selection keys h/l/j/k, Tab): off by default, a JSON bool only, like config.rs."""
+    p = tmp_path / "c.json"
+    assert config.load(p).vim_mode is False
+    p.write_text(json.dumps({"vim_mode": 1}), encoding="utf-8")
+    assert config.load(p).vim_mode is False
+    p.write_text(json.dumps({"vim_mode": True}), encoding="utf-8")
+    assert config.load(p).vim_mode is True

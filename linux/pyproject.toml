@@ -1,6 +1,6 @@
 [project]
 name = "taipo-linux"
-version = "0.2.0"
+version = "0.2.1"
 description = "Taipo Dachen Zhuyin + English mixed input method for IBus and Fcitx5 (native Key2Text core)"
 license = "Apache-2.0"
 requires-python = ">=3.10"

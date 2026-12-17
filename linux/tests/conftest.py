@@ -1,5 +1,6 @@
 """Every test runs with XDG dirs in a temp dir, so no test can read or write the real
-personal dictionary, config or voice models."""
+personal dictionary, config or voice models, and with an empty TAIPO_SYSTEM_MODEL_DIR, so a bundled
+typing model installed on the machine is never picked up."""
 import os
 import sys
 from pathlib import Path
@@ -17,6 +18,9 @@ def isolated_xdg(tmp_path, monkeypatch):
         d.mkdir()
         monkeypatch.setenv(v, str(d))
     monkeypatch.delenv("TAIPO_LOG_TEXT", raising=False)
+    # Never see a bundled typing model installed on this machine (/usr/share/taipo/models).
+    (tmp_path / "no-system-model").mkdir()
+    monkeypatch.setenv("TAIPO_SYSTEM_MODEL_DIR", str(tmp_path / "no-system-model"))
     yield tmp_path
 
 

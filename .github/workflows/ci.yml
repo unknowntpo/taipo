@@ -85,15 +85,18 @@ jobs:
       - name: Fcitx5 addon and C++ tests
         run: linux/fcitx5/build.sh && linux/fcitx5/build/test_session
       - name: Packages for the installer end-to-end test
+        # The release layout with a synthetic TPK1 file (never real weights) as the bundled model;
+        # tests/test_build_deb.py also builds the weight-free and bundled packages from the native dir.
         run: |
           linux/packaging/build-native.sh "$RUNNER_TEMP/native"
-          TAIPO_NATIVE_DIR="$RUNNER_TEMP/native" linux/packaging/build-deb.sh "$RUNNER_TEMP/debs"
+          python3 -I -c 'import sys; sys.path.insert(0, "linux/tests"); from setup_fakes import dummy_pack; from pathlib import Path; dummy_pack(Path(sys.argv[1]))' "$RUNNER_TEMP/synthetic.tpk"
+          TAIPO_NATIVE_DIR="$RUNNER_TEMP/native" linux/packaging/build-deb.sh --bundle-model "$RUNNER_TEMP/synthetic.tpk" "$RUNNER_TEMP/debs"
           TAIPO_NATIVE_DIR="$RUNNER_TEMP/native" linux/packaging/build-fcitx5-deb.sh "$RUNNER_TEMP/debs"
-      - name: Linux tests (Python reference + ctypes parity, taipo-setup, install.sh)
+      - name: Linux tests (Python reference + ctypes parity, taipo-setup, install.sh, packages)
         working-directory: linux
         env:
           TAIPO_REQUIRE_CORE: '1'
-        run: TAIPO_TEST_DEB_DIR="$RUNNER_TEMP/debs" python -m pytest -q tests
+        run: TAIPO_TEST_DEB_DIR="$RUNNER_TEMP/debs" TAIPO_TEST_NATIVE_DIR="$RUNNER_TEMP/native" python -m pytest -q tests
   site-checks:
     runs-on: ubuntu-latest
     timeout-minutes: 5

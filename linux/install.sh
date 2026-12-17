@@ -5,13 +5,15 @@
 # Steps: detect the system -> download the .deb packages and SHA256SUMS -> check every SHA-256 ->
 # install with apt (asks for your password once: IBus reads engine components only from the system
 # directory, and the desktop Fcitx5 loads addons from its system addon directory) -> as you, not root:
-# install the Key2Text pack, add Taipo to your input sources, check.
+# add Taipo to your input sources, check. The release taipo-ibus package already contains the offline
+# typing model, so there is no separate model download.
 #
 # Options:
 #   --framework ibus|fcitx5   input method framework (default: detected; GNOME = ibus, KDE = fcitx5)
 #   --base-url URL            where the packages and SHA256SUMS are (default: the release URL below)
-#   --local-dir DIR           use packages, SHA256SUMS and the .tpk from DIR (offline install)
-#   --model-path FILE         Key2Text pack (.tpk) to install instead of downloading one
+#   --local-dir DIR           use the packages and SHA256SUMS from DIR (offline install)
+#   --model-path FILE         developers: also install this typing model (.tpk) for your user
+#   --model-url URL           developers: also download a typing model (SHA256SUMS next to URL)
 #   --prefix DIR              no root: unpack the packages into DIR (to try Taipo or test this script;
 #                             IBus will not see it, because IBus has no per-user component directory)
 #   --no-enable               do not change your input sources
@@ -140,19 +142,20 @@ run_doctor() {
 }
 
 main() {
-  FW="" BASE="${TAIPO_BASE_URL:-$DEFAULT_BASE_URL}" LOCAL="" MODEL="" PREFIX="" ENABLE=1 DRY=0 REQUIRE_SIG=0
+  FW="" BASE="${TAIPO_BASE_URL:-$DEFAULT_BASE_URL}" LOCAL="" MODEL="" MODEL_URL="" PREFIX="" ENABLE=1 DRY=0 REQUIRE_SIG=0
   while [ $# -gt 0 ]; do
     case $1 in
       --framework) FW=${2:?}; shift ;;
       --base-url) BASE=${2:?}; shift ;;
       --local-dir) LOCAL=${2:?}; shift ;;
       --model-path) MODEL=${2:?}; shift ;;
+      --model-url) MODEL_URL=${2:?}; shift ;;
       --prefix) PREFIX=${2:?}; shift ;;
       --no-enable) ENABLE=0 ;;
       --allow-http-localhost) ALLOW_HTTP_LOCAL=1 ;;
       --require-signature) REQUIRE_SIG=1 ;;
       --dry-run) DRY=1 ;;
-      -h|--help) sed -n '2,21p' "$0" 2>/dev/null || true; return 0 ;;
+      -h|--help) sed -n '2,23p' "$0" 2>/dev/null || true; return 0 ;;
       *) die "unknown option: $1 (see --help)" ;;
     esac
     shift
@@ -205,7 +208,7 @@ main() {
     [ -n "$(expected_sha "$WORK/SHA256SUMS" "$FC_DEB")" ] || die "SHA256SUMS lists no $FC_DEB"
   fi
   DEBS="$IBUS_DEB${FC_DEB:+ $FC_DEB}"
-  PACK=k2t-v42-int8.tpk
+  [ -z "$MODEL_URL" ] || check_url "$MODEL_URL"
   for f in "$IBUS_DEB" ${FC_DEB:+"$FC_DEB"}; do
     if [ -n "$SRC" ]; then cp "$SRC/$f" "$WORK/$f" || die "$SRC/$f not found"
     else say "downloading $f"; fetch "$BASE/$f" "$WORK/$f" || die "cannot download $BASE/$f"; fi
@@ -241,18 +244,12 @@ main() {
     return 0
   fi
   if [ "$DRY" = 1 ]; then
-    say "would run: $SETUP model install …, $SETUP enable --framework $FW, $SETUP doctor"
+    say "would run: ${MODEL:+$SETUP model install --model-path …, }${MODEL_URL:+$SETUP model install --url …, }$SETUP enable --framework $FW, $SETUP doctor"
     return 0
   fi
-  if [ -n "$MODEL" ]; then
-    "$SETUP" model install --model-path "$MODEL"
-  elif [ -n "$(expected_sha "$WORK/SHA256SUMS" "$PACK")" ]; then
-    # The hash from the SHA256SUMS that was checked (and signature-verified) above, never a re-read.
-    if [ -n "$SRC" ]; then "$SETUP" model install --model-path "$SRC/$PACK" --sha256 "$(expected_sha "$WORK/SHA256SUMS" "$PACK")"
-    else "$SETUP" model install --url "$BASE/$PACK" --sha256 "$(expected_sha "$WORK/SHA256SUMS" "$PACK")"; fi
-  else
-    say "no Key2Text pack in this release; later run: taipo-setup model install --model-path <file.tpk>"
-  fi
+  # The typing model ships inside taipo-ibus. Only a developer adds one by hand (weight-free builds).
+  if [ -n "$MODEL" ]; then "$SETUP" model install --model-path "$MODEL"; fi
+  if [ -n "$MODEL_URL" ]; then "$SETUP" model install --url "$MODEL_URL"; fi
   if [ "$ENABLE" = 1 ]; then "$SETUP" enable --framework "$FW"; fi
   run_doctor
   say "done. Open 「Taipo 設定」 from the app launcher, or press Super+Space to switch to Taipo (T)."

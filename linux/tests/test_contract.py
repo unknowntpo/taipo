@@ -30,6 +30,8 @@ def _impl(kind, tmp_path):
 @pytest.mark.parametrize("kind", IMPLS)
 @pytest.mark.parametrize("case", CASES["cases"], ids=[c["name"] for c in CASES["cases"]])
 def test_composer_contract(kind, case, tmp_path):
+    if kind not in case.get("impls", IMPLS):
+        pytest.skip(f"{case['name']}: {kind} does not implement this behaviour")
     impl = _impl(kind, tmp_path)
     try:
         contract.run_case(impl, case)

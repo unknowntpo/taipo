@@ -205,6 +205,9 @@ struct CandidatePanelLayoutTests {
         _ = session.handle(.escape)
         _ = session.handle(.left)
         #expect(session.segmentCursor != nil)
+        // Item #232 PD-08: ← focuses with the list closed; ↓ opens the segment list.
+        #expect(!session.showsCandidateWindow)
+        _ = session.handle(.down)
         #expect(session.showsCandidateWindow)
         #expect(session.currentCount >= session.visibleCandidates.count)
         #expect(session.currentCount >= 1)

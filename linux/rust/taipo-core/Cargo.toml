@@ -1,6 +1,6 @@
 [package]
 name = "taipo-core"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 license = "Apache-2.0"
 description = "Taipo native core: composer rules, personal dictionary, homophones and pure-Rust Key2Text inference behind a C ABI"

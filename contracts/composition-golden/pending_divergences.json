@@ -1,0 +1,1170 @@
+{
+ "schema": 1,
+ "informational": true,
+ "doc": "Real behavior differences between macOS CompositionSession (Swift v0.1.3) and Linux Composer (Rust taipo-core 0.2.1), found by the golden contract work, hand-written probes and the differential miner (scripts/golden-contracts/). The runners skip this file. Outputs are the final observable state after `steps`, recorded with the mock model in mock/default.json on 2026-12-17. `miner_sequences` is the number of miner sequences (400, seed 232) whose first divergence `scripts/golden-contracts/diff.py` attributes to this family by its predicates (heuristic, first match wins); 0 means a hand-written probe found it. PD-01 counts sequences where the tolerated pre-reply preview difference appears (it includes the harness artifact A-01). When the owner rules on an entry, turn it into an active case in the matching group file and change the losing engine. Item #232 Phase 0.5 (2026-12-17): the owner ruled on PD-02, PD-03, PD-04, PD-05, PD-06, PD-08, PD-23 and PD-27 (PD-09 follows PD-08). Those entries moved to `resolved` with their golden case IDs; both engines changed to the ruled behavior. `miner_sequences_after` is the recount on the same 400 sequences after the change (diff.py counts a resolved-family match that is only a mock gap as A-01).",
+ "divergences": [
+  {
+   "id": "PD-01",
+   "status": "awaiting owner ruling",
+   "description": "Pre-reply preview: while keys are typed, the Swift rule engine already shows a conversion; the Rust core shows the raw keys until the model reply.",
+   "steps": [
+    {
+     "type": "su3cl3"
+    }
+   ],
+   "swift_v0.1.3": {
+    "preedit": "你好"
+   },
+   "rust_0.2.1": {
+    "preedit": "su3cl3"
+   },
+   "miner_sequences": 363,
+   "suggested_resolution": "Owner ruling. Recommendation: keep the Swift behavior (immediate Chinese preview) as the target and give the unified core a cheap lexicon preview before the model reply."
+  },
+  {
+   "id": "PD-07",
+   "status": "awaiting owner ruling",
+   "description": "Candidate list rows: Swift adds rule-engine rows and a literal Zhuyin row; Rust adds the raw keys as the last row. The same digit or click commits different text.",
+   "steps": [
+    {
+     "type": "hk4g4"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "select": 3
+    }
+   ],
+   "swift_v0.1.3": {
+    "committed": [
+     "ㄘㄜˋㄕˋ"
+    ],
+    "user_dict_entries": 0,
+    "candidates": []
+   },
+   "rust_0.2.1": {
+    "committed": [
+     "hk4g4"
+    ],
+    "user_dict_entries": 1,
+    "candidates": []
+   },
+   "miner_sequences": 3,
+   "suggested_resolution": "Owner ruling on which fallback rows exist (literal Zhuyin row vs raw-keys row) and their order.",
+   "miner_sequences_after": 3
+  },
+  {
+   "id": "PD-10",
+   "status": "awaiting owner ruling",
+   "description": "Tab while composing Chinese: Swift focuses the uncertain segment and opens its list; Rust opens the sentence list without a focus.",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Tab"
+    }
+   ],
+   "swift_v0.1.3": {
+    "focus_text": "你好"
+   },
+   "rust_0.2.1": {
+    "focus_text": null
+   },
+   "miner_sequences": 7,
+   "suggested_resolution": "Owner ruling.",
+   "miner_sequences_after": 8
+  },
+  {
+   "id": "PD-11",
+   "status": "awaiting owner ruling",
+   "description": "Tab with the sentence list open: Swift focuses a segment; Rust steps to the next sentence row.",
+   "steps": [
+    {
+     "type": "184184"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Tab"
+    }
+   ],
+   "swift_v0.1.3": {
+    "preedit": "爸爸",
+    "focus_text": "爸爸",
+    "candidates": [
+     "爸爸",
+     "八八",
+     "爸爸試",
+     "試爸爸",
+     "184184"
+    ]
+   },
+   "rust_0.2.1": {
+    "preedit": "八八",
+    "focus_text": null,
+    "candidates": [
+     "爸爸",
+     "八八",
+     "184184"
+    ]
+   },
+   "miner_sequences": 2,
+   "suggested_resolution": "Decide together with PD-10.",
+   "miner_sequences_after": 2
+  },
+  {
+   "id": "PD-12",
+   "status": "awaiting owner ruling",
+   "description": "Tab on a protected number or pure ASCII: Swift commits and passes Tab to the app; Rust opens the list.",
+   "steps": [
+    {
+     "type": "0912345678"
+    },
+    {
+     "key": "Tab"
+    }
+   ],
+   "swift_v0.1.3": {
+    "preedit": "",
+    "committed": [
+     "0912345678"
+    ],
+    "candidate_window_visible": false,
+    "handled": false
+   },
+   "rust_0.2.1": {
+    "preedit": "0912345678",
+    "committed": [],
+    "candidate_window_visible": true,
+    "handled": true
+   },
+   "miner_sequences": 7,
+   "suggested_resolution": "Recommendation: Swift (keeps IDE indentation and form navigation, Red Line B spirit).",
+   "miner_sequences_after": 10
+  },
+  {
+   "id": "PD-13",
+   "status": "awaiting owner ruling",
+   "description": "↑ while composing (list closed): Swift's first ↑ opens the list like ↓; Rust does nothing.",
+   "steps": [
+    {
+     "type": "ji3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Up"
+    }
+   ],
+   "swift_v0.1.3": {
+    "candidate_window_visible": true
+   },
+   "rust_0.2.1": {
+    "candidate_window_visible": false
+   },
+   "miner_sequences": 7,
+   "suggested_resolution": "Recommendation: Swift (v0.1.3 Spec 014: the first ↓ or ↑ opens the list).",
+   "miner_sequences_after": 7
+  },
+  {
+   "id": "PD-14",
+   "status": "awaiting owner ruling",
+   "description": "Space on a focused character with its list open: Swift confirms and moves to the next segment with its list open; Rust confirms and closes the list.",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Right"
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Space"
+    }
+   ],
+   "swift_v0.1.3": {
+    "focus_text": "你",
+    "candidate_window_visible": true
+   },
+   "rust_0.2.1": {
+    "focus_text": "郝",
+    "candidate_window_visible": false
+   },
+   "miner_sequences": 0,
+   "suggested_resolution": "Owner ruling.",
+   "miner_sequences_after": 0
+  },
+  {
+   "id": "PD-15",
+   "status": "awaiting owner ruling",
+   "description": "Esc levels in the character walk: Swift's first Esc leaves review; its second Esc clears the composition. Rust needs three Esc presses (close list, leave focus, clear).",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Esc"
+    }
+   ],
+   "swift_v0.1.3": {
+    "focus_text": null
+   },
+   "rust_0.2.1": {
+    "focus_text": "你"
+   },
+   "miner_sequences": 3,
+   "suggested_resolution": "Owner ruling. Lossless either way; only the number of levels differs.",
+   "miner_sequences_after": 3
+  },
+  {
+   "id": "PD-16",
+   "status": "awaiting owner ruling",
+   "description": "Retype slot: Swift converts the retyped keys live and, after Space, moves to the next character with its list open; Rust shows the raw keys until Space and keeps the focus on the retyped character.",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "type": "ji3"
+    },
+    {
+     "key": "Space"
+    }
+   ],
+   "swift_v0.1.3": {
+    "focus_text": "好",
+    "candidate_window_visible": true
+   },
+   "rust_0.2.1": {
+    "focus_text": "我",
+    "candidate_window_visible": false
+   },
+   "miner_sequences": 0,
+   "suggested_resolution": "Owner ruling. The committed text is the same (golden RET-01 and RET-03).",
+   "miner_sequences_after": 0
+  },
+  {
+   "id": "PD-17",
+   "status": "awaiting owner ruling",
+   "description": "Retype a protected number mid-sentence (0912345678, 02-2345-6789, 2026): both engines keep the digits verbatim, but Swift inserts a space between the digits and the neighbouring Chinese character; Rust does not.",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Right"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "type": "0912345678"
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "swift_v0.1.3": {
+    "committed": [
+     "你 0912345678"
+    ]
+   },
+   "rust_0.2.1": {
+    "committed": [
+     "你0912345678"
+    ]
+   },
+   "miner_sequences": 0,
+   "suggested_resolution": "Recommendation: Rust (no inserted space); the user typed no space.",
+   "miner_sequences_after": 0
+  },
+  {
+   "id": "PD-18",
+   "status": "awaiting owner ruling",
+   "description": "Personal-memory key after a character edit: Swift writes one entry that is not keyed by the whole composition; Rust learns the whole keys (su3cl3 -> 你郝).",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Right"
+    },
+    {
+     "key": "2"
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "swift_v0.1.3": {
+    "preedit": "",
+    "committed": [
+     "你郝"
+    ],
+    "learned": {
+     "su3cl3": null
+    },
+    "user_dict_entries": 1
+   },
+   "rust_0.2.1": {
+    "preedit": "",
+    "committed": [
+     "你郝"
+    ],
+    "learned": {
+     "su3cl3": "你郝"
+    },
+    "user_dict_entries": 1
+   },
+   "miner_sequences": 0,
+   "suggested_resolution": "Owner ruling (granularity of learned entries). The shared contract asserts only one write (golden NAV-07).",
+   "miner_sequences_after": 0
+  },
+  {
+   "id": "PD-19",
+   "status": "awaiting owner ruling",
+   "description": "Vim mode: Enter in the popup confirms the pick and returns to Normal mode in Swift (a second Enter commits); Rust commits at once.",
+   "config": {
+    "vim_mode": true
+   },
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "h"
+    },
+    {
+     "key": "l"
+    },
+    {
+     "key": "j"
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "swift_v0.1.3": {
+    "preedit": "你郝",
+    "committed": [],
+    "focus_text": "郝",
+    "user_dict_entries": 0
+   },
+   "rust_0.2.1": {
+    "preedit": "",
+    "committed": [
+     "你郝"
+    ],
+    "focus_text": null,
+    "user_dict_entries": 1
+   },
+   "miner_sequences": 0,
+   "suggested_resolution": "Owner ruling.",
+   "miner_sequences_after": 0
+  },
+  {
+   "id": "PD-20",
+   "status": "awaiting owner ruling",
+   "description": "Vim mode: a digit in the segment popup of a single-word composition commits at once in Swift; Rust keeps composing.",
+   "config": {
+    "vim_mode": true
+   },
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "j"
+    },
+    {
+     "key": "2"
+    }
+   ],
+   "swift_v0.1.3": {
+    "preedit": "",
+    "committed": [
+     "妳好"
+    ],
+    "focus_text": null,
+    "user_dict_entries": 1
+   },
+   "rust_0.2.1": {
+    "preedit": "你郝",
+    "committed": [],
+    "focus_text": "郝",
+    "user_dict_entries": 0
+   },
+   "miner_sequences": 0,
+   "suggested_resolution": "Owner ruling.",
+   "miner_sequences_after": 0
+  },
+  {
+   "id": "PD-21",
+   "status": "awaiting owner ruling",
+   "description": "Focused character list order: Rust lists characters from other Beam rows before lexicon homophones; Swift lists lexicon homophones.",
+   "steps": [
+    {
+     "type": "184184"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Right"
+    },
+    {
+     "key": "Right"
+    },
+    {
+     "key": "Down"
+    }
+   ],
+   "swift_v0.1.3": {
+    "preedit": "爸霸",
+    "focus_text": "霸",
+    "candidates": [
+     "爸",
+     "霸"
+    ]
+   },
+   "rust_0.2.1": {
+    "preedit": "爸八",
+    "focus_text": "八",
+    "candidates": [
+     "爸",
+     "八",
+     "霸"
+    ]
+   },
+   "miner_sequences": 1,
+   "suggested_resolution": "Owner ruling.",
+   "miner_sequences_after": 1
+  },
+  {
+   "id": "PD-22",
+   "status": "awaiting owner ruling",
+   "description": "Digits and English runs as review stops: Swift ← focuses the run (2026); Rust has no stop on it.",
+   "steps": [
+    {
+     "type": "2026"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Left"
+    }
+   ],
+   "swift_v0.1.3": {
+    "focus_text": "2026"
+   },
+   "rust_0.2.1": {
+    "focus_text": null
+   },
+   "miner_sequences": 0,
+   "suggested_resolution": "Owner ruling.",
+   "miner_sequences_after": 6
+  },
+  {
+   "id": "PD-24",
+   "status": "awaiting owner ruling",
+   "description": "Esc with the sentence list open (no focus): Swift closes the list and keeps the composition; Rust clears the composition.",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Esc"
+    }
+   ],
+   "swift_v0.1.3": {
+    "preedit": "你好"
+   },
+   "rust_0.2.1": {
+    "preedit": ""
+   },
+   "miner_sequences": 3,
+   "suggested_resolution": "Recommendation: Swift (lossless Esc: the first Esc steps out one level).",
+   "miner_sequences_after": 3
+  },
+  {
+   "id": "PD-25",
+   "status": "awaiting owner ruling",
+   "description": "↑ on the first sentence row: Rust wraps to the last row (the raw keys); Swift stays on the first row.",
+   "steps": [
+    {
+     "type": "ji3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Up"
+    }
+   ],
+   "swift_v0.1.3": {
+    "preedit": "我",
+    "candidates": [
+     "我",
+     "握",
+     "捰",
+     "婐",
+     "ㄨㄛˇ"
+    ]
+   },
+   "rust_0.2.1": {
+    "preedit": "ji3",
+    "candidates": [
+     "我",
+     "握",
+     "捰",
+     "婐",
+     "ji3"
+    ]
+   },
+   "miner_sequences": 1,
+   "suggested_resolution": "Owner ruling. Recommendation: Swift (no wrap onto the raw-keys row).",
+   "miner_sequences_after": 1
+  },
+  {
+   "id": "PD-26",
+   "status": "awaiting owner ruling",
+   "description": "= past the last page of a short list: Rust wraps to the first page; Swift keeps the highlight.",
+   "config": {
+    "vim_mode": true
+   },
+   "steps": [
+    {
+     "type": "184184"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "="
+    }
+   ],
+   "swift_v0.1.3": {
+    "preedit": "八八"
+   },
+   "rust_0.2.1": {
+    "preedit": "爸爸"
+   },
+   "miner_sequences": 2,
+   "suggested_resolution": "Owner ruling (minor).",
+   "miner_sequences_after": 7
+  },
+  {
+   "id": "PD-28",
+   "status": "awaiting owner ruling",
+   "description": "Vim mode, character walk: Tab with a character focused and its list open steps the segment choice in Swift (the word changes); Rust closes the list and keeps the focus.",
+   "config": {
+    "vim_mode": true
+   },
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "h"
+    },
+    {
+     "key": "Tab"
+    }
+   ],
+   "swift_v0.1.3": {
+    "preedit": "妳好",
+    "focus_text": "妳好",
+    "candidate_window_visible": true
+   },
+   "rust_0.2.1": {
+    "preedit": "你好",
+    "focus_text": "你",
+    "candidate_window_visible": false
+   },
+   "miner_sequences": 0,
+   "suggested_resolution": "Owner ruling.",
+   "miner_sequences_after": 1
+  },
+  {
+   "id": "PD-29",
+   "status": "awaiting owner ruling",
+   "description": "A learned phrase inside a longer sentence: Swift patches the personal-memory phrase into the new model sentence (妳好我); Rust uses the model sentence as is (你好我), because its personal dictionary matches only the whole keys.",
+   "steps": [
+    {
+     "seed": {
+      "keys": "su3cl3",
+      "text": "妳好"
+     }
+    },
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "type": "ji3"
+    },
+    {
+     "flush": true
+    }
+   ],
+   "swift_v0.1.3": {
+    "preedit": "妳好我"
+   },
+   "rust_0.2.1": {
+    "preedit": "你好我"
+   },
+   "miner_sequences": 2,
+   "suggested_resolution": "Recommendation: Swift (personal memory should survive more typing); the unified core needs sub-phrase matching.",
+   "miner_sequences_after": 1
+  },
+  {
+   "id": "PD-30",
+   "status": "awaiting owner ruling",
+   "description": "Secure Input turns on and off while a composition is open, with no key, click or highlight in between: Rust drops the composition when Secure Input turns on, so Enter passes through; Swift never sees Secure Input (it polls only on a key, click or highlight), so Enter commits the highlighted row and learns it.",
+   "steps": [
+    {
+     "type": "ji3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "secure": true
+    },
+    {
+     "secure": false
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "swift_v0.1.3": {
+    "committed": [
+     "握"
+    ],
+    "handled": true,
+    "user_dict_entries": 1
+   },
+   "rust_0.2.1": {
+    "committed": [],
+    "handled": false,
+    "user_dict_entries": 0
+   },
+   "miner_sequences": 0,
+   "suggested_resolution": "Recommendation: Rust (strictest). Swift needs a Secure Input change notification (for example from the TaipoIMEApp Secure Input probe) that taints or discards the open composition; today CompositionSession has no such entry point. No text is typed under Secure Input in this repro, so no secure-field content is learned."
+  },
+  {
+   "id": "PD-31",
+   "status": "awaiting owner ruling",
+   "description": "= on a focused segment with the list closed: both engines consume = and keep the focus; Swift keeps the list closed, Rust opens it.",
+   "steps": [
+    {
+     "type": "ji3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "="
+    }
+   ],
+   "swift_v0.1.3": {
+    "preedit": "我",
+    "focus_text": "我",
+    "candidate_window_visible": false,
+    "handled": true,
+    "committed": []
+   },
+   "rust_0.2.1": {
+    "preedit": "我",
+    "focus_text": "我",
+    "candidate_window_visible": true,
+    "handled": true,
+    "committed": []
+   },
+   "miner_sequences": 0,
+   "suggested_resolution": "Recommendation: Swift (PD-08 keeps the focused list closed until the first Down); = on a closed focused list then does nothing."
+  },
+  {
+   "id": "PD-32",
+   "status": "awaiting owner ruling",
+   "description": "A one-character Chinese entry learned once: both engines write 1 dictionary entry, but Swift UserDictionary.bestMatch returns it only after count >= 3 on >= 2 distinct days (single-syllable promotion rule), while Rust UserDict::best returns it after one use. So `learned` on a one-character key does not discriminate on Swift; SEC-18 and SEC-19 assert `user_dict_entries` for that reason.",
+   "steps": [
+    {
+     "type": "ji3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "swift_v0.1.3": {
+    "committed": [
+     "握"
+    ],
+    "user_dict_entries": 1,
+    "learned": {
+     "ji3": null
+    }
+   },
+   "rust_0.2.1": {
+    "committed": [
+     "握"
+    ],
+    "user_dict_entries": 1,
+    "learned": {
+     "ji3": "握"
+    }
+   },
+   "miner_sequences": 0,
+   "suggested_resolution": "Recommendation: Swift (one stray pick of a homophone should not take over a single syllable); the unified core needs the promotion rule."
+  }
+ ],
+ "resolved": [
+  {
+   "id": "PD-02",
+   "status": "resolved 2026-12-17: owner ruling (adopt Swift)",
+   "description": "Typed English token ranking: Swift keeps the typed bare-ASCII token first; Rust follows the model order.",
+   "steps": [
+    {
+     "type": "rex"
+    },
+    {
+     "flush": true
+    }
+   ],
+   "swift_v0.1.3": {
+    "preedit": "rex",
+    "candidates": [
+     "rex",
+     "re"
+    ]
+   },
+   "rust_0.2.1": {
+    "preedit": "re",
+    "candidates": [
+     "re",
+     "rex"
+    ]
+   },
+   "miner_sequences": 34,
+   "suggested_resolution": "Owner ruling. Recommendation: Swift (verbatim typed English first), because it protects English words from a wrong model rewrite.",
+   "resolution": "The typed initial-consonant token (2-5 letters, all Daqian initial keys, no exact Chinese reading; macOS Safeguard 3) stays #1 after the model reply. Rust Composer::build now puts it first (guards::is_initial_consonant_token).",
+   "golden_cases": [
+    "NUM-11",
+    "NUM-14"
+   ],
+   "miner_sequences_after": 0
+  },
+  {
+   "id": "PD-03",
+   "status": "resolved 2026-12-17: owner ruling (adopt Swift)",
+   "description": "Typed English token on a fast Enter: Swift commits the typed token; Rust commits the Greedy answer.",
+   "steps": [
+    {
+     "type": "rex"
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "swift_v0.1.3": {
+    "committed": [
+     "rex"
+    ]
+   },
+   "rust_0.2.1": {
+    "committed": [
+     "re"
+    ]
+   },
+   "miner_sequences": 8,
+   "suggested_resolution": "Decide together with PD-02.",
+   "resolution": "A fast Enter on that token commits it verbatim and learns nothing (Red Line B). Rust Composer::enter_with commits it before the Greedy wait.",
+   "golden_cases": [
+    "NUM-12",
+    "NUM-13"
+   ],
+   "miner_sequences_after": 0
+  },
+  {
+   "id": "PD-04",
+   "status": "resolved 2026-12-17: owner ruling (adopt Rust)",
+   "description": "Secure Input: Rust passes every key to the app; Swift still composes (it only blocks learning).",
+   "steps": [
+    {
+     "secure": true
+    },
+    {
+     "type": "su3cl3"
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "swift_v0.1.3": {
+    "committed": [
+     "你好"
+    ],
+    "handled": true
+   },
+   "rust_0.2.1": {
+    "committed": [],
+    "handled": false
+   },
+   "miner_sequences": 37,
+   "suggested_resolution": "Owner ruling. The shared contract asserts only Red Line A (no personal-dictionary write). Recommendation: the unified core passes keys through (strictest). Inference, not verified here: macOS may already keep input methods out of many secure fields.",
+   "resolution": "Under Secure Input every key passes through (handled false): nothing composes, commits or learns. Swift CompositionSession.handle returns pass() and discards an open composition. select, selectInCandidateWindow and highlight do nothing under Secure Input, but they taint the open composition, so it never learns after Secure Input turns off (Spec 047 FL2, LP3; SEC-18). Swift polls Secure Input only on a key, click or highlight; Rust drops the composition when Secure Input turns on. So after a click under Secure Input, the next Enter commits the old text on Swift (without learning) and passes through on Rust. With no key, click or highlight under Secure Input, the outcomes differ more: see PD-30.",
+   "golden_cases": [
+    "SEC-12",
+    "SEC-13",
+    "SEC-14",
+    "SEC-18",
+    "SEC-19"
+   ],
+   "miner_sequences_after": 0
+  },
+  {
+   "id": "PD-05",
+   "status": "resolved 2026-12-17: owner ruling (adopt Swift)",
+   "description": "= while composing (list closed): Swift commits the shown text and passes = to the app; Rust appends = to the keys.",
+   "steps": [
+    {
+     "type": "ji3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "="
+    }
+   ],
+   "swift_v0.1.3": {
+    "preedit": "",
+    "committed": [
+     "我"
+    ],
+    "handled": false
+   },
+   "rust_0.2.1": {
+    "preedit": "ji3=",
+    "committed": [],
+    "handled": true
+   },
+   "miner_sequences": 28,
+   "suggested_resolution": "Recommendation: Swift (= is not a Zhuyin key on the standard layout).",
+   "resolution": "= while composing with nothing focused and no list open commits the shown text without learning and passes = to the app (handled false). This includes = on an empty retype slot: the retype is cancelled, the original text is committed without learning, and = passes through (NAV-18). With an open list, = pages the list (consumed). On a focused segment with the list closed, = is a review key: both engines consume it and keep the focus; Swift keeps the list closed and Rust opens it (PD-31). Rust Composer::key (and retype_key) now does this. Consequence on Linux: a URL typed with = in it (https://x/?a=1) is committed in two parts, as on macOS.",
+   "golden_cases": [
+    "NAV-10",
+    "NAV-12",
+    "NAV-18"
+   ],
+   "miner_sequences_after": 0
+  },
+  {
+   "id": "PD-06",
+   "status": "resolved 2026-12-17: owner ruling (adopt Rust)",
+   "description": "Click on a candidate row while the window is hidden: Swift commits the row; Rust ignores the click.",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "select": 2
+    }
+   ],
+   "swift_v0.1.3": {
+    "preedit": "",
+    "committed": [
+     "妳好"
+    ],
+    "user_dict_entries": 1
+   },
+   "rust_0.2.1": {
+    "preedit": "你好",
+    "committed": [],
+    "user_dict_entries": 0
+   },
+   "miner_sequences": 21,
+   "suggested_resolution": "Recommendation: Rust (a click can only target a visible window; ignoring hidden clicks is safer). Low user impact.",
+   "resolution": "A click on a candidate row while the window is hidden is a no-op. Swift adds CompositionSession.selectInCandidateWindow (macOS panel, golden runner, taipo sim mac profile); the iOS candidate bar keeps select() because it is always shown.",
+   "golden_cases": [
+    "SEC-15",
+    "SEC-16",
+    "SEC-17"
+   ],
+   "miner_sequences_after": 0
+  },
+  {
+   "id": "PD-08",
+   "status": "resolved 2026-12-17: owner ruling (adopt Rust, single character (option A))",
+   "description": "← with the list closed: Swift focuses the whole word segment and opens its list; Rust focuses the last character and keeps the list closed.",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Left"
+    }
+   ],
+   "swift_v0.1.3": {
+    "focus_text": "你好",
+    "candidate_window_visible": true
+   },
+   "rust_0.2.1": {
+    "focus_text": "好",
+    "candidate_window_visible": false
+   },
+   "miner_sequences": 9,
+   "suggested_resolution": "Owner ruling. Recommendation: Rust (character focus), which matches the v0.1.3 character walk and the single-character homophone fallback.",
+   "resolution": "← with the list closed focuses the last character and keeps the list closed; ←/→ walk single characters. Rust arrow_ready walks characters instead of Beam-diff segments (so 測試 → 試, not the whole word). Swift: showsCandidateWindow needs an open list (isSelecting), the first ← on a model sentence splits per character, a digit on a closed focused list is swallowed. A rule-engine reading without a model reply keeps lexicon word segments (Spec 036, TB21); it has no Rust analog.",
+   "golden_cases": [
+    "NAV-13",
+    "NAV-14",
+    "NAV-16",
+    "NAV-17",
+    "SEC-17"
+   ],
+   "miner_sequences_after": 0
+  },
+  {
+   "id": "PD-09",
+   "status": "resolved 2026-12-17: owner ruling (consistent with PD-08)",
+   "description": "↓ on a focused segment (list closed): Swift changes the segment at once; Rust's first ↓ only opens the list.",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Down"
+    }
+   ],
+   "swift_v0.1.3": {
+    "preedit": "妳好",
+    "focus_text": "妳好"
+   },
+   "rust_0.2.1": {
+    "preedit": "你好",
+    "focus_text": "好"
+   },
+   "miner_sequences": 0,
+   "suggested_resolution": "Decide together with PD-08. Recommendation: open first, step second (v0.1.3 Spec 014 rule for the sentence list).",
+   "resolution": "The first ↓ on a focused range opens its list on the current text; the next ↓ steps. Swift changed to match Rust.",
+   "golden_cases": [
+    "NAV-15"
+   ],
+   "miner_sequences_after": 0
+  },
+  {
+   "id": "PD-23",
+   "status": "resolved 2026-12-17: owner ruling (adopt Rust)",
+   "description": "Enter with an empty retype slot: Swift deletes the focused range; Rust restores it. With one focused character Swift commits 好 and Rust 你好 (this repro). With the PD-08 whole-word focus, the same keys make Swift commit nothing, so the whole composition disappears.",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "swift_v0.1.3": {
+    "committed": [
+     "好"
+    ]
+   },
+   "rust_0.2.1": {
+    "committed": [
+     "你好"
+    ]
+   },
+   "miner_sequences": 4,
+   "suggested_resolution": "Owner ruling: is Backspace then Enter a delete (Swift) or a cancel (Rust)? Decide PD-08 first; if Swift keeps both the whole-word focus and the delete, an Enter after Backspace on a one-word composition silently drops all typed text.",
+   "resolution": "An empty retype slot cancels the retype and restores the original text on Enter (and on any other finishing key in Swift finishRetype); it never deletes the focused range. The restored text is the text before any unconfirmed highlight: Backspace discards a highlighted but unconfirmed segment choice before it opens the slot (as Esc does), in both engines, so the cancel learns nothing (RET-13, RET-14).",
+   "golden_cases": [
+    "RET-10",
+    "RET-11",
+    "RET-12",
+    "RET-13",
+    "RET-14"
+   ],
+   "miner_sequences_after": 1
+  },
+  {
+   "id": "PD-27",
+   "status": "resolved 2026-12-17: owner ruling (adopt Swift (with PD-05))",
+   "description": "= or a letter with nothing composing: Rust starts a composition with the key; Swift passes = to the app.",
+   "steps": [
+    {
+     "type": "ji3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Enter"
+    },
+    {
+     "key": "="
+    }
+   ],
+   "swift_v0.1.3": {
+    "preedit": "",
+    "handled": false
+   },
+   "rust_0.2.1": {
+    "preedit": "=",
+    "handled": true
+   },
+   "miner_sequences": 2,
+   "suggested_resolution": "Recommendation: Swift; decide together with PD-05.",
+   "resolution": "= with nothing composing passes through.",
+   "golden_cases": [
+    "NAV-11"
+   ],
+   "miner_sequences_after": 0
+  }
+ ]
+}
