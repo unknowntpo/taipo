@@ -66,6 +66,8 @@ Python 備用引擎（`TAIPO_ENGINE=python`）沒有改字模式，← / → 仍
 
 Ubuntu 24.04，x86_64（Debian 尚未測試）。完整設計見 [INSTALL-UX.md](INSTALL-UX.md)。
 
+`https://taipo.dev/install.sh` 尚未上線，第一個 Linux 版本正式發佈時才會上線。在那之前，請改用下方的 `--local-dir` 或 `--base-url`。
+
 ```sh
 curl --proto '=https' --tlsv1.2 -fsSL https://taipo.dev/install.sh | sh                          # GNOME（IBus）
 curl --proto '=https' --tlsv1.2 -fsSL https://taipo.dev/install.sh | sh -s -- --framework fcitx5  # KDE（Fcitx5）
@@ -75,8 +77,7 @@ sh install.sh --local-dir <放 .deb 與 SHA256SUMS 的目錄>          # 離線�
 `install.sh` 會檢查 SHA-256，用 apt 安裝套件（只有這一步要輸入密碼），再以你的身分執行
 `taipo-setup enable`、`taipo-setup doctor`。離線打字模型在 `taipo-ibus` 套件裡，不另外下載。`doctor` 找到問題時，
 `install.sh` 會照 `doctor` 的結束碼失敗（套件已裝好，照印出的修正指令處理後再跑 `taipo-setup doctor`）。
-下載網址在發佈時填入；
-目前請用 `--local-dir` 或 `--base-url`。
+下載網址在發佈時填入。
 
 也可以直接雙擊 `taipo-ibus_*.deb` 安裝（模型一起裝好），然後擇一：
 - 打開「Taipo 設定」，在「設定」頁按「啟用 Taipo」。

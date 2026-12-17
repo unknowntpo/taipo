@@ -1,5 +1,7 @@
 #!/bin/sh
-# Taipo for Linux installer (Ubuntu 24.04 verified; Debian untested; x86_64). Intended use:
+# Taipo for Linux installer (Ubuntu 24.04 verified; Debian untested; x86_64).
+# Not hosted yet: https://taipo.dev/install.sh goes live with the first published Linux release.
+# Until then, run this file with --local-dir or --base-url. Use after publication:
 #   curl --proto '=https' --tlsv1.2 -fsSL https://taipo.dev/install.sh | sh
 #   curl --proto '=https' --tlsv1.2 -fsSL https://taipo.dev/install.sh | sh -s -- --framework fcitx5
 # Steps: detect the system -> download the .deb packages and SHA256SUMS -> check every SHA-256 ->

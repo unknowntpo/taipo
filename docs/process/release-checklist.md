@@ -29,7 +29,23 @@ The default run does not compare the site's download version, because `site/` ke
 
 ### Sparkle key check
 
-`scripts/release-macos-dmg.sh` runs `scripts/check-sparkle-key.sh` before it builds. The check fails unless `SUPublicEDKey` equals the public key of the Keychain account `taipo-sparkle` and verifies a `sign_update` signature. The private key exists only in the release Mac's login Keychain. Back it up with `generate_keys --account taipo-sparkle -x <file>` to offline storage only; never commit it.
+`scripts/release-macos-dmg.sh` runs `scripts/check-sparkle-key.sh` before it builds. The check fails unless `SUPublicEDKey` equals the public key of the Keychain account `taipo-sparkle` and verifies a `sign_update` signature. The private key exists only in the release Mac's login Keychain; never commit it.
+
+### Signing key rotation and backup
+
+**Sparkle EdDSA private key (Keychain account `taipo-sparkle`)**
+
+- Do not rotate this key on a schedule. Every installed copy of Taipo checks updates against the `SUPublicEDKey` it shipped with, so a new key breaks automatic updates for those installs.
+- Export the key with `generate_keys --account taipo-sparkle -x <file>` and store it in an encrypted password-manager entry. Delete the exported file afterwards.
+- Before every release, confirm that the encrypted backup exists and that its public key equals `SUPublicEDKey`.
+
+**App Store Connect API key (`.p8`)**
+
+The same key is used for macOS notarization and iOS TestFlight uploads. It is stored in two places: the login Keychain items `taipo.asc.key_id`, `taipo.asc.issuer_id` and `taipo.asc.p8_b64`, and `~/.appstoreconnect/private_keys/AuthKey_<KEY_ID>.p8` for iOS.
+
+- Rotate the key every 12 months. Create the new key in App Store Connect, replace both stored copies, run one notarization and one TestFlight upload, then revoke the old key.
+- Revoke the key at once if you suspect it was exposed, then create a new one the same way.
+- If the release Mac also runs a self-hosted CI runner as the same user, open `taipo.asc.p8_b64` in Keychain Access → Access Control. If "Always allow access by these applications" lists `security`, any CI job can read the key without a prompt. Remove `security` from that list so each read asks for confirmation.
 
 ### Key2Text model check
 

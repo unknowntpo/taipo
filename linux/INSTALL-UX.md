@@ -48,6 +48,9 @@ There are two equal entry points, and both end in the same per-user step, `taipo
 
 **A. One command**
 
+`https://taipo.dev/install.sh` is not live yet. It goes live with the first published Linux release.
+Until then, run `install.sh` from the repository with `--local-dir` or `--base-url`.
+
 ```sh
 curl --proto '=https' --tlsv1.2 -fsSL https://taipo.dev/install.sh | sh                          # GNOME / IBus
 curl --proto '=https' --tlsv1.2 -fsSL https://taipo.dev/install.sh | sh -s -- --framework fcitx5  # KDE / Fcitx5
