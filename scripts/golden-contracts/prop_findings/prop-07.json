@@ -1,0 +1,88 @@
+{
+ "schema": 1,
+ "group": "prop-diff",
+ "finding": {
+  "inv": "INV-5",
+  "kind": "unclassified",
+  "family": "near PD-21",
+  "engine": "both",
+  "step": 6,
+  "fields": [
+   "preedit",
+   "focus_text"
+  ],
+  "trigger": "{Down}",
+  "modes": [
+   "focus+list",
+   "focus+list"
+  ],
+  "swift": {
+   "preedit": "測士測試",
+   "focus_text": "士"
+  },
+  "rust": {
+   "preedit": "測試測試",
+   "focus_text": "試"
+  }
+ },
+ "final_swift": {
+  "candidate_window_visible": true,
+  "candidates": [
+   "試",
+   "士"
+  ],
+  "committed": [],
+  "focus_text": "士",
+  "handled": true,
+  "preedit": "測士測試",
+  "user_dict_entries": 0,
+  "user_dict_uses": 0,
+  "candidates_first": "試"
+ },
+ "final_rust": {
+  "candidate_window_visible": true,
+  "candidates": [
+   "試",
+   "士"
+  ],
+  "committed": [],
+  "focus_text": "試",
+  "handled": true,
+  "preedit": "測試測試",
+  "user_dict_entries": 0,
+  "user_dict_uses": 0,
+  "candidates_first": "試"
+ },
+ "cases": [
+  {
+   "id": "PROP-07",
+   "group": "prop-diff",
+   "description": "INV-5 unclassified, shrunk from P3-0060",
+   "mock_model": "persona",
+   "steps": [
+    {
+     "type": "hk4g4"
+    },
+    {
+     "type": "hk4g4"
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Down"
+    }
+   ],
+   "expect": {}
+  }
+ ]
+}

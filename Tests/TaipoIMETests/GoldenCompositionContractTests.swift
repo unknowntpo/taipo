@@ -163,6 +163,8 @@ final class GoldenSwiftDriver {
             "candidate_window_visible": session.showsCandidateWindow,
             "focus_text": focus,
             "user_dict_entries": decoder.listPersonalEntries().count,
+            // Trace only: a repeated write to an existing entry raises its count, not the entry number.
+            "user_dict_uses": decoder.listPersonalEntries().reduce(0) { $0 + $1.count },
             "handled": lastHandled.map { $0 as Any } ?? NSNull(),
         ]
     }

@@ -1,0 +1,72 @@
+{
+ "schema": 1,
+ "group": "prop-diff",
+ "finding": {
+  "inv": "INV-5",
+  "kind": "unclassified",
+  "family": "unknown",
+  "engine": "both",
+  "step": 2,
+  "fields": [
+   "preedit",
+   "focus_text"
+  ],
+  "trigger": "{Left}",
+  "modes": [
+   "composing",
+   "composing"
+  ],
+  "swift": {
+   "preedit": "ji3cat",
+   "focus_text": "ji3cat"
+  },
+  "rust": {
+   "preedit": "我cat",
+   "focus_text": "我"
+  }
+ },
+ "final_swift": {
+  "candidate_window_visible": false,
+  "candidates": [
+   "ji3cat"
+  ],
+  "committed": [],
+  "focus_text": "ji3cat",
+  "handled": true,
+  "preedit": "ji3cat",
+  "user_dict_entries": 0,
+  "user_dict_uses": 0,
+  "candidates_first": "ji3cat"
+ },
+ "final_rust": {
+  "candidate_window_visible": false,
+  "candidates": [],
+  "committed": [],
+  "focus_text": "我",
+  "handled": true,
+  "preedit": "我cat",
+  "user_dict_entries": 0,
+  "user_dict_uses": 0,
+  "candidates_first": null
+ },
+ "cases": [
+  {
+   "id": "PROP-02",
+   "group": "prop-diff",
+   "description": "INV-5 unclassified, shrunk from P2-0036",
+   "mock_model": "persona",
+   "steps": [
+    {
+     "type": "ji3"
+    },
+    {
+     "type": "cat"
+    },
+    {
+     "key": "Left"
+    }
+   ],
+   "expect": {}
+  }
+ ]
+}

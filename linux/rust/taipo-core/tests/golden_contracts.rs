@@ -133,10 +133,12 @@ impl Driver {
             _ => Value::Null,
         };
         let dict = self.data.join("taipo/user.json");
-        let n = std::fs::read_to_string(&dict)
+        let entries = std::fs::read_to_string(&dict)
             .ok()
-            .map(|t| serde_json::from_str::<Value>(&t).unwrap()["entries"].as_array().map(|a| a.len()).unwrap_or(0))
-            .unwrap_or(0);
+            .and_then(|t| serde_json::from_str::<Value>(&t).unwrap()["entries"].as_array().cloned())
+            .unwrap_or_default();
+        // Trace only: a repeated write to an existing entry raises its count, not the entry number.
+        let uses: i64 = entries.iter().map(|e| e["count"].as_i64().unwrap_or(1)).sum();
         let commits: Vec<Value> = st["commits"].as_array().unwrap().iter().filter(|x| x != &&Value::from("")).cloned().collect();
         json!({
             "preedit": pre,
@@ -144,7 +146,8 @@ impl Driver {
             "candidates": if composing { st["items"].clone() } else { json!([]) },
             "candidate_window_visible": composing && st["visible"].as_bool().unwrap(),
             "focus_text": focus,
-            "user_dict_entries": n,
+            "user_dict_entries": entries.len(),
+            "user_dict_uses": uses,
             "handled": self.last,
         })
     }

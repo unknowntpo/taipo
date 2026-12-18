@@ -1,0 +1,79 @@
+{
+ "schema": 1,
+ "group": "prop-diff",
+ "finding": {
+  "inv": "INV-5",
+  "kind": "unclassified",
+  "family": "unknown",
+  "engine": "both",
+  "step": 4,
+  "fields": [
+   "preedit"
+  ],
+  "trigger": "{Down}",
+  "modes": [
+   "list",
+   "list"
+  ],
+  "swift": {
+   "preedit": "re"
+  },
+  "rust": {
+   "preedit": "rex"
+  }
+ },
+ "final_swift": {
+  "candidate_window_visible": true,
+  "candidates": [
+   "rex",
+   "re"
+  ],
+  "committed": [],
+  "focus_text": null,
+  "handled": true,
+  "preedit": "re",
+  "user_dict_entries": 0,
+  "user_dict_uses": 0,
+  "candidates_first": "rex"
+ },
+ "final_rust": {
+  "candidate_window_visible": true,
+  "candidates": [
+   "rex",
+   "re"
+  ],
+  "committed": [],
+  "focus_text": null,
+  "handled": true,
+  "preedit": "rex",
+  "user_dict_entries": 0,
+  "user_dict_uses": 0,
+  "candidates_first": "rex"
+ },
+ "cases": [
+  {
+   "id": "PROP-01",
+   "group": "prop-diff",
+   "description": "INV-5 unclassified, shrunk from P5-0018",
+   "mock_model": "persona",
+   "steps": [
+    {
+     "type": "rex"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Down"
+    }
+   ],
+   "expect": {}
+  }
+ ]
+}

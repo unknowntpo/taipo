@@ -1,0 +1,91 @@
+{
+ "schema": 1,
+ "group": "prop-diff",
+ "finding": {
+  "inv": "INV-5",
+  "kind": "unclassified",
+  "family": "near PD-07",
+  "engine": "both",
+  "step": 4,
+  "fields": [
+   "committed",
+   "preedit",
+   "focus_text",
+   "candidates_first"
+  ],
+  "trigger": "{click 1}",
+  "modes": [
+   "list",
+   "list"
+  ],
+  "swift": {
+   "committed": [],
+   "preedit": "測試 rex",
+   "focus_text": "rex",
+   "candidates_first": "rex"
+  },
+  "rust": {
+   "committed": [
+    "測試rex"
+   ],
+   "preedit": "",
+   "focus_text": null,
+   "candidates_first": null
+  }
+ },
+ "final_swift": {
+  "candidate_window_visible": false,
+  "candidates": [
+   "rex"
+  ],
+  "committed": [],
+  "focus_text": "rex",
+  "handled": true,
+  "preedit": "測試 rex",
+  "user_dict_entries": 0,
+  "user_dict_uses": 0,
+  "candidates_first": "rex"
+ },
+ "final_rust": {
+  "candidate_window_visible": false,
+  "candidates": [],
+  "committed": [
+   "測試rex"
+  ],
+  "focus_text": null,
+  "handled": true,
+  "preedit": "",
+  "user_dict_entries": 0,
+  "user_dict_uses": 0,
+  "candidates_first": null
+ },
+ "cases": [
+  {
+   "id": "PROP-06",
+   "group": "prop-diff",
+   "description": "INV-5 unclassified, shrunk from P2-0095",
+   "config": {
+    "vim_mode": true
+   },
+   "mock_model": "persona",
+   "steps": [
+    {
+     "type": "hk4g4"
+    },
+    {
+     "type": "rex"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "select": 1
+    }
+   ],
+   "expect": {}
+  }
+ ]
+}

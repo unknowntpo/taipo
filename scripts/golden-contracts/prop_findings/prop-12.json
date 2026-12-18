@@ -1,0 +1,68 @@
+{
+ "schema": 1,
+ "group": "prop-diff",
+ "finding": {
+  "inv": "INV-5",
+  "kind": "unclassified",
+  "family": "near PD-02",
+  "engine": "both",
+  "step": 1,
+  "fields": [
+   "candidates_first"
+  ],
+  "trigger": "{pause}",
+  "modes": [
+   "composing",
+   "composing"
+  ],
+  "swift": {
+   "candidates_first": "//taipo.dev"
+  },
+  "rust": {
+   "candidates_first": "https://taipo.dev"
+  }
+ },
+ "final_swift": {
+  "candidate_window_visible": false,
+  "candidates": [
+   "//taipo.dev"
+  ],
+  "committed": [],
+  "focus_text": null,
+  "handled": true,
+  "preedit": "https://taipo.dev",
+  "user_dict_entries": 0,
+  "user_dict_uses": 0,
+  "candidates_first": "//taipo.dev"
+ },
+ "final_rust": {
+  "candidate_window_visible": false,
+  "candidates": [
+   "https://taipo.dev"
+  ],
+  "committed": [],
+  "focus_text": null,
+  "handled": true,
+  "preedit": "https://taipo.dev",
+  "user_dict_entries": 0,
+  "user_dict_uses": 0,
+  "candidates_first": "https://taipo.dev"
+ },
+ "cases": [
+  {
+   "id": "PROP-12",
+   "group": "prop-diff",
+   "description": "INV-5 unclassified, shrunk from P2-0034",
+   "mock_model": "persona",
+   "steps": [
+    {
+     "type": "https://taipo.dev"
+    },
+    {
+     "flush": true
+    }
+   ],
+   "expect": {}
+  }
+ ]
+}

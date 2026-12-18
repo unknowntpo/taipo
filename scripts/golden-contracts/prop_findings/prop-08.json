@@ -1,0 +1,93 @@
+{
+ "schema": 1,
+ "group": "prop-diff",
+ "finding": {
+  "inv": "INV-5",
+  "kind": "unclassified",
+  "family": "near PD-07",
+  "engine": "both",
+  "step": 2,
+  "fields": [
+   "committed",
+   "preedit",
+   "focus_text",
+   "user_dict_entries",
+   "candidates_first",
+   "user_dict_uses"
+  ],
+  "trigger": "{click 3}",
+  "modes": [
+   "list",
+   "list"
+  ],
+  "swift": {
+   "committed": [],
+   "preedit": "試你好",
+   "focus_text": "你好",
+   "user_dict_entries": 0,
+   "candidates_first": "你好",
+   "user_dict_uses": 0
+  },
+  "rust": {
+   "committed": [
+    "擬好"
+   ],
+   "preedit": "",
+   "focus_text": null,
+   "user_dict_entries": 1,
+   "candidates_first": null,
+   "user_dict_uses": 1
+  }
+ },
+ "final_swift": {
+  "candidate_window_visible": false,
+  "candidates": [
+   "你好",
+   "妳好",
+   "試你好"
+  ],
+  "committed": [],
+  "focus_text": "你好",
+  "handled": true,
+  "preedit": "試你好",
+  "user_dict_entries": 0,
+  "user_dict_uses": 0,
+  "candidates_first": "你好"
+ },
+ "final_rust": {
+  "candidate_window_visible": false,
+  "candidates": [],
+  "committed": [
+   "擬好"
+  ],
+  "focus_text": null,
+  "handled": true,
+  "preedit": "",
+  "user_dict_entries": 1,
+  "user_dict_uses": 1,
+  "candidates_first": null
+ },
+ "cases": [
+  {
+   "id": "PROP-08",
+   "group": "prop-diff",
+   "description": "INV-5 unclassified, shrunk from P5-0060",
+   "config": {
+    "vim_mode": true
+   },
+   "mock_model": "persona",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "select": 3
+    }
+   ],
+   "expect": {}
+  }
+ ]
+}

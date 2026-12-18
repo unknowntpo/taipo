@@ -1,0 +1,76 @@
+{
+ "schema": 1,
+ "group": "prop-diff",
+ "finding": {
+  "inv": "INV-5",
+  "kind": "unclassified",
+  "family": "unknown",
+  "engine": "both",
+  "step": 2,
+  "fields": [
+   "preedit",
+   "candidates_first"
+  ],
+  "trigger": "{Down}",
+  "modes": [
+   "composing",
+   "composing"
+  ],
+  "swift": {
+   "preedit": "hk4g4rex",
+   "candidates_first": "hk4g4rex"
+  },
+  "rust": {
+   "preedit": "測試rex",
+   "candidates_first": "測試rex"
+  }
+ },
+ "final_swift": {
+  "candidate_window_visible": true,
+  "candidates": [
+   "hk4g4rex"
+  ],
+  "committed": [],
+  "focus_text": null,
+  "handled": true,
+  "preedit": "hk4g4rex",
+  "user_dict_entries": 0,
+  "user_dict_uses": 0,
+  "candidates_first": "hk4g4rex"
+ },
+ "final_rust": {
+  "candidate_window_visible": true,
+  "candidates": [
+   "測試rex",
+   "策士rex",
+   "hk4g4rex"
+  ],
+  "committed": [],
+  "focus_text": null,
+  "handled": true,
+  "preedit": "測試rex",
+  "user_dict_entries": 0,
+  "user_dict_uses": 0,
+  "candidates_first": "測試rex"
+ },
+ "cases": [
+  {
+   "id": "PROP-04",
+   "group": "prop-diff",
+   "description": "INV-5 unclassified, shrunk from P2-0023",
+   "mock_model": "persona",
+   "steps": [
+    {
+     "type": "hk4g4"
+    },
+    {
+     "type": "rex"
+    },
+    {
+     "key": "Down"
+    }
+   ],
+   "expect": {}
+  }
+ ]
+}

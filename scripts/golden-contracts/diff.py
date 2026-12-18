@@ -24,7 +24,9 @@ CJK = re.compile(r"[\u3400-\u9fff]")
 
 def load(path):
     out = {}
-    for line in open(path, encoding="utf-8"):
+    with open(path, encoding="utf-8") as f:
+        lines = f.readlines()
+    for line in lines:
         if line.strip():
             r = json.loads(line)
             st = r["state"]

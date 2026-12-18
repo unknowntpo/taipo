@@ -17,6 +17,7 @@ They never read the real `user.json`. One run takes well under 2 s.
 - `pending_divergences.json`: informational. `divergences` lists real behavior differences between the two engines that wait for an owner ruling; `resolved` keeps the ruled ones with the golden case IDs that now pin them. The runners skip it, so it never breaks CI.
 - `mock/default.json`: the mock model. Subdirectories are not read as cases.
 - The differential miner lives in `scripts/golden-contracts/` (corpus generator, trace runner, diff).
+- The persona property tester (`scripts/golden-contracts/prop_diff.py`, unit tests `scripts/test_prop_diff.py`) generates seeded sequences from five synthetic personas, traces them on both engines and checks five invariants at every step. See "Persona property tester" below. It uses `mock/persona.json`, which `prop_diff.py mock` generates.
 - The Rust bounded BFS invariant explorer (`linux/rust/taipo-core/src/composer_explore.rs`, `cargo test --lib explore`) walks every reachable `Composer` state from the empty state with a deterministic stub model and checks the global invariants (index safety, empty-state cleanliness, Secure Input, hidden-window click, Red Line B, empty retype slot measured against the state before Backspace, totality, `=` never learns). Its dedup key holds the full personal-dictionary contents (entries, counts and recency order), and the dictionary checks compare contents, not sizes. Default bounds: full alphabet depth 4 and a compact alphabet depth 6, both Vim off and on (about 4 s in a debug build). `TAIPO_BFS_DEPTH` and `TAIPO_BFS_DEEP` raise the bounds for a deeper local run.
 
 ## Group file schema
@@ -101,3 +102,45 @@ Each hard force has at least one negative control (the forbidden outcome does no
 | Protected digits stay verbatim (normal typing) | NUM-01, NUM-02, NUM-03, NUM-04, NUM-08, NUM-10 | NUM-06, NUM-07 |
 | Protected digits stay verbatim (mid-sentence retype) | pending PD-17 (both engines keep the digits; Swift adds a space) | NUM-09 |
 | Vim mode never hijacks typing | VIM-01, VIM-05 | VIM-02 |
+
+## Persona property tester
+
+`python3 scripts/golden-contracts/prop_diff.py run` builds both runners, runs 100 sequences for each of five personas (seed 272) and exits 1 on any failure. The same seed always gives the same sequences.
+
+| Invariant | Rule |
+|---|---|
+| INV-1 | No personal-dictionary write and no commit under Secure Input. A composition that a key or click touched under Secure Input never learns, also after Secure Input turns off. |
+| INV-2 | A bare English token committed with Enter, without a click, digit or Space pick on an open list, is not learned. |
+| INV-3 | A click while the candidate window is hidden changes no text, commits nothing and learns nothing. |
+| INV-4 | Esc commits nothing and learns nothing. Esc or Enter on an empty retype slot restores a text that was shown before. |
+| INV-5 | Both engines show the same state. Each tolerated difference is one entry of `ALLOWED`: an open ID of `pending_divergences.json`, the fields that may differ and the outcome both engines must show. `prop_diff.py allowlist` prints them. |
+
+- A difference that no entry allows is `unclassified`. A difference in a ruled family (`resolved`) is a `regression`. Both fail the run.
+- When the owner rules on an ID, remove it from `ALLOWED`. A unit test fails if an allowed ID is not open.
+- Before the model answers, the Rust preview may differ only while it shows exactly the typed keys. After a pause that the mock answers, nothing is tolerated. The core never asks the model for protected digits, so there only the first row may differ.
+- One commit may raise `user_dict_uses` by at most one, also inside an allowed difference.
+- Each failure is shrunk until removing any one step or config field loses it, and is written as a case file in this schema. `prop_diff.py replay <file>` runs it again.
+- Every trace row also has `user_dict_uses` (the sum of the entry counts), so a repeated write to an existing entry is visible. It is not an expectation field.
+
+Open findings of the default run (seed 272, 500 sequences). That run has 0 violations of INV-1 to INV-4; other seeds have one kind, described below the table. They are not in `pending_divergences.json` yet, so the run exits 1 until they are ruled or recorded. The files are in `scripts/golden-contracts/prop_findings/`.
+
+| File | Keys | Swift | Rust |
+|---|---|---|---|
+| `prop-03.json` | `su3cl3` `rex` `=` (no pause) | commits the raw keys `su3cl3rex`: `Key2TextPolicy.finishBeforeCommit` waits for the model on Enter, punctuation and Tab, not on `=` | commits `你好rex` |
+| `prop-02.json` | `ji3` `cat` ← (no pause) | focuses the raw keys `ji3cat`; Enter then commits them | converts first, focuses `我` |
+| `prop-04.json` | `hk4g4` `rex` ↓ (no pause) | opens a list with only the raw keys | converts first |
+| `prop-01.json`, `prop-07.json` | ↓ on the last row of a sentence or character list | stays | wraps to the first row |
+| `prop-05.json` | `cl3` ← `-` | keeps the list closed | opens the list (PD-31 records only `=`) |
+| `prop-06.json`, `prop-08.json` | Vim mode: click on a sentence row | confirms the row and keeps composing | commits |
+| `prop-11.json` | `ji3` ↓ ↓ Esc (the highlight moved first) | closes the list and goes back to row 1, `我` | clears the text (PD-24 records only an unmoved highlight) |
+| `prop-12.json` | `https://taipo.dev` and a pause | row 1 is `//taipo.dev`, the text is still the typed URL | row 1 is the typed URL |
+
+Check with the real model and lexicon (`taipo trace`, Mac profile, no pause): `su3cl3rex` `=` commits `你好x`, and with a pause first it commits `你好 rex`, so `prop-03.json` is a real text loss on macOS. `ji3cat` ← Enter commits `我 cat`, so the raw keys of `prop-02.json` come from the small mock lexicon. `prop-04.json` has the same mock cause and was not checked with the real model. `https://taipo.dev` with a pause commits `https:/taipo.dev` (one slash is lost), so `prop-12.json` points at a real text loss on macOS.
+
+Seeds 1 to 4 also break the literal INV-4 rule, the same way on both engines (`prop-09.json` Swift, `prop-10.json` Rust): `su3cl3` ↓ ↓ ← Backspace Enter commits `妳好` and learns it. The write comes from the sentence row picked before the retype: the same keys without Backspace learn it too, and without the second ↓ nothing is learned. The check stays strict until the owner rules whether an empty retype slot must also cancel that earlier pick.
+
+Limits:
+
+- INV-5 stops at the first real difference of a sequence, because later states are not comparable. The report counts the compared steps. INV-1 to INV-4 check the whole sequence on each engine.
+- Secure Input that turns on and off with no key or click in between is PD-30, an open ruling. INV-1 does not count it.
+- The schema has no step for a reset or for a Vim mode change inside a sequence. The personas use two Esc presses, and Vim mode for a whole sequence.

@@ -1,0 +1,75 @@
+{
+ "schema": 1,
+ "group": "prop-diff",
+ "finding": {
+  "inv": "INV-5",
+  "kind": "unclassified",
+  "family": "unknown",
+  "engine": "both",
+  "step": 2,
+  "fields": [
+   "committed"
+  ],
+  "trigger": "{=}",
+  "modes": [
+   "composing",
+   "composing"
+  ],
+  "swift": {
+   "committed": [
+    "su3cl3rex"
+   ]
+  },
+  "rust": {
+   "committed": [
+    "你好rex"
+   ]
+  }
+ },
+ "final_swift": {
+  "candidate_window_visible": false,
+  "candidates": [],
+  "committed": [
+   "su3cl3rex"
+  ],
+  "focus_text": null,
+  "handled": false,
+  "preedit": "",
+  "user_dict_entries": 0,
+  "user_dict_uses": 0,
+  "candidates_first": null
+ },
+ "final_rust": {
+  "candidate_window_visible": false,
+  "candidates": [],
+  "committed": [
+   "你好rex"
+  ],
+  "focus_text": null,
+  "handled": false,
+  "preedit": "",
+  "user_dict_entries": 0,
+  "user_dict_uses": 0,
+  "candidates_first": null
+ },
+ "cases": [
+  {
+   "id": "PROP-03",
+   "group": "prop-diff",
+   "description": "INV-5 unclassified, shrunk from P2-0056",
+   "mock_model": "persona",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "type": "rex"
+    },
+    {
+     "key": "="
+    }
+   ],
+   "expect": {}
+  }
+ ]
+}

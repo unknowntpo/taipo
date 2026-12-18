@@ -1,0 +1,74 @@
+{
+ "schema": 1,
+ "group": "prop-diff",
+ "finding": {
+  "inv": "INV-5",
+  "kind": "unclassified",
+  "family": "near PD-26",
+  "engine": "both",
+  "step": 2,
+  "fields": [
+   "candidate_window_visible"
+  ],
+  "trigger": "{-}",
+  "modes": [
+   "focus",
+   "focus"
+  ],
+  "swift": {
+   "candidate_window_visible": false
+  },
+  "rust": {
+   "candidate_window_visible": true
+  }
+ },
+ "final_swift": {
+  "candidate_window_visible": false,
+  "candidates": [
+   "好",
+   "郝",
+   "cl3"
+  ],
+  "committed": [],
+  "focus_text": "好",
+  "handled": true,
+  "preedit": "好",
+  "user_dict_entries": 0,
+  "user_dict_uses": 0,
+  "candidates_first": "好"
+ },
+ "final_rust": {
+  "candidate_window_visible": true,
+  "candidates": [
+   "好",
+   "郝"
+  ],
+  "committed": [],
+  "focus_text": "好",
+  "handled": true,
+  "preedit": "好",
+  "user_dict_entries": 0,
+  "user_dict_uses": 0,
+  "candidates_first": "好"
+ },
+ "cases": [
+  {
+   "id": "PROP-05",
+   "group": "prop-diff",
+   "description": "INV-5 unclassified, shrunk from P2-0030",
+   "mock_model": "persona",
+   "steps": [
+    {
+     "type": "cl3"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "-"
+    }
+   ],
+   "expect": {}
+  }
+ ]
+}

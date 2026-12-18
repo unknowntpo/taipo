@@ -1,0 +1,80 @@
+{
+ "schema": 1,
+ "group": "prop-diff",
+ "finding": {
+  "inv": "INV-5",
+  "kind": "unclassified",
+  "family": "near PD-24",
+  "engine": "both",
+  "step": 3,
+  "fields": [
+   "preedit",
+   "candidates_first"
+  ],
+  "trigger": "{Esc}",
+  "modes": [
+   "list",
+   "list"
+  ],
+  "swift": {
+   "preedit": "我",
+   "candidates_first": "我"
+  },
+  "rust": {
+   "preedit": "",
+   "candidates_first": null
+  }
+ },
+ "final_swift": {
+  "candidate_window_visible": false,
+  "candidates": [
+   "我",
+   "握",
+   "捰",
+   "婐",
+   "ㄨㄛˇ",
+   "ji3"
+  ],
+  "committed": [],
+  "focus_text": null,
+  "handled": true,
+  "preedit": "我",
+  "user_dict_entries": 0,
+  "user_dict_uses": 0,
+  "candidates_first": "我"
+ },
+ "final_rust": {
+  "candidate_window_visible": false,
+  "candidates": [],
+  "committed": [],
+  "focus_text": null,
+  "handled": true,
+  "preedit": "",
+  "user_dict_entries": 0,
+  "user_dict_uses": 0,
+  "candidates_first": null
+ },
+ "cases": [
+  {
+   "id": "PROP-11",
+   "group": "prop-diff",
+   "description": "INV-5 unclassified, shrunk from P5-0009",
+   "mock_model": "persona",
+   "steps": [
+    {
+     "type": "ji3"
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Esc"
+    }
+   ],
+   "expect": {}
+  }
+ ]
+}

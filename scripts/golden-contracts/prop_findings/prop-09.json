@@ -1,0 +1,68 @@
+{
+ "schema": 1,
+ "group": "prop-diff",
+ "finding": {
+  "inv": "INV-4",
+  "kind": "restore-write",
+  "engine": "swift",
+  "step": 5,
+  "detail": "dictionary changed (1 entries, 1 uses) after {Enter}, committed ['妳好']"
+ },
+ "final_swift": {
+  "candidate_window_visible": false,
+  "candidates": [],
+  "committed": [
+   "妳好"
+  ],
+  "focus_text": null,
+  "handled": true,
+  "preedit": "",
+  "user_dict_entries": 1,
+  "user_dict_uses": 1,
+  "candidates_first": null
+ },
+ "final_rust": {
+  "candidate_window_visible": false,
+  "candidates": [],
+  "committed": [
+   "妳好"
+  ],
+  "focus_text": null,
+  "handled": true,
+  "preedit": "",
+  "user_dict_entries": 1,
+  "user_dict_uses": 1,
+  "candidates_first": null
+ },
+ "cases": [
+  {
+   "id": "PROP-09",
+   "group": "prop-diff",
+   "description": "INV-4 restore-write, shrunk from P3-0007",
+   "mock_model": "persona",
+   "steps": [
+    {
+     "type": "su3cl3"
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "expect": {
+    "user_dict_entries": 0
+   }
+  }
+ ]
+}
