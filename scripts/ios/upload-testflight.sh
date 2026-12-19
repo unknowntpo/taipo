@@ -13,6 +13,8 @@
 #   --upload:            Require ASC_API_KEY_ID, ASC_API_ISSUER_ID, and
 #                        ~/.appstoreconnect/private_keys/AuthKey_${ASC_API_KEY_ID}.p8, run the full
 #                        archive + 8 integrity checks, then upload via xcodebuild -exportArchive.
+#                        After a successful upload, scripts/ios/backup-archive.py backs up the archive.
+#                        Exit status 3 = uploaded, but the backup or the cleanup is not complete.
 #   --include-v5-exp DIR: TEMPORARY TestFlight-only experiment. Stage the 5-file Key2Text v5 iOS subset
 #                        from DIR into iOS/Vendor/key2text-v5 (git-ignored) and archive with
 #                        TAIPO_BUNDLE_V5_EXP=1, so the app bundles key2text-v4 AND key2text-v5. Never
@@ -20,7 +22,37 @@
 #                        TAIPO_BUNDLE_V5_EXP=0 and check 4 requires key2text-v5 to be absent.
 set -euo pipefail
 
+UPLOADED=0 DONE=0 BACKUP="" ARCHIVE_PATH="" EXPORT_PATH="" TEMP_KEY=""
+# Every way out ends here, also a failure of the next line. Status 3 means only this: the build is uploaded,
+# but the backup or the cleanup is not complete. Status 3 of any tool before the upload becomes 1.
+on_exit() {
+  local status=$? file
+  trap - EXIT
+  [ "$status" != 3 ] || status=1
+  # After an unset variable, bash 3.2 reports 0. Only a run that reached its end is a success.
+  [ "$DONE" = 1 ] || [ "$status" != 0 ] || status=1
+  # The temporary signing key, and the log of this export: Xcode can write an App Store Connect token into it.
+  for file in "$TEMP_KEY" "${EXPORT_PATH:+$EXPORT_PATH/Packaging.log}"; do
+    if [ -n "$file" ] && ! rm -f "$file" 2>/dev/null; then
+      status=1
+      printf 'CLEANUP NOT COMPLETE. This file can hold a key or a token. Delete it:\n  rm -f %q\n' "$file" >&2
+    fi
+  done
+  [ -z "$TEMP_KEY" ] || rmdir "$(dirname "$TEMP_KEY")" 2>/dev/null || true
+  if [ "$UPLOADED" = 1 ] && [ "$DONE" = 0 ]; then
+    status=1
+    printf 'BACKUP NOT COMPLETE. Keep the archive, fix the cause above, then run:\n  %q %q\n' "$BACKUP" "$ARCHIVE_PATH" >&2
+  fi
+  if [ "$UPLOADED" = 1 ] && [ "$status" != 0 ]; then
+    status=3
+    echo "Build $APP_SHORT ($APP_VER) is uploaded to App Store Connect. Do not upload again." >&2
+  fi
+  exit "$status"
+}
+trap on_exit EXIT
+
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+BACKUP="$ROOT/scripts/ios/backup-archive.py"
 IOS_DIR="$ROOT/iOS"
 VENDOR_DIR="$IOS_DIR/Vendor"
 EXPORT_OPTIONS="$IOS_DIR/ExportOptions-TestFlight.plist"
@@ -33,7 +65,6 @@ project_setting() { awk -F'"' -v key="$1:" '$0 ~ "^ *" key {print $2; exit}' "$I
 MARKETING_VERSION="$(project_setting MARKETING_VERSION)"
 # Only --build-number overrides it; a BUILD_NUMBER in the environment is ignored.
 BUILD_NUMBER="$(project_setting CURRENT_PROJECT_VERSION)"
-ARCHIVE_PATH=""
 V5_EXP_DIR=""
 
 usage() {
@@ -67,10 +98,13 @@ while [ $# -gt 0 ]; do
     --include-v5-exp)
       [ $# -ge 2 ] || { echo "error: --include-v5-exp requires a directory" >&2; exit 2; }
       V5_EXP_DIR="$2"; shift 2 ;;
-    -h|--help) usage; exit 0 ;;
+    -h|--help) usage; DONE=1; exit 0 ;;
     *) echo "error: unknown argument: $1" >&2; usage >&2; exit 2 ;;
   esac
 done
+
+# The retry command after a failed backup must work from any folder.
+case "$ARCHIVE_PATH" in ''|/*) ;; *) ARCHIVE_PATH="$PWD/$ARCHIVE_PATH" ;; esac
 
 fail() {
   echo "ERROR: $*" >&2
@@ -107,6 +141,7 @@ case "$BUILD_NUMBER" in
 esac
 if [ "$MODE" = "print-version" ]; then
   echo "$MARKETING_VERSION ($BUILD_NUMBER)"
+  DONE=1
   exit 0
 fi
 
@@ -121,15 +156,6 @@ require_cmd plutil
 # Automatically reads macOS Keychain (taipo.asc.key_id / taipo.asc.issuer_id / optional taipo.asc.p8_b64)
 # when environment variables or on-disk .p8 are not provided.
 KEY_PATH=""
-TEMP_KEY_DIR=""
-cleanup_temp_key() {
-  if [ -n "$TEMP_KEY_DIR" ] && [ -d "$TEMP_KEY_DIR" ]; then
-    rm -f "$TEMP_KEY_DIR"/*.p8 2>/dev/null || true
-    rmdir "$TEMP_KEY_DIR" 2>/dev/null || true
-  fi
-}
-trap cleanup_temp_key EXIT
-
 if [ "$MODE" = "upload" ]; then
   if [ -z "${ASC_API_KEY_ID:-}" ] && command -v security >/dev/null 2>&1; then
     ASC_API_KEY_ID="$(security find-generic-password -s 'taipo.asc.key_id' -w 2>/dev/null || true)"
@@ -146,9 +172,8 @@ if [ "$MODE" = "upload" ]; then
   if [ ! -f "$KEY_PATH" ] && command -v security >/dev/null 2>&1; then
     KEY_B64="$(security find-generic-password -s 'taipo.asc.p8_b64' -w 2>/dev/null || true)"
     if [ -n "$KEY_B64" ]; then
-      TEMP_KEY_DIR="$(mktemp -d)"
-      chmod 700 "$TEMP_KEY_DIR"
-      KEY_PATH="$TEMP_KEY_DIR/AuthKey_${ASC_API_KEY_ID}.p8"
+      KEY_PATH="$(mktemp -d "${TMPDIR:-/tmp}/taipo-key.XXXXXX")/AuthKey_${ASC_API_KEY_ID}.p8"
+      TEMP_KEY="$KEY_PATH"
       printf '%s' "$KEY_B64" | base64 --decode > "$KEY_PATH"
       chmod 600 "$KEY_PATH"
       unset KEY_B64
@@ -161,9 +186,14 @@ if [ "$MODE" = "upload" ]; then
   fi
   [ -f "$EXPORT_OPTIONS" ] || fail "missing $EXPORT_OPTIONS"
   plutil -lint "$EXPORT_OPTIONS" >/dev/null || fail "invalid plist: $EXPORT_OPTIONS"
+  [ "$(/usr/libexec/PlistBuddy -c 'Print :destination' "$EXPORT_OPTIONS" 2>/dev/null || true)" = upload ] ||
+    fail "destination in $EXPORT_OPTIONS must be 'upload'; any other value uploads nothing"
   echo "==> [Pre-flight] Checking $MARKETING_VERSION ($BUILD_NUMBER) on App Store Connect..."
   ASC_API_KEY_ID="$ASC_API_KEY_ID" ASC_API_ISSUER_ID="$ASC_API_ISSUER_ID" \
     python3 "$ROOT/scripts/ios/check-testflight-build.py" --version "$MARKETING_VERSION" --build "$BUILD_NUMBER" --key "$KEY_PATH"
+  echo "==> [Pre-flight] Checking the backup settings..."
+  "$BACKUP" --check-settings ||
+    echo "WARNING: the archive backup is not ready (see above). The upload continues; the backup after it will fail until you fix this." >&2
 fi
 
 echo "==> [Pre-flight] Checking iOS/Vendor assets and AppIcon source..."
@@ -249,7 +279,8 @@ echo "    PASS: iOS/Vendor assets ready; source AppIcon is ${ICON_W}x${ICON_H}, 
 echo "==> [XcodeGen] Generating iOS/TaipoiOS.xcodeproj..."
 (cd "$IOS_DIR" && xcodegen generate)
 
-OUT_DIR="$ROOT/DerivedData/TestFlight"
+# Outside the checkout: a worktree can disappear, and an archive holds the only dSYMs.
+OUT_DIR="$HOME/Library/Developer/Xcode/Archives/Taipo"
 mkdir -p "$OUT_DIR"
 if [ -z "$ARCHIVE_PATH" ]; then
   RUN_STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -368,13 +399,14 @@ if [ "$MODE" = "dry-run" ]; then
     ASC_API_KEY_ID=<YOUR_KEY_ID> ASC_API_ISSUER_ID=<YOUR_ISSUER_ID> \\
       ./scripts/ios/upload-testflight.sh --upload
 EOF
+  DONE=1
   exit 0
 fi
 
-EXPORT_PATH="$OUT_DIR/export-${BUILD_NUMBER}-$(date -u +%Y%m%dT%H%M%SZ)"
-mkdir -p "$EXPORT_PATH"
+EXPORT_PATH="$(mktemp -d "$OUT_DIR/export-${BUILD_NUMBER}-$(date -u +%Y%m%dT%H%M%SZ).XXXXXX")"
 
 echo "==> [Upload] Exporting and uploading archive to App Store Connect..."
+EXPORT_STATUS=0
 xcodebuild -exportArchive \
   -archivePath "$ARCHIVE_PATH" \
   -exportPath "$EXPORT_PATH" \
@@ -382,6 +414,12 @@ xcodebuild -exportArchive \
   -authenticationKeyPath "$KEY_PATH" \
   -authenticationKeyID "$ASC_API_KEY_ID" \
   -authenticationKeyIssuerID "$ASC_API_ISSUER_ID" \
-  -allowProvisioningUpdates
+  -allowProvisioningUpdates || EXPORT_STATUS=$?
+[ "$EXPORT_STATUS" = 0 ] || fail "the upload failed (xcodebuild exit status $EXPORT_STATUS); the archive was not backed up"
+UPLOADED=1
 
 echo "==> TestFlight upload complete! Build $APP_SHORT ($APP_VER) will appear in App Store Connect -> TestFlight shortly."
+
+# App Store submissions use the same uploaded build, so this one step covers both. on_exit reports a failure.
+nice -n 10 "$BACKUP" "$ARCHIVE_PATH" || exit 1
+DONE=1

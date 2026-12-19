@@ -118,6 +118,7 @@ jobs:
           python3 -I scripts/test_public_leak_gate.py
           python3 -I scripts/test_check_release_consistency.py
           python3 -I scripts/test_ios_testflight_version.py
+          python3 -I scripts/test_ios_archive_backup.py
           python3 -I scripts/test_ci_matrix.py
           python3 -I scripts/test_k2t_snapshot_bench.py
           python3 -I scripts/test_prop_diff.py
@@ -147,6 +148,9 @@ jobs:
         run: swift test --no-parallel
       - name: Release consistency
         run: python3 scripts/check-release-consistency.py
+      # The upload script needs macOS tools, so site-checks skips these tests. Everything external is fake.
+      - name: iOS upload and archive backup tests
+        run: python3 -I scripts/test_ios_archive_backup.py
       - name: Traceability
         run: swift run taipo-dev check-traceability
       - name: Test plan up to date
