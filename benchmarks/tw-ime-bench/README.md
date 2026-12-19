@@ -91,6 +91,8 @@ uv run --no-project --python 3.12 python benchmarks/tw-ime-bench/adapters/cli_ta
   --model-dir /path/to/key2text-int4
 ```
 
+你可以使用 Taipo 官方桌面版安裝檔內附的模型權重執行評測，條件見 [MODEL_LICENSE.md 第 4 條「評測與跑分」](../../MODEL_LICENSE.md#4-評測與跑分)。
+
 ---
 
 ## 規格文件 / Specifications
