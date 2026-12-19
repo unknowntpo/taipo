@@ -1,0 +1,3 @@
+/* Taipo host app, English. */
+"CFBundleDisplayName" = "Taipo";
+"NSMicrophoneUsageDescription" = "Taipo records what you say and turns it into text on your iPhone. Audio stays in memory only; it is never saved or uploaded.";

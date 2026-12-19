@@ -6,8 +6,15 @@ import TaipoIME
 public enum GboardKeyboardMetrics {
     /// Compact total keyboard height above the iOS globe/mic chin (`40 + 5×38 + 4×7 + 5 + 7 = 270 pt`).
     public static let height: CGFloat = 270
-    /// Top candidate & utility bar height.
+    /// Spec 057 Behavior 7: the single top rail (draft, punctuation, candidates, retype slot), the
+    /// same height in every state.
     public static let candidateBarHeight: CGFloat = 40
+    /// The 5-row key area under the top rail (`5×38 + 4×7 + 5 + 7 = 230 pt`); the homophone grid
+    /// and the emoji panel replace it at the same height.
+    public static var keyAreaHeight: CGFloat { height - candidateBarHeight }
+    /// Spec 057 DR8: the whole keyboard in every state. iOS 27.3 Spotlight gives a keyboard only
+    /// ~270–280 pt at priority 1000 (Build 202612160637 on device), so this must stay <= 270.
+    public static var totalHeight: CGFloat { height }
     /// Near-square Zhuyin / Symbols / Bottom-row key height.
     public static let keyHeight: CGFloat = CGFloat(GboardZhuyinGeometry.keyHeight)
     /// Five key rows on the Zhuyin & Symbols boards.
@@ -80,8 +87,11 @@ public enum GboardKeyboardMetrics {
     }
 
     /// Deterministic frames of all 41 character keys in the 4-row Zhuyin grid coordinate space.
-    public static func zhuyinKeyGeometries(forKeyboardWidth width: CGFloat) -> [KeyGeometry] {
-        GboardZhuyinGeometry.makeKeys(keyboardWidth: Double(width))
+    public static func zhuyinKeyGeometries(
+        forKeyboardWidth width: CGFloat,
+        alignment: IOSZhuyinLayoutAlignment = .standard
+    ) -> [KeyGeometry] {
+        GboardZhuyinGeometry.makeKeys(keyboardWidth: Double(width), rowInsetPitchFraction: alignment.rowInsetPitchFraction)
     }
 
     /// Deterministic frame of Row 4's Backspace (`⌫`) key in the 4-row Zhuyin grid coordinate space.
@@ -137,7 +147,7 @@ public enum GboardKeyboardMetrics {
     public static let voiceButtonHeight: CGFloat = 34
 
     /// Zhuyin Row 5 bottom utility bar widths:
-    /// `[?123] [，] [🌐?] [        空白        ] [。] [送出/↵]`
+    /// `[?123] [，] [🌐?] [        空白        ] [。] [確認/↵]`
     /// With `EN / 注` pinned in the top-right corner, Row 5 restores clean Gboard proportions and a generous spacebar.
     public struct Row5Layout: Equatable, Sendable {
         public let spacing: CGFloat
@@ -158,12 +168,14 @@ public enum GboardKeyboardMetrics {
         // The spacebar takes exactly the remaining width so Row 5 never overflows `usable`
         // (a fixed floor would overflow at 320 pt with the globe key).
 
+        // Spec 060 SG4: the side keys give the spacebar 14 pt (globe) / 17 pt (no globe) over the
+        // Spec 057 widths (42/32/32/32/52 and 46/34/34/58), for easier thumb taps and glides.
         if showGlobe {
-            let symbols: CGFloat = 42
-            let comma: CGFloat = 32
-            let globe: CGFloat = 32
-            let period: CGFloat = 32
-            let ret: CGFloat = 52
+            let symbols: CGFloat = 38
+            let comma: CGFloat = 30
+            let globe: CGFloat = 30
+            let period: CGFloat = 30
+            let ret: CGFloat = 48
             let fixed = symbols + comma + globe + period + ret + spacing * 5
             return Row5Layout(
                 spacing: spacing,
@@ -175,10 +187,10 @@ public enum GboardKeyboardMetrics {
                 spacebarWidth: max(usable - fixed, 0)
             )
         } else {
-            let symbols: CGFloat = 46
-            let comma: CGFloat = 34
-            let period: CGFloat = 34
-            let ret: CGFloat = 58
+            let symbols: CGFloat = 39
+            let comma: CGFloat = 32
+            let period: CGFloat = 32
+            let ret: CGFloat = 52
             let fixed = symbols + comma + period + ret + spacing * 4
             return Row5Layout(
                 spacing: spacing,

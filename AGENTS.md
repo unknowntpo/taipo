@@ -13,6 +13,8 @@
 - Do not add a `Co-Authored-By` trailer to commits.
 - Before you commit: run the relevant `swift test --filter ...`, `swift run taipo-dev check-traceability`,
   and `scripts/public-sync.sh --dry-run` (it gates the committed tree; it must report 0 findings).
+- When you change any UI or copy under `iOS/`, follow `docs/adr/007-ios-uiux-and-accessibility-standard.md`
+  (contrast is computed, helper hit areas ≥ 24 pt, 「」 quotes, no internal jargon). `IOSUIUXGuardTests` guards it.
 - Specs live in `docs/specs/NNN-name/spec.md`; every untagged acceptance ID needs a test named with it.
 
 ## Asset durability and visibility

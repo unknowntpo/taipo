@@ -85,7 +85,7 @@ let package = Package(
         .target(name: "TaipoPromptEval"),
         .executableTarget(name: "taipo-asr-prompt", dependencies: ["TaipoPromptEval", "TaipoSpeech", "TaipoIME", "whisper"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "TaipoCoreTests", dependencies: ["TaipoCore"], resources: [.copy("Cases")]),
-        .testTarget(name: "TaipoIMETests", dependencies: ["TaipoCore", "TaipoIME", "TaipoKey2Text", "TaipoVoiceIPC", "TaipoVoice"], resources: [.copy("Cases")]),
+        .testTarget(name: "TaipoIMETests", dependencies: ["TaipoCore", "TaipoIME", "TaipoKey2Text", "TaipoVoiceIPC", "TaipoVoice"], exclude: ["Fixtures"], resources: [.copy("Cases")]),
         .testTarget(name: "TaipoSpeechTests", dependencies: ["TaipoSpeech", "TaipoSherpa", "TaipoIME"]),
         .testTarget(
             name: "TaipoVoiceTests",

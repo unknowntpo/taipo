@@ -16,10 +16,17 @@ final class IOSKey2TextABTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = IOSKey2TextSettings(defaults: defaults)
 
-        // iOS 1.0.0 locks v4 as the sole variant (zero v3.1).
-        XCTAssertEqual(IOSKey2TextModelVariant.allCases, [.v4])
+        // v4 is the default and the only bundled model; v5 exists only as a TestFlight experiment
+        // that a default build (TAIPO_BUNDLE_V5_EXP unset) never bundles.
+        XCTAssertEqual(IOSKey2TextModelVariant.allCases, [.v4, .v5])
         XCTAssertEqual(IOSKey2TextModelVariant.defaultVariant, .v4)
         // The bundled set is checked in IOSKey2TextSmokeTests.testBundledModelSubsetExcludesDesktopB4.
+        XCTAssertEqual(IOSKey2TextModelVariant.v5.bundledFolderName, "key2text-v5")
+        XCTAssertEqual(IOSKey2TextModelVariant(telemetryCode: 5), .v5)
+        settings.storedModelVariant = .v5
+        XCTAssertEqual(settings.modelVariant(bundled: [.v4]), .v4, "a stored v5 falls back to v4 when v5 is not bundled")
+        XCTAssertEqual(settings.modelVariant(bundled: [.v4, .v5]), .v5)
+        settings.storedModelVariant = nil
         XCTAssertNil(settings.storedModelVariant)
         XCTAssertEqual(settings.modelVariant(bundled: [.v4]), .v4)
         XCTAssertNil(settings.modelVariant(bundled: []))
@@ -114,6 +121,37 @@ final class IOSKey2TextABTests: XCTestCase {
         XCTAssertNotNil(reloaded)
         XCTAssertEqual(tracker.liveCount, 1)
         XCTAssertEqual(tracker.maxLiveAtLoad, 0)
+    }
+
+    // MARK: - AB11 v4.2 <-> v5 switch keeps one model resident
+
+    /// The v5 experiment never holds two 27 MB models: switching releases the old converter on
+    /// the worker before the other variant loads. Both variants point at the bundled v4 folder
+    /// here, so the test needs no v5 asset; the tracker counts live CoreML networks at each load.
+    func testAB11_variantSwitchReleasesOldModelBeforeLoadingNew() throws {
+        let dirs = try requireV4Model()
+        let v4 = try XCTUnwrap(dirs[.v4])
+        let tracker = LoadTracker()
+        let engine = IOSKey2TextEngine(
+            modelDirectories: [.v4: v4, .v5: v4],
+            initialVariant: .v4,
+            settings: nil,
+            converterLoader: { try tracker.load($0, $1) }
+        )
+        XCTAssertNotNil(engine.convertSync(keys: "hello world", beamSize: 1, timeout: 60))
+        XCTAssertEqual(engine.loadedModelVariant, .v4)
+        XCTAssertEqual(tracker.liveCount, 1)
+
+        for (step, variant) in [IOSKey2TextModelVariant.v5, .v4, .v5].enumerated() {
+            XCTAssertTrue(engine.selectModelVariant(variant))
+            XCTAssertNil(engine.loadedModelVariant, "selecting drops the loaded variant at once")
+            XCTAssertNotNil(engine.convertSync(keys: "hello world", beamSize: 1, timeout: 60), "decode after switch \(step)")
+            XCTAssertEqual(engine.loadedModelVariant, variant)
+            XCTAssertEqual(engine.currentTelemetry().activeVariantCode, variant.telemetryCode)
+            XCTAssertEqual(tracker.maxLiveAtLoad, 0, "the old model was released before the new one loaded (switch \(step))")
+            XCTAssertEqual(tracker.liveCount, 1, "exactly one CoreML network resident after switch \(step)")
+        }
+        XCTAssertEqual(tracker.loads.count, 4)
     }
 
     // MARK: - AB10 real CoreML v4 English
@@ -268,6 +306,10 @@ final class IOSKeyboardEnglishRoutingTests: XCTestCase {
         model.typeEnglishCharacter("z")
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
         model.hostChanged()
+        XCTAssertEqual(model.englishComposition.keys, "qz", "the field did not change: its text before the caret never counts the marked text")
+        model.hostTextContextForTesting = { ("H", nil) }  // the caret went back into the text
+        model.hostChanged()
+        model.hostTextContextForTesting = nil
         XCTAssertTrue(model.englishComposition.isEmpty, "real host change ends the composition")
 
         // Switching EN -> 注 commits the composition.

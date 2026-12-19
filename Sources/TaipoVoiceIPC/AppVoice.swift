@@ -73,6 +73,8 @@ public struct VoiceAppEnvironment {
     public var beginBackgroundTask: () -> (() -> Void)
     /// Item #145: while Picture-in-Picture standby is active, S2 keeps refreshing without expiring.
     public var isPiPActive: () -> Bool
+    /// Whether a recording can be recognized now: the offline voice model is installed (IV66).
+    public var isModelReady: () -> Bool
 
     public init(store: VoiceStore?, recorder: VoiceAudioRecorder, transcriber: VoiceTranscriber,
                 postProcess: @escaping (String) -> String, now: @escaping () -> Double,
@@ -82,7 +84,8 @@ public struct VoiceAppEnvironment {
                 log: @escaping (String) -> Void = { _ in }, unloadModel: @escaping () -> Void = {},
                 isForeground: @escaping () -> Bool = { true },
                 beginBackgroundTask: @escaping () -> (() -> Void) = { {} },
-                isPiPActive: @escaping () -> Bool = { false }) {
+                isPiPActive: @escaping () -> Bool = { false },
+                isModelReady: @escaping () -> Bool = { true }) {
         self.store = store
         self.recorder = recorder
         self.transcriber = transcriber
@@ -98,6 +101,7 @@ public struct VoiceAppEnvironment {
         self.isForeground = isForeground
         self.beginBackgroundTask = beginBackgroundTask
         self.isPiPActive = isPiPActive
+        self.isModelReady = isModelReady
     }
 }
 
@@ -128,10 +132,15 @@ public final class VoiceSessionController {
     private var finishSessionAfterRecognition = false
     /// The session being recognized now, for its heartbeat (IV60).
     private var recognizingSession: String?
+    /// IV68: a recognition that started before the last `discardRecordings()` gives no result.
+    private var discards = 0
     /// When the current recording started (S1 limit, Owner decision H).
     private var recordingStartedAt: Double = 0
     /// A start waiting for the microphone prompt (IV62).
     private var startAwaitingMicrophone: String?
+    /// Spec 056 Behavior 11: the microphone request that may still start recording. `cancelTapped()`
+    /// bumps it, so a permission reply that arrives after a cancel never records.
+    private var microphoneRequestID: UInt64 = 0
     /// Single-flight live preview decoding guard & sample counter.
     private var isPreviewDecoding = false
     private var lastPreviewSampleCount = 0
@@ -147,8 +156,15 @@ public final class VoiceSessionController {
         guard env.store != nil else { write(.containerUnavailable, session); return }
         guard inForeground else { write(.cannotStartInBackground, session); return }
         returnStatus = .none
+        guard env.isModelReady() else { refuseWithoutModel(session); return }
         startAwaitingMicrophone = session
+        microphoneRequestID &+= 1
+        let requestID = microphoneRequestID
         env.requestMicrophone { [self] granted in
+            guard requestID == microphoneRequestID, startAwaitingMicrophone == session else {
+                env.log("voice mic_reply_ignored revoked session=\(session)")
+                return
+            }
             startAwaitingMicrophone = nil
             guard granted else { write(.micDenied, session); return }
             guard beginRecording(session) else { return }
@@ -164,6 +180,11 @@ public final class VoiceSessionController {
     /// Cancels the active recording, discarding samples (no transcription, no `VoiceResult`),
     /// deleting transient preview/result, and writing `.idle`. Keeps an active S2 session alive.
     public func cancelTapped() {
+        // Spec 056 Behavior 11: revoke a start still waiting for the microphone prompt.
+        if startAwaitingMicrophone != nil {
+            startAwaitingMicrophone = nil
+            microphoneRequestID &+= 1
+        }
         let session = recordingSession
         if session != nil {
             _ = env.recorder.stop()
@@ -180,6 +201,14 @@ public final class VoiceSessionController {
         }
         env.log("voice cancelled session=\(session ?? "-")")
         unloadIfIdleInBackground()
+    }
+
+    /// IV68: the voice model is being deleted. The current recording and the recognitions that still run
+    /// give no text. With neither, nothing changes.
+    public func discardRecordings() {
+        guard recordingSession != nil || startAwaitingMicrophone != nil || pendingRecognitions > 0 else { return }
+        discards += 1
+        cancelTapped()
     }
 
     /// Publishes transient live preview text & level to `preview.json` and notifies the keyboard.
@@ -261,6 +290,7 @@ public final class VoiceSessionController {
             }
         case .start:
             guard recordingSession == nil else { return }
+            guard env.isModelReady() else { refuseWithoutModel(command.session); return }
             if s2Active {
                 // A start URL is waiting for the microphone reply and will record (IV62).
                 guard startAwaitingMicrophone == nil else { return }
@@ -352,7 +382,15 @@ public final class VoiceSessionController {
         }
         let session = "pip-\(UUID().uuidString.prefix(8).lowercased())"
         startAwaitingMicrophone = session
+        microphoneRequestID &+= 1
+        let requestID = microphoneRequestID
         env.requestMicrophone { [self] granted in
+            // Spec 056 Behavior 11: a cancel revoked this request; a newer one may be waiting.
+            guard requestID == microphoneRequestID else {
+                env.log("voice mic_reply_ignored revoked session=\(session)")
+                completion?(false)
+                return
+            }
             startAwaitingMicrophone = nil
             guard granted else {
                 write(.micDenied, nil)
@@ -383,6 +421,11 @@ public final class VoiceSessionController {
         }
     }
 
+    /// IV66: the download ended, so the missing-model state is no longer true, here and on the keyboard.
+    public func modelBecameReady() {
+        if lastCode == .modelUnavailable && recordingSession == nil { write(.idle, nil) }
+    }
+
     /// OD19: switching S2 off ends a live session, like 「結束錄音段落」.
     public func s2SwitchChanged(enabled: Bool) {
         if !enabled { endS2Session() }
@@ -397,6 +440,7 @@ public final class VoiceSessionController {
         env.store?.removeS2()
         s2Active = false
         s2Session = nil
+        returnStatus = .none  // IV67: no session to go back to
         if pendingRecognitions > 0 {
             finishSessionAfterRecognition = true
         } else {
@@ -425,6 +469,13 @@ public final class VoiceSessionController {
         if notify {
             env.notifier.post(.previewUpdated)
         }
+    }
+
+    /// IV66: nobody should talk into a recording that cannot be recognized. A standby ends too, so the
+    /// next voice key opens the app on its download page.
+    private func refuseWithoutModel(_ session: String) {
+        endS2Session()
+        write(.modelUnavailable, session)
     }
 
     private func beginRecording(_ session: String) -> Bool {
@@ -473,6 +524,7 @@ public final class VoiceSessionController {
         write(.recognizing, session)
         pendingRecognitions += 1
         recognizingSession = session
+        let discardsAtStart = discards
         env.transcriber.transcribe(samples) { [self] outcome in
             lastActivity = env.now()
             defer {
@@ -486,6 +538,7 @@ public final class VoiceSessionController {
                     unloadIfIdleInBackground()
                 }
             }
+            guard discards == discardsAtStart else { report(.idle, session); return }
             switch outcome {
             case .failure:
                 report(.modelUnavailable, session)

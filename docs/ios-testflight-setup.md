@@ -48,6 +48,13 @@ chmod 600 ~/.appstoreconnect/private_keys/AuthKey_<KEY_ID>.p8
 
 ## 4. 本機建置驗證與一鍵上傳
 
+### 版本與 Build 號
+
+- 唯一來源是 `iOS/project.yml`：`MARKETING_VERSION`（例如 `1.1`）與 `CURRENT_PROJECT_VERSION`（從 1 開始）。App 最下方會顯示「Taipo 1.1 (2)」。
+- 每次交出新版（接線直裝或 TestFlight）前，先把 `CURRENT_PROJECT_VERSION` 加 1 並提交。同一個號碼不給兩份不同的程式。
+- iOS 換新版本後，Build 號可以從 1 重新開始（Apple TN2420）。macOS 的 Build 號只能遞增，規則不變。
+- 直接用 `xcodebuild` 編實機版時，加上 `TAIPO_GIT_COMMIT="$(git rev-parse --short HEAD)"`，開發者模式才會顯示 commit。
+
 ### 前置準備（若尚未拉取 iOS 資產）
 
 ```bash
@@ -60,7 +67,7 @@ chmod 600 ~/.appstoreconnect/private_keys/AuthKey_<KEY_ID>.p8
 ./scripts/ios/upload-testflight.sh --dry-run
 ```
 
-腳本會自動產生遞增的 UTC 版號（`YYYYMMDDHHMM`，同步套用到主 App 與鍵盤 Extension），執行 `xcodegen generate` 與 `xcodebuild archive`，並完成 5 項完整性檢查：
+腳本讀 `iOS/project.yml` 的版本與 Build 號（同步套用到主 App 與鍵盤 Extension；`--print-version` 只印出號碼），執行 `xcodegen generate` 與 `xcodebuild archive`，並完成 5 項完整性檢查：
 
 1. **AppIcon**：來源 `AppIcon-1024.png` 為 1024×1024 無透明通道（`hasAlpha: no`），且 `Taipo.app` 已編譯含 `Assets.car` 與 `AppIcon*.png`。
 2. **出口加密合規**：`Taipo.app/Info.plist` 中 `ITSAppUsesNonExemptEncryption == false`。
@@ -92,5 +99,5 @@ security add-generic-password -U -a "$USER" -s taipo.asc.p8_b64 -w "$(base64 < ~
 ## 常見排錯
 
 - **缺少 API Key 或環境變數**：`--upload` 採 fail-closed 設計，在開始建置前即會中斷並提示缺少的項目。
-- **同分鐘內重複上傳**：可用 `--build-number <較大的數字>` 手動指定遞增版號，或等 1 分鐘後重跑。
+- **Build 號已被用過**：`--upload` 在建置前會先問 App Store Connect。同一版本已有相同或更大的 Build 號時，腳本會停下並印出建議號碼。把 `iOS/project.yml` 的 `CURRENT_PROJECT_VERSION` 改成那個號碼並提交，再重跑。
 - **App Icon 替換**：日後確定正式圖示設計時，直接替換 `iOS/App/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png`（維持 1024×1024、無 Alpha 透明通道），再跑一次 `--dry-run` 驗證即可。

@@ -208,36 +208,6 @@ final class IOSSegmentEditTests: XCTestCase {
         XCTAssertEqual(edit.selectedIndex, 0)
         XCTAssertFalse(edit.replacements.isEmpty)
     }
-
-    /// Spec 051 SE18: SwiftUI lays out all three action buttons at a comfortable width.
-    @MainActor
-    func testActionBarButtonsStayWideAt375And420() throws {
-        for width: CGFloat in [375, 420] {
-            var measured: [String: CGFloat] = [:]
-            let bar = SegmentEditActionBar(
-                colors: .init(normalBackground: .gray, normalForeground: .primary,
-                              prominentBackground: .blue, prominentForeground: .white),
-                canDelete: true, onCancel: {}, onDelete: {}, onCommit: {},
-                onButtonWidths: { measured = $0 }
-            )
-            let host = UIHostingController(rootView: bar.frame(width: width))
-            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: width, height: 100))
-            window.rootViewController = host
-            window.isHidden = false
-            host.view.frame = window.bounds
-            host.view.layoutIfNeeded()
-            let deadline = Date().addingTimeInterval(2)
-            while measured.count < 3, Date() < deadline {
-                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
-                host.view.layoutIfNeeded()
-            }
-            window.isHidden = true
-            XCTAssertEqual(Set(measured.keys), [SegmentEditActionBar.cancelID, SegmentEditActionBar.deleteID,
-                                                SegmentEditActionBar.commitID], "@\(width)")
-            for (id, w) in measured {
-                XCTAssertGreaterThanOrEqual(w, 70, "\(id) @\(width)")
-            }
-            XCTAssertLessThanOrEqual(measured.values.reduce(0, +) + 16, width, "@\(width)")
-        }
-    }
+    // Spec 051 SE18's SwiftUI bar was replaced by the Spec 057 icon bar (`InlineHomophoneGridView`);
+    // its geometry is still covered by `SegmentEditActionBarGeometry` in `swift test`.
 }

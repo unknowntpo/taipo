@@ -10,7 +10,9 @@ Checks:
      Packaging/Settings-Info.plist, equals the default VERSION in scripts/release-macos-dmg.sh, and is
      the first "## v<version>" heading of CHANGELOG.md (an optional date may follow, e.g.
      "## v0.1.2（2026-12-14）"), which has at least one "- " entry. Every "v<version>" in
-     README.md is that version.
+     README.md is that version. iOS: MARKETING_VERSION in iOS/project.yml ("1.1" or "1.1.0") is the
+     first "## iOS <version>" heading, and the app and the keyboard both read the one
+     CURRENT_PROJECT_VERSION there.
   b. Site: every data-i18n / data-svg-i18n key in site/index.html exists in both the zh and en
      dictionaries of site/app.js, the two dictionaries have the same keys, no value is empty, and an
      active (not commented-out) Cloudflare Web Analytics beacon <script> is present.
@@ -74,6 +76,7 @@ REQUIRED_IOS_PRIVACY_APIS = {
     "NSPrivacyAccessedAPICategoryFileTimestamp": {"C617.1"},
 }
 SEMVER = r"\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?"
+IOS_VERSION = r"\d+\.\d+(?:\.\d+)?"  # App Store versions may be two-part ("1.1"); macOS stays X.Y.Z
 # "v0.1.1-beta" or "Taipo-0.1.1-beta-arm64.dmg"; \b keeps "macOS v14" style text out (needs X.Y.Z).
 VERSION_MENTION = re.compile(rf"(?<![0-9A-Za-z.])v({SEMVER})(?![0-9A-Za-z])|Taipo-({SEMVER})-arm64\.dmg")
 
@@ -154,7 +157,7 @@ def check_version(root: Path, errors: list) -> None:
             errors.append("version: iOS/project.yml is missing MARKETING_VERSION")
         else:
             ios_version = ios_match.group(1)
-            ios_headings = re.findall(rf"^## iOS ({SEMVER})", changelog, flags=re.M)
+            ios_headings = re.findall(rf"^## iOS ({IOS_VERSION})(?![\d.])", changelog, flags=re.M)
             if not ios_headings:
                 errors.append(f"version: CHANGELOG.md has no '## iOS {ios_version}' heading")
             elif ios_headings[0] != ios_version:
@@ -163,6 +166,20 @@ def check_version(root: Path, errors: list) -> None:
                 ios_section = re.split(r"^## ", changelog.split(f"## iOS {ios_headings[0]}", 1)[1], flags=re.M)[0]
                 if not re.search(r"^\s*- \S", ios_section, flags=re.M):
                     errors.append(f"version: CHANGELOG.md iOS {ios_headings[0]} has no entries")
+
+
+def check_ios_build_number(root: Path, errors: list) -> None:
+    """iOS/project.yml holds the one build number, and the app and the keyboard both read it."""
+    project = read(root, "iOS/project.yml", errors)
+    if not project:
+        return
+    values = re.findall(r"^\s*CURRENT_PROJECT_VERSION:\s*(.+?)\s*$", project, flags=re.M)
+    if len(values) != 1 or not re.fullmatch(r'"[1-9]\d*"', values[0]):
+        errors.append(f"version: iOS/project.yml needs exactly one numeric CURRENT_PROJECT_VERSION, found {values}")
+    for key, variable in [("CFBundleShortVersionString", "MARKETING_VERSION"), ("CFBundleVersion", "CURRENT_PROJECT_VERSION")]:
+        found = re.findall(rf"^\s*{key}:\s*(.+?)\s*$", project, flags=re.M)
+        if len(found) < 2 or any(v != f"$({variable})" for v in found):
+            errors.append(f"version: the iOS app and keyboard {key} must both be $({variable}), found {found}")
 
 
 def dictionary_entries(app_js: str, lang: str) -> dict:
@@ -371,6 +388,7 @@ def main() -> int:
     args = parser.parse_args()
     errors: list = []
     check_version(args.root, errors)
+    check_ios_build_number(args.root, errors)
     check_site(args.root, errors)
     check_ios_privacy_manifests(args.root, errors)
     check_licenses(args.root, errors)

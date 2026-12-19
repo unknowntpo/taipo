@@ -191,4 +191,84 @@ let jo3Beams = ["尾", "唯", "偉", "我"]
         #expect(!ios.guards.contains("withMacPhysicalKeyboardPriors"))
         #expect(ios.commit == "趕快來")
     }
+
+    @Test("LK7: pick:<n>:<text> changes one character; repick also decodes the text to its right again")
+    func lk7PickActions() throws {
+        let model = SimKey2Text({ keys, _ in keys == "ao6204z83" ? ["每但法"] : ["我"] }, forced: { _, prefix, _ in prefix == "沒" ? ["辦法"] : [] })
+        var config = SimConfig()
+        config.profile = .ios
+        let r = SimRunner(lexicon: try simLexicon.get(), model: model, config: config)
+        for (action, sent) in [("pick:1:沒", "沒但法"), ("repick:1:沒", "沒辦法"), ("repick:2:辦", "每辦法")] {
+            let result = try r.run(SimCase(id: action, keys: "ao6204z83", actions: ["pause", action, "enter"], expectCommits: [sent]))
+            #expect(result.passed, "\(result.failures) \(result.key2text)")
+        }
+        #expect(!SimRunner.isKnown("pick:0:沒") && !SimRunner.isKnown("repick:1"))
+        #expect(try r.run(SimCase(id: "none", keys: "ao6204z83", actions: ["pause", "pick:9:沒"])).unavailable == ["pick:9:沒"])
+    }
+
+    @Test("SP8: prefix:<n> commits a prefix word and runs the forced decode on the whole keys; the Spec 062 case file parses")
+    func sp8PrefixAction() throws {
+        let url = try #require(Bundle.module.url(forResource: "Cases/ios-segment-prefix-commit", withExtension: "json"))
+        let cases = try SimCaseFile.load(url)
+        #expect(cases.count >= 5)
+        #expect(cases.allSatisfy { ($0.actions ?? []).allSatisfy(SimRunner.isKnown) })
+
+        var forcedCalls: [(String, String, Int)] = []
+        let model = SimKey2Text({ keys, _ in keys == "ji3q/6u.3cj;654jo3" ? ["我朋友黃志偉", "我朋友黃智偉"] : ["我"] },
+                                forced: { keys, prefix, beam in
+                                    forcedCalls.append((keys, prefix, beam))
+                                    return ["志偉", "志瑋"]
+                                })
+        var config = SimConfig()
+        config.profile = .ios
+        let r = SimRunner(lexicon: try simLexicon.get(), model: model, config: config)
+        let result = try r.run(SimCase(id: "wei", keys: "ji3q/6u.3cj;654jo3", actions: ["pause", "prefix:1", "enter"],
+                                       expectCommit: "我朋友黃志偉"))
+        #expect(result.passed, "\(result.failures) \(result.key2text)")
+        #expect(forcedCalls.contains { $0 == ("ji3q/6u.3cj;654jo3", "我朋友黃", 2) })
+        #expect(result.key2text.contains { $0.contains("prefix words [\"我朋友黃\", \"我朋友\", \"我\"]") })
+        #expect(!SimRunner.isKnown("prefix:0"))
+
+        // A lock that finds nothing fails the case, unless the case says so; a missing failure fails too.
+        func failures(_ actions: [String], commits: [String], unavailable: [String]? = nil) throws -> [String] {
+            try r.run(SimCase(id: "wei", keys: "ji3q/6u.3cj;654jo3", actions: actions, expectCommits: commits,
+                              expectUnavailable: unavailable)).failures
+        }
+        #expect(try failures(["pause", "prefix:1", "enter"], commits: ["我朋友黃志偉"]).isEmpty)
+        #expect(try failures(["pause", "prefix:99", "enter"], commits: ["我朋友黃志偉"]).count == 1)
+        #expect(try failures(["pause", "prefix:99", "enter"], commits: ["我朋友黃志偉"], unavailable: ["prefix:99"]).isEmpty)
+        #expect(try failures(["pause", "prefix:1", "enter"], commits: ["我朋友黃志偉"], unavailable: ["prefix:1"]).count == 1)
+        // Two sends are not one, although the joined text is the same.
+        #expect(try failures(["pause", "prefix:1", "enter"], commits: ["我朋友黃", "志偉"]).count == 1)
+    }
+
+    @Test("SP8: the forced decode at Enter and punctuation is Beam 1 and the one at a pause is Beam 2, like the iOS keyboard")
+    func sp8ForcedBeamsMatchIOS() throws {
+        for finish in ["enter", "type:?"] {
+            var beams: [Int] = []
+            let model = SimKey2Text({ _, _ in ["我朋友黃志偉", "我朋友黃智偉"] }, forced: { _, _, beam in
+                beams.append(beam)
+                return beam == 1 ? ["朋友黃志偉亦瑋"] : ["朋友黃志偉義偉", "朋友黃志偉亦瑋"]
+            })
+            var config = SimConfig()
+            config.profile = .ios
+            let r = SimRunner(lexicon: try simLexicon.get(), model: model, config: config)
+            let result = try r.run(SimCase(id: "fast", keys: "ji3q/6u.3cj;654jo3",
+                                           actions: ["pause", "prefix:3", "type:u4jo3", finish]))
+            #expect(beams == [2, 1], "\(finish): \(result.key2text)")
+            if finish == "enter" { #expect(result.commit == "我朋友黃志偉亦瑋") }
+        }
+    }
+
+    @Test("a --user-dict path that does not exist is an empty dictionary, never the real one")
+    func missingUserDictionaryIsEmpty() throws {
+        var config = SimConfig()
+        config.userDictionary = URL(fileURLWithPath: "/nonexistent/taipo-\(UUID().uuidString)/user.json")
+        let r = SimRunner(lexicon: try simLexicon.get(), model: nil, config: config)
+        let empty = SimRunner(lexicon: try simLexicon.get(), model: nil, config: SimConfig())
+        let c = SimCase(id: "missing", keys: "ji3", actions: ["enter"])
+        let result = try r.run(c)
+        #expect(result.commit == (try empty.run(c)).commit)
+        #expect(!FileManager.default.fileExists(atPath: config.userDictionary!.path), "nothing is written there")
+    }
 }

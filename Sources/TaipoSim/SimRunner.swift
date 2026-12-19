@@ -12,13 +12,35 @@ import TaipoKey2Text
 public final class SimKey2Text {
     public typealias Convert = (_ keys: String, _ beam: Int) throws -> [String]
 
+    /// Spec 062: `(keys, forcedPrefix, beam)` → the continuations after the prefix, best first.
+    public typealias ForcedConvert = (_ keys: String, _ prefix: String, _ beam: Int) throws -> [String]
+
     private let convert: Convert
+    private let forced: ForcedConvert?
     private var cache: [String: [String]] = [:]
     /// Model calls that missed the cache.
     public private(set) var calls = 0
     public private(set) var errors: [String] = []
 
-    public init(_ convert: @escaping Convert) { self.convert = convert }
+    public init(_ convert: @escaping Convert, forced: ForcedConvert? = nil) {
+        self.convert = convert
+        self.forced = forced
+    }
+
+    /// Spec 062 SP4: the forced-prefix decode; empty without a forced closure or on error.
+    public func runForced(_ keys: String, prefix: String, beam: Int) -> [String] {
+        guard let forced else { return [] }
+        let key = "F\(beam)\u{1}\(prefix)\u{1}\(keys)"
+        if let hit = cache[key] { return hit }
+        calls += 1
+        let texts: [String]
+        do { texts = try forced(keys, prefix, beam) } catch {
+            errors.append("\(keys) [\(prefix)]: \(error)")
+            texts = []
+        }
+        cache[key] = texts
+        return texts
+    }
 
     /// A fixed table for tests: `answers[keys]` for every beam (Greedy keeps the first entry).
     public convenience init(table answers: [String: [String]]) {
@@ -82,6 +104,10 @@ public struct SimResult: Codable, Sendable {
     public var guards: [String]
     public var key2text: [String]
     public var failures: [String]
+    /// `commit` split by send.
+    public var commits: [String] = []
+    /// `prefix:<n>` actions that locked nothing.
+    public var unavailable: [String] = []
     /// Wall-clock milliseconds for the whole case (probe session plus main session); SM13.
     public var elapsedMs: Double? = nil
     public var passed: Bool { failures.isEmpty }
@@ -111,7 +137,8 @@ public final class SimRunner {
     }
 
     public static let actionNames = ["pause", "enter", "down", "up", "tab", "shift-tab", "space", "escape",
-                                     "backspace", "left", "right", "pagedown", "pageup", "type:<keys>", "select:<n>"]
+                                     "backspace", "left", "right", "pagedown", "pageup", "type:<keys>", "select:<n>", "prefix:<n>",
+                                     "pick:<n>:<text>", "repick:<n>:<text>"]
 
     /// Runs one case on fresh, isolated sessions: a probe session (`↓` and `Tab` lists) and the main session.
     public func run(_ c: SimCase) throws -> SimResult {
@@ -151,7 +178,8 @@ public final class SimRunner {
             id: c.id, keys: c.keys, profile: profile, mode: mode, actions: actions, commit: main.committed,
             pending: main.session.buffer.isEmpty ? nil : main.session.markedText,
             ruleCandidates: rule, downCandidates: down, tabSegments: tabSegments, tabCursor: tabCursor,
-            tabCandidates: tabCandidates, guards: main.finalGuards, key2text: main.events, failures: []
+            tabCandidates: tabCandidates, guards: main.finalGuards, key2text: main.events, failures: [],
+            commits: main.commits, unavailable: main.unavailable
         )
         result.failures = Self.check(c, result)
         result.elapsedMs = Date().timeIntervalSince(started) * 1000
@@ -164,6 +192,12 @@ public final class SimRunner {
         if let want = c.expectCommit, want != r.commit {
             failures.append("commit: expected \(quote(want)), got \(quote(r.commit))"
                 + (r.pending.map { " (still composing \(quote($0)))" } ?? ""))
+        }
+        if let want = c.expectCommits, want != r.commits {
+            failures.append("sends: expected \(want), got \(r.commits)")
+        }
+        if r.unavailable != c.expectUnavailable ?? [] {
+            failures.append("nothing to lock: expected \(c.expectUnavailable ?? []), got \(r.unavailable)")
         }
         if let want = c.expectTop, down.first != want {
             failures.append("↓ #1: expected \(quote(want)), got \(quote(down.first ?? "∅"))")
@@ -195,7 +229,16 @@ public final class SimRunner {
     static func isKnown(_ action: String) -> Bool {
         if action.hasPrefix("type:") { return true }
         if action.hasPrefix("select:") { return Int(action.dropFirst(7)).map { $0 >= 1 } ?? false }
+        if action.hasPrefix("prefix:") { return Int(action.dropFirst(7)).map { $0 >= 1 } ?? false }
+        if action.hasPrefix("pick:") || action.hasPrefix("repick:") { return pick(action) != nil }
         return namedKeys[action] != nil || action == "pause"
+    }
+
+    /// `pick:<n>:<text>`, `repick:<n>:<text>`.
+    static func pick(_ action: String) -> (n: Int, text: String, recomputes: Bool)? {
+        let parts = action.split(separator: ":", maxSplits: 2).map(String.init)
+        guard parts.count == 3, let n = Int(parts[1]), n >= 1 else { return nil }
+        return (n, parts[2], parts[0] == "repick")
     }
 
     static let namedKeys: [String: Key] = [
@@ -212,8 +255,10 @@ final class Drive {
     private let dir: URL
     private let model: SimKey2Text?
     private let pauseBeam: Int
+    private(set) var commits: [String] = []
+    var committed: String { commits.joined() }
+    private(set) var unavailable: [String] = []
     private let profile: SimProfile
-    private(set) var committed = ""
     /// Every firing, stamped with the buffer it fired for (prefixes such as `re` of `rex` included).
     private(set) var guardLog: [(name: String, buffer: String)] = []
     /// The buffer as of the last key press while composing (what `Enter` acted on).
@@ -232,7 +277,8 @@ final class Drive {
         dir = FileManager.default.temporaryDirectory.appendingPathComponent("taipo-sim-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let userURL = dir.appendingPathComponent("user.json")
-        if let source = runner.config.userDictionary {
+        // A missing file is an empty dictionary: the decoder only ever sees the temporary copy.
+        if let source = runner.config.userDictionary, FileManager.default.fileExists(atPath: source.path) {
             try FileManager.default.copyItem(at: source, to: userURL)
         }
         decoder = try Decoder(lexicon: runner.lexicon, userDictionaryURL: userURL)
@@ -291,15 +337,69 @@ final class Drive {
         if action.hasPrefix("select:"), let n = Int(action.dropFirst(7)) {
             // The macOS window ignores clicks while hidden (Item #232 PD-06); the iOS bar is always shown.
             let text = profile == .mac ? session.selectInCandidateWindow(n - 1) : session.select(n - 1)
-            if let text { committed += text }
+            if let text { commits.append(text) }
             return
         }
+        if action.hasPrefix("prefix:"), let n = Int(action.dropFirst(7)) {
+            return lockPrefix(n)
+        }
+        if action.hasPrefix("pick:") || action.hasPrefix("repick:"), let pick = SimRunner.pick(action) {
+            return self.pick(pick.n, pick.text, recomputes: pick.recomputes, action: action)
+        }
         if let key = SimRunner.namedKeys[action] { press(key) }
+    }
+
+    /// Spec 062 LK1: taps prefix word `n` (1-based, in rail order), then runs the forced decode the iOS
+    /// keyboard runs right after the tap.
+    func lockPrefix(_ n: Int) {
+        let list = session.segmentPrefixCandidates()
+        events.append("prefix words \(list.map(\.text))")
+        guard list.indices.contains(n - 1), session.lockSegment(list[n - 1]) else {
+            events.append("prefix:\(n) not available")
+            unavailable.append("prefix:\(n)")
+            return
+        }
+        events.append("prefix lock \(SimRunner.quote(list[n - 1].text)), shown \(SimRunner.quote(session.markedText))")
+        forcedDecode(label: "after prefix", beam: forcedPauseBeam)
+    }
+
+    /// Picks `text` for character `n` (1-based) of the draft rail. `recomputes` (Spec 062 LK7, the trial on):
+    /// then decodes the text to its right again, as the iOS keyboard does.
+    func pick(_ n: Int, _ text: String, recomputes: Bool, action: String) {
+        guard let draft = session.inlineDraft(), let target = draft.target(at: n - 1),
+              case .applied = session.applyInlineEdit(target, .replace(text), staysWhole: recomputes) else {
+            events.append("\(action) not available")
+            unavailable.append(action)
+            return
+        }
+        events.append("picked \(SimRunner.quote(text)), shown \(SimRunner.quote(session.markedText))")
+        guard recomputes, let model, let request = session.inlineRecomputeRequest else { return }
+        let texts = model.runForced(request.keys, prefix: request.prefix, beam: forcedPauseBeam)
+        let changed = texts.first.map { session.applyInlineRecompute($0, for: request) } ?? false
+        events.append("Key2Text forced B\(forcedPauseBeam) after pick [\(request.prefix)] \(request.keys) → \(texts.prefix(1))\(changed ? "" : " (no change)"), shown \(SimRunner.quote(session.markedText))")
+    }
+
+    /// iOS `KeyboardModel.runForcedDecode`: the pause beam setting, at most 2.
+    private var forcedPauseBeam: Int { min(max(pauseBeam, 1), 2) }
+
+    /// Spec 062 SP4: the forced decode with the locked text.
+    private func forcedDecode(label: String, beam: Int) {
+        guard let model, let request = session.segmentForcedDecodeRequest else { return }
+        let suffixes = model.runForced(request.keys, prefix: request.prefix, beam: beam)
+        // SP11: after a failed forced decode the ordinary decode follows at the pause.
+        if suffixes.isEmpty { session.stopForcingLockedPrefix() }
+        let changed = session.insertForcedContinuations(suffixes, for: request)
+        events.append("Key2Text forced B\(beam) \(label) [\(request.prefix)] \(request.keys) → \(suffixes)\(changed ? "" : " (no change)")")
+        if changed { fired("Key2Text") }
     }
 
     /// 150 ms pause in `TaipoIMEApp.schedulePause`: `deepen()`, then Beam=4 for the active clause.
     func pause() {
         _ = session.deepen()
+        if session.segmentForcedDecodeRequest != nil {
+            if !session.hasGeneratedForCurrentBuffer { forcedDecode(label: "pause", beam: forcedPauseBeam) }
+            if session.segmentForcedDecodeRequest != nil { return }
+        }
         guard let model, !session.hasGeneratedForCurrentBuffer, Key2TextPolicy.shouldConvert(session) else { return }
         lastComposingBuffer = session.buffer
         let keys = session.key2TextInput
@@ -312,7 +412,13 @@ final class Drive {
     /// Every key: the app's commit wait (`finishKey2TextBeforeCommitIfNeeded`), then `handle`.
     func press(_ key: Key) {
         if !session.buffer.isEmpty { lastComposingBuffer = session.buffer }
-        if let model {
+        if session.segmentForcedDecodeRequest != nil {
+            // Spec 062 SP4: with a lock the commit wait is the forced decode, never the tail alone.
+            if key == .enter || { if case .punctuation = key { return true } else { return false } }(),
+               !session.hasGeneratedForCurrentBuffer {
+                forcedDecode(label: "commit-wait", beam: 1)  // iOS `decodeWithForcedPrefixSync`
+            }
+        } else if let model {
             let before = session.candidates.map { "\($0.source.rawValue)\u{1}\($0.text)" }
             var beam = 1
             let outcome = Key2TextPolicy.finishBeforeCommit(for: key, session: session, cancelPause: {}) { keys, _ in
@@ -330,11 +436,11 @@ final class Drive {
             }
         }
         let response = session.handle(key)
-        if let text = response.commit { committed += text }
+        if let text = response.commit { commits.append(text) }
         if !response.consumed {
             switch key {
-            case let .char(c): committed.append(c)
-            case .space: committed += " "
+            case let .char(c): commits.append(String(c))
+            case .space: commits.append(" ")
             default: break
             }
         }

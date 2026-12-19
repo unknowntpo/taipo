@@ -15,6 +15,11 @@ private final class FakeLexicon: SegmentCorrectionLexicon, @unchecked Sendable {
     }
 }
 
+/// Spec 056: a cell is its text and source; `toneMatch` and `fullIndex` are checked in CorrectionCoreQueryTests.
+private extension SegmentCorrectionModel.Replacement {
+    var cell: String { "\(text)|\(source.rawValue)" }
+}
+
 private let fake = FakeLexicon([
     "ji3": ["我", "婐"],
     "u3": ["以", "已", "椅"],
@@ -130,10 +135,10 @@ private let sentenceKeys = "ji3u3ru/ ru4tj vup4ru04"
     func replacementsInOrder() {
         let model = SegmentCorrectionModel(snapshot: sentenceSnapshot(alternatives: ["我已經寄出信件", "我以經記出信件"]), lexicon: fake)
         let list = model.replacements(at: 3)
-        #expect(list.first == .init(text: "寄", source: .beam))
-        #expect(list.contains(.init(text: "記", source: .sentence)))
+        #expect(list.first?.cell == "寄|beam")
+        #expect(list.map(\.cell).contains("記|sentence"))
         #expect(!list.contains { $0.text == "祭" })
-        #expect(list.last == .init(text: "ru4", source: .rawKeys))
+        #expect(list.last?.cell == "ru4|rawKeys")
         #expect(Set(list.map(\.text)).count == list.count)
         // `我已經寄出信件` differs in two segments, so it is not a replacement for segment 1 alone.
         let first = model.replacements(at: 1)
@@ -165,7 +170,7 @@ private let sentenceKeys = "ji3u3ru/ ru4tj vup4ru04"
         // 以 (u3) has more homophones than the cap; the raw keys still come last.
         let crowded = model.replacements(at: 1)
         #expect(crowded.count == SegmentCorrectionModel.maxReplacements)
-        #expect(crowded.last == .init(text: "u3", source: .rawKeys))
+        #expect(crowded.last?.cell == "u3|rawKeys")
     }
 
     @Test("SE4: a replacement changes only its segment; edits stack; the original comes back first; delete removes one")
@@ -176,7 +181,7 @@ private let sentenceKeys = "ji3u3ru/ ru4tj vup4ru04"
         do { let ok = model.replace(at: 1, with: "已"); #expect(ok) }
         #expect(model.text == "我已經寄出信件")
         #expect(model.isEdited)
-        #expect(model.replacements(at: 1).first == .init(text: "以", source: .original))
+        #expect(model.replacements(at: 1).first?.cell == "以|original")
         do { let ok = model.delete(at: 4); #expect(ok) }
         #expect(model.text == "我已經寄信件")
     }
@@ -202,7 +207,7 @@ private let sentenceKeys = "ji3u3ru/ ru4tj vup4ru04"
         #expect(model.replacements(at: 1).isEmpty)
         #expect(model.replacements(at: 9).isEmpty)
         let noLexicon = SegmentCorrectionModel(snapshot: sentenceSnapshot(), lexicon: nil)
-        #expect(noLexicon.replacements(at: 1) == [.init(text: "u3", source: .rawKeys)])
+        #expect(noLexicon.replacements(at: 1).map(\.cell) == ["u3|rawKeys"])
     }
 
     @Test("SE12: out-of-range replace, delete, select, and apply change nothing")

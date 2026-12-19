@@ -123,11 +123,11 @@ final class IOSKeyboardHomingKeyTests: XCTestCase {
         XCTAssertFalse(IOSKey2TextSettings(defaults: defaults).developerModeEnabled)
 
         XCTAssertTrue(settings.key2textEnabled)
-        XCTAssertEqual(settings.key2textBeamSize, 1)
+        XCTAssertEqual(settings.key2textBeamSize, 2, "Spec 057: pause-time Beam=2 by default")
+        XCTAssertEqual(IOSKey2TextSettings.defaultBeamSize, 2)
         XCTAssertTrue(settings.hapticsEnabled)
         XCTAssertTrue(settings.homingHapticsEnabled)
         XCTAssertEqual(settings.keycapLegendMode, .staticDualColor)
-        XCTAssertTrue(settings.invisibleTouchEnabled)
         XCTAssertTrue(settings.gripCalibrationEnabled)
     }
 }

@@ -7,7 +7,27 @@ import UIKit
 
 /// Gboard-inspired color palette for Light & Dark Mode.
 struct GboardPalette {
+    /// Spec 061 KC2: the English letter on Zhuyin keycaps is regular (400) with no text shadow.
+    static let englishSubLabelWeight: Font.Weight = .regular
+
     let colorScheme: ColorScheme
+    var englishLegendStyle: IOSEnglishLegendStyle = .default
+    var increasedContrast = false
+
+    /// The small English letter on Zhuyin keycaps: system blue by default (Spec 061 KC2), deeper
+    /// or brighter with Increased Contrast; `nil` hides it (`純注音`).
+    var englishSubLabel: Color? {
+        guard englishLegendStyle.showsEnglishLetter else { return nil }
+        if englishLegendStyle == .systemBlue {
+            return Color(hex: KeyboardColorTokens.englishBlue(dark: colorScheme == .dark, increasedContrast: increasedContrast))
+        }
+        guard let opacity = englishLegendStyle.grayOpacity(dark: colorScheme == .dark, increasedContrast: increasedContrast) else {
+            return englishAccent
+        }
+        return colorScheme == .dark
+            ? Color.white.opacity(opacity)
+            : Color(red: 0x4B / 255, green: 0x55 / 255, blue: 0x63 / 255).opacity(opacity)
+    }
 
     /// Item #160 dark mode: Apple-style `#1C1C1E` tray under `#545456` character keys and
     /// `#343436` functional keys, so keys stand out from the tray.
@@ -17,10 +37,9 @@ struct GboardPalette {
             : Color(red: 0xEC / 255, green: 0xEF / 255, blue: 0xF1 / 255)
     }
 
+    /// Spec 061 KC1: dark keycaps about 10 % darker than the old `#545456` (`KeyboardColorTokens`).
     var keyBackground: Color {
-        colorScheme == .dark
-            ? Color(red: 0x54 / 255, green: 0x54 / 255, blue: 0x56 / 255)
-            : Color.white
+        Color(hex: KeyboardColorTokens.keyBackground(dark: colorScheme == .dark))
     }
 
     var keyPressedBackground: Color {
@@ -31,7 +50,7 @@ struct GboardPalette {
 
     var functionalKey: Color {
         colorScheme == .dark
-            ? Color(red: 0x34 / 255, green: 0x34 / 255, blue: 0x36 / 255)
+            ? Color(hex: KeyboardColorTokens.darkFunctionalKey)
             : Color(red: 0xCF / 255, green: 0xD8 / 255, blue: 0xDC / 255)
     }
 
@@ -128,46 +147,92 @@ struct KeyboardView: View {
     weak var controller: UIInputViewController?
     @Environment(\.colorScheme) private var colorScheme
 
-    private var palette: GboardPalette { GboardPalette(colorScheme: colorScheme) }
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    private var palette: GboardPalette {
+        GboardPalette(
+            colorScheme: colorScheme,
+            englishLegendStyle: model.englishLegendStyle,
+            increasedContrast: colorSchemeContrast == .increased
+        )
+    }
     private var showGlobe: Bool { controller?.needsInputModeSwitchKey ?? true }
 
     var body: some View {
         Group {
             if model.isVoicePanelActive {
+                // The live voice panel fills the whole 270 pt; no top rail while it is open.
                 LiveVoicePanelView(model: model, palette: palette)
-            } else if model.isSegmentEditing {
-                SegmentEditPanel(model: model, palette: palette)
             } else {
                 VStack(spacing: 0) {
-                    TopUtilityAndCandidateBar(model: model, palette: palette)
-                    Group {
-                        switch model.activePage {
-                        case .zhuyin:
-                            ZhuyinBoard(model: model, controller: controller, palette: palette, showGlobe: showGlobe)
-                        case .english:
-                            EnglishBoard(model: model, controller: controller, palette: palette, showGlobe: showGlobe)
-                        case .symbols1:
-                            SymbolsBoard(model: model, controller: controller, palette: palette, showGlobe: showGlobe, pageTwo: false)
-                        case .symbols2:
-                            SymbolsBoard(model: model, controller: controller, palette: palette, showGlobe: showGlobe, pageTwo: true)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    // Spec 057 Behavior 7: the single 40 pt top rail sits at the same y in every state.
+                    InlineDraftAnchorBar(model: model, palette: palette, colorScheme: colorScheme)
+                    keyArea
                 }
             }
         }
-        .frame(height: GboardKeyboardMetrics.height)
+        .frame(height: GboardKeyboardMetrics.totalHeight)
         .background(palette.canvas)
         .animation(.easeInOut(duration: 0.16), value: model.isVoicePanelActive)
+    }
+
+    /// The 230 pt area under the rail: the homophone grid, the emoji panel, or the key board.
+    @ViewBuilder
+    private var keyArea: some View {
+        ZStack {
+            // A spacebar glide that opened the grid keeps the board (and its spacebar gesture)
+            // mounted under the grid until the finger lifts, so the glide keeps stepping grains.
+            if !model.inlineDraft.isPicking || model.isGlidingDraftGrains {
+                boardOrPanel
+                    .accessibilityHidden(model.inlineDraft.isPicking)
+            }
+            if model.inlineDraft.isPicking {
+                InlineHomophoneGridView(coordinator: model.inlineDraft, colorScheme: colorScheme)
+                    .background(palette.canvas)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: GboardKeyboardMetrics.keyAreaHeight)
+    }
+
+    @ViewBuilder
+    private var boardOrPanel: some View {
+        Group {
+            if model.isEmojiPanelOpen {
+                LightweightEmojiPanel(recents: model.emojiRecents, colorScheme: colorScheme,
+                                      onEmoji: { model.insertEmoji($0) },
+                                      onBackspace: { model.pressDirectBackspace() },
+                                      onClose: { model.toggleEmojiPanel() })
+            } else {
+                switch model.activePage {
+                case .zhuyin:
+                    ZhuyinBoard(model: model, controller: controller, palette: palette, showGlobe: showGlobe)
+                case .english:
+                    EnglishBoard(model: model, controller: controller, palette: palette, showGlobe: showGlobe)
+                case .symbols1:
+                    SymbolsBoard(model: model, controller: controller, palette: palette, showGlobe: showGlobe, pageTwo: false)
+                case .symbols2:
+                    SymbolsBoard(model: model, controller: controller, palette: palette, showGlobe: showGlobe, pageTwo: true)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: GboardKeyboardMetrics.keyAreaHeight)
     }
 }
 
 extension GboardPalette {
+    /// Spec 062 TG8: the 「整句」 tag, text on its ground ≥ 4.5:1 (`IOSUIUXGuardTests`).
+    static func sentenceTag(dark: Bool) -> (background: UInt32, text: UInt32) {
+        dark ? (0x8AB4F8, 0x1E2128) : (0x174EA6, 0xFFFFFF)
+    }
+
     /// UIKit colors for `ReliableChipStrip` (Spec 051 Behavior 10).
     var chipColors: ChipColors {
         ChipColors(
             accentBackground: UIColor(accentPillBackground),
             accentForeground: UIColor(accentForeground),
+            tagBackground: UIColor(Color(hex: Self.sentenceTag(dark: colorScheme == .dark).background)),
+            tagForeground: UIColor(Color(hex: Self.sentenceTag(dark: colorScheme == .dark).text)),
             accentBorder: UIColor(accentForeground.opacity(0.35)),
             normalBackground: UIColor(pillBackground.opacity(0.75)),
             normalForeground: UIColor.label,
@@ -401,223 +466,6 @@ private struct LiveAudioWaveformView: View {
     }
 }
 
-// MARK: - Top Candidate & Utility Bar (40 pt)
-
-private struct TopUtilityAndCandidateBar: View {
-    @ObservedObject var model: KeyboardModel
-    let palette: GboardPalette
-
-    var body: some View {
-        HStack(spacing: 6) {
-            if model.isComposing || !model.candidates.isEmpty {
-                candidateStrip
-            } else {
-                utilityStrip
-            }
-        }
-        .padding(.horizontal, 6)
-        .frame(height: GboardKeyboardMetrics.candidateBarHeight)
-    }
-
-    @ViewBuilder
-    private var candidateStrip: some View {
-        if !model.status.isEmpty {
-            Text(model.status).font(.caption).foregroundStyle(.red).lineLimit(1)
-        }
-        if let text = model.bannerText {
-            Text(text).font(.caption).foregroundStyle(.orange).lineLimit(1)
-                .accessibilityIdentifier("voiceBanner")
-        }
-        // Spec 051 Behavior 10: UIKit strip so quick or slightly wobbly taps are never dropped.
-        ReliableChipStrip(
-            items: model.candidates.enumerated().map { index, text in
-                ChipItem(text: text, style: index == 0 ? .accent : .normal, accessibilityID: "candidate-\(index)")
-            },
-            colors: palette.chipColors,
-            onTap: { index, text in model.tapCandidate(snapshotIndex: index, text: text) }
-        )
-        .frame(maxWidth: .infinity)
-        .frame(height: GboardKeyboardMetrics.candidateBarHeight)
-
-        if model.canBeginSegmentEdit {
-            segmentEditPill
-        }
-
-        if model.recordingLive || model.banner == .recording {
-            voicePillButton
-        }
-
-        topRightLanguageSwitchPill
-    }
-
-    @ViewBuilder
-    private var utilityStrip: some View {
-        // Subtle Taipo badge. Spec 050 Behavior 10: only in Developer Mode does a tap toggle the
-        // compact numeric-only telemetry pill (IV29); otherwise it is a plain label.
-        Button { model.toggleTelemetryPill() } label: {
-            HStack(spacing: 4) {
-                Circle()
-                    .fill(statusDotColor)
-                    .frame(width: 6, height: 6)
-                Text(model.developerModeEnabled && model.showTelemetryPill
-                     ? model.telemetryCompactText
-                     : (model.isSecureInput ? "密碼安全"
-                        : (model.developerModeEnabled ? (model.modelVariantTag.isEmpty ? (model.isSoftKeyV3UI ? "Taipo v3" : "Taipo v2") : "Taipo \(model.modelVariantTag)") : "Taipo")))
-                    .font(.system(size: 11.5, weight: .medium, design: model.developerModeEnabled && model.showTelemetryPill ? .monospaced : .default))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 8)
-            .frame(height: 26)
-            .background(palette.pillBackground, in: Capsule())
-        }
-        .buttonStyle(.plain)
-        .allowsHitTesting(model.developerModeEnabled)
-        .accessibilityIdentifier("telemetryBadge")
-
-        if !model.status.isEmpty {
-            Text(model.status)
-                .font(.caption)
-                .foregroundStyle(.red)
-                .lineLimit(1)
-        }
-
-        if let text = model.bannerText {
-            Text(text)
-                .font(.caption)
-                .foregroundStyle(.orange)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .accessibilityIdentifier("voiceBanner")
-        }
-
-        if model.banner == .insertResult {
-            Button("插入語音結果") { model.insertResult() }
-                .font(.caption.bold())
-                .foregroundStyle(palette.accentForeground)
-                .padding(.horizontal, 8)
-                .frame(height: 26)
-                .background(palette.accentPillBackground, in: Capsule())
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("insertResult")
-        }
-
-        Spacer(minLength: 2)
-
-        Button { model.dismissKeyboard() } label: {
-            Image(systemName: "keyboard.chevron.compact.down")
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(.secondary)
-                .frame(width: 26, height: 26)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("收起鍵盤")
-
-        // Spec 037 OD17 voice trigger button (`說` / `停`, preserving `voiceKey` identifier).
-        voicePillButton
-
-        // Owner-preferred far top-right `EN / 注` switch (same pixel in idle, composing, Zhuyin, and English).
-        topRightLanguageSwitchPill
-    }
-
-    @ViewBuilder
-    private var topRightLanguageSwitchPill: some View {
-        let onEnglish = model.activePage == .english
-        let disabled = onEnglish && model.isSecureInput
-        Button {
-            if onEnglish {
-                model.switchPage(.zhuyin)
-            } else {
-                model.switchPage(.english)
-            }
-        } label: {
-            Text(onEnglish ? "注" : "EN")
-                .font(.system(size: onEnglish ? 15 : 13.5, weight: .semibold))
-                .foregroundStyle(onEnglish ? palette.zhuyinPrimary : palette.englishAccent)
-                .frame(
-                    width: GboardKeyboardMetrics.topRightLanguageSwitchWidth,
-                    height: GboardKeyboardMetrics.topRightLanguageSwitchHeight
-                )
-                .background(
-                    onEnglish ? palette.pillBackground : palette.englishLeadPillBackground,
-                    in: Capsule()
-                )
-                .overlay(
-                    Capsule().strokeBorder(
-                        onEnglish ? Color.primary.opacity(0.14) : palette.englishLeadPillBorder,
-                        lineWidth: 0.9
-                    )
-                )
-                .opacity(disabled ? 0.35 : 1)
-        }
-        .buttonStyle(.plain)
-        .disabled(disabled)
-        .accessibilityLabel(onEnglish ? "切換注音鍵盤" : "切換英文鍵盤")
-        .accessibilityIdentifier(onEnglish ? "zhuyinSwitchKey" : "englishSwitchKey")
-    }
-
-    /// Spec 051 Behavior 5: the entry to the segment-tap correction panel.
-    private var segmentEditPill: some View {
-        Button { model.beginSegmentEdit() } label: {
-            Text("改字")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(palette.accentForeground)
-                .padding(.horizontal, 12)
-                .frame(minWidth: 52, minHeight: 34)
-                .background(palette.pillBackground, in: Capsule())
-                .overlay(Capsule().strokeBorder(palette.accentForeground.opacity(0.35), lineWidth: 0.85))
-                .frame(height: GboardKeyboardMetrics.candidateBarHeight)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(CandidatePillButtonStyle())
-        .accessibilityLabel("改字")
-        .accessibilityIdentifier("segmentEditKey")
-    }
-
-    private var voicePillButton: some View {
-        let isRecording = model.recordingLive || model.banner == .recording
-        return Button { model.voiceKey() } label: {
-            HStack(spacing: 5) {
-                Image(systemName: isRecording ? "stop.fill" : "mic.fill")
-                    .font(.system(size: 14, weight: .semibold))
-                Text(isRecording ? "停" : "說")
-                    .font(.system(size: 15, weight: .semibold))
-            }
-            .foregroundStyle(isRecording ? .white : .primary)
-            .padding(.horizontal, 14)
-            .frame(
-                minWidth: isRecording
-                    ? GboardKeyboardMetrics.voiceButtonRecordingMinWidth
-                    : GboardKeyboardMetrics.voiceButtonMinWidth,
-                minHeight: GboardKeyboardMetrics.voiceButtonHeight
-            )
-            .background(isRecording ? Color.red : palette.pillBackground, in: Capsule())
-            .overlay(
-                Capsule()
-                    .strokeBorder(
-                        isRecording ? Color.white.opacity(0.22) : Color.primary.opacity(0.10),
-                        lineWidth: 0.85
-                    )
-            )
-            .contentShape(Capsule())
-        }
-        .buttonStyle(CandidatePillButtonStyle())
-        .accessibilityLabel(isRecording ? "錄音中，按停結束" : "語音輸入")
-        .accessibilityIdentifier("voiceKey")
-    }
-
-    private var statusDotColor: Color {
-        if model.isSecureInput { return .green }
-        if !model.key2TextEnabled { return .gray }
-        switch model.engineState {
-        case .ready: return .green
-        case .loading: return .orange
-        case .unloaded: return palette.accentForeground
-        case .memoryWarning, .fallback, .missingModel, .disabled: return .gray
-        }
-    }
-}
-
 // MARK: - Gboard Taiwan Daqian Zhuyin Main Board (Native UIKit Multi-Touch Rollover + Invisible Touch Resizing)
 
 private struct ZhuyinBoard: View {
@@ -655,7 +503,10 @@ private struct ZhuyinBoard: View {
                 showGlobe: showGlobe
             )
             let visualLead: KeycapVisualLead = isDynamicAutoSwap ? model.keycapVisualLead : .zhuyin
-            let keyGeometries = GboardKeyboardMetrics.zhuyinKeyGeometries(forKeyboardWidth: geo.size.width)
+            // Drawing and hit-testing read the same alignment, so touch offsets match key centers.
+            let alignment = model.zhuyinLayoutAlignment
+            let rowInset = CGFloat(alignment.rowInsetPitchFraction)
+            let keyGeometries = GboardKeyboardMetrics.zhuyinKeyGeometries(forKeyboardWidth: geo.size.width, alignment: alignment)
             let backspaceFrame = GboardKeyboardMetrics.backspaceFrame(forKeyboardWidth: geo.size.width)
 
             VStack(spacing: rowSpacing) {
@@ -675,7 +526,7 @@ private struct ZhuyinBoard: View {
                     // Row 2: 10 keys, uniform unitWidth, subtle inset (0.34× left, 0.66× right, measured 1:1 Gboard iOS)
                     HStack(spacing: 0) {
                         Spacer(minLength: 0)
-                            .frame(width: pitch * GboardKeyboardMetrics.row2LeadingPitchFraction)
+                            .frame(width: pitch * rowInset)
                         zhuyinRow(
                             KeyboardLayout.rows[1],
                             unitWidth: unitWidth,
@@ -683,14 +534,14 @@ private struct ZhuyinBoard: View {
                             animateVisualLead: isDynamicAutoSwap
                         )
                         Spacer(minLength: 0)
-                            .frame(width: pitch * GboardKeyboardMetrics.row2TrailingPitchFraction)
+                            .frame(width: pitch * (1 - rowInset))
                     }
                     .zIndex(activeRowIndex == 1 ? 50 : 1)
 
                     // Row 3: 10 keys, uniform unitWidth, QWERTY staircase (0.66× left, 0.34× right, mirror of Row 2)
                     HStack(spacing: 0) {
                         Spacer(minLength: 0)
-                            .frame(width: pitch * GboardKeyboardMetrics.row3LeadingPitchFraction)
+                            .frame(width: pitch * rowInset)
                         zhuyinRow(
                             KeyboardLayout.rows[2],
                             unitWidth: unitWidth,
@@ -698,7 +549,7 @@ private struct ZhuyinBoard: View {
                             animateVisualLead: isDynamicAutoSwap
                         )
                         Spacer(minLength: 0)
-                            .frame(width: pitch * GboardKeyboardMetrics.row3TrailingPitchFraction)
+                            .frame(width: pitch * (1 - rowInset))
                     }
                     .zIndex(activeRowIndex == 2 ? 50 : 1)
 
@@ -754,6 +605,8 @@ private struct ZhuyinBoard: View {
                         onHighlightChange: { resolved in
                             activeResolution = resolved
                         },
+                        onBackspaceSwipe: model.isTrialEnabled(.backspaceSwipeDelete)
+                            ? { words, ended in model.backspaceSwipe(words: words, ended: ended) } : nil,
                         onBackspacePressedChange: { pressed in
                             isBackspacePressed = pressed
                         }
@@ -763,7 +616,7 @@ private struct ZhuyinBoard: View {
                 .zIndex(activeResolution != nil ? 50 : 1)
 
                 // Row 5: Clean Gboard bottom utility bar (`EN / 注` lives in the top-right bar)
-                // `[?123] [，] [🌐?] [        空白        ] [。] [送出/↵]`
+                // `[?123] [，] [🌐?] [        空白        ] [。] [確認/↵]`
                 HStack(spacing: row5.spacing) {
                     FunctionalActionKey(label: "?123", fontSize: 13.5, palette: palette, height: keyHeight) {
                         flusher.flushPendingCharTouches()
@@ -778,7 +631,8 @@ private struct ZhuyinBoard: View {
                         expandLeft: false,
                         palette: palette,
                         height: keyHeight,
-                        onPopupChange: { open in activeRow5Popup = open }
+                        onPopupChange: { open in activeRow5Popup = open },
+                        onStep: { model.popupSelectionStepped() }
                     ) { char in
                         flusher.flushPendingCharTouches()
                         model.pressPunctuation(char)
@@ -800,7 +654,14 @@ private struct ZhuyinBoard: View {
                             flusher.flushPendingCharTouches()
                             model.press(.space)
                         },
-                        onGlide: { delta in model.glideCursor(by: delta) }
+                        glideHint: model.spacebarGlideHint,
+                        onPress: { model.spacebarTouchDown() },
+                        onGlideBegan: { model.beginSpacebarGlide() },
+                        onGlide: { delta in model.glideCursor(by: delta) },
+                        onGlideEnd: { model.endSpacebarGlide() },
+                        speedMode: model.glideSpeedMode,
+                        keyboardWidth: geo.size.width,
+                        usageMonitor: model.showsUsage ? model.usageMonitor : nil
                     )
                     .frame(maxWidth: .infinity)
                     .accessibilityIdentifier("spaceKey")
@@ -811,7 +672,8 @@ private struct ZhuyinBoard: View {
                         expandLeft: true,
                         palette: palette,
                         height: keyHeight,
-                        onPopupChange: { open in activeRow5Popup = open }
+                        onPopupChange: { open in activeRow5Popup = open },
+                        onStep: { model.popupSelectionStepped() }
                     ) { char in
                         flusher.flushPendingCharTouches()
                         model.pressPunctuation(char)
@@ -820,7 +682,7 @@ private struct ZhuyinBoard: View {
                     .accessibilityIdentifier("periodKey")
 
                     ReturnActionKey(
-                        isComposing: model.isComposing,
+                        title: model.returnKeyTitle(composing: model.isComposing),
                         palette: palette,
                         height: keyHeight
                     ) {
@@ -994,6 +856,8 @@ private struct EnglishBoard: View {
                         onHighlightChange: { resolved in
                             activeResolution = resolved
                         },
+                        onBackspaceSwipe: model.isTrialEnabled(.backspaceSwipeDelete)
+                            ? { words, ended in model.backspaceSwipe(words: words, ended: ended) } : nil,
                         onBackspacePressedChange: { pressed in
                             isBackspacePressed = pressed
                         },
@@ -1041,7 +905,13 @@ private struct EnglishBoard: View {
                             flusher.flushPendingCharTouches()
                             model.pressDirectSpace()
                         },
-                        onGlide: { delta in model.glideCursor(by: delta) }
+                        onPress: { model.spacebarTouchDown() },
+                        onGlideBegan: { model.beginSpacebarGlide() },
+                        onGlide: { delta in model.glideCursor(by: delta) },
+                        onGlideEnd: { model.endSpacebarGlide() },
+                        speedMode: model.glideSpeedMode,
+                        keyboardWidth: geo.size.width,
+                        usageMonitor: model.showsUsage ? model.usageMonitor : nil
                     )
                     .frame(maxWidth: .infinity)
                     .accessibilityIdentifier("spaceKey")
@@ -1058,7 +928,7 @@ private struct EnglishBoard: View {
                     .frame(width: row5.periodWidth)
                     .accessibilityIdentifier("englishPeriodKey")
 
-                    ReturnActionKey(isComposing: model.isEnglishComposing, palette: palette, height: keyHeight) {
+                    ReturnActionKey(title: model.returnKeyTitle(composing: model.isEnglishComposing), palette: palette, height: keyHeight) {
                         flusher.flushPendingCharTouches()
                         model.pressDirectReturn()
                     }
@@ -1154,7 +1024,7 @@ private struct SymbolsBoard: View {
                         height: keyHeight,
                         onPressChange: { pressed in activePopupRow = pressed ? 3 : nil }
                     ) {
-                        model.insertDirect(sym)
+                        model.insertSymbol(sym)
                     }
                 }
 
@@ -1197,11 +1067,16 @@ private struct SymbolsBoard: View {
                     palette: palette,
                     height: keyHeight,
                     onTap: { model.pressDirectSpace() },
-                    onGlide: { delta in model.glideCursor(by: delta) }
+                    onPress: { model.spacebarTouchDown() },
+                    onGlideBegan: { model.beginSpacebarGlide() },
+                    onGlide: { delta in model.glideCursor(by: delta) },
+                    onGlideEnd: { model.endSpacebarGlide() },
+                    speedMode: model.glideSpeedMode,
+                    usageMonitor: model.showsUsage ? model.usageMonitor : nil
                 )
                 .frame(maxWidth: .infinity)
 
-                ReturnActionKey(isComposing: false, palette: palette, height: keyHeight) {
+                ReturnActionKey(title: model.returnKeyTitle(composing: false), palette: palette, height: keyHeight) {
                     model.pressDirectReturn()
                 }
                 .frame(width: 64)
@@ -1223,7 +1098,7 @@ private struct SymbolsBoard: View {
                     height: keyHeight,
                     onPressChange: { pressed in activePopupRow = pressed ? rowIndex : nil }
                 ) {
-                    model.insertDirect(sym)
+                    model.insertSymbol(sym)
                 }
             }
         }
@@ -1269,7 +1144,7 @@ private struct GboardKeyStyle: ButtonStyle {
 
 /// Dual-color Zhuyin/English keycap driven by the 4-row grid's Spatial-LM touch gesture.
 /// - Static dual-color (default, zero flicker): 17.5 pt semibold white/#111827 Zhuyin lower-left;
-///   26 English letters in UPPERCASE 11.5 pt bold sky-blue (#7CC4FF / #1A6FE0) top-right;
+///   26 English letters in UPPERCASE 11.5 pt regular system blue (Spec 061 KC2) top-right;
 ///   digits/punctuation in subtle 9.5 pt muted gray.
 /// - Dynamic Scheme B English-Lead: 26 English letters swap to 17.5 pt bold sky-blue UPPERCASE
 ///   lower-left with subtle 10 pt muted gray Zhuyin top-right.
@@ -1324,13 +1199,13 @@ private struct ZhuyinKeyCap: View {
                     .padding(.leading, 3.5)
                     .padding(.bottom, 3)
 
-                Text(isEnglishLetter ? uppercaseLetter : String(key))
+                Text(isEnglishLetter ? (palette.englishSubLabel == nil ? "" : uppercaseLetter) : String(key))
                     .font(
                         isEnglishLetter
-                            ? .system(size: 11.5, weight: .bold)
+                            ? .system(size: 11.5, weight: GboardPalette.englishSubLabelWeight)
                             : .system(size: 9.5, weight: .regular, design: .rounded)
                     )
-                    .foregroundStyle(isEnglishLetter ? palette.englishAccent : palette.mutedHint)
+                    .foregroundStyle(isEnglishLetter ? (palette.englishSubLabel ?? palette.mutedHint) : palette.mutedHint)
                     .minimumScaleFactor(0.75)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
@@ -1599,8 +1474,15 @@ private struct FunctionalActionKey: View {
     }
 }
 
+/// UI/UX 設計師 P0 #2: while composing, Return confirms the composition, so it reads 「確認」, not 「送出」.
+/// Outside composition the key shows the system return glyph.
+enum ReturnKeyLabel {
+    static let composingTitle = "確認"
+}
+
 private struct ReturnActionKey: View {
-    let isComposing: Bool
+    /// Nil shows the system return glyph (`KeyboardModel.returnKeyTitle`).
+    let title: String?
     let palette: GboardPalette
     let height: CGFloat
     let action: () -> Void
@@ -1608,8 +1490,8 @@ private struct ReturnActionKey: View {
     var body: some View {
         Button(action: action) {
             Group {
-                if isComposing {
-                    Text("送出")
+                if let title {
+                    Text(title)
                         .font(.system(size: 13.5, weight: .semibold))
                         .minimumScaleFactor(0.8)
                         .lineLimit(1)
@@ -1695,19 +1577,34 @@ private struct SpacebarKey: View {
     let palette: GboardPalette
     let height: CGFloat
     let onTap: () -> Void
+    /// The glide hint: 「移動游標」, or 「選要改的字」 when the glide picks draft grains (Spec 057).
+    var glideHint = "移動游標"
+    /// Spec 060 SG1: touch-down, so the glide haptics are warm before the first step.
+    var onPress: () -> Void = {}
+    /// Spec 060 SG1: the drag crossed the glide threshold.
+    var onGlideBegan: () -> Void = {}
     let onGlide: (Int) -> Void
+    var onGlideEnd: () -> Void = {}
+    /// Spec 061 GL1: step size and edge auto-scroll (`SpacebarGlideStepper`).
+    var speedMode: SpacebarGlideSpeedMode = .defaultMode
+    /// The keyboard width for the edge band (the keyboard spans the screen in portrait); 0 = off.
+    var keyboardWidth: CGFloat = 0
+    /// Spec 063 US2: the usage line; `nil` while it is off.
+    var usageMonitor: KeyboardUsageMonitor?
 
     @State private var isPressed = false
     @State private var isGliding = false
-    @State private var lastGlideStep = 0
-
-    private let glideStepPoints: CGFloat = 14
+    @State private var stepper = SpacebarGlideStepper(mode: .defaultMode)
+    @State private var edgeTimer: Timer?
+    @State private var edgeDirection = 0
+    /// Resets on end and on a system cancel (where `onEnded` never runs), so `onGlideEnd` always fires.
+    @GestureState private var isDragActive = false
 
     var body: some View {
         HStack(spacing: 4) {
             if isGliding {
                 Image(systemName: "chevron.left").font(.system(size: 11, weight: .semibold)).foregroundStyle(palette.accentForeground)
-                Text("移動游標").font(.system(size: 13, weight: .medium)).foregroundStyle(palette.accentForeground)
+                Text(glideHint).font(.system(size: 13, weight: .medium)).foregroundStyle(palette.accentForeground)
                 Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(palette.accentForeground)
             } else {
                 Text(label)
@@ -1723,42 +1620,86 @@ private struct SpacebarKey: View {
         .frame(maxWidth: .infinity)
         .frame(height: height)
         .background(
-            isPressed ? palette.keyPressedBackground : palette.keyBackground,
+            // Spec 060 SG1: a clear accent tint while gliding.
+            isGliding ? palette.accentPillBackground : (isPressed ? palette.keyPressedBackground : palette.keyBackground),
             in: RoundedRectangle(cornerRadius: 6, style: .continuous)
         )
+        .overlay {
+            if isGliding {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(palette.accentForeground.opacity(0.45), lineWidth: 1)
+            }
+        }
+        .overlay(alignment: .bottomLeading) {
+            if let usageMonitor, !isGliding {
+                KeyboardUsageLine(monitor: usageMonitor, colorScheme: palette.colorScheme)
+            }
+        }
         .shadow(color: palette.keyShadow, radius: 0.5, x: 0, y: 1)
         .contentShape(Rectangle())
         .gesture(
-            DragGesture(minimumDistance: 0)
+            DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                .updating($isDragActive) { _, active, _ in active = true }
                 .onChanged { value in
                     if !isPressed {
                         isPressed = true
                         isGliding = false
-                        lastGlideStep = 0
+                        stepper = SpacebarGlideStepper(mode: speedMode)
+                        onPress()
                     }
-                    let dx = value.translation.width
-                    if !isGliding, abs(dx) >= glideStepPoints {
+                    let steps = stepper.update(translation: Double(value.translation.width),
+                                               time: ProcessInfo.processInfo.systemUptime)
+                    if !isGliding, stepper.isGliding {
                         isGliding = true
+                        onGlideBegan()
                     }
-                    if isGliding {
-                        let step = Int((dx / glideStepPoints).rounded(.towardZero))
-                        let delta = step - lastGlideStep
-                        if delta != 0 {
-                            lastGlideStep = step
-                            onGlide(delta)
-                        }
-                    }
+                    if steps != 0 { onGlide(steps) }
+                    updateEdgeScroll(stepper.edgeDirection(fingerX: Double(value.location.x),
+                                                           keyboardWidth: Double(keyboardWidth)))
                 }
                 .onEnded { _ in
                     let shouldTap = !isGliding
                     isPressed = false
                     isGliding = false
-                    lastGlideStep = 0
+                    stopEdgeScroll()
                     if shouldTap { onTap() }
                 }
         )
+        .onChange(of: isDragActive) { _, active in
+            if !active {
+                stopEdgeScroll()
+                onGlideEnd()
+            }
+        }
+        .onDisappear {
+            stopEdgeScroll()
+            onGlideEnd()
+        }
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel(label)
+    }
+}
+
+extension SpacebarKey {
+    /// Spec 061 GL1: while the finger rests within 20 pt of a keyboard edge, one step every 100 ms.
+    fileprivate func updateEdgeScroll(_ direction: Int) {
+        guard direction != edgeDirection else { return }
+        stopEdgeScroll()
+        guard direction != 0 else { return }
+        edgeDirection = direction
+        let glide = onGlide
+        let timer = Timer(timeInterval: SpacebarGlideStepper.edgeRepeatInterval, repeats: true) { _ in
+            glide(direction)
+        }
+        // `.common` so the timer also fires while the touch is being tracked.
+        RunLoop.main.add(timer, forMode: .common)
+        edgeTimer = timer
+    }
+
+    fileprivate func stopEdgeScroll() {
+        edgeTimer?.invalidate()
+        edgeTimer = nil
+        edgeDirection = 0
     }
 }
 
@@ -1770,6 +1711,8 @@ private struct PopupPunctuationKey: View {
     let palette: GboardPalette
     let height: CGFloat
     let onPopupChange: (Bool) -> Void
+    /// EXP-TRIAL-1P1 Behavior 11: one tick per cell crossed while sliding in the popup.
+    var onStep: () -> Void = {}
     let onSelect: (Character) -> Void
 
     @State private var isPressed = false
@@ -1842,7 +1785,9 @@ private struct PopupPunctuationKey: View {
                     if showPopup {
                         let signedDelta = expandLeft ? -value.translation.width : value.translation.width
                         let offset = Int((signedDelta / cellWidth).rounded())
-                        selectedIndex = min(max(offset, 0), alternatives.count - 1)
+                        let next = min(max(offset, 0), alternatives.count - 1)
+                        if next != selectedIndex { onStep() }
+                        selectedIndex = next
                     }
                 }
                 .onEnded { _ in
@@ -1880,7 +1825,7 @@ private struct PopupPunctuationKey: View {
 }
 
 /// Tactile press highlight for candidate pills so non-primary candidates (`index > 0`) feel crisp & responsive.
-private struct CandidatePillButtonStyle: ButtonStyle {
+struct CandidatePillButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.95 : 1.0)

@@ -1,0 +1,142 @@
+import Foundation
+
+/// What the host tells about its field at one moment. Anything may be missing, late or cut short.
+public struct HostFieldSnapshot: Equatable, Sendable {
+    public var document: UUID?
+    public var before: String?
+    public var after: String?
+    public var selected: String?
+
+    public init(document: UUID? = nil, before: String? = nil, after: String? = nil, selected: String? = nil) {
+        self.document = document
+        self.before = before
+        self.after = after
+        self.selected = selected
+    }
+}
+
+/// Spec 065: the field a draft was started in. The one place that decides whether the host still shows that
+/// field: used before every key, candidate, late result and closing of the keyboard.
+public struct HostDraftField: Equatable, Sendable {
+    public enum Match: Equatable, Sendable {
+        /// The caret is still at the end of the draft: there is evidence for it.
+        case same
+        /// Another field: the host contradicts what it told before.
+        case moved
+        /// The host tells too little. Keys stay with the draft; a late result is not written.
+        case unknown
+    }
+
+    private(set) var document: UUID?
+    /// The text before the draft, without the draft.
+    private var anchor: String
+    private var after: String
+    /// The anchor was seen again after the first key: only then can other text prove another field.
+    private var isConfirmed = false
+    /// This host counts the marked text as text before the caret (UIKit fields do not).
+    private var showsDraft = false
+    /// The host wrote or reported something since the anchor was learned. Two looks at one moment are one sight.
+    private var isNewMoment = false
+    /// Every version of this draft that was written, each once: the host may show any of them, also long after
+    /// it, when it made plain text of the marked text on its own. Gone with the draft.
+    private var written: Set<String> = []
+
+    public var hasDocument: Bool { document != nil }
+
+    /// Taken before the first key of a draft writes anything.
+    public init(_ host: HostFieldSnapshot) {
+        document = host.document
+        anchor = Self.plain(host.before)
+        after = Self.start(host.after)
+    }
+
+    /// `drafts`: what the field may show now: the draft, and the one before the last pick.
+    /// `mayBeLate`: the host may not have shown our last send or deletion yet. With the same identifier its text then
+    /// proves nothing: it can be old, and cut short on the left as well.
+    public func match(_ host: HostFieldSnapshot, drafts: [String], mayBeLate: Bool = false) -> Match {
+        if let document, let now = host.document {
+            if document != now { return .moved }
+            if mayBeLate { return .unknown }
+        }
+        let before = Self.plain(host.before), drafts = drafts.map(Self.plain).filter { !$0.isEmpty }
+        if isConfirmed, contradicts(before, drafts) { return .moved }
+        return isHere(host, before, drafts) ? .same : .unknown
+    }
+
+    /// The draft as it was just written.
+    public mutating func wrote(_ draft: String) {
+        newMoment()
+        let draft = Self.plain(draft)
+        if !draft.isEmpty { written.insert(draft) }
+    }
+
+    /// Something was written, or the host reported a change: what it tells from now on is a new sight.
+    public mutating func newMoment() { isNewMoment = true }
+
+    /// Part of the draft was sent: the text before the rest is another one now.
+    public mutating func sent() { isConfirmed = false }
+
+    /// The host shows this field: learns the text before the draft. The first key may have seen it late.
+    public mutating func observe(_ host: HostFieldSnapshot, mayBeLate: Bool = false) {
+        // While the focus moves the host has no identifier yet.
+        if document == nil { document = host.document }
+        let before = Self.plain(host.before)
+        if mayBeLate, document != nil { isConfirmed = false }
+        guard !isConfirmed, !before.isEmpty else { return }
+        defer {
+            isNewMoment = false
+            if mayBeLate, document != nil { isConfirmed = false }
+        }
+        if before == anchor {
+            isConfirmed = isNewMoment
+        } else if let draft = written.filter({ before.hasSuffix($0) }).max(by: { $0.count < $1.count }) {
+            anchor = String(before.dropLast(draft.count))
+            isConfirmed = true
+            showsDraft = true
+        } else if !written.contains(where: { $0.hasSuffix(before) }) {  // else perhaps only the end of the draft
+            anchor = before
+        }
+        after = Self.start(host.after)
+    }
+
+    /// Whether the text before the caret ends with one of `drafts` (perhaps cut short); nil when the host tells no text.
+    public static func shows(_ drafts: [String], _ host: HostFieldSnapshot) -> Bool? {
+        let before = plain(host.before)
+        guard !before.isEmpty else { return nil }
+        return drafts.map(plain).contains { !$0.isEmpty && (before.hasSuffix($0) || $0.hasSuffix(before)) }
+    }
+
+    private func isHere(_ host: HostFieldSnapshot, _ before: String, _ drafts: [String]) -> Bool {
+        guard host.selected?.isEmpty ?? true, Self.isPrefixOfOther(Self.start(host.after), after) else { return false }
+        let sameDocument = document != nil && document == host.document
+        // Without an identifier an empty text is no evidence at all.
+        if before.isEmpty { return sameDocument && anchor.isEmpty && !showsDraft }
+        // A host that does not count the marked text shows the anchor alone.
+        return (showsDraft ? drafts : drafts + [""]).contains { draft in
+            let whole = anchor + draft
+            if before == whole { return sameDocument || !anchor.isEmpty }
+            guard sameDocument else { return false }
+            // Cut short, or longer than the first time.
+            return whole.hasSuffix(before) || (!anchor.isEmpty && before.hasSuffix(whole))
+        }
+    }
+
+    private func contradicts(_ before: String, _ drafts: [String]) -> Bool {
+        guard !before.isEmpty else { return false }
+        if !anchor.isEmpty, before.hasPrefix(anchor) { return false }
+        return !written.union(drafts + [""]).contains { draft in
+            let whole = anchor + draft
+            // An older draft, a cut or longer context, or the caret inside the draft.
+            return !whole.isEmpty && (before.hasSuffix(whole) || whole.hasSuffix(before) || whole.hasPrefix(before))
+        }
+    }
+
+    private static func isPrefixOfOther(_ a: String, _ b: String) -> Bool {
+        a == b || (!a.isEmpty && !b.isEmpty && (a.hasPrefix(b) || b.hasPrefix(a)))
+    }
+
+    /// Letters and digits only: a host may change spaces, quotes and line ends on its own.
+    private static func plain(_ text: String?) -> String { letters((text ?? "").suffix(200)) }
+    private static func start(_ text: String?) -> String { letters((text ?? "").prefix(200)) }
+    private static func letters(_ text: Substring) -> String { text.lowercased().filter { $0.isLetter || $0.isNumber } }
+}

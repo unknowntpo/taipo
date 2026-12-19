@@ -20,8 +20,9 @@ Findings go to stdout as `<code>:line rule` (line 0 = the whole file; `commit` =
 file paths are never printed: <code> is `redacted-<12 hex of HMAC-SHA256(key, path)>`, the key being the
 SHA-256 of the private phrase list, so only a holder of that list can map a code back to a path
 (`--code-of PATH`). File paths go through the text rules too. Files that are not valid UTF-8 are also decoded
-as UTF-16 (LE and BE), Big5 (cp950) and Latin-1, and every decoding is scanned. A symlink fails when its target
-is absolute or leaves the tree (in --git-dir mode: `..` only at the start and never above the tree root);
+as UTF-16 (LE and BE), Big5 (cp950) and Latin-1, and every decoding is scanned. Identities (--patterns) are
+also found when they are written as character codes (hexadecimal or decimal lists, string escapes, lists of
+one-character strings) or as joined strings, in file contents, file paths and the commit message. A symlink fails when its target is absolute or leaves the tree (in --git-dir mode: `..` only at the start and never above the tree root);
 otherwise its target text is scanned like file text. A gitlink (submodule) fails. The exclude list must keep
 the three REQUIRED_EXCLUDES entries. Private phrases (--phrases) and private sentences are also matched across
 line breaks. Model, model-config, tokenizer, key and certificate files and model directories fail by name, path
@@ -34,6 +35,7 @@ Exit 0 = clean, 1 = findings, 2 = missing or unreadable input.
 Standard library only. Python 3.10+.
 """
 import argparse
+import bisect
 import hashlib
 import hmac
 import json
@@ -104,6 +106,28 @@ RULES = [
     "private-phrase", "private-asset", "binary", "message-format", "gitlink",
 ] + workflow_policy.RULES
 ALT_ENCODINGS = ("utf-16-le", "utf-16-be", "cp950", "latin-1")
+# private-identity also reads text written as character codes: escapes inside a string (\u{41}, \u0041, \U00000041,
+# \x41, &#65;, &#x41;, %41), lists of codes (0x41, U+0041, 65, also mixed), lists of one-character strings, and
+# strings next to each other or joined with `+`. It guards against a name that slips in by one of these usual
+# spellings; an encoding somebody makes up is not recognized (Spec 019 Behavior 5).
+HEX = "[0-9A-Fa-f]"
+CHAR_ESCAPE = re.compile(rf"\\u\{{({HEX}{{1,8}})\}}|\\U({HEX}{{8}})|\\[uU]({HEX}{{4}})|\\[xX]({HEX}{{2}})|%({HEX}{{2}})"
+                         rf"|&#[xX]({HEX}{{1,6}});|&#(\d{{1,7}});")
+DECIMAL_ESCAPE = 7  # its group in CHAR_ESCAPE
+# Escapes of a fixed length come first, so `\u0041b` is one code and the letter b.
+HEX_CODE = (rf"\\u\{{({HEX}{{1,8}})\}}|\\U({HEX}{{8}})|\\[uU]({HEX}{{4}})|\\[xX]({HEX}{{2}})|%({HEX}{{2}})"
+            rf"|&#[xX]({HEX}{{1,6}})|\b0[xX]({HEX}{{1,8}})|\b[uU]\+({HEX}{{4,6}})"
+            rf"|(?:\\[uU]\{{?|\b[uU]\+)({HEX}{{1,3}})(?!{HEX})")
+DECIMAL_CODE = r"(?<![\w.])(?P<decimal>\d{2,7})(?![\w.])"
+CODE_LISTS = [re.compile(r) for r in (HEX_CODE, DECIMAL_CODE, HEX_CODE + "|" + DECIMAL_CODE,
+                                      rf"""(["'])(?P<char>{CHAR_ESCAPE.pattern}|[^\\"'\s])\1""")]
+CODE_GAP = 48  # characters between two codes of one list, runs of spaces as one: `, ` up to `)!), Character(Unicode.Scalar(`
+CODE_GAP_RAW = 2000  # with the spaces, such as a comment that was taken out
+STRING = r""""(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'"""
+STRING_LITERAL = re.compile(STRING)
+STRING_JOIN = re.compile(r"[\s+\\&.()]*")  # what may stand between two strings that make one text
+# Comments neither end a list of codes nor add to it. Each view blanks the comments of one family of languages.
+COMMENTS = [re.compile(STRING + "|" + c, re.S) for c in (r"(//[^\n]*|/\*.*?\*/|<!--.*?-->)", r"(#[^\n]*)")]
 
 
 class MissingInput(Exception):
@@ -202,6 +226,40 @@ def path_code(key, rel):
     return "redacted-" + hmac.new(key, rel.encode("utf-8", "surrogateescape"), hashlib.sha256).hexdigest()[:12]
 
 
+def code_char(value):
+    """The character of a code; a space for a value that is none, so it never joins its neighbours."""
+    return chr(value) if 0x20 <= value <= 0x10FFFF and not 0xD800 <= value <= 0xDFFF else " "
+
+
+def unescape(text):
+    """The text with its character escapes read."""
+    return CHAR_ESCAPE.sub(lambda m: code_char(int(m.group(m.lastindex), 10 if m.lastindex == DECIMAL_ESCAPE else 16)), text)
+
+
+def code_text(m):
+    """The character that one match of a CODE_LISTS pattern stands for."""
+    groups = m.groupdict()
+    if groups.get("char") is not None:
+        return unescape(groups["char"])
+    if groups.get("decimal") is not None:
+        return code_char(int(groups["decimal"]))
+    return code_char(int(m.group(m.lastindex), 16))
+
+
+def codes_join(gap):
+    return len(gap) <= CODE_GAP_RAW and len(" ".join(gap.split())) <= CODE_GAP
+
+
+def code_views(text):
+    """The text, and the text without the comments of each family of languages; every position stays the same."""
+    views = [text]
+    for pattern in COMMENTS:
+        view = pattern.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)) if m.group(1) else m.group(0), text)
+        if view not in views:
+            views.append(view)
+    return views
+
+
 class Gate:
     def __init__(self, sentences, windows, identities, phrases=()):
         self.phrases = list(phrases)
@@ -227,6 +285,9 @@ class Gate:
             if rule:
                 self.hit(where, n, rule)
         self.cross_line(where, lines)
+        if "identity" in rules:
+            for n in sorted(self.encoded_identity(text)):
+                self.hit(where, n, "private-identity")
 
     def cross_line(self, where, lines):
         """Private phrases and full sentences split over several lines; reported at the line where they start."""
@@ -249,12 +310,50 @@ class Gate:
                     self.hit(where, n + 1, rule)
                     i = flat.find(needle, i + 1)
 
+    def encoded_identity(self, text):
+        """The lines where an identity written as character codes or as joined strings starts."""
+        ends = [m.start() for m in re.finditer("\n", text)]
+        found = {n for n, line in enumerate(text.splitlines(), 1)
+                 if CHAR_ESCAPE.search(line) and self.names_in(unescape(line))}
+        for view in code_views(text):
+            for token in CODE_LISTS:
+                found |= self.runs(view, ends, ((m.start(), m.end(), code_text(m)) for m in token.finditer(view)), codes_join)
+            found |= self.runs(view, ends, ((m.start(), m.end(), unescape(m.group(0)[1:-1]))
+                                            for m in STRING_LITERAL.finditer(view)), STRING_JOIN.fullmatch)
+        return found
+
+    def names_in(self, text):
+        low = text.lower()
+        return any(i in low for i in self.identities)
+
+    def runs(self, text, ends, tokens, joins):
+        """Puts tokens that belong together into one text and returns the lines where an identity starts in it."""
+        found, run, starts, last = set(), [], [], None
+
+        def close():
+            low = "".join(run)
+            for needle in self.identities:
+                i = low.find(needle)
+                while i >= 0:
+                    found.add(bisect.bisect_left(ends, starts[i]) + 1)
+                    i = low.find(needle, i + 1)
+        for start, end, part in tokens:
+            if last is not None and not joins(text[last:start]):
+                close()
+                run, starts = [], []
+            part = part.lower()
+            run.append(part)
+            starts += [start] * len(part)
+            last = end
+        close()
+        return found
+
     def path_name(self, rel):
         """The code printed for a file (never the path); the path itself goes through the text rules."""
         where = path_code(self.key, rel)
         rule = self.line_rule(rel, ("sentence", "home", "identity", "secret", "phrase"))
-        if rule:
-            self.hit(where, 0, rule)
+        if rule or self.encoded_identity(rel):
+            self.hit(where, 0, rule or "private-identity")
         return where
 
     def line_rule(self, line, rules):

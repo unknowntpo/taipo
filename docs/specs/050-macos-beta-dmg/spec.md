@@ -55,12 +55,13 @@ Supersedes: Spec 043 Behavior 12 的預設值（預設關閉 → 預設開啟）
    - 開發者模式另外顯示：目前生效引擎、Key2Text／規則引擎選擇與模型路徑、四個語音引擎的選擇與狀態及模型路徑、打字紀錄、開發版的 `install-ime.sh` 狀態。
    - 設定 App 只有一個視窗，開發者模式也不再有「即時檢視」分頁（v0.1.1-beta 移除；Spec 007 的 IME 端事件格式保留，設定 App 啟動時把 `InspectorFeed` 關掉）。
    - 隱藏只影響顯示，不改任何已存的設定值，只有一個例外：預設畫面沒有 Key2Text 開關，所以不在開發者模式時，設定 App 啟動或離開開發者模式會把已存的 Key2Text「關閉」改回開啟（`Key2TextSettings.restoreDefaultOutsideDeveloperMode`），避免使用者卡在規則引擎卻找不到開關。預設畫面打開語音時，若引擎仍是預設的 Breeze 且尚未下載，改選 Qwen3-ASR 1.7B；不在開發者模式時，設定 App 啟動或語音區出現時若語音已開、引擎是 Breeze 且尚未下載，也改選 Qwen3-ASR 1.7B（`VoiceSettings.migratedDefaultViewEngine`），避免下載按鈕被藏起來；開發者模式選的其他引擎保留。
-10. **iOS 開發者模式**：`IOSKey2TextSettings.developerModeEnabled`（App Group 鍵 `ios.developerModeEnabled`）預設關閉。Host App 頁尾 `Taipo iOS v<CFBundleShortVersionString>` 用同一個 `DeveloperModeTapCounter`。
+10. **iOS 開發者模式**：`IOSKey2TextSettings.developerModeEnabled`（App Group 鍵 `ios.developerModeEnabled`）預設關閉。首頁的「版本」列是「<版本> (<Build 號>)」，例如「1.1 (2)」；開發者模式打開時，後面多顯示建置時寫入的 git commit 短碼（沒有就不顯示）。
+   - Spec 066 起設定頁改成分類首頁，各項目的位置以 Spec 066 的對照表為準。以下是改版前的區塊。
    - 預設畫面：啟用 Taipo 鍵盤（2 步驟與「前往系統設定」）、試打體驗區、鍵盤手感與顯示、本地語音輸入（選配）；錄音中的「語音進行中」區塊永遠顯示。
    - 開發者模式另外顯示：Key2Text 開關與 Beam、內建模型大小、引擎狀態、軟鍵數、推論延遲、`phys_footprint`、隱形熱區開關與次數、握姿 dx／dy、S2 開關、手滑座標採樣沙盒、除錯紀錄、語音模型的技術細節。UI 測試 App（`TAIPO_UITEST`）視同開發者模式開啟，以保留 `s2Toggle` 與 `writeStaleState`。
    - 鍵盤候選列左側的狀態標籤在關閉時只顯示「Taipo」（密碼欄顯示「密碼安全」），點擊無作用；開啟時才可點開 `ms / MB / B / 軟` 數字。
 
-11. **iOS 試打區的 AI 手滑容錯開關**（2026-12-12 Owner 回報：要點 5 次進開發者模式才能比較 softKeyMix 開／關，太麻煩）：Key2Text v3 軟鍵模型（`isSoftKeyV3UI`）且 Key2Text 開啟時，「試打體驗區」在字數／清除列下方、「推薦試打範例」上方顯示 `Toggle("AI 手滑容錯")`（`accessibilityIdentifier("tryoutSoftKeyMixToggle")`），下方一行註解「開啟＝手滑按歪隔壁鍵自動救回；關閉＝純單鍵模式（可立即比較手感）」。開關寫入 `IOSKey2TextSettings.softKeyMixEnabled`（預設仍是開啟），鍵盤以按鍵觸發的設定重讀（最多 0.35 秒一次）立即套用。開發者模式不再有第二個同名開關，只顯示唯讀狀態（`softKeyMixStatus`）。
+11. **iOS 試打區的 AI 手滑容錯開關**（Spec 066 起移到「手滑修正」，名稱是「自動救回按歪的鍵」，沒有軟鍵模型或 Key2Text 關閉時停用；儲存方式不變）（2026-12-12 Owner 回報：要點 5 次進開發者模式才能比較 softKeyMix 開／關，太麻煩）：Key2Text v3 軟鍵模型（`isSoftKeyV3UI`）且 Key2Text 開啟時，「試打體驗區」在字數／清除列下方、「推薦試打範例」上方顯示 `Toggle("AI 手滑容錯")`（`accessibilityIdentifier("tryoutSoftKeyMixToggle")`），下方一行註解「開啟＝手滑按歪隔壁鍵自動救回；關閉＝純單鍵模式（可立即比較手感）」。開關寫入 `IOSKey2TextSettings.softKeyMixEnabled`（預設仍是開啟），鍵盤以按鍵觸發的設定重讀（最多 0.35 秒一次）立即套用。開發者模式不再有第二個同名開關，只顯示唯讀狀態（`softKeyMixStatus`）。
 12. **一鍵下載 Qwen3-ASR 1.7B 語音模型**（v0.1.1-beta，2026-12-14；外部 v0.1.0-beta 使用者回報打開語音後只看到「尚未安裝本地語音模型」，沒有下載按鈕也沒有說明）：
    - `QwenModelManifest.qwen1p7B` 固定 `moona3k/mlx-qwen3-asr-1.7b-4bit` 的 commit `b2315a2537123353af98e37fc93eae078f1b7cf3`，6 個檔案（`config.json`、`merges.txt`、`quantization_config.json`、`tokenizer_config.json`、`vocab.json`、`weights.safetensors`，共 1,314,144,182 bytes）各有位元組數與 SHA-256。網址用 `resolve/<commit>/`，不用會變動的 `resolve/main/`。
    - `QwenModelInstaller.download` 依序下載到同一個 models 資料夾下的 `.moona3k-mlx-qwen3-asr-1.7b-4bit.downloading/<name>.part`，每個檔案先比大小再算串流 SHA-256，通過才改名。6 個都通過後用一次 `replaceItemAt`（或 `moveItem`）換上 `VoiceSettings.qwen1p7BModelDirectory`。任何失敗或取消都刪掉暫存資料夾，原本的模型資料夾不變。

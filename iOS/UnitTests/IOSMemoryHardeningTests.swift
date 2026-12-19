@@ -175,6 +175,8 @@ final class IOSMemoryHardeningTests: XCTestCase {
         settings.developerModeEnabled = false
 
         let engine = IOSKey2TextEngine(settings: settings)
+        XCTAssertEqual(engine.telemetryWriteCountForTesting, 0, "silent until a normal field is confirmed")
+        engine.setSecureInputActive(false)
         let writesAfterInit = engine.telemetryWriteCountForTesting
         XCTAssertEqual(writesAfterInit, 1, "initial state transition writes once")
 
@@ -253,11 +255,31 @@ final class IOSMemoryHardeningTests: XCTestCase {
 
     func testHostAppInfoPlistSolutionBAudioOnlyAndVersion1p0() {
         let info = Bundle.main.infoDictionary ?? [:]
-        XCTAssertEqual(info["CFBundleShortVersionString"] as? String, "1.0.0")
+        XCTAssertEqual(info["CFBundleShortVersionString"] as? String, "1.1")
         let modes = info["UIBackgroundModes"] as? [String] ?? []
         XCTAssertEqual(modes, ["audio"], "Solution B requires UIBackgroundModes = [audio] ONLY, found: \(modes)")
         // Zero PiP code shipped in Taipo.app (Item #170 Pure S2 standby needs only `audio`).
         XCTAssertNil(NSClassFromString("Taipo.VoicePiPManager"), "VoicePiPManager must not exist in shipping Taipo.app")
+    }
+
+    /// The app and the keyboard inside it carry the same version and build number.
+    func testKeyboardExtensionVersionMatchesHostApp() throws {
+        let app = Bundle.main.infoDictionary ?? [:]
+        let url = try XCTUnwrap(Bundle.main.builtInPlugInsURL).appendingPathComponent("TaipoKeyboard.appex")
+        let keyboard = try XCTUnwrap(Bundle(url: url)?.infoDictionary)
+        for key in ["CFBundleShortVersionString", "CFBundleVersion"] {
+            XCTAssertEqual(try XCTUnwrap(app[key] as? String), keyboard[key] as? String, key)
+        }
+    }
+
+    func testVersionText() {
+        var info: [String: Any] = ["CFBundleShortVersionString": "1.1", "CFBundleVersion": "2", "TaipoGitCommit": "3e502ec"]
+        XCTAssertEqual(AppModel.versionText(info: info, developerMode: false), "1.1 (2)")
+        XCTAssertEqual(AppModel.versionText(info: info, developerMode: true), "1.1 (2) · 3e502ec")
+        for missing in ["", "$(TAIPO_GIT_COMMIT)", "/Users/x"] {
+            info["TaipoGitCommit"] = missing
+            XCTAssertEqual(AppModel.versionText(info: info, developerMode: true), "1.1 (2)")
+        }
     }
 
     func testPrivacyManifestsPresentAndValidInHostAppAndKeyboardExtension() throws {

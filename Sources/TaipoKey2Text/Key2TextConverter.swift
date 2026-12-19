@@ -262,7 +262,7 @@ public struct Key2TextConverter {
         return out.isEmpty ? nil : out
     }
 
-    static func isCJKCharacter(_ ch: Character) -> Bool {
+    public static func isCJKCharacter(_ ch: Character) -> Bool {
         ch.unicodeScalars.contains { scalar in
             switch scalar.value {
             case 0x3000...0x303F, 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF, 0xFF00...0xFFEF, 0x20000...0x2FA1F: true
@@ -357,6 +357,110 @@ public struct Key2TextConverter {
             guard !suffix.isEmpty, !suffix.contains("\u{FFFD}") else { return nil }
             return Key2TextPrefixedSentence(prefix: forcedPrefixText, suffix: suffix)
         }
+    }
+
+    // MARK: - Spec 062: prefix-forced re-decoding with Beam=1 or Beam=2
+
+    /// Spec 062: true when `softKeys` survive alignment for `keys` (the model receives the
+    /// soft-key mix), false when `encodeKeysAndSoftKeys` would silently fall back to one-hot keys.
+    public func softKeysAlign(keys: String, softKeys: [Key2TextSoftKey]) -> Bool {
+        guard network.supportsSoftKeyMix, let result = try? encodeKeysAndSoftKeys(keys, softKeys: softKeys) else { return false }
+        return result.encodedSoftKeys != nil
+    }
+
+    /// Spec 062 Behavior 4: the encoder runs once on the full `keys` (with `softKeys`), the first
+    /// decoder steps are forced to `forcedPrefixText`'s output ids, and Key2Text continues freely to
+    /// `<eos>`. `beamSize == 1` is the Spec 051 greedy continuation; `beamSize == 2` runs the sequential
+    /// beam loop seeded with the forced prefix. Every returned text starts with `forcedPrefixText`.
+    /// `nil` when the prefix cannot be encoded (out-of-vocabulary piece, round-trip mismatch, too long)
+    /// or no beam adds a valid suffix.
+    public func decodeWithForcedPrefix(
+        keys: String,
+        softKeys: [Key2TextSoftKey]? = nil,
+        forcedPrefixText: String,
+        beamSize: Int = 1,
+        lengthPenaltyAlpha: Double = Key2TextBeamOptions().lengthPenaltyAlpha,
+        shouldCancel: () -> Bool = { false }
+    ) throws -> Key2TextForcedPrefixResult? {
+        let startNs = DispatchTime.now().uptimeNanoseconds
+        return try autoreleasepool {
+            guard !keys.isEmpty, let prefixIDs = encodeForcedPrefix(forcedPrefixText) else { return nil }
+            let suffixIDs: [[Int]]
+            if beamSize <= 1 {
+                suffixIDs = [try decodeContinuationIDs(keys, softKeys: softKeys, forcedPrefixIDs: prefixIDs,
+                                                       shouldCancel: shouldCancel)]
+            } else {
+                suffixIDs = try decodeForcedPrefixBeam(keys, softKeys: softKeys, forcedPrefixIDs: prefixIDs,
+                                                       beamSize: min(beamSize, 4), alpha: lengthPenaltyAlpha,
+                                                       shouldCancel: shouldCancel)
+            }
+            var suffixes: [String] = []
+            for ids in suffixIDs {
+                let suffix = Self.forcedSuffix(prefix: forcedPrefixText, raw: decoder.decode(ids), keys: keys)
+                guard !suffix.trimmingCharacters(in: .whitespaces).isEmpty, !suffix.contains("\u{FFFD}"),
+                      !suffixes.contains(suffix) else { continue }
+                suffixes.append(suffix)
+            }
+            guard !suffixes.isEmpty else { return nil }
+            let elapsed = Double(DispatchTime.now().uptimeNanoseconds - startNs) / 1_000_000
+            return Key2TextForcedPrefixResult(prefix: forcedPrefixText, prefixTokenIDs: prefixIDs,
+                                              suffixes: suffixes, elapsedMs: elapsed)
+        }
+    }
+
+    /// Spec 062 SP7: the continuation after `prefix`, with the spaces of the whole sentence kept.
+    /// Spaces are restored on `prefix + raw` (the keys are the whole sentence's keys), then the
+    /// prefix is cut off. A space between the prefix and the suffix stays as one leading space
+    /// (`taipo` + ` 一下`), unless it sits between two CJK characters (Item #188).
+    static func forcedSuffix(prefix: String, raw: String, keys: String) -> String {
+        let full = Key2TextOutputFilter.collapseInterCJKSpaces(
+            Key2TextOutputFilter.restoreASCIISpaces(prefix + raw, keys: keys))
+        var suffix: Substring
+        if full.hasPrefix(prefix) {
+            suffix = full.dropFirst(prefix.count)
+        } else {
+            suffix = Substring(Key2TextOutputFilter.restoreASCIISpaces(raw, keys: keys))
+        }
+        while let last = suffix.last, last.isWhitespace { suffix.removeLast() }
+        let lead = suffix.prefix(while: \.isWhitespace)
+        let body = suffix.dropFirst(lead.count)
+        guard !body.isEmpty else { return "" }
+        // A leading space after a prefix that already ends with a space, or after a CJK character
+        // in front of a CJK character, is dropped.
+        let keepSpace = !lead.isEmpty && !(prefix.last?.isWhitespace ?? true)
+            && !(prefix.last.map(isCJKCharacter) == true && body.first.map(isCJKCharacter) == true)
+        return (keepSpace ? " " : "") + body
+    }
+
+    /// Spec 062: one batch=1 pass is fed `<bos>, f[0] … f[N-2]` at positions `0..<N`
+    /// (outputs discarded), then the sequential beam loop starts at position `N` from that pass with
+    /// the hypothesis seeded as `tokens = forcedPrefixIDs` (so its first input is `f[N-1]`). The
+    /// length penalty therefore counts the N prefix tokens too; that is the same for all hypotheses.
+    /// Returns the generated ids after the prefix, best first.
+    func decodeForcedPrefixBeam(
+        _ keys: String,
+        softKeys: [Key2TextSoftKey]?,
+        forcedPrefixIDs: [Int],
+        beamSize: Int,
+        alpha: Double,
+        shouldCancel: () -> Bool
+    ) throws -> [[Int]] {
+        let config = network.config
+        guard !forcedPrefixIDs.isEmpty, forcedPrefixIDs.count < config.cacheLen - 1 else { return [] }
+        let (keyIDs, alignedSoftKeys) = try encodeKeysAndSoftKeys(keys, softKeys: softKeys)
+        if shouldCancel() { throw Key2TextError.cancelled }
+        var pass = try cachedPrefixPass(keyIDs: keyIDs, softKeys: alignedSoftKeys)
+        var token = Key2TextTokens.bos
+        for position in 0 ..< forcedPrefixIDs.count {
+            if shouldCancel() { throw Key2TextError.cancelled }
+            _ = try pass.next(token: token, position: position)
+            token = forcedPrefixIDs[position]
+        }
+        let beams = try runSequentialBeam(
+            initial: BeamHypothesis(tokens: forcedPrefixIDs, sumLogProb: 0, state: pass),
+            startPosition: forcedPrefixIDs.count,
+            config: config, beamSize: beamSize, alpha: alpha, shouldCancel: shouldCancel)
+        return beams.map { Array($0.ids.dropFirst(forcedPrefixIDs.count)) }
     }
 
     /// Spec 046 Behavior 4 & FB3: pure-Swift Beam search (`beamSize` 1...4) with length normalization,
@@ -534,13 +638,25 @@ public struct Key2TextConverter {
     ) throws -> [(ids: [Int], score: Double)] {
         if shouldCancel() { throw Key2TextError.cancelled }
         let initialPass = try network.start(keyIDs: keyIDs, softKeys: softKeys)
-        var active: [BeamHypothesis<any Key2TextDecoding>] = [
-            BeamHypothesis(tokens: [], sumLogProb: 0.0, state: initialPass)
-        ]
+        return try runSequentialBeam(
+            initial: BeamHypothesis(tokens: [], sumLogProb: 0.0, state: initialPass),
+            startPosition: 0, config: config, beamSize: beamSize, alpha: alpha, shouldCancel: shouldCancel)
+    }
+
+    /// The sequential batch=1 beam loop from `startPosition`; `initial.lastToken` is the first input.
+    private func runSequentialBeam(
+        initial: BeamHypothesis<any Key2TextDecoding>,
+        startPosition: Int,
+        config: Key2TextConfig,
+        beamSize: Int,
+        alpha: Double,
+        shouldCancel: () -> Bool
+    ) throws -> [(ids: [Int], score: Double)] {
+        var active: [BeamHypothesis<any Key2TextDecoding>] = [initial]
         var completed: [FinishedBeam] = []
         completed.reserveCapacity(beamSize * 2)
 
-        for position in 0 ..< config.cacheLen {
+        for position in startPosition ..< config.cacheLen {
             if shouldCancel() { throw Key2TextError.cancelled }
             guard !active.isEmpty else { break }
 
@@ -1291,6 +1407,29 @@ public struct Key2TextPrefixedSentence: Equatable, Sendable {
     public init(prefix: String, suffix: String) {
         self.prefix = prefix
         self.suffix = suffix
+    }
+}
+
+/// Spec 062: prefix-forced decode output. Each sentence is `prefix + suffixes[i]` (best first).
+public struct Key2TextForcedPrefixResult: Equatable, Sendable {
+    public let prefix: String
+    /// The forced output token ids, in the order they were fed after `<bos>`.
+    public let prefixTokenIDs: [Int]
+    /// Distinct non-empty suffixes, best first (one for Beam=1, up to `beamSize` for Beam=2).
+    public let suffixes: [String]
+    /// Wall time of the whole call, prefix encoding and encoder pass included (milliseconds).
+    public let elapsedMs: Double
+
+    public var suffix: String { suffixes[0] }
+    /// Best full sentence; always starts with `prefix`.
+    public var text: String { prefix + suffixes[0] }
+    public var texts: [String] { suffixes.map { prefix + $0 } }
+
+    public init(prefix: String, prefixTokenIDs: [Int], suffixes: [String], elapsedMs: Double) {
+        self.prefix = prefix
+        self.prefixTokenIDs = prefixTokenIDs
+        self.suffixes = suffixes
+        self.elapsedMs = elapsedMs
     }
 }
 

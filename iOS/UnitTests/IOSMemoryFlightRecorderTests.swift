@@ -26,6 +26,7 @@ final class IOSMemoryFlightRecorderTests: XCTestCase {
         let recorder = IOSMemoryFlightRecorder(fileURL: url, isEnabled: { enabled }, sampler: sampler,
                                                pid: pid, now: { 1_765_545_304 })
         recorder.activate { (true, 2) }
+        recorder.setSecureInputActive(false)   // Spec 058 SB27: the keyboard confirms a normal field first
         return (recorder, url)
     }
 
@@ -54,6 +55,7 @@ final class IOSMemoryFlightRecorderTests: XCTestCase {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let url = dir.appendingPathComponent(IOSMemoryFlightRecorder.fileName)
         let hostApp = IOSMemoryFlightRecorder(fileURL: url, isEnabled: { true }, sampler: { Self.fixed })
+        hostApp.setSecureInputActive(false)   // only `activate` is missing
         hostApp.record(.appear)
         hostApp.decodeDidFinish()
         XCTAssertEqual(hostApp.writeCount, 0)
@@ -104,6 +106,7 @@ final class IOSMemoryFlightRecorderTests: XCTestCase {
         let second = IOSMemoryFlightRecorder(fileURL: url, isEnabled: { true }, sampler: { Self.fixed },
                                              pid: 200, now: { 1_765_545_400 })
         second.activate { (false, 1) }
+        second.setSecureInputActive(false)
         second.viewControllerDidInit()
         let entries = second.entries()
         XCTAssertEqual(entries.map(\.pid), [100, 100, 200])
@@ -130,6 +133,41 @@ final class IOSMemoryFlightRecorderTests: XCTestCase {
         let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .:/()-_,·\n")
         XCTAssertTrue(report.unicodeScalars.allSatisfy(allowed.contains), report)
         XCTAssertFalse(report.contains("com."), "no bundle IDs")
+    }
+
+    /// Spec 063 US4: the next keyboard process shows the last reading of the one before it, and
+    /// whether that one recorded closing its keyboard.
+    func testUS4_previousProcessEndedWhileOpenIsReported() throws {
+        let (old, _) = try makeRecorder(enabled: true, pid: 100)
+        old.record(.appear)
+        old.record(.disappear)
+        old.record(.appear)
+        for _ in 0..<5 { old.decodeDidFinish() }
+        old.record(.memoryWarning)
+        var summary = IOSMemoryFlightSummary(old.entries())
+        XCTAssertNil(summary.previousEnd, "the only process may still be alive")
+
+        let (new, _) = try makeRecorder(enabled: true, pid: 200, folder: false)
+        new.record(.appear)
+        summary = IOSMemoryFlightSummary(new.entries())
+        XCTAssertEqual(summary.previousEnd?.pid, 100)
+        XCTAssertEqual(summary.previousEnd?.event, .memoryWarning)
+        XCTAssertEqual(summary.previousEnd?.snapshot.physFootprintMB, 50)
+        XCTAssertTrue(summary.previousHasNoCloseRow)
+        let report = IOSMemoryFlightSummary.report(new.entries(), build: "2")
+        XCTAssertTrue(report.contains("previous process: no close row (abnormal end, or closed in a password field)"), report)
+        XCTAssertTrue(report.contains("previousLast: phys 50.0 MB"), report)
+    }
+
+    func testUS4_previousProcessClosedNormally() throws {
+        let (old, _) = try makeRecorder(enabled: true, pid: 100)
+        for event in [IOSMemoryEvent.appear, .decodeDone, .disappear, .modelUnload, .vcDeinit] { old.record(event) }
+        let (new, _) = try makeRecorder(enabled: true, pid: 200, folder: false)
+        new.record(.vcInit)
+        let summary = IOSMemoryFlightSummary(new.entries())
+        XCTAssertEqual(summary.previousEnd?.event, .vcDeinit)
+        XCTAssertFalse(summary.previousHasNoCloseRow)
+        XCTAssertTrue(IOSMemoryFlightSummary.report(new.entries(), build: "2").contains("previous process: closed normally"))
     }
 
     func testMF7_corruptLinesAreSkipped() throws {

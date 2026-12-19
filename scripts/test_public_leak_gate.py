@@ -176,6 +176,102 @@ class GateCase(unittest.TestCase):
             self.assertNotIn(t.lower(), (out + err).lower())
 
 
+class EncodedIdentityTests(GateCase):
+    """A name in the leak patterns is found as plain text in any case and written as character codes."""
+    NAME = "Zorvik"  # made up
+
+    def gate(self, text, name="Tests/a.swift"):
+        return run_gate({name: text}, patterns=PATTERNS + self.NAME.lower() + "\n")
+
+    def test_plain_and_encoded_names_fail(self):
+        n = self.NAME
+        hexes = [f"0x{ord(c):02X}" for c in n]
+        cases = {
+            "plain": f"// {n}",
+            "upper": n.upper(),
+            "hex-array": "let a = [" + ", ".join(hexes) + "]",
+            "hex-lower": "[" + ",".join(h.lower() for h in hexes) + "]",
+            "long-hex": " ".join(f"0x{ord(c):08x}" for c in n),
+            "scalars": " + ".join(f"String(Character(Unicode.Scalar({h})!))" for h in hexes),
+            "u-plus": " ".join(f"U+{ord(c):04X}" for c in n),
+            "decimal": "bytes([" + ", ".join(str(ord(c)) for c in n) + "])",
+            "swift-escapes": '"' + "".join(f"\\u{{{ord(c):x}}}" for c in n) + '"',
+            "padded-swift-escapes": '"' + "".join(f"\\u{{{ord(c):04X}}}" for c in n) + '"',
+            "separate-escapes": ", ".join(f'"\\u{{{ord(c):X}}}"' for c in n),
+            "json-escapes": '"' + "".join(f"\\u{ord(c):04x}" for c in n) + '"',
+            "byte-escapes": '"' + "".join(f"\\x{ord(c):02x}" for c in n) + '"',
+            "html-hex": "".join(f"&#x{ord(c):x};" for c in n),
+            "html-decimal": "".join(f"&#{ord(c)};" for c in n),
+            "percent": "".join(f"%{ord(c):02X}" for c in n),
+            "partly-escaped": f'"\\u{{{ord(n[0]):x}}}{n[1:]}"',
+            "letters": "[" + ", ".join(f'"{c}"' for c in n) + "].joined()",
+            "joined-letters": " + ".join(f"'{c}'" for c in n),
+        }
+        for name, line in cases.items():
+            with self.subTest(form=name):
+                r = self.gate("first line\n" + line + "\n")
+                self.assertFinding(r, "Tests/a.swift:2 private-identity")
+                self.assertNotPrinted(r, n, n.lower())
+
+    def test_codes_over_several_lines_are_reported_where_they_start(self):
+        r = self.gate("let a = [\n" + "".join(f"    0x{ord(c):x},  // {i}\n" for i, c in enumerate(self.NAME)) + "]\n")
+        self.assertFinding(r, "Tests/a.swift:2 private-identity")
+
+    def test_paths_and_the_commit_message_are_read_too(self):
+        percent = "".join(f"%{ord(c):02X}" for c in self.NAME)
+        for path in (f"docs/{self.NAME}.md", f"docs/{percent}.md", f"docs/{percent.lower()}/a.md"):
+            with self.subTest(path=path):
+                self.assertFinding(self.gate("x\n", name=path), f"{path}:0 private-identity")
+        codes = ", ".join(f"0x{ord(c):x}" for c in self.NAME)
+        for text in (self.NAME, percent, codes):
+            with self.subTest(message=text):
+                r = run_gate({"a.txt": "x\n"}, message=f"Sync\n\n{text}\n", patterns=PATTERNS + self.NAME.lower() + "\n")
+                self.assertRegex(r[1], r"(?m)^commit:\d+ private-identity$")
+
+    def test_usual_ways_to_split_a_name_fail(self):
+        cases = {
+            "mixed-bases": "[90, 0x6f, 114, 118, 105, 107]",
+            "line-comment": "[90, // 10\n111,114,118,105,107]",
+            "block-comment": "[90, /* 10, 0x0a */ 111,114,118,105,107]",
+            "hash-comment": "[90,  # 10 of them\n 111, 114, 118, 105, 107]",
+            "long-comment": "[90, // " + "a long remark 10 " * 12 + "\n111,114,118,105,107]",
+            "mixed-bases-and-comments": "[0x5A, // 1\n111, // 2\n0x72, // 3\n118, 105, 107]",
+            "comment-after-a-string-with-slashes": "f(\"https://example.org\", [90, // 10\n111,114,118,105,107])",
+            "joined-strings": '"Zor" + "vik"',
+            "adjacent-strings": '"Zor" "vik"',
+            "strings-on-two-lines": '"Zor"\n    + "vik"',
+            "three-strings": "'Z' + 'orv' + 'ik'",
+            "joined-strings-with-a-comment": '"Zor" + // first half\n    "vik"',
+            "joined-strings-with-an-escape": r'"\u{5A}or" + "vik"',
+        }
+        for name, text in cases.items():
+            with self.subTest(form=name):
+                self.assertFinding(self.gate("first line\n" + text + "\n"), "Tests/a.swift:2 private-identity")
+
+    def test_an_escape_of_fixed_length_takes_no_letter_after_it(self):
+        # `A`, `b` and `c` are hexadecimal digits too.
+        for text in (r'"\u005Aabc"', r'"\x5Aabc"', r'"\U0000005Aabc"', "%5Aabc", r'"Z\u0061bc"', r'["\u005A", "a", "b", "c"]'):
+            with self.subTest(text=text):
+                r = run_gate({"a.json": f"first line\n{text}\n"}, patterns=PATTERNS + "zabc\n")
+                self.assertFinding(r, "a.json:2 private-identity")
+
+    def test_other_codes_pass(self):
+        codes = [ord(c) for c in self.NAME]
+        cases = {
+            "another-name": "[" + ", ".join(hex(c + 1) for c in codes) + "]",
+            "one-code-missing": "[" + ", ".join(hex(c) for c in codes[:-1]) + "]",
+            "another-code-between": "[" + ", ".join(hex(c) for c in codes[:3] + [0x1F600] + codes[3:]) + "]",
+            "no-character": "0x110000, 0xD800, 0x7, 9999999 \\u{110000} &#9999999;",
+            "far-apart": ("\n" + "." * 80 + "\n").join(hex(c) for c in codes),
+            "strings-of-a-list": '["Zor", "vik"]',
+            "strings-with-words-between": '"Zor" and then "vik"',
+            "mixed-bases-of-another-name": "[90, 0x6f, 114, 118, 105, 108]",
+        }
+        for name, text in cases.items():
+            with self.subTest(form=name):
+                self.assertClean(self.gate(text + "\n"))
+
+
 class RequiredExcludeTests(GateCase):
     """G26: the gate fails closed when the exclude list drops one of the three required entries."""
 

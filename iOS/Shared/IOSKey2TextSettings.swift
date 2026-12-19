@@ -39,30 +39,43 @@ public enum IOSKey2TextEngineState: String, Sendable, Equatable {
     }
 }
 
-/// Bundled iOS Key2Text model variant (iOS 1.0.0 ships `v4` exclusively; legacy `v3.1` removed).
+/// Bundled iOS Key2Text model variant (`v4` folder; iOS 1.0.1 ships Key2Text v4.2 in it).
 public enum IOSKey2TextModelVariant: String, CaseIterable, Equatable, Sendable {
     case v4 = "v4"
+    /// Temporary TestFlight experiment: Key2Text v5, bundled only when the archive is built with
+    /// `TAIPO_BUNDLE_V5_EXP=1`. Default builds have no `key2text-v5` folder, so it never resolves.
+    case v5 = "v5"
 
     /// Folder inside `TaipoKey2TextCoreML.framework`.
     public var bundledFolderName: String {
         switch self {
         case .v4: return "key2text-v4"
+        case .v5: return "key2text-v5"
         }
     }
 
-    /// Short tag for the Developer Mode pill.
-    public var displayTag: String { rawValue }
+    /// Short tag for the Developer Mode pill and Touch Profiling reports. iOS 1.0.1 bundles
+    /// Key2Text v4.2 (the `ios` domain token) in the `key2text-v4` folder; `rawValue` stays `v4`
+    /// because the stored setting, folder name and telemetry code depend on it.
+    public var displayTag: String {
+        switch self {
+        case .v4: return "v4.2"
+        case .v5: return "v5"
+        }
+    }
 
     /// Numeric telemetry code (IV29: codes only): 4 for v4; 0 means no model loaded.
     public var telemetryCode: Int {
         switch self {
         case .v4: return 4
+        case .v5: return 5
         }
     }
 
     public init?(telemetryCode: Int) {
         switch telemetryCode {
         case 4: self = .v4
+        case 5: self = .v5
         default: return nil
         }
     }
@@ -126,6 +139,72 @@ public enum IOSKeycapLegendMode: String, CaseIterable, Equatable, Sendable {
         switch self {
         case .staticDualColor: return "靜態雙色高對比（零閃爍，推薦）"
         case .dynamicAutoSwap: return "動態放大英文（自動切換主角）"
+        }
+    }
+}
+
+/// Temporary experiment (TestFlight 1.0.1): color of the small English letter on Zhuyin keycaps.
+public enum IOSEnglishLegendStyle: String, CaseIterable, Equatable, Sendable {
+    /// Spec 061 KC2 (default): system blue at regular weight, no shadow (`KeyboardColorTokens.englishBlue`);
+    /// Increased Contrast switches to a value ≥ 4.5:1 on the keycap.
+    case systemBlue = "system_blue"
+    /// Neutral gray: white 56 % on dark, `#4B5563` 68 % on light.
+    case neutralGray = "neutral_gray"
+    /// Fainter gray for testers who want the Zhuyin symbol to dominate.
+    case faintGray = "faint_gray"
+    /// No English letter on Zhuyin keycaps.
+    case zhuyinOnly = "zhuyin_only"
+    /// The iOS 1.0.0 sky blue (`#7CC4FF` dark / `#1A6FE0` light).
+    case originalBlue = "original_blue"
+
+    public static let `default`: IOSEnglishLegendStyle = .systemBlue
+
+    public var displayTitle: String {
+        switch self {
+        case .systemBlue: return "系統藍（預設）"
+        case .neutralGray: return "中性灰"
+        case .faintGray: return "極淡灰"
+        case .zhuyinOnly: return "純注音"
+        case .originalBlue: return "原版藍"
+        }
+    }
+
+    /// Opacity of the gray legend: white on dark, `#4B5563` on light. Increased Contrast
+    /// (`colorSchemeContrast == .increased`) deepens it. `nil` for `zhuyinOnly` (hidden) and the
+    /// blue styles (not gray).
+    public func grayOpacity(dark: Bool, increasedContrast: Bool) -> Double? {
+        switch self {
+        case .neutralGray:
+            return dark ? (increasedContrast ? 0.80 : 0.56) : (increasedContrast ? 0.92 : 0.68)
+        case .faintGray:
+            return dark ? (increasedContrast ? 0.60 : 0.38) : (increasedContrast ? 0.75 : 0.45)
+        case .systemBlue, .zhuyinOnly, .originalBlue:
+            return nil
+        }
+    }
+
+    public var showsEnglishLetter: Bool { self != .zhuyinOnly }
+}
+
+/// Temporary experiment (TestFlight 1.0.1): how Zhuyin Rows 2 and 3 sit under Row 1.
+public enum IOSZhuyinLayoutAlignment: String, CaseIterable, Equatable, Sendable {
+    /// Rows 2 and 3 inset by half a column pitch, as Apple's Zhuyin keyboard draws them.
+    case standard
+    /// Every row starts at column 0, so each Dachen column (ㄅㄆㄇㄈ …) is one straight line.
+    case grid
+
+    public var displayTitle: String {
+        switch self {
+        case .standard: return "標準錯位"
+        case .grid: return "Grid 對齊直列"
+        }
+    }
+
+    /// Leading inset of Rows 2 and 3, in column pitches.
+    public var rowInsetPitchFraction: Double {
+        switch self {
+        case .standard: return GboardZhuyinGeometry.row2LeadingPitchFraction
+        case .grid: return 0
         }
     }
 }
@@ -223,12 +302,23 @@ public final class IOSKey2TextSettings {
         /// Crisp `.rigid` homing bump + bottom ridge on F (ㄑ) / J (ㄨ) (defaults to `true`).
         public static let homingHapticsEnabled = "ios.keyboard.homingHapticsEnabled"
         public static let keycapLegendMode = "ios.keyboard.keycapLegendMode"
+        public static let englishLegendStyle = "ios.keyboard.englishLegendStyle"
+        public static let zhuyinLayoutAlignment = "ios.keyboard.zhuyinLayoutAlignment"
+        /// Spec 061 GL1–GL4: spacebar glide developer trial flags.
+        public static let glideSpeedMode = "ios.keyboard.glide.speedMode"
+        public static let glideHapticStyle = "ios.keyboard.glide.hapticStyle"
+        public static let glideHapticCooldown = "ios.keyboard.glide.hapticCooldown"
+        public static let composingGlideBehavior = "ios.keyboard.glide.composingBehavior"
+        /// Retired by Spec 059 PL1 (the rule-based border rewrite is gone): never read, removed by a reset.
         public static let invisibleTouchEnabled = "ios.keyboard.invisibleTouchEnabled"
-        /// Strictly numeric counter of invisible touch-target rescues (Spec 037 IV29: zero text/keys).
         public static let invisibleTouchRescueCount = "ios.keyboard.invisibleTouchRescueCount"
         /// Tier 1 two-thumb EWMA grip-offset calibration toggle (defaults to `true`).
         public static let gripCalibrationEnabled = "ios.keyboard.gripCalibrationEnabled"
-        /// Strictly numeric Tier 1 two-thumb grip-offset snapshot (4 Doubles + 2 Ints, zero text).
+        /// Spec 058 SB32: the two-zone snapshot and the reset generation it was written under, as ONE JSON value
+        /// (`{"generation", "snapshot"}`; 4 Doubles + 2 Ints, zero text). One `set` writes it whole.
+        public static let gripCalibrationRecord = "ios.keyboard.gripCalibration.record"
+        /// Before `gripCalibrationRecord`: the same 4 Doubles + 2 Ints as separate keys (read only when no record
+        /// exists; cleared by a reset).
         public static let gripCalibrationLeftDx = "ios.keyboard.gripCalibration.leftDx"
         public static let gripCalibrationLeftDy = "ios.keyboard.gripCalibration.leftDy"
         public static let gripCalibrationRightDx = "ios.keyboard.gripCalibration.rightDx"
@@ -236,8 +326,29 @@ public final class IOSKey2TextSettings {
         public static let gripCalibrationLeftCount = "ios.keyboard.gripCalibration.leftCount"
         public static let gripCalibrationRightCount = "ios.keyboard.gripCalibration.rightCount"
         public static let gripCalibrationResetGeneration = "ios.keyboard.gripCalibration.resetGeneration"
+        /// Spec 058 SB27: `SpatialCalibrationVariant.rawValue` of the trial switch (defaults to `twoZone`).
+        public static let spatialCalibrationVariant = "ios.keyboard.spatialCalibration.variant"
+        /// Spec 058 SB27/SB32: `HierarchicalSpatialCalibrator.persistedData()` bytes and their reset generation as
+        /// ONE JSON value (`{"generation", "data"}`; numbers, no text).
+        public static let hierarchicalCalibrationRecord = "ios.keyboard.spatialCalibration.hierarchicalRecord"
+        /// Spec 058 SB28/SB32: numeric-only trial telemetry (counts; rates are derived) and its reset generation
+        /// as ONE JSON value (`{"generation", "variant", "taps", "backspaces", "divergences"}`).
+        public static let spatialTelemetryRecord = "ios.keyboard.spatialCalibration.telemetryRecord"
+        /// Earlier unshipped split keys of the HSB data and trial telemetry: never read, removed by a reset.
+        public static let hierarchicalCalibrationData = "ios.keyboard.spatialCalibration.hierarchicalData"
+        public static let spatialTelemetryVariant = "ios.keyboard.spatialCalibration.telemetry.variant"
+        public static let spatialTelemetryTaps = "ios.keyboard.spatialCalibration.telemetry.taps"
+        public static let spatialTelemetryBackspaces = "ios.keyboard.spatialCalibration.telemetry.backspaces"
+        public static let spatialTelemetryDivergences = "ios.keyboard.spatialCalibration.telemetry.divergences"
+        /// Earlier split generation stamps. Only `gripCalibrationDataGeneration` is still read, for split two-zone
+        /// keys (a missing stamp there means data from before Spec 058, which stays valid).
+        public static let gripCalibrationDataGeneration = "ios.keyboard.gripCalibration.dataGeneration"
+        public static let hierarchicalCalibrationGeneration = "ios.keyboard.spatialCalibration.hierarchicalData.generation"
+        public static let spatialTelemetryGeneration = "ios.keyboard.spatialCalibration.telemetry.generation"
         /// Spec 050 Behavior 10: reveals engineering sections and the keyboard telemetry pill (defaults to `false`).
         public static let developerModeEnabled = "ios.developerModeEnabled"
+        /// Spec 063 US1: the keyboard usage line, toggled by the badge (defaults to `false`).
+        public static let keyboardUsageShown = "ios.keyboard.usageShown"
         /// Developer Mode A/B switch for 2D touch-slip tolerance (Key2Text v3 soft keys; defaults to `true`).
         public static let softKeyMixEnabled = "ios.key2text.softKeyMixEnabled"
         /// Spec 054 Behavior 1: Developer Mode A/B model choice (`IOSKey2TextModelVariant.rawValue`).
@@ -266,6 +377,12 @@ public final class IOSKey2TextSettings {
     public var key2textEnabled: Bool {
         get { defaults.object(forKey: Keys.key2textEnabled) as? Bool ?? true }
         set { defaults.set(newValue, forKey: Keys.key2textEnabled) }
+    }
+
+    /// Spec 063 US1: the usage line on the spacebar, toggled by the badge (defaults to `false`).
+    public var keyboardUsageShown: Bool {
+        get { defaults.object(forKey: Keys.keyboardUsageShown) as? Bool ?? false }
+        set { defaults.set(newValue, forKey: Keys.keyboardUsageShown) }
     }
 
     /// Default-off Developer / Experimental Features mode, controlled by the explicit toggle
@@ -305,10 +422,14 @@ public final class IOSKey2TextSettings {
         set { defaults.set(newValue, forKey: Keys.enKey2TextEnabled) }
     }
 
-    /// Beam search width on iOS: `1` (Greedy, default, ~22.5 MiB peak) or `2` (opt-in).
+    /// Default pause-time beam width: `2` (sequential batch=1 steps, no `SharedDecoderStepB4`),
+    /// so the sentence candidate row shows the model's top 2. Commit paths stay at beam 1.
+    public static let defaultBeamSize = 2
+
+    /// Beam search width for the pause-time (async) decode on iOS: `2` (default) or `1` (Greedy).
     public var key2textBeamSize: Int {
         get {
-            let stored = defaults.object(forKey: Keys.key2textBeamSize) as? Int ?? 1
+            let stored = defaults.object(forKey: Keys.key2textBeamSize) as? Int ?? Self.defaultBeamSize
             return min(max(stored, 1), 2)
         }
         set {
@@ -343,27 +464,87 @@ public final class IOSKey2TextSettings {
         }
     }
 
-    /// Spatial-LM invisible bilingual touch-target resizing (defaults to `true`).
-    public var invisibleTouchEnabled: Bool {
-        get { defaults.object(forKey: Keys.invisibleTouchEnabled) as? Bool ?? true }
-        set { defaults.set(newValue, forKey: Keys.invisibleTouchEnabled) }
+    /// Temporary experiment: English letter color on Zhuyin keycaps (defaults to `.neutralGray`).
+    public var englishLegendStyle: IOSEnglishLegendStyle {
+        get { defaults.string(forKey: Keys.englishLegendStyle).flatMap(IOSEnglishLegendStyle.init(rawValue:)) ?? .default }
+        set { defaults.set(newValue.rawValue, forKey: Keys.englishLegendStyle) }
     }
 
-    /// Strictly numeric counter of border/gap touch adaptations (Spec 037 IV29: zero text logged).
-    public var invisibleTouchRescueCount: Int {
-        get { max(defaults.integer(forKey: Keys.invisibleTouchRescueCount), 0) }
-        set { defaults.set(max(newValue, 0), forKey: Keys.invisibleTouchRescueCount) }
+    /// Temporary experiment: Zhuyin row alignment (defaults to `.standard`).
+    /// Spec 061 GL1: spacebar glide speed (defaults to `accelerated`).
+    public var glideSpeedMode: SpacebarGlideSpeedMode {
+        get { defaults.string(forKey: Keys.glideSpeedMode).flatMap(SpacebarGlideSpeedMode.init(rawValue:)) ?? .defaultMode }
+        set { defaults.set(newValue.rawValue, forKey: Keys.glideSpeedMode) }
     }
 
-    @discardableResult
-    public func incrementInvisibleTouchRescueCount() -> Int {
-        let next = invisibleTouchRescueCount + 1
-        invisibleTouchRescueCount = next
-        return next
+    /// Spec 061 GL2: the haptic for each glide step (defaults to `mediumFirm`).
+    public var glideHapticStyle: SpacebarGlideHapticStyle {
+        get { defaults.string(forKey: Keys.glideHapticStyle).flatMap(SpacebarGlideHapticStyle.init(rawValue:)) ?? .defaultStyle }
+        set { defaults.set(newValue.rawValue, forKey: Keys.glideHapticStyle) }
     }
 
-    public func resetInvisibleTouchRescueCount() {
-        invisibleTouchRescueCount = 0
+    /// Spec 061 GL3: at most one glide tick per 30 ms (defaults to `true`).
+    public var glideHapticCooldownEnabled: Bool {
+        get { defaults.object(forKey: Keys.glideHapticCooldown) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: Keys.glideHapticCooldown) }
+    }
+
+    /// Spec 061 GL4: what a glide does while composing (defaults to `openPicker`).
+    public var composingGlideBehavior: ComposingGlideBehavior {
+        get { defaults.string(forKey: Keys.composingGlideBehavior).flatMap(ComposingGlideBehavior.init(rawValue:)) ?? .defaultBehavior }
+        set { defaults.set(newValue.rawValue, forKey: Keys.composingGlideBehavior) }
+    }
+
+    public var zhuyinLayoutAlignment: IOSZhuyinLayoutAlignment {
+        get { defaults.string(forKey: Keys.zhuyinLayoutAlignment).flatMap(IOSZhuyinLayoutAlignment.init(rawValue:)) ?? .standard }
+        set { defaults.set(newValue.rawValue, forKey: Keys.zhuyinLayoutAlignment) }
+    }
+
+    /// Spec 058 SB27: number of successful calibration and trial-telemetry writes in this process (two-zone
+    /// snapshot, hierarchical data, trial telemetry). Tests assert it stays
+    /// unchanged in Secure Input; a write that bypasses the keyboard's single write entry is still counted.
+    public static var calibrationWriteCountForTesting = 0
+
+    /// Spec 058 SB32 test seam: runs after a calibration writer passed its generation check and before its
+    /// single `UserDefaults.set` (a reset can land in between).
+    public static var beforeCalibrationStoreForTesting: (() -> Void)?
+
+    /// Spec 058 SB32: each calibration value and the reset generation its writer knew are ONE stored value. A
+    /// writer stamps the generation it checked (never a later one), so a write that raced a reset carries the
+    /// old generation; readers drop a record whose generation is not current. No reader writes.
+    private struct GripCalibrationRecord: Codable {
+        var generation: Int
+        var snapshot: TouchOffsetCalibrator.Snapshot
+    }
+
+    private struct HierarchicalCalibrationRecord: Codable {
+        var generation: Int
+        var data: Data
+    }
+
+    /// Writes `record` with one `set`, only if `generation` (`nil` = current) is the current reset generation.
+    private func storeRecord<T: Encodable>(_ key: String, generation: Int?, _ make: (Int) -> T?) -> Bool {
+        storeData(key, generation: generation) { make($0).flatMap { try? JSONEncoder().encode($0) } }
+    }
+
+    /// Writes the encoded record with one `set`, only if `generation` (`nil` = current) is current.
+    private func storeData(_ key: String, generation: Int?, _ make: (Int) -> Data?) -> Bool {
+        let current = gripCalibrationResetGeneration
+        let stamp = generation ?? current
+        guard stamp == current, let data = make(stamp) else { return false }
+        Self.beforeCalibrationStoreForTesting?()
+        defaults.set(data, forKey: key)
+        Self.calibrationWriteCountForTesting += 1
+        return true
+    }
+
+    /// `nil` when nothing is stored under `key`; `.some(nil)` when the stored record is unreadable or of an
+    /// older reset generation.
+    private func loadRecord<T: Decodable>(_ type: T.Type, _ key: String, generation: (T) -> Int) -> T?? {
+        guard let data = defaults.data(forKey: key) else { return nil }
+        guard let record = try? JSONDecoder().decode(T.self, from: data),
+              generation(record) == gripCalibrationResetGeneration else { return .some(nil) }
+        return .some(record)
     }
 
     /// Tier 1 two-thumb EWMA grip-offset calibration toggle (defaults to `true`).
@@ -379,8 +560,15 @@ public final class IOSKey2TextSettings {
     }
 
     /// Reads the numeric-only Tier 1 grip-offset snapshot (4 relative `Double`s + 2 `Int` counts).
+    /// A value written under an older reset generation reads as `.zero` (Spec 058 SB32).
     public func readGripCalibrationSnapshot() -> TouchOffsetCalibrator.Snapshot {
-        TouchOffsetCalibrator.Snapshot(
+        if let record = loadRecord(GripCalibrationRecord.self, Keys.gripCalibrationRecord, generation: \.generation) {
+            return record?.snapshot.sanitized() ?? .zero
+        }
+        // Split keys from before the record. A missing stamp is data from before Spec 058 (valid).
+        if let stamp = defaults.object(forKey: Keys.gripCalibrationDataGeneration) as? Int,
+           stamp != gripCalibrationResetGeneration { return .zero }
+        return TouchOffsetCalibrator.Snapshot(
             leftDx: defaults.double(forKey: Keys.gripCalibrationLeftDx),
             leftDy: defaults.double(forKey: Keys.gripCalibrationLeftDy),
             rightDx: defaults.double(forKey: Keys.gripCalibrationRightDx),
@@ -390,21 +578,87 @@ public final class IOSKey2TextSettings {
         ).sanitized()
     }
 
-    /// Persists ONLY the 4 relative `Double` offsets + 2 `Int` counts (zero user text).
-    public func writeGripCalibrationSnapshot(_ snapshot: TouchOffsetCalibrator.Snapshot) {
-        let clean = snapshot.sanitized()
-        defaults.set(clean.leftDx, forKey: Keys.gripCalibrationLeftDx)
-        defaults.set(clean.leftDy, forKey: Keys.gripCalibrationLeftDy)
-        defaults.set(clean.rightDx, forKey: Keys.gripCalibrationRightDx)
-        defaults.set(clean.rightDy, forKey: Keys.gripCalibrationRightDy)
-        defaults.set(clean.leftCount, forKey: Keys.gripCalibrationLeftCount)
-        defaults.set(clean.rightCount, forKey: Keys.gripCalibrationRightCount)
+    /// Persists ONLY the 4 relative `Double` offsets + 2 `Int` counts (zero user text), stamped with
+    /// `generation` (the writer's known reset generation; `nil` = current). A writer whose generation is no
+    /// longer current writes nothing and gets `false` (Spec 058 SB32).
+    @discardableResult
+    public func writeGripCalibrationSnapshot(_ snapshot: TouchOffsetCalibrator.Snapshot, generation: Int? = nil) -> Bool {
+        storeRecord(Keys.gripCalibrationRecord, generation: generation) {
+            GripCalibrationRecord(generation: $0, snapshot: snapshot.sanitized())
+        }
     }
 
-    /// Resets both thumb calibration offsets & counts to zero and bumps the reset generation.
+    /// Spec 058 SB27: which touch-offset calibrator shifts touches. Unknown or missing values give `.twoZone`.
+    public var spatialCalibrationVariant: SpatialCalibrationVariant {
+        get { defaults.string(forKey: Keys.spatialCalibrationVariant).flatMap(SpatialCalibrationVariant.init(rawValue:)) ?? .twoZone }
+        set { defaults.set(newValue.rawValue, forKey: Keys.spatialCalibrationVariant) }
+    }
+
+    /// Reads the hierarchical calibrator state through `Snapshot.decode` (sanitized; corrupt data gives empty).
+    public func readHierarchicalCalibrationSnapshot(
+        config: HierarchicalSpatialCalibrator.Config = .default
+    ) -> HierarchicalSpatialCalibrator.Snapshot {
+        guard let data = storedHierarchicalCalibrationData else { return .empty }
+        return HierarchicalSpatialCalibrator.Snapshot.decode(data, config: config)
+    }
+
+    /// The stored `persistedData()` bytes of the current reset generation (`nil` when none).
+    public var storedHierarchicalCalibrationData: Data? {
+        loadRecord(HierarchicalCalibrationRecord.self, Keys.hierarchicalCalibrationRecord,
+                   generation: \.generation)??.data
+    }
+
+    /// `true` when a hierarchical calibrator state of the current reset generation is on disk.
+    public var hasHierarchicalCalibrationData: Bool { storedHierarchicalCalibrationData != nil }
+
+    /// Writes ONLY `calibrator.persistedData()` (sanitized, sparse cells dropped, bucketed weights, 1/32-key
+    /// means; Spec 058 SB25, SB29), stamped with `generation` (`nil` = current). Takes the calibrator, not a raw
+    /// `Snapshot`, so no caller can encode unsanitized state. A stale generation writes nothing (`false`).
+    @discardableResult
+    public func writeHierarchicalCalibration(_ calibrator: HierarchicalSpatialCalibrator, generation: Int? = nil) -> Bool {
+        storeRecord(Keys.hierarchicalCalibrationRecord, generation: generation) { stamp in
+            (try? calibrator.persistedData()).map { HierarchicalCalibrationRecord(generation: stamp, data: $0) }
+        }
+    }
+
+    /// Spec 058 SB28 / Spec 059 TC1–TC2: numeric-only trial telemetry of both variants (one JSON record with
+    /// its reset generation; a Spec 058 single-slot record reads into its own slot). Empty when nothing of
+    /// the current generation is stored.
+    public func readSpatialCalibrationTelemetry() -> SpatialCalibrationTelemetryPair {
+        guard let data = defaults.data(forKey: Keys.spatialTelemetryRecord),
+              let record = SpatialCalibrationTelemetryPair.decodeRecord(data),
+              record.generation == gripCalibrationResetGeneration else { return SpatialCalibrationTelemetryPair() }
+        return record.telemetry
+    }
+
+    /// Both slots in one `set`, stamped with `generation` (`nil` = current); a stale generation writes
+    /// nothing (`false`).
+    @discardableResult
+    public func writeSpatialCalibrationTelemetry(_ telemetry: SpatialCalibrationTelemetryPair, generation: Int? = nil) -> Bool {
+        storeData(Keys.spatialTelemetryRecord, generation: generation) { try? telemetry.encodedRecord(generation: $0) }
+    }
+
+    /// `true` when any trial telemetry count of either variant of the current generation is stored.
+    public var hasSpatialCalibrationTelemetry: Bool { !readSpatialCalibrationTelemetry().isEmpty }
+
+    /// Resets BOTH calibrators (two-zone offsets and counts, hierarchical data) and the trial telemetry, and
+    /// bumps the reset generation so a live keyboard calls `SwitchableSpatialCalibrator.reset()`.
+    /// Spec 058 SB32: the generation is bumped FIRST, then a zero two-zone record of the NEW generation is
+    /// written and the other records are removed. A keyboard write that passed its check before the bump lands
+    /// whole, stamped with the old generation, so readers drop it; the reset never stamps old data as new.
     public func resetGripCalibration() {
-        writeGripCalibrationSnapshot(.zero)
-        defaults.set(gripCalibrationResetGeneration + 1, forKey: Keys.gripCalibrationResetGeneration)
+        let next = gripCalibrationResetGeneration + 1
+        defaults.set(next, forKey: Keys.gripCalibrationResetGeneration)
+        writeGripCalibrationSnapshot(.zero, generation: next)
+        for key in [Keys.hierarchicalCalibrationRecord, Keys.spatialTelemetryRecord,
+                    Keys.gripCalibrationLeftDx, Keys.gripCalibrationLeftDy, Keys.gripCalibrationRightDx,
+                    Keys.gripCalibrationRightDy, Keys.gripCalibrationLeftCount, Keys.gripCalibrationRightCount,
+                    Keys.gripCalibrationDataGeneration, Keys.hierarchicalCalibrationData,
+                    Keys.hierarchicalCalibrationGeneration, Keys.spatialTelemetryVariant, Keys.spatialTelemetryTaps,
+                    Keys.spatialTelemetryBackspaces, Keys.spatialTelemetryDivergences, Keys.spatialTelemetryGeneration,
+                    Keys.invisibleTouchEnabled, Keys.invisibleTouchRescueCount] {
+            defaults.removeObject(forKey: key)
+        }
     }
 
     public func readTelemetry() -> IOSKey2TextTelemetry {

@@ -30,6 +30,7 @@ Builds on: Spec 001–005；量測見 `docs/research/typo-recall.md`
 
 ### Behavior
 - R1：具名測試：`ao6vu;3q2lr3` 一般解碼不在前 5，`deepen()` 後第一名為「沒想到」；同一 buffer 不重複深化。
+- R9：具名測試：同一個 session 連打兩次 `ao6vu;3q2lr3`（中間用 Esc、退格刪光或 Enter 結束），兩次停頓後第一名都是「沒想到」，Enter 都送出「沒想到」。組字結束時忘掉上一次深度搜尋的按鍵（Spec 062 SP5）。
 - R3：見 case `two-phrases-runner-up-path`（兩列）。
 - R4：見 case `single-phrase-unchanged`。
 

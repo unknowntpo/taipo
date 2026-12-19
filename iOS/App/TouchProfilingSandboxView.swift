@@ -1,72 +1,38 @@
+import MessageUI
 import SwiftUI
 import TaipoCore
 import TaipoIME
 import TaipoIOSShared
 import UIKit
 
-/// Single-source geometry accessor used by `TouchProfilingSandboxView`, guaranteeing exact 0.0 pt
-/// parity with `TaipoKeyboard`'s `GboardKeyboardMetrics` / `GboardZhuyinGeometry` / `GboardEnglishGeometry`.
-enum TouchProfilingKeyboardGeometry {
-    static func zhuyinKeys(forKeyboardWidth width: CGFloat) -> [KeyGeometry] {
-        GboardKeyboardMetrics.zhuyinKeyGeometries(forKeyboardWidth: width)
-    }
-
-    static func zhuyinBackspaceFrame(forKeyboardWidth width: CGFloat) -> PanelRect {
-        GboardKeyboardMetrics.backspaceFrame(forKeyboardWidth: width)
-    }
-
-    static func englishKeys(forKeyboardWidth width: CGFloat) -> [KeyGeometry] {
-        GboardKeyboardMetrics.englishKeyGeometries(forKeyboardWidth: width)
-    }
-
-    static func englishShiftFrame(forKeyboardWidth width: CGFloat) -> PanelRect {
-        GboardKeyboardMetrics.englishShiftFrame(forKeyboardWidth: width)
-    }
-
-    static func englishBackspaceFrame(forKeyboardWidth width: CGFloat) -> PanelRect {
-        GboardKeyboardMetrics.englishBackspaceFrame(forKeyboardWidth: width)
-    }
-}
-
-/// Main-app Touch Profiling Sandbox (`觸控落點分析`), gated behind Developer Mode (`開發者／實驗功能`).
-/// Allows freeform blind typing with the exact shared 41-key Zhuyin & 26-key English geometry + live
-/// `IOSKey2TextEngine`, one-tap recording, red-dot offset overlay, single-screenshot summary banner,
-/// and one-tap JSON / diagnostic summary export.
+/// Main-app Touch Profiling sandbox (`觸控落點分析`), opened from the main page (Spec 055).
+/// The user types with the real Taipo system keyboard; there is no embedded keyboard, so every
+/// text field shows exactly one keyboard.
 struct TouchProfilingSandboxSheet: View {
     @StateObject private var session = TouchProfilingSessionModel()
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var colorScheme
-    @FocusState private var isIntendedFieldFocused: Bool
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @FocusState private var focusedField: Field?
+    @State private var showReportPreview = false
 
-    private var palette: ProfilingKeyboardPalette {
-        ProfilingKeyboardPalette(colorScheme: colorScheme)
+    private enum Field: Hashable {
+        case habit
+        case intended
+        case test
     }
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                // Upper scrollable/flexible diagnostic area
-                VStack(spacing: 8) {
-                    recordingControlBar
-                    intendedTextRow
-                    liveOutputCard
-                    if session.summary.totalTaps > 0 || session.showRedDotOverlay {
-                        summaryBannerCard
-                    }
+            Form {
+                setupSection
+                sentenceSection
+                recordingSection
+                if session.hasResult {
+                    resultSection
                 }
-                .padding(.horizontal, 12)
-                .padding(.top, 6)
-                .padding(.bottom, 6)
-
-                Spacer(minLength: 2)
-
-                // Exact full-width 270 pt Gboard keyboard (zero outer horizontal margin so width == system keyboard)
-                ProfilingEmbeddedKeyboardView(
-                    session: session,
-                    palette: palette
-                )
             }
-            .background(Color(.systemGroupedBackground))
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("觸控落點分析")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -75,8 +41,9 @@ struct TouchProfilingSandboxSheet: View {
                         .font(.caption.weight(.semibold).monospacedDigit())
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
-                        .background(Color.accentColor.opacity(0.14), in: Capsule())
-                        .foregroundStyle(Color.accentColor)
+                        .background(Color.settingsAccent.opacity(0.14), in: Capsule())
+                        .foregroundStyle(Color.settingsAccent)
+                        .fixedSize()
                         .accessibilityIdentifier("profilingActiveModelBadge")
                 }
                 ToolbarItem(placement: .confirmationAction) {
@@ -87,1227 +54,552 @@ struct TouchProfilingSandboxSheet: View {
                     .accessibilityIdentifier("profilingDoneButton")
                 }
             }
-            .onAppear {
-                session.syncSettingsFromApp()
+            .onChange(of: scenePhase) { _, phase in
+                session.handleScenePhase(isActive: phase == .active)
             }
             .onDisappear {
                 session.teardown()
             }
-        }
-    }
-
-    // MARK: - Controls & Privacy Notice
-
-    private var recordingControlBar: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 8) {
-                Button {
-                    isIntendedFieldFocused = false
-                    session.toggleRecording()
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: session.isRecording ? "stop.circle.fill" : "record.circle")
-                            .font(.subheadline.weight(.bold))
-                        Text(session.isRecording ? "停止錄製（\(session.eventCount)）" : "開始錄製")
-                            .font(.subheadline.weight(.semibold).monospacedDigit())
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(session.isRecording ? .red : .accentColor)
-                .accessibilityIdentifier("profilingRecordToggleButton")
-
-                Button {
-                    session.showRedDotOverlay.toggle()
-                } label: {
-                    Label(session.showRedDotOverlay ? "隱藏紅點" : "紅點疊圖", systemImage: "scope")
-                        .font(.caption.weight(.semibold))
-                        .padding(.vertical, 6)
-                }
-                .buttonStyle(.bordered)
-                .tint(session.showRedDotOverlay ? .red : .secondary)
-                .disabled(session.overlayDots.isEmpty)
-                .accessibilityIdentifier("profilingOverlayToggleButton")
-
-                Button(role: .destructive) {
-                    session.clearAll()
-                } label: {
-                    Label("清除", systemImage: "trash")
-                        .font(.caption.weight(.semibold))
-                        .padding(.vertical, 6)
-                }
-                .buttonStyle(.bordered)
-                .disabled(session.eventCount == 0 && session.committedText.isEmpty && session.markedText.isEmpty)
-                .accessibilityIdentifier("profilingClearButton")
-            }
-
-            HStack(spacing: 6) {
-                Image(systemName: "lock.shield")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                Text("僅記錄你在此測試區手動錄製的觸控與解碼資料，系統鍵盤絕不記錄")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            .sheet(isPresented: $showReportPreview) {
+                TouchProfilingReportPreviewSheet(session: session)
             }
         }
     }
 
-    // MARK: - Optional Intended Text Note Field
+    // MARK: Setup
 
-    private var intendedTextRow: some View {
-        HStack(spacing: 8) {
-            Text("原意")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-            TextField("我原本想打（選填，匯出時附在報告裡）", text: $session.intendedText)
-                .font(.caption)
-                .textFieldStyle(.plain)
-                .submitLabel(.done)
-                .focused($isIntendedFieldFocused)
-                .accessibilityIdentifier("profilingIntendedTextField")
-            if !session.intendedText.isEmpty {
-                Button {
-                    session.intendedText = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+    private var setupSection: some View {
+        Section {
+            Picker("握法", selection: $session.gripMode) {
+                ForEach(TouchProfilingGripMode.allCases) { grip in
+                    Text(grip.displayName).tag(grip)
                 }
-                .buttonStyle(.plain)
             }
-            if isIntendedFieldFocused {
-                Button("收起") {
-                    isIntendedFieldFocused = false
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("profilingGripPicker")
+
+            Picker("打字習慣", selection: $session.typingHabit) {
+                ForEach(TouchProfilingTypingHabit.allCases) { habit in
+                    Text(habit.displayName).tag(Optional(habit))
                 }
-                .font(.caption.weight(.semibold))
             }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("profilingTypingHabitPicker")
+
+            if session.typingHabit == .custom {
+                TextField("打字習慣", text: $session.customTypingHabit, prompt: prompt("請輸入你的打字習慣（例如：單手看鍵＋語音混用）"))
+                    .focused($focusedField, equals: .habit)
+                    .accessibilityIdentifier("profilingCustomTypingHabitField")
+            }
+        } header: {
+            SettingsCaption("設定")
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
-    // MARK: - Live Blind-Typing Output & Composing Buffer
+    // MARK: Sentence
 
-    private var liveOutputCard: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
-                Text("盲打結果")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                if !session.composingDisplayBuffer.isEmpty {
-                    Text(session.composingDisplayBuffer)
-                        .font(.caption2.monospaced())
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1)
-                        .background(Color.accentColor.opacity(0.14), in: Capsule())
-                        .foregroundStyle(Color.accentColor)
-                        .lineLimit(1)
-                        .accessibilityIdentifier("profilingComposingBufferLabel")
-                }
-                Spacer()
-                if session.lastLatencyMs > 0 {
-                    Text(String(format: "%.0f ms", session.lastLatencyMs))
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.tertiary)
-                }
-                if !session.committedText.isEmpty || !session.markedText.isEmpty {
-                    Button("清字") {
-                        session.clearTextOnly()
-                    }
-                    .font(.caption2.weight(.semibold))
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
+    private var sentenceSection: some View {
+        Section {
+            Picker("句子", selection: Binding(get: { session.textMode }, set: { session.setTextMode($0) })) {
+                ForEach(TouchProfilingSessionModel.TextMode.allCases) { mode in
+                    Text(mode.displayName).tag(mode)
                 }
             }
+            .pickerStyle(.menu)
+            .disabled(session.isRecording)
+            .accessibilityIdentifier("profilingTextModePicker")
 
-            ScrollView(.vertical, showsIndicators: true) {
-                Group {
-                    if session.committedText.isEmpty && session.markedText.isEmpty {
-                        Text("點上方「開始錄製」後，直接用下方鍵盤自然盲打中文、中英混打或英文句子…")
-                            .font(.subheadline)
-                            .foregroundStyle(.tertiary)
-                    } else {
-                        (Text(session.committedText)
-                            + Text(session.markedText)
-                                .foregroundColor(.accentColor)
-                                .underline())
-                            .font(.body)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityIdentifier("profilingOutputText")
-            }
-            .frame(minHeight: 48, maxHeight: session.summary.totalTaps > 0 ? 78 : 130)
-        }
-        .padding(10)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
-
-    // MARK: - Compact Single-Screenshot Summary Banner & One-Tap Export
-
-    private var summaryBannerCard: some View {
-        let s = session.summary
-        return VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
-                Text("點擊 \(s.totalTaps)")
-                    .font(.caption.weight(.bold).monospacedDigit())
-                Text("· 退格 \(s.backspaceCount)")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(s.backspaceCount > 0 ? .orange : .secondary)
-                Text("· 平均偏移")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                Text("dx \(TouchProfilingRecorder.signedPt(s.meanDxPt)), dy \(TouchProfilingRecorder.signedPt(s.meanDyPt)) pt")
-                    .font(.caption.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(.red)
-                Spacer(minLength: 0)
-            }
-            .accessibilityIdentifier("profilingSummaryBanner")
-
-            if !s.topOffCenterKeys.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 5) {
-                        Text("Top5偏鍵")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        ForEach(s.topOffCenterKeys) { item in
-                            Text("\(item.displayLabel) \(TouchProfilingRecorder.signedPt(item.meanDxPt)),\(TouchProfilingRecorder.signedPt(item.meanDyPt))")
-                                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.red.opacity(0.11), in: Capsule())
-                                .foregroundStyle(.primary)
+            if session.textMode == .preset {
+                let chips = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+                chips {
+                    ForEach(TouchProfilingPresets.sentences.indices, id: \.self) { index in
+                        Button { session.selectPreset(index) } label: {
+                            Text(TouchProfilingPresets.label(at: index))
+                                .foregroundStyle(index == session.presetIndex ? Color.white : Color.primary)
+                                .frame(minHeight: 30)
                         }
+                        .modifier(PresetChipStyle(isSelected: index == session.presetIndex))
+                        .accessibilityAddTraits(index == session.presetIndex ? .isSelected : [])
+                        .disabled(session.isRecording)
+                        .accessibilityIdentifier("profilingPresetChip\(index + 1)")
                     }
                 }
-            }
-
-            HStack(spacing: 8) {
-                if session.showRedDotOverlay {
-                    HStack(spacing: 6) {
-                        Label("落點", systemImage: "circle.fill")
-                            .foregroundStyle(.red)
-                        Label("≥10pt", systemImage: "target")
-                            .foregroundStyle(.orange)
-                        Label("隨即退格", systemImage: "circle")
-                            .foregroundStyle(.orange)
-                    }
-                    .font(.system(size: 10, weight: .medium))
-                }
-
-                Spacer(minLength: 4)
-
-                if !session.isRecording, let fileURL = session.exportFileURL {
-                    ShareLink(item: fileURL) {
-                        Label("匯出完整 JSON", systemImage: "square.and.arrow.up")
-                            .font(.caption2.weight(.semibold))
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.mini)
-                    .accessibilityIdentifier("profilingExportJSONButton")
-                }
-
-                if s.totalTaps > 0 {
-                    Button {
-                        session.copyDiagnosticSummary()
-                    } label: {
-                        Label(session.copiedSummary ? "已複製" : "複製文字摘要", systemImage: session.copiedSummary ? "checkmark" : "doc.on.doc")
-                            .font(.caption2.weight(.semibold))
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-                    .accessibilityIdentifier("profilingCopySummaryButton")
-                }
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
-}
-
-// MARK: - Embedded Exact-Geometry Keyboard & Red-Dot Overlay
-
-private struct ProfilingKeyboardPalette {
-    let colorScheme: ColorScheme
-
-    var canvas: Color {
-        colorScheme == .dark
-            ? Color(red: 0x1C / 255, green: 0x1C / 255, blue: 0x1E / 255)
-            : Color(red: 0xEC / 255, green: 0xEF / 255, blue: 0xF1 / 255)
-    }
-
-    var keyBackground: Color {
-        colorScheme == .dark
-            ? Color(red: 0x54 / 255, green: 0x54 / 255, blue: 0x56 / 255)
-            : Color.white
-    }
-
-    var keyPressedBackground: Color {
-        colorScheme == .dark
-            ? Color(red: 0x6C / 255, green: 0x6C / 255, blue: 0x70 / 255)
-            : Color(red: 0xDC / 255, green: 0xE1 / 255, blue: 0xE6 / 255)
-    }
-
-    var functionalKey: Color {
-        colorScheme == .dark
-            ? Color(red: 0x34 / 255, green: 0x34 / 255, blue: 0x36 / 255)
-            : Color(red: 0xCF / 255, green: 0xD8 / 255, blue: 0xDC / 255)
-    }
-
-    var functionalKeyPressed: Color {
-        colorScheme == .dark
-            ? Color(red: 0x54 / 255, green: 0x54 / 255, blue: 0x56 / 255)
-            : Color(red: 0xB8 / 255, green: 0xC4 / 255, blue: 0xCA / 255)
-    }
-
-    var returnKey: Color {
-        colorScheme == .dark
-            ? Color(red: 0x8A / 255, green: 0xB4 / 255, blue: 0xF8 / 255)
-            : Color(red: 0x1A / 255, green: 0x73 / 255, blue: 0xE8 / 255)
-    }
-
-    var returnKeyForeground: Color {
-        colorScheme == .dark
-            ? Color(red: 0x11 / 255, green: 0x13 / 255, blue: 0x17 / 255)
-            : Color.white
-    }
-
-    var keyShadow: Color {
-        colorScheme == .dark ? Color.black.opacity(0.6) : Color.black.opacity(0.22)
-    }
-
-    var pillBackground: Color {
-        colorScheme == .dark
-            ? Color(red: 0x2A / 255, green: 0x2D / 255, blue: 0x33 / 255)
-            : Color.white.opacity(0.92)
-    }
-
-    var accentForeground: Color {
-        colorScheme == .dark
-            ? Color(red: 0x8A / 255, green: 0xB4 / 255, blue: 0xF8 / 255)
-            : Color(red: 0x1A / 255, green: 0x73 / 255, blue: 0xE8 / 255)
-    }
-
-    var zhuyinPrimary: Color {
-        colorScheme == .dark
-            ? Color.white
-            : Color(red: 0x11 / 255, green: 0x18 / 255, blue: 0x27 / 255)
-    }
-
-    var englishAccent: Color {
-        colorScheme == .dark
-            ? Color(red: 0x7C / 255, green: 0xC4 / 255, blue: 0xFF / 255)
-            : Color(red: 0x1A / 255, green: 0x6F / 255, blue: 0xE0 / 255)
-    }
-
-    var mutedHint: Color {
-        colorScheme == .dark
-            ? Color.white.opacity(0.6)
-            : Color(red: 0x4B / 255, green: 0x55 / 255, blue: 0x63 / 255).opacity(0.55)
-    }
-
-    var englishLeadPillBackground: Color {
-        colorScheme == .dark
-            ? Color(red: 0x7C / 255, green: 0xC4 / 255, blue: 0xFF / 255).opacity(0.22)
-            : Color(red: 0x1A / 255, green: 0x6F / 255, blue: 0xE0 / 255).opacity(0.15)
-    }
-
-    var englishLeadPillBorder: Color {
-        colorScheme == .dark
-            ? Color(red: 0x7C / 255, green: 0xC4 / 255, blue: 0xFF / 255).opacity(0.65)
-            : Color(red: 0x1A / 255, green: 0x6F / 255, blue: 0xE0 / 255).opacity(0.55)
-    }
-}
-
-private struct ProfilingEmbeddedKeyboardView: View {
-    @ObservedObject var session: TouchProfilingSessionModel
-    let palette: ProfilingKeyboardPalette
-
-    var body: some View {
-        VStack(spacing: 0) {
-            candidateAndModeBar
-            Group {
-                switch session.keyboardMode {
-                case .zh:
-                    ProfilingZhuyinBoard(session: session, palette: palette)
-                case .en:
-                    ProfilingEnglishBoard(session: session, palette: palette)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .frame(height: GboardKeyboardMetrics.height)
-        .background(palette.canvas)
-    }
-
-    private var candidateAndModeBar: some View {
-        HStack(spacing: 6) {
-            if !session.candidates.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(Array(session.candidates.prefix(8).enumerated()), id: \.offset) { index, candidate in
-                            Button {
-                                session.selectCandidate(snapshotIndex: index, text: candidate)
-                            } label: {
-                                Text(candidate)
-                                    .font(.system(size: 16, weight: index == 0 ? .semibold : .regular))
-                                    .foregroundStyle(index == 0 ? palette.accentForeground : .primary)
-                                    .padding(.horizontal, 11)
-                                    .frame(height: 32)
-                                    .background(
-                                        index == 0 ? palette.accentForeground.opacity(0.14) : palette.pillBackground,
-                                        in: Capsule()
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("profiling-candidate-\(index)")
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
+                .fullWidthRowDivider()
+                Text(session.intendedText)
+                    .font(.title3.weight(.semibold))
+                    .textSelection(.enabled)
+                    .accessibilityIdentifier("profilingPresetSentence")
             } else {
-                HStack(spacing: 5) {
-                    Circle()
-                        .fill(session.isRecording ? Color.red : Color.green)
-                        .frame(width: 6, height: 6)
-                    Text(session.isRecording
-                         ? "錄製中 · \(session.keyboardMode.displayName) · \(session.activeModelVariant.displayTag)"
-                         : "Taipo \(session.activeModelVariant.displayTag) · \(session.keyboardMode.displayName)")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, 9)
-                .frame(height: 26)
-                .background(palette.pillBackground, in: Capsule())
-
-                Spacer(minLength: 4)
+                TextField("原意", text: $session.intendedText, prompt: prompt("原意：我原本想打（選填）"))
+                    .focused($focusedField, equals: .intended)
+                    .disabled(session.isRecording)
+                    .accessibilityIdentifier("profilingIntendedTextField")
             }
+        } header: {
+            SettingsCaption("要打的句子")
+        } footer: {
+            SettingsCaption(session.textMode == .preset
+                 ? "照著上面的句子，用 Taipo 鍵盤打一次。3 句合起來會用到大千注音的 4 列鍵、聲調鍵和英文。"
+                 : "錄製中無法編輯「原意」，避免把它算進落點資料。")
+        }
+    }
 
-            // Exact top-right `EN / 注` switch matching TaipoKeyboard dimensions
-            let onEnglish = session.keyboardMode == .en
+    // MARK: Recording
+
+    private var recordingSection: some View {
+        Section {
             Button {
-                session.toggleMode()
+                session.toggleRecording()
+                focusedField = session.isRecording ? .test : nil
             } label: {
-                Text(onEnglish ? "注" : "EN")
-                    .font(.system(size: onEnglish ? 15 : 13.5, weight: .semibold))
-                    .foregroundStyle(onEnglish ? palette.zhuyinPrimary : palette.englishAccent)
-                    .frame(
-                        width: GboardKeyboardMetrics.topRightLanguageSwitchWidth,
-                        height: GboardKeyboardMetrics.topRightLanguageSwitchHeight
-                    )
-                    .background(
-                        onEnglish ? palette.pillBackground : palette.englishLeadPillBackground,
-                        in: Capsule()
-                    )
-                    .overlay(
-                        Capsule().strokeBorder(
-                            onEnglish ? Color.primary.opacity(0.14) : palette.englishLeadPillBorder,
-                            lineWidth: 0.9
-                        )
-                    )
+                Label(
+                    session.isRecording ? "停止錄製（\(session.liveTapCount) 次點擊）" : "開始錄製",
+                    systemImage: session.isRecording ? "stop.circle.fill" : "record.circle"
+                )
+                .font(.body.weight(.semibold).monospacedDigit())
+                .labelStyle(.titleAndIcon) // a Form gives the icon the accent colour, unreadable on this button
+                .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("profilingModeSwitchButton")
+            .buttonStyle(.borderedProminent)
+            .tint(session.isRecording ? Color.settingsRecordingButton : Color.settingsPrimaryButton)
+            .controlSize(.large)
+            .fullWidthRowDivider()
+            .accessibilityIdentifier("profilingRecordToggleButton")
+
+            if session.showsKeyboardGuidance {
+                Label("請切換至 Taipo 鍵盤並確認已開啟「允許完整取用」", systemImage: "keyboard.badge.exclamationmark")
+                    .font(.footnote)
+                    .foregroundStyle(.settingsWarning)
+                    .accessibilityIdentifier("profilingKeyboardGuidance")
+            }
+
+            if let error = session.errorMessage {
+                Text(error)
+                    .font(.footnote)
+                    .foregroundStyle(.settingsDestructive)
+            }
+
+            // Not an overlay: at large text sizes the hint makes the field taller instead of being cut.
+            ZStack(alignment: .topLeading) {
+                if session.testText.isEmpty {
+                    Text("按「開始錄製」後，用 Taipo 鍵盤在這裡自然地打字…")
+                        .foregroundStyle(.settingsSecondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 8)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+                TextEditor(text: $session.testText)
+                    .scrollContentBackground(.hidden)
+                    .frame(minHeight: 110)
+                    .focused($focusedField, equals: .test)
+                    // The editor insets its text by 5 pt.
+                    .padding(.horizontal, -5)
+                    .accessibilityLabel("按「開始錄製」後，用 Taipo 鍵盤在這裡自然地打字")
+                    .accessibilityIdentifier("profilingTestTextEditor")
+            }
+        } header: {
+            SettingsCaption("測試")
+        } footer: {
+            SettingsCaption("只有在你按下「開始錄製」、而且停留在這個畫面時，Taipo 鍵盤才記錄按鍵位置。密碼欄和其他 App 一律不記錄。資料只存在這支手機，由你決定是否寄出。")
         }
-        .padding(.horizontal, 6)
-        .frame(height: GboardKeyboardMetrics.candidateBarHeight)
+    }
+
+    // MARK: Result
+
+    private var resultSection: some View {
+        let s = session.stats
+        return Section {
+            TouchProfilingStatsGrid(stats: s)
+
+            ForEach(session.analysis.modes, id: \.self) { mode in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("\(mode.displayName)鍵盤落點")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.settingsSecondaryText)
+                    TouchProfilingHeatmapView(
+                        mode: mode,
+                        keyboardWidth: CGFloat(session.analysis.dots(for: mode).last?.keyboardWidthPt ?? 402),
+                        dots: session.analysis.dots(for: mode),
+                        alignment: session.layoutAlignment
+                    )
+                }
+                .padding(.vertical, 4)
+            }
+
+            Button {
+                focusedField = nil
+                showReportPreview = true
+            } label: {
+                Label("預覽並寄出報告", systemImage: "envelope")
+                    .font(.body.weight(.semibold))
+                    .labelStyle(.titleAndIcon)
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Color.settingsPrimaryButton)
+            .controlSize(.large)
+            .fullWidthRowDivider()
+            .accessibilityIdentifier("profilingPreviewReportButton")
+
+            ConfirmedButton(
+                title: "清除結果", question: "清除結果？", verb: "清除", message: "這次的落點和打的字會刪除，無法復原",
+                id: "profilingClearButton") { session.clearResult() }
+        } header: {
+            SettingsCaption("結果")
+        }
     }
 }
 
-private struct ProfilingZhuyinBoard: View {
-    @ObservedObject var session: TouchProfilingSessionModel
-    let palette: ProfilingKeyboardPalette
+/// The chosen sentence is filled: white on the button colour keeps 4.5:1, accent on its own tint does not.
+private struct PresetChipStyle: ViewModifier {
+    let isSelected: Bool
 
-    @State private var activeResolution: TouchResolution?
-    @State private var isBackspacePressed = false
-    @StateObject private var flusher = ProfilingRolloverFlusher()
+    func body(content: Content) -> some View {
+        if isSelected {
+            content.buttonStyle(.borderedProminent).tint(Color.settingsPrimaryButton)
+        } else {
+            content.buttonStyle(.bordered).tint(Color.settingsSecondaryText)
+        }
+    }
+}
 
-    private let keySpacing = GboardKeyboardMetrics.keySpacing
-    private let rowSpacing = GboardKeyboardMetrics.rowSpacing
-    private let keyHeight = GboardKeyboardMetrics.keyHeight
+/// A field's hint, readable on the row background.
+private func prompt(_ text: String) -> Text {
+    Text(text).foregroundStyle(.settingsSecondaryText)
+}
+
+// MARK: - Statistics Grid
+
+private struct TouchProfilingStatsGrid: View {
+    let stats: TouchProfilingStats
 
     var body: some View {
-        GeometryReader { geo in
-            let usableWidth = GboardKeyboardMetrics.usableWidth(forKeyboardWidth: geo.size.width)
-            let unitWidth = GboardKeyboardMetrics.unitKeyWidth(forKeyboardWidth: geo.size.width)
-            let pitch = GboardKeyboardMetrics.columnPitch(forKeyboardWidth: geo.size.width)
-            let fourRowHeight = GboardKeyboardMetrics.fourRowGridHeight
-            let row5 = GboardKeyboardMetrics.row5Layout(forKeyboardWidth: geo.size.width, showGlobe: false)
-            let keyGeometries = TouchProfilingKeyboardGeometry.zhuyinKeys(forKeyboardWidth: geo.size.width)
-            let backspaceFrame = TouchProfilingKeyboardGeometry.zhuyinBackspaceFrame(forKeyboardWidth: geo.size.width)
-
-            VStack(spacing: rowSpacing) {
-                VStack(spacing: rowSpacing) {
-                    zhuyinRow(KeyboardLayout.rows[0], unitWidth: unitWidth)
-
-                    HStack(spacing: 0) {
-                        Spacer(minLength: 0).frame(width: pitch * GboardKeyboardMetrics.row2LeadingPitchFraction)
-                        zhuyinRow(KeyboardLayout.rows[1], unitWidth: unitWidth)
-                        Spacer(minLength: 0).frame(width: pitch * GboardKeyboardMetrics.row2TrailingPitchFraction)
-                    }
-
-                    HStack(spacing: 0) {
-                        Spacer(minLength: 0).frame(width: pitch * GboardKeyboardMetrics.row3LeadingPitchFraction)
-                        zhuyinRow(KeyboardLayout.rows[2], unitWidth: unitWidth)
-                        Spacer(minLength: 0).frame(width: pitch * GboardKeyboardMetrics.row3TrailingPitchFraction)
-                    }
-
-                    HStack(spacing: keySpacing) {
-                        ForEach(KeyboardLayout.rows[3], id: \.self) { ch in
-                            zhuyinKeyCap(ch, unitWidth: unitWidth)
-                        }
-                        Image(systemName: "delete.left")
-                            .font(.system(size: 15.5, weight: .medium))
-                            .foregroundStyle(.primary)
-                            .frame(width: unitWidth, height: keyHeight)
-                            .background(
-                                isBackspacePressed ? palette.functionalKeyPressed : palette.functionalKey,
-                                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            )
-                            .shadow(color: palette.keyShadow, radius: 0.5, x: 0, y: 1)
-                    }
-                }
-                .allowsHitTesting(false)
-                .frame(width: usableWidth, height: fourRowHeight, alignment: .topLeading)
-                .overlay {
-                    ProfilingMultiTouchCaptureView(
-                        backspaceFrame: backspaceFrame,
-                        flusher: flusher,
-                        resolveChar: { x, y in
-                            session.resolveZhuyinTouch(
-                                x: x,
-                                y: y,
-                                keys: keyGeometries,
-                                keyboardWidth: Double(usableWidth)
-                            )
-                        },
-                        onCommitChar: { resolved in
-                            session.commitResolvedZhuyinTouch(
-                                resolved,
-                                gridWidth: Double(usableWidth),
-                                gridHeight: Double(fourRowHeight)
-                            )
-                        },
-                        onBackspace: {
-                            session.pressBackspace()
-                        },
-                        onHighlightChange: { resolved in
-                            activeResolution = resolved
-                        },
-                        onBackspacePressedChange: { pressed in
-                            isBackspacePressed = pressed
-                        }
-                    )
-                    .frame(width: usableWidth, height: fourRowHeight)
-                }
-                .overlay {
-                    if session.showRedDotOverlay {
-                        TouchRedDotOverlayCanvas(dots: session.activeModeOverlayDots)
-                            .frame(width: usableWidth, height: fourRowHeight)
-                    }
-                }
-
-                // Row 5 matching GboardKeyboardMetrics.row5Layout(showGlobe: false)
-                HStack(spacing: row5.spacing) {
-                    Button {
-                        flusher.flushPendingCharTouches()
-                        session.toggleMode()
-                    } label: {
-                        Text("EN")
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(palette.englishAccent)
-                            .frame(width: row5.symbolsWidth, height: keyHeight)
-                            .background(palette.functionalKey, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .shadow(color: palette.keyShadow, radius: 0.5, x: 0, y: 1)
-                    }
-                    .buttonStyle(.plain)
-
-                    Button {
-                        flusher.flushPendingCharTouches()
-                        session.pressPunctuation("，")
-                    } label: {
-                        Text("，")
-                            .font(.system(size: 18))
-                            .foregroundStyle(.primary)
-                            .frame(width: row5.commaWidth, height: keyHeight)
-                            .background(palette.keyBackground, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .shadow(color: palette.keyShadow, radius: 0.5, x: 0, y: 1)
-                    }
-                    .buttonStyle(.plain)
-
-                    Button {
-                        flusher.flushPendingCharTouches()
-                        session.pressSpace()
-                    } label: {
-                        HStack(spacing: 3) {
-                            Text("空白")
-                                .font(.system(size: 14, weight: .regular))
-                            Text("ˉ")
-                                .font(.system(size: 12))
-                                .foregroundStyle(.secondary)
-                        }
-                        .foregroundStyle(.primary)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: keyHeight)
-                        .background(palette.keyBackground, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .shadow(color: palette.keyShadow, radius: 0.5, x: 0, y: 1)
-                    }
-                    .buttonStyle(.plain)
-
-                    Button {
-                        flusher.flushPendingCharTouches()
-                        session.pressPunctuation("。")
-                    } label: {
-                        Text("。")
-                            .font(.system(size: 18))
-                            .foregroundStyle(.primary)
-                            .frame(width: row5.periodWidth, height: keyHeight)
-                            .background(palette.keyBackground, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .shadow(color: palette.keyShadow, radius: 0.5, x: 0, y: 1)
-                    }
-                    .buttonStyle(.plain)
-
-                    Button {
-                        flusher.flushPendingCharTouches()
-                        session.pressEnter()
-                    } label: {
-                        Text(session.isComposing ? "送出" : "↵")
-                            .font(.system(size: session.isComposing ? 14 : 18, weight: .semibold))
-                            .foregroundStyle(palette.returnKeyForeground)
-                            .frame(width: row5.returnWidth, height: keyHeight)
-                            .background(palette.returnKey, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .shadow(color: palette.keyShadow, radius: 0.5, x: 0, y: 1)
-                    }
-                    .buttonStyle(.plain)
-                }
+        let sp = TouchProfilingMath.signedPt
+        VStack(alignment: .leading, spacing: 6) {
+            Text(String(format: "%d 次點擊 · %.1f WPM · dt 中位數 %.0f ms", stats.tapCount, stats.wpm, stats.medianDtMs))
+                .font(.subheadline.weight(.semibold).monospacedDigit())
+                .accessibilityIdentifier("profilingSummaryBanner")
+            Text(String(
+                format: "偏移 平均 %.1f · 中位數 %.1f · p90 %.1f · 最大 %.1f pt",
+                stats.meanDistancePt, stats.medianDistancePt, stats.p90DistancePt, stats.maxDistancePt
+            ))
+            .font(.caption.monospacedDigit())
+            Text("平均方向 dx \(sp(stats.meanDxPt)), dy \(sp(stats.meanDyPt)) pt · ≥10 pt：\(stats.farTapCount) 次")
+                .font(.caption.monospacedDigit())
+            if !stats.rows.isEmpty {
+                Text("各列：" + stats.rows.map { "\($0.label) \(sp($0.meanDxPt)),\(sp($0.meanDyPt))" }.joined(separator: "  "))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.settingsSecondaryText)
             }
-            .padding(.horizontal, GboardKeyboardMetrics.horizontalPadding)
-            .padding(.top, GboardKeyboardMetrics.topPadding)
-            .padding(.bottom, GboardKeyboardMetrics.bottomPadding)
-            .onAppear {
-                session.updateMeasuredKeyboardWidth(geo.size.width)
+            if !stats.zones.isEmpty {
+                Text("左中右：" + stats.zones.map { "\($0.label) \(sp($0.meanDxPt)),\(sp($0.meanDyPt))" }.joined(separator: "  "))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.settingsSecondaryText)
             }
-            .onChange(of: geo.size.width) { _, newWidth in
-                session.updateMeasuredKeyboardWidth(newWidth)
+            if !stats.topOffCenterKeys.isEmpty {
+                Text("Top 5 偏鍵：" + stats.topOffCenterKeys.map {
+                    "\($0.displayLabel) \(String(format: "%.1f", $0.meanDistancePt))"
+                }.joined(separator: "、"))
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.settingsSecondaryText)
             }
         }
-    }
-
-    private func zhuyinRow(_ chars: [Character], unitWidth: CGFloat) -> some View {
-        HStack(spacing: keySpacing) {
-            ForEach(chars, id: \.self) { ch in
-                zhuyinKeyCap(ch, unitWidth: unitWidth)
-            }
-        }
-    }
-
-    private func zhuyinKeyCap(_ ch: Character, unitWidth: CGFloat) -> some View {
-        let isPressed = activeResolution?.key == ch
-        let isLetter = ch.isASCII && ch.isLetter
-        let zh = Layout.zhuyinSymbol(for: ch) ?? String(ch)
-        let hasHoming = session.homingHapticsEnabled && IOSKeyboardHomingKey.isHomingKey(ch)
-
-        return ZStack {
-            Text(zh)
-                .font(.system(size: 18.5, weight: .semibold))
-                .foregroundStyle(palette.zhuyinPrimary)
-                .minimumScaleFactor(0.75)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                .padding(.leading, 3.5)
-                .padding(.bottom, 3)
-
-            Text(isLetter ? String(ch).uppercased() : String(ch))
-                .font(isLetter ? .system(size: 11.5, weight: .bold) : .system(size: 9.5, weight: .regular, design: .rounded))
-                .foregroundStyle(isLetter ? palette.englishAccent : palette.mutedHint)
-                .minimumScaleFactor(0.75)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                .padding(.top, 2)
-                .padding(.trailing, 2.5)
-        }
-        .frame(width: unitWidth, height: keyHeight)
-        .background(
-            isPressed ? palette.keyPressedBackground : palette.keyBackground,
-            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-        )
-        .shadow(color: palette.keyShadow, radius: 0.5, x: 0, y: 1)
-        .overlay(alignment: .bottom) {
-            if hasHoming {
-                Capsule()
-                    .fill(palette.zhuyinPrimary.opacity(0.45))
-                    .frame(width: 10, height: 1.5)
-                    .padding(.bottom, 1.5)
-            }
-        }
+        .padding(.vertical, 2)
     }
 }
 
-private struct ProfilingEnglishBoard: View {
-    @ObservedObject var session: TouchProfilingSessionModel
-    let palette: ProfilingKeyboardPalette
+// MARK: - Static Red-Dot Heatmap
 
-    @State private var activeResolution: TouchResolution?
-    @State private var isBackspacePressed = false
-    @State private var isShiftPressed = false
-    @StateObject private var flusher = ProfilingRolloverFlusher()
-
-    private let keySpacing = GboardKeyboardMetrics.englishKeySpacing
-    private let rowSpacing = GboardKeyboardMetrics.englishRowSpacing
-    private let keyHeight = GboardKeyboardMetrics.englishKeyHeight
-    private let modifierGap = GboardKeyboardMetrics.englishModifierGap
-
-    private var isUppercase: Bool { session.shiftState != .off }
-
-    private static let digitHints: [Character: String] = [
-        "q": "1", "w": "2", "e": "3", "r": "4", "t": "5", "y": "6", "u": "7", "i": "8", "o": "9", "p": "0",
-    ]
-
-    var body: some View {
-        GeometryReader { geo in
-            let usableWidth = GboardKeyboardMetrics.usableWidth(forKeyboardWidth: geo.size.width)
-            let unitWidth = GboardKeyboardMetrics.englishUnitKeyWidth(forKeyboardWidth: geo.size.width)
-            let homeRowInset = GboardKeyboardMetrics.englishHomeRowInset(forKeyboardWidth: geo.size.width)
-            let modifierWidth = GboardKeyboardMetrics.englishModifierWidth(forKeyboardWidth: geo.size.width)
-            let letterGridHeight = GboardKeyboardMetrics.englishThreeRowGridHeight
-            let keyGeometries = TouchProfilingKeyboardGeometry.englishKeys(forKeyboardWidth: geo.size.width)
-            let shiftFrame = TouchProfilingKeyboardGeometry.englishShiftFrame(forKeyboardWidth: geo.size.width)
-            let backspaceFrame = TouchProfilingKeyboardGeometry.englishBackspaceFrame(forKeyboardWidth: geo.size.width)
-            let row5 = GboardKeyboardMetrics.englishRow5Layout(forKeyboardWidth: geo.size.width, showGlobe: false)
-
-            VStack(spacing: rowSpacing) {
-                VStack(spacing: rowSpacing) {
-                    HStack(spacing: keySpacing) {
-                        ForEach(GboardEnglishGeometry.rows[0], id: \.self) { ch in
-                            englishKeyCap(ch, unitWidth: unitWidth, digitHint: Self.digitHints[ch])
-                        }
-                    }
-
-                    HStack(spacing: 0) {
-                        Spacer(minLength: 0).frame(width: homeRowInset)
-                        HStack(spacing: keySpacing) {
-                            ForEach(GboardEnglishGeometry.rows[1], id: \.self) { ch in
-                                englishKeyCap(ch, unitWidth: unitWidth)
-                            }
-                        }
-                        Spacer(minLength: 0).frame(width: homeRowInset)
-                    }
-
-                    HStack(spacing: 0) {
-                        shiftCap(width: modifierWidth)
-                        Spacer(minLength: 0).frame(width: modifierGap)
-                        HStack(spacing: keySpacing) {
-                            ForEach(GboardEnglishGeometry.rows[2], id: \.self) { ch in
-                                englishKeyCap(ch, unitWidth: unitWidth)
-                            }
-                        }
-                        Spacer(minLength: 0).frame(width: modifierGap)
-                        Image(systemName: "delete.left")
-                            .font(.system(size: 15.5, weight: .medium))
-                            .foregroundStyle(.primary)
-                            .frame(width: modifierWidth, height: keyHeight)
-                            .background(
-                                isBackspacePressed ? palette.functionalKeyPressed : palette.functionalKey,
-                                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            )
-                            .shadow(color: palette.keyShadow, radius: 0.5, x: 0, y: 1)
-                    }
-                }
-                .allowsHitTesting(false)
-                .frame(width: usableWidth, height: letterGridHeight, alignment: .topLeading)
-                .overlay {
-                    ProfilingMultiTouchCaptureView(
-                        backspaceFrame: backspaceFrame,
-                        shiftFrame: shiftFrame,
-                        flusher: flusher,
-                        resolveChar: { x, y in
-                            session.resolveEnglishTouch(
-                                x: x,
-                                y: y,
-                                keys: keyGeometries,
-                                keyboardWidth: Double(usableWidth)
-                            )
-                        },
-                        onCommitChar: { resolved in
-                            session.commitResolvedEnglishTouch(
-                                resolved,
-                                gridWidth: Double(usableWidth),
-                                gridHeight: Double(letterGridHeight)
-                            )
-                        },
-                        onBackspace: {
-                            session.pressBackspace()
-                        },
-                        onShift: {
-                            session.tapShift()
-                        },
-                        onHighlightChange: { resolved in
-                            activeResolution = resolved
-                        },
-                        onBackspacePressedChange: { pressed in
-                            isBackspacePressed = pressed
-                        },
-                        onShiftPressedChange: { pressed in
-                            isShiftPressed = pressed
-                        }
-                    )
-                    .frame(width: usableWidth, height: letterGridHeight)
-                }
-                .overlay {
-                    if session.showRedDotOverlay {
-                        TouchRedDotOverlayCanvas(dots: session.activeModeOverlayDots)
-                            .frame(width: usableWidth, height: letterGridHeight)
-                    }
-                }
-
-                // Row 4 matching GboardKeyboardMetrics.englishRow5Layout(showGlobe: false)
-                HStack(spacing: row5.spacing) {
-                    Button {
-                        flusher.flushPendingCharTouches()
-                        session.toggleMode()
-                    } label: {
-                        Text("注")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(palette.zhuyinPrimary)
-                            .frame(width: row5.symbolsWidth, height: keyHeight)
-                            .background(palette.functionalKey, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .shadow(color: palette.keyShadow, radius: 0.5, x: 0, y: 1)
-                    }
-                    .buttonStyle(.plain)
-
-                    Button {
-                        flusher.flushPendingCharTouches()
-                        session.pressPunctuation(",")
-                    } label: {
-                        Text(",")
-                            .font(.system(size: 20))
-                            .foregroundStyle(.primary)
-                            .frame(width: row5.commaWidth, height: keyHeight)
-                            .background(palette.keyBackground, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .shadow(color: palette.keyShadow, radius: 0.5, x: 0, y: 1)
-                    }
-                    .buttonStyle(.plain)
-
-                    Button {
-                        flusher.flushPendingCharTouches()
-                        session.pressSpace()
-                    } label: {
-                        Text("space")
-                            .font(.system(size: 14, weight: .regular))
-                            .foregroundStyle(.primary)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: keyHeight)
-                            .background(palette.keyBackground, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .shadow(color: palette.keyShadow, radius: 0.5, x: 0, y: 1)
-                    }
-                    .buttonStyle(.plain)
-
-                    Button {
-                        flusher.flushPendingCharTouches()
-                        session.pressPunctuation(".")
-                    } label: {
-                        Text(".")
-                            .font(.system(size: 20))
-                            .foregroundStyle(.primary)
-                            .frame(width: row5.periodWidth, height: keyHeight)
-                            .background(palette.keyBackground, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .shadow(color: palette.keyShadow, radius: 0.5, x: 0, y: 1)
-                    }
-                    .buttonStyle(.plain)
-
-                    Button {
-                        flusher.flushPendingCharTouches()
-                        session.pressEnter()
-                    } label: {
-                        Text(session.isEnglishComposing ? "送出" : "↵")
-                            .font(.system(size: session.isEnglishComposing ? 14 : 18, weight: .semibold))
-                            .foregroundStyle(palette.returnKeyForeground)
-                            .frame(width: row5.returnWidth, height: keyHeight)
-                            .background(palette.returnKey, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .shadow(color: palette.keyShadow, radius: 0.5, x: 0, y: 1)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, GboardKeyboardMetrics.englishHorizontalPadding)
-            .padding(.top, GboardKeyboardMetrics.englishTopPadding)
-            .padding(.bottom, GboardKeyboardMetrics.englishBottomPadding)
-            .onAppear {
-                session.updateMeasuredKeyboardWidth(geo.size.width)
-            }
-            .onChange(of: geo.size.width) { _, newWidth in
-                session.updateMeasuredKeyboardWidth(newWidth)
-            }
-        }
-    }
-
-    private func shiftCap(width: CGFloat) -> some View {
-        let iconName: String
-        switch session.shiftState {
-        case .off: iconName = "shift"
-        case .once: iconName = "shift.fill"
-        case .capsLock: iconName = "capslock.fill"
-        }
-        let bg: Color = isShiftPressed
-            ? (session.shiftState == .off ? palette.functionalKeyPressed : palette.keyPressedBackground)
-            : (session.shiftState == .off ? palette.functionalKey : palette.keyBackground)
-        return Image(systemName: iconName)
-            .font(.system(size: 17, weight: .medium))
-            .foregroundStyle(session.shiftState == .off ? .primary : palette.accentForeground)
-            .frame(width: width, height: keyHeight)
-            .background(bg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .shadow(color: palette.keyShadow, radius: 0.5, x: 0, y: 1)
-    }
-
-    private func englishKeyCap(_ ch: Character, unitWidth: CGFloat, digitHint: String? = nil) -> some View {
-        let isPressed = activeResolution?.key == ch
-        let display = isUppercase ? String(ch).uppercased() : String(ch)
-        let hasHoming = session.homingHapticsEnabled && IOSKeyboardHomingKey.isHomingKey(ch)
-
-        return Text(display)
-            .font(.system(size: 22, weight: .regular))
-            .foregroundStyle(.primary)
-            .minimumScaleFactor(0.75)
-            .lineLimit(1)
-            .frame(width: unitWidth, height: keyHeight)
-            .background(
-                isPressed ? palette.keyPressedBackground : palette.keyBackground,
-                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-            )
-            .shadow(color: palette.keyShadow, radius: 0.5, x: 0, y: 1)
-            .overlay(alignment: .topTrailing) {
-                if let digitHint {
-                    Text(digitHint)
-                        .font(.system(size: 9.5, weight: .regular))
-                        .foregroundStyle(palette.mutedHint)
-                        .padding(.top, 2.5)
-                        .padding(.trailing, 3)
-                }
-            }
-            .overlay(alignment: .bottom) {
-                if hasHoming {
-                    Capsule()
-                        .fill(Color.primary.opacity(0.38))
-                        .frame(width: 10, height: 1.5)
-                        .padding(.bottom, 3)
-                }
-            }
-    }
-}
-
-// MARK: - Red-Dot Overlay Canvas
-
-/// Draws every recorded tap's exact touch point, thin drift vector to assigned key center,
-/// amber halo for off-center taps (`>= 10 pt`), and hollow ring for backspace-retyped taps.
-private struct TouchRedDotOverlayCanvas: View {
+/// Draws the keys of `mode` at the recorded keyboard width (shared `GboardKeyboardMetrics`) and every
+/// tap as a red dot joined to its key center; taps `>= 10 pt` off-center get an orange ring.
+struct TouchProfilingHeatmapView: View {
+    let mode: TouchProfilingKeyboardMode
+    let keyboardWidth: CGFloat
     let dots: [TouchOverlayDot]
+    var alignment: IOSZhuyinLayoutAlignment = .standard
+
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        Canvas { context, _ in
+        let grid = TouchProfilingKeyboardGeometry.gridSize(for: mode, keyboardWidth: keyboardWidth)
+        let keys = TouchProfilingKeyboardGeometry.keys(for: mode, keyboardWidth: keyboardWidth, alignment: alignment)
+        let keyFill = Color.settingsKeycap
+        let canvasFill = colorScheme == .dark ? Color(white: 0.11) : Color(red: 0.925, green: 0.937, blue: 0.945)
+
+        Canvas { context, size in
+            let scale = size.width / max(grid.width, 1)
+            context.scaleBy(x: scale, y: scale)
+            for key in keys {
+                let rect = CGRect(x: key.frame.x, y: key.frame.y, width: key.frame.width, height: key.frame.height)
+                context.fill(Path(roundedRect: rect, cornerRadius: 5), with: .color(keyFill))
+                let label = TouchProfilingAnalysis.displayLabel(forKey: String(key.char), mode: mode)
+                context.draw(
+                    Text(label).font(.system(size: 13, weight: .medium)).foregroundColor(.settingsSecondaryText),
+                    at: CGPoint(x: rect.midX, y: rect.midY)
+                )
+            }
             for dot in dots {
                 let touch = CGPoint(x: dot.touchPt.x, y: dot.touchPt.y)
                 let center = CGPoint(x: dot.keyCenterPt.x, y: dot.keyCenterPt.y)
-
-                // Thin line connecting touch coordinate to assigned key center
                 var line = Path()
                 line.move(to: center)
                 line.addLine(to: touch)
-                let lineColor: Color = dot.followedByBackspace
-                    ? Color.orange.opacity(0.85)
-                    : (dot.isFarFromCenter ? Color.orange.opacity(0.72) : Color.red.opacity(0.55))
-                context.stroke(line, with: .color(lineColor), lineWidth: dot.followedByBackspace ? 1.4 : 1.0)
-
-                // Subtle key-center anchor dot
-                let centerDot = CGRect(x: center.x - 1.5, y: center.y - 1.5, width: 3.0, height: 3.0)
-                context.fill(Path(ellipseIn: centerDot), with: .color(Color.blue.opacity(0.45)))
-
-                if dot.followedByBackspace {
-                    // Hollow amber ring + tiny inner red dot for taps followed by backspace
-                    let ring = CGRect(x: touch.x - 5.0, y: touch.y - 5.0, width: 10.0, height: 10.0)
-                    context.stroke(Path(ellipseIn: ring), with: .color(Color.orange), lineWidth: 2.0)
-                    let inner = CGRect(x: touch.x - 1.8, y: touch.y - 1.8, width: 3.6, height: 3.6)
-                    context.fill(Path(ellipseIn: inner), with: .color(Color.red.opacity(0.75)))
-                } else if dot.isFarFromCenter {
-                    // Vivid red dot with amber ring for off-center taps (>= 10 pt)
-                    let outer = CGRect(x: touch.x - 5.5, y: touch.y - 5.5, width: 11.0, height: 11.0)
-                    context.stroke(Path(ellipseIn: outer), with: .color(Color.orange), lineWidth: 1.5)
-                    let fill = CGRect(x: touch.x - 3.5, y: touch.y - 3.5, width: 7.0, height: 7.0)
-                    context.fill(Path(ellipseIn: fill), with: .color(Color.red.opacity(0.78)))
-                } else {
-                    // Semi-transparent vivid red dot at exact touch landing coordinate
-                    let fill = CGRect(x: touch.x - 3.5, y: touch.y - 3.5, width: 7.0, height: 7.0)
-                    context.fill(Path(ellipseIn: fill), with: .color(Color.red.opacity(0.68)))
+                context.stroke(line, with: .color(dot.isFarFromCenter ? .orange.opacity(0.8) : .red.opacity(0.5)), lineWidth: 1)
+                context.fill(Path(ellipseIn: CGRect(x: center.x - 1.5, y: center.y - 1.5, width: 3, height: 3)),
+                             with: .color(.blue.opacity(0.5)))
+                if dot.isFarFromCenter {
+                    context.stroke(Path(ellipseIn: CGRect(x: touch.x - 5.5, y: touch.y - 5.5, width: 11, height: 11)),
+                                   with: .color(.orange), lineWidth: 1.5)
                 }
+                context.fill(Path(ellipseIn: CGRect(x: touch.x - 3.5, y: touch.y - 3.5, width: 7, height: 7)),
+                             with: .color(.red.opacity(0.72)))
             }
         }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+        .aspectRatio(grid.width / max(grid.height, 1), contentMode: .fit)
+        .padding(6)
+        .background(canvasFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .accessibilityLabel("\(mode.displayName)鍵盤落點熱圖，\(dots.count) 個點")
+        .accessibilityIdentifier("profilingHeatmap-\(mode.rawValue)")
     }
 }
 
-// MARK: - Main-App Multi-Touch Rollover Capture (Mirrors MultiTouchKeyGrid.swift)
+// MARK: - Fixed-Template Report Preview & Native Mail
 
-@MainActor
-private final class ProfilingRolloverFlusher: ObservableObject {
-    weak var captureView: ProfilingMultiTouchCaptureUIView?
+struct TouchProfilingReportPreviewSheet: View {
+    @ObservedObject var session: TouchProfilingSessionModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var export: TouchProfilingSessionModel.Export?
+    @State private var exportError: String?
+    @State private var mail = TouchProfilingMailState()
+    @State private var copied = false
 
-    func flushPendingCharTouches() {
-        captureView?.flushPendingCharTouches()
-    }
-}
-
-private struct ProfilingMultiTouchCaptureView: UIViewRepresentable {
-    let backspaceFrame: PanelRect
-    var shiftFrame: PanelRect? = nil
-    var flusher: ProfilingRolloverFlusher? = nil
-    let resolveChar: (Double, Double) -> TouchResolution?
-    let onCommitChar: (TouchResolution) -> Void
-    let onBackspace: () -> Void
-    var onShift: () -> Void = {}
-    let onHighlightChange: (TouchResolution?) -> Void
-    let onBackspacePressedChange: (Bool) -> Void
-    var onShiftPressedChange: (Bool) -> Void = { _ in }
-
-    func makeUIView(context: Context) -> ProfilingMultiTouchCaptureUIView {
-        let view = ProfilingMultiTouchCaptureUIView()
-        applyConfig(to: view)
-        flusher?.captureView = view
-        return view
-    }
-
-    func updateUIView(_ uiView: ProfilingMultiTouchCaptureUIView, context: Context) {
-        applyConfig(to: uiView)
-        flusher?.captureView = uiView
-    }
-
-    private func applyConfig(to view: ProfilingMultiTouchCaptureUIView) {
-        view.backspaceFrame = backspaceFrame
-        view.shiftFrame = shiftFrame
-        view.resolveChar = resolveChar
-        view.onCommitChar = onCommitChar
-        view.onBackspace = onBackspace
-        view.onShift = onShift
-        view.onHighlightChange = onHighlightChange
-        view.onBackspacePressedChange = onBackspacePressedChange
-        view.onShiftPressedChange = onShiftPressedChange
-    }
-}
-
-private final class ProfilingMultiTouchCaptureUIView: UIView {
-    var backspaceFrame = PanelRect(x: 0, y: 0, width: 0, height: 0)
-    var shiftFrame: PanelRect?
-    var resolveChar: ((Double, Double) -> TouchResolution?)?
-    var onCommitChar: ((TouchResolution) -> Void)?
-    var onBackspace: (() -> Void)?
-    var onShift: (() -> Void)?
-    var onHighlightChange: ((TouchResolution?) -> Void)?
-    var onBackspacePressedChange: ((Bool) -> Void)?
-    var onShiftPressedChange: ((Bool) -> Void)?
-
-    private var tracker = MultiTouchRolloverTracker()
-    private var lastHighlightedChar: TouchResolution?
-    private var lastBackspacePressed = false
-    private var lastShiftPressed = false
-    private var backspaceDelayWork: DispatchWorkItem?
-    private var backspaceRepeatTimer: Timer?
-
-    private static let backspaceRepeatDelay: TimeInterval = 0.35
-    private static let backspaceRepeatInterval: TimeInterval = 0.085
-    private static let dragMargin: Double = 28.0
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        configure()
-    }
-
-    required init?(coder: NSCoder) {
-        super.init(coder: coder)
-        configure()
-    }
-
-    deinit {
-        backspaceDelayWork?.cancel()
-        backspaceRepeatTimer?.invalidate()
-    }
-
-    private func configure() {
-        backgroundColor = .clear
-        isOpaque = false
-        isUserInteractionEnabled = true
-        isMultipleTouchEnabled = true
-        isExclusiveTouch = false
-        isAccessibilityElement = false
-        accessibilityElementsHidden = true
-    }
-
-    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        guard isUserInteractionEnabled, !isHidden, alpha > 0.01, bounds.contains(point) else {
-            return nil
-        }
-        return self
-    }
-
-    override func didMoveToWindow() {
-        super.didMoveToWindow()
-        if window == nil {
-            apply(tracker.reset())
-        }
-    }
-
-    func flushPendingCharTouches() {
-        guard tracker.hasUncommittedCharTouch else { return }
-        apply(tracker.commitPendingCharTouches())
-    }
-
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        for touch in sortedTouches(touches) {
-            let pt = touch.location(in: self)
-            let x = Double(pt.x)
-            let y = Double(pt.y)
-            let id = touchID(for: touch)
-
-            if hitsBackspace(x: x, y: y) {
-                apply(tracker.touchBegan(id: id, kind: .backspace))
-            } else if hitsShift(x: x, y: y) {
-                apply(tracker.touchBegan(id: id, kind: .shift))
-            } else {
-                if tracker.hasUncommittedCharTouch {
-                    apply(tracker.commitPendingCharTouches())
-                }
-                if let resolution = resolveChar?(x, y) {
-                    apply(tracker.touchBegan(id: id, kind: .char(resolution)))
-                }
-            }
-        }
-    }
-
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        for touch in touches {
-            let id = touchID(for: touch)
-            guard tracker.isUncommittedCharTouch(id: id) else { continue }
-            let pt = touch.location(in: self)
-            let x = Double(pt.x)
-            let y = Double(pt.y)
-            if isWithinDragBounds(x: x, y: y) {
-                apply(tracker.touchMoved(id: id, resolution: resolveChar?(x, y)))
-            } else {
-                apply(tracker.touchMoved(id: id, resolution: nil))
-            }
-        }
-    }
-
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        for touch in sortedTouches(touches) {
-            let id = touchID(for: touch)
-            let resolution: TouchResolution?
-            if tracker.isUncommittedCharTouch(id: id) {
-                let pt = touch.location(in: self)
-                let x = Double(pt.x)
-                let y = Double(pt.y)
-                resolution = isWithinDragBounds(x: x, y: y) ? resolveChar?(x, y) : nil
-            } else {
-                resolution = nil
-            }
-            apply(tracker.touchEnded(id: id, resolution: resolution))
-        }
-    }
-
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        for touch in touches {
-            apply(tracker.touchCancelled(id: touchID(for: touch)))
-        }
-    }
-
-    private func touchID(for touch: UITouch) -> RolloverTouchID {
-        UInt(bitPattern: ObjectIdentifier(touch))
-    }
-
-    private func sortedTouches(_ touches: Set<UITouch>) -> [UITouch] {
-        guard touches.count > 1 else { return Array(touches) }
-        return touches.sorted { lhs, rhs in
-            if lhs.timestamp != rhs.timestamp { return lhs.timestamp < rhs.timestamp }
-            return touchID(for: lhs) < touchID(for: rhs)
-        }
-    }
-
-    private func hitsBackspace(x: Double, y: Double) -> Bool {
-        guard backspaceFrame.width > 0, backspaceFrame.height > 0 else { return false }
-        return x >= backspaceFrame.minX && y >= backspaceFrame.minY
-    }
-
-    private func hitsShift(x: Double, y: Double) -> Bool {
-        guard let shiftFrame, shiftFrame.width > 0, shiftFrame.height > 0 else { return false }
-        return x <= shiftFrame.maxX && y >= shiftFrame.minY
-    }
-
-    private func isWithinDragBounds(x: Double, y: Double) -> Bool {
-        x >= -Self.dragMargin
-            && x <= Double(bounds.width) + Self.dragMargin
-            && y >= -Self.dragMargin
-            && y <= Double(bounds.height) + Self.dragMargin
-    }
-
-    private func apply(_ result: RolloverStepResult) {
-        for event in result.events {
-            switch event {
-            case let .commitChar(resolution):
-                onCommitChar?(resolution)
-            case .backspaceDelete:
-                onBackspace?()
-            case .startBackspaceRepeat:
-                startBackspaceRepeatTimer()
-            case .stopBackspaceRepeat:
-                stopBackspaceRepeatTimer()
-            case .triggerShift:
-                onShift?()
-            }
-        }
-
-        if result.highlightedChar != lastHighlightedChar {
-            lastHighlightedChar = result.highlightedChar
-            onHighlightChange?(result.highlightedChar)
-        }
-        if result.isBackspacePressed != lastBackspacePressed {
-            lastBackspacePressed = result.isBackspacePressed
-            onBackspacePressedChange?(result.isBackspacePressed)
-        }
-        if result.isShiftPressed != lastShiftPressed {
-            lastShiftPressed = result.isShiftPressed
-            onShiftPressedChange?(result.isShiftPressed)
-        }
-    }
-
-    private func startBackspaceRepeatTimer() {
-        stopBackspaceRepeatTimer()
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, self.tracker.isBackspacePressed else { return }
-            self.backspaceRepeatTimer?.invalidate()
-            self.backspaceRepeatTimer = Timer.scheduledTimer(
-                withTimeInterval: Self.backspaceRepeatInterval,
-                repeats: true
-            ) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self, self.tracker.isBackspacePressed else {
-                        self?.stopBackspaceRepeatTimer()
-                        return
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let outcome = mail.outcome {
+                    Section {
+                        Label(outcome.banner, systemImage: outcome.systemImage)
+                            .foregroundStyle(outcome.isFailure ? Color.settingsDestructive : Color.primary)
+                            .accessibilityIdentifier("profilingMailOutcomeBanner")
                     }
-                    self.onBackspace?()
+                }
+                Section {
+                    TextField("備註", text: $session.userNote, prompt: prompt("例如：右手拿著、走路中打字"), axis: .vertical)
+                        .lineLimit(1...4)
+                        .accessibilityIdentifier("profilingReportNoteField")
+                } header: {
+                    SettingsCaption("備註（選填，會出現在內文）")
+                }
+                if let export {
+                    Section {
+                        Text(TouchProfilingReport.recipient)
+                            .textSelection(.enabled)
+                    } header: {
+                        SettingsCaption("收件人")
+                    }
+                    Section {
+                        Text(export.report.subject)
+                            .font(.footnote.monospaced())
+                            .textSelection(.enabled)
+                            .accessibilityIdentifier("profilingReportSubject")
+                    } header: {
+                        SettingsCaption("主旨")
+                    }
+                    Section {
+                        Text(export.report.body)
+                            .font(.footnote.monospaced())
+                            .textSelection(.enabled)
+                            .accessibilityIdentifier("profilingReportBody")
+                    } header: {
+                        SettingsCaption("內文")
+                    }
+                    Section {
+                        Label(export.fileName, systemImage: "doc.text")
+                            .font(.footnote)
+                    } header: {
+                        SettingsCaption("附檔")
+                    }
+                    Section {
+                        actionButtons(export)
+                    } footer: {
+                        SettingsCaption("Taipo 不會自動上傳。只有你在郵件 App 按下寄出，報告才會送出。")
+                    }
+                } else if let exportError {
+                    Text(exportError).foregroundStyle(.settingsDestructive)
+                }
+            }
+            .navigationTitle("預覽報告")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("關閉") { dismiss() }
+                }
+            }
+            .onAppear(perform: rebuild)
+            .onChange(of: session.userNote) { _, _ in rebuild() }
+            .sheet(isPresented: $mail.isPresented) {
+                if let export {
+                    TouchProfilingMailComposer(
+                        subject: export.report.subject,
+                        body: export.report.body,
+                        attachment: export.jsonData,
+                        fileName: export.fileName,
+                        onFinish: { result, error in mail.finish(result: result, error: error) }
+                    )
+                    .ignoresSafeArea()
                 }
             }
         }
-        backspaceDelayWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.backspaceRepeatDelay, execute: work)
     }
 
-    private func stopBackspaceRepeatTimer() {
-        backspaceDelayWork?.cancel()
-        backspaceDelayWork = nil
-        backspaceRepeatTimer?.invalidate()
-        backspaceRepeatTimer = nil
+    @ViewBuilder
+    private func actionButtons(_ export: TouchProfilingSessionModel.Export) -> some View {
+        if MFMailComposeViewController.canSendMail() {
+            Button {
+                mail.open()
+            } label: {
+                Label("一鍵開啟信件寄出", systemImage: "paperplane.fill")
+                    .font(.body.weight(.semibold))
+                    .labelStyle(.titleAndIcon)
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Color.settingsPrimaryButton)
+            .accessibilityIdentifier("profilingOpenMailButton")
+        } else {
+            Text("這支手機沒有設定郵件帳號，可以改用分享或複製。")
+                .font(.footnote)
+                .foregroundStyle(.settingsSecondaryText)
+            ShareLink(
+                item: export.fileURL,
+                subject: Text(export.report.subject),
+                message: Text(export.report.body)
+            ) {
+                Label("分享 JSON 與報告", systemImage: "square.and.arrow.up")
+                    .labelStyle(.titleAndIcon)
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Color.settingsPrimaryButton)
+            .accessibilityIdentifier("profilingShareReportButton")
+        }
+        Button {
+            UIPasteboard.general.string = "收件人：\(TouchProfilingReport.recipient)\n主旨：\(export.report.subject)\n\n\(export.report.body)"
+            copied = true
+        } label: {
+            Label(copied ? "已複製" : "複製報告文字", systemImage: copied ? "checkmark" : "doc.on.doc")
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.bordered)
+        .accessibilityIdentifier("profilingCopyReportButton")
+    }
+
+    private func rebuild() {
+        do {
+            export = try session.makeExport()
+            exportError = nil
+            copied = false
+        } catch {
+            exportError = "無法產生報告：\(error.localizedDescription)"
+        }
+    }
+}
+
+/// What the mail sheet ended with, shown as an inline banner after the sheet closes.
+enum TouchProfilingMailOutcome: Equatable {
+    case sent
+    case saved
+    case cancelled
+    case failed(String)
+
+    init(result: MFMailComposeResult, error: Error?) {
+        switch result {
+        case .sent: self = .sent
+        case .saved: self = .saved
+        case .cancelled: self = .cancelled
+        case .failed: self = .failed(error?.localizedDescription ?? "未知錯誤")
+        @unknown default: self = .failed(error?.localizedDescription ?? "未知錯誤")
+        }
+    }
+
+    var banner: String {
+        switch self {
+        case .sent: return "已寄出，感謝回報！"
+        case .saved: return "已儲存草稿，可以稍後到郵件 App 寄出。"
+        case .cancelled: return "已取消，報告沒有寄出。"
+        case .failed(let reason): return "寄送失敗：\(reason)"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .sent: return "checkmark.circle.fill"
+        case .saved: return "tray.and.arrow.down.fill"
+        case .cancelled: return "xmark.circle"
+        case .failed: return "exclamationmark.triangle.fill"
+        }
+    }
+
+    var isFailure: Bool {
+        if case .failed = self { return true }
+        return false
+    }
+}
+
+/// The mail sheet's presentation flag and its last outcome. Every mail result closes the sheet.
+struct TouchProfilingMailState: Equatable {
+    var isPresented = false
+    var outcome: TouchProfilingMailOutcome?
+
+    mutating func open() {
+        outcome = nil
+        isPresented = true
+    }
+
+    mutating func finish(result: MFMailComposeResult, error: Error?) {
+        outcome = TouchProfilingMailOutcome(result: result, error: error)
+        isPresented = false
+    }
+}
+
+/// Native `MFMailComposeViewController` pre-filled with the fixed recipient, subject, body and JSON.
+/// The sheet closes through `onFinish`, which sets the parent's `isPresented` binding to false.
+/// (An `@Environment(\.dismiss)` read in `makeCoordinator()` did not close the sheet after Send.)
+struct TouchProfilingMailComposer: UIViewControllerRepresentable {
+    let subject: String
+    let body: String
+    let attachment: Data
+    let fileName: String
+    let onFinish: (MFMailComposeResult, Error?) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onFinish: onFinish)
+    }
+
+    func makeUIViewController(context: Context) -> MFMailComposeViewController {
+        let controller = MFMailComposeViewController()
+        controller.mailComposeDelegate = context.coordinator
+        controller.setToRecipients([TouchProfilingReport.recipient])
+        controller.setSubject(subject)
+        controller.setMessageBody(body, isHTML: false)
+        controller.addAttachmentData(attachment, mimeType: TouchProfilingReport.attachmentMimeType, fileName: fileName)
+        return controller
+    }
+
+    func updateUIViewController(_ uiViewController: MFMailComposeViewController, context: Context) {
+        context.coordinator.onFinish = onFinish
+    }
+
+    final class Coordinator: NSObject, MFMailComposeViewControllerDelegate {
+        var onFinish: (MFMailComposeResult, Error?) -> Void
+
+        init(onFinish: @escaping (MFMailComposeResult, Error?) -> Void) {
+            self.onFinish = onFinish
+        }
+
+        func mailComposeController(_ controller: MFMailComposeViewController, didFinishWith result: MFMailComposeResult, error: Error?) {
+            onFinish(result, error)
+        }
     }
 }

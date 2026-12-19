@@ -1,0 +1,11 @@
+{
+  "cases": [
+    {"id": "sp-wei-longest", "keys": "ji3q/6u.3cj;654jo3", "profile": "ios", "actions": ["pause", "prefix:1", "enter"], "expectCommits": ["我朋友黃志偉"], "note": "Spec 062 LK1/SP1/SP3: 我朋友黃, the longest offered, is locked; the forced decode keeps 志偉"},
+    {"id": "sp-wei-first-word", "keys": "ji3q/6u.3cj;654jo3", "profile": "ios", "actions": ["pause", "prefix:3", "enter"], "expectCommits": ["我朋友黃志偉"], "note": "Spec 062 SP4: after 我 the rest is decoded with 我 forced"},
+    {"id": "sp-wei-then-type", "keys": "ji3q/6u.3cj;654jo3", "profile": "ios", "actions": ["pause", "prefix:1", "type:u4", "pause", "enter"], "expectCommits": ["我朋友黃志偉義"], "note": "Spec 062 SP4: more keys after a lock still decode with it forced"},
+    {"id": "sp-wei-unlock", "keys": "ji3q/6u.3cj;654jo3", "profile": "ios", "actions": ["pause", "prefix:2", "prefix:1", "backspace", "backspace", "enter"], "expectCommits": ["我朋友黃志偉"], "note": "Spec 062 LK3: two locks, two Backspaces: both are taken back, no key is deleted"},
+    {"id": "sp-checku-none", "keys": "checku vu84", "profile": "ios", "actions": ["pause", "prefix:1", "enter"], "expectCommits": ["checku下"], "expectUnavailable": ["prefix:1"], "note": "Spec 062 SP1: 「checku下」 glues English to Chinese, so no prefix word; prefix:1 does nothing"},
+    {"id": "sp-lunch-known-limit", "keys": "ji3tlunch", "profile": "ios", "actions": ["pause", "prefix:1", "enter"], "expectCommits": ["我 tlunch"], "note": "Spec 062 known limit: after 我 the rest stays tlunch (the model reads t as English); the shown space goes with 我"},
+    {"id": "sp-taipo-space", "keys": "taipo u vu84", "profile": "ios", "actions": ["pause", "prefix:1", "enter"], "expectCommits": ["taipo 一下"], "note": "Spec 062 SP7: the typed space stays"}
+  ]
+}

@@ -24,7 +24,7 @@ public enum Layout {
         return map
     }()
 
-    static func isAdjacent(_ a: UInt8, _ b: UInt8) -> Bool { adjacency[a]?.contains(b) ?? false }
+    public static func isAdjacent(_ a: UInt8, _ b: UInt8) -> Bool { adjacency[a]?.contains(b) ?? false }
 
     /// The Zhuyin symbol or tone mark printed on a Dachen key (space shows tone 1 as ˉ).
     public static func zhuyinSymbol(for key: Character) -> String? {

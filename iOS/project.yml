@@ -10,8 +10,10 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.0.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "1.1"
+    CURRENT_PROJECT_VERSION: "6"
+    # The short commit for the Developer Mode footer; scripts/ios/upload-testflight.sh sets it.
+    TAIPO_GIT_COMMIT: ""
     CODE_SIGN_STYLE: Automatic
     DEVELOPMENT_TEAM: JBXD9S5382
     TARGETED_DEVICE_FAMILY: "1"
@@ -56,8 +58,10 @@ targetTemplates:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: Taipo
+        CFBundleLocalizations: [zh-Hant, en]
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        TaipoGitCommit: $(TAIPO_GIT_COMMIT)
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
         UIRequiresFullScreen: true
@@ -98,6 +102,7 @@ targetTemplates:
       path: Keyboard/Info.plist
       properties:
         CFBundleDisplayName: Taipo
+        CFBundleLocalizations: [zh-Hant, en]
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
@@ -138,10 +143,29 @@ targets:
     sources:
       - path: ../Sources/TaipoKey2TextCoreML
       - path: Shims/BundleModule.swift
-      # iOS 1.0.0 ships Key2Text v4 as the sole bundled model (v3.1 removed).
+      # iOS 1.0.1 ships Key2Text v4.2 (in the key2text-v4 folder) as the sole bundled model.
       - path: Vendor/key2text-v4
         type: folder
         buildPhase: resources
+    # Temporary TestFlight experiment: Key2Text v5 is copied in ONLY when the build sets
+    # TAIPO_BUNDLE_V5_EXP=1 (scripts/ios/upload-testflight.sh --include-v5-exp). Every other build
+    # removes a stale copy, so default builds keep one model (<= 27 MiB).
+    postBuildScripts:
+      - name: "Key2Text v5 experiment (TAIPO_BUNDLE_V5_EXP)"
+        basedOnDependencyAnalysis: false
+        script: |
+          set -euo pipefail
+          DEST="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/key2text-v5"
+          rm -rf "$DEST"
+          if [ "${TAIPO_BUNDLE_V5_EXP:-0}" != "1" ]; then exit 0; fi
+          SRC="${SRCROOT}/Vendor/key2text-v5"
+          ITEMS="KeyEncoder.mlmodelc SharedDecoderStep.mlmodelc coreml_config.json key_tokenizer.json output_tokenizer.json"
+          for item in $ITEMS; do
+            [ -e "$SRC/$item" ] || { echo "error: TAIPO_BUNDLE_V5_EXP=1 but $SRC/$item is missing"; exit 1; }
+          done
+          mkdir -p "$DEST"
+          for item in $ITEMS; do ditto "$SRC/$item" "$DEST/$item"; done
+          echo "Bundled Key2Text v5 experiment into $DEST"
     dependencies:
       - target: TaipoKey2Text
         embed: false
@@ -241,6 +265,23 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.unknowntpo.taipo.ios.uitests
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: TaipoUITestApp
+  # Spec 062 HX1/HX2: the shipping app and keyboard, typed on through a real host field.
+  TaipoDriveTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: DriveTests
+      # Spec 066: the walk puts a stand-in voice model into the app's container.
+      - path: Shared/IOSQwen3ASRModelManager.swift
+    dependencies:
+      - target: Taipo
+      - target: TaipoTestHost
+        embed: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.unknowntpo.taipo.ios.drivetests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Taipo
   TaipoIOSUnitTests:
     type: bundle.unit-test
     platform: iOS
@@ -289,5 +330,14 @@ schemes:
     test:
       targets: [TaipoUITests]
       # Owner decision J: no automatic screenshots or screen recordings (they could show recognized text).
+      captureScreenshotsAutomatically: false
+      deleteScreenshotsWhenEachTestSucceeds: true
+  TaipoDrive:
+    build:
+      targets:
+        Taipo: all
+        TaipoTestHost: all
+    test:
+      targets: [TaipoDriveTests]
       captureScreenshotsAutomatically: false
       deleteScreenshotsWhenEachTestSucceeds: true

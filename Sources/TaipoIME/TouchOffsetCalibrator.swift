@@ -13,6 +13,7 @@ public enum ThumbZone: String, Codable, Equatable, Sendable {
 ///
 /// Privacy & safety invariants:
 /// - ZERO user text or key labels stored anywhere (only 4 relative `Double` offsets + 2 `Int` counts).
+/// - Counts saturate at `Int.max` and are never negative (decode, init and update).
 /// - Secure Input red line (`isSecureInput == true`): never shifts coordinates and never updates state.
 /// - Hard anti-drift clamp (`[-0.25, +0.25]` key-size units) + outlier rejection (`<= 0.65` key-size units)
 ///   + warmup ramp (`min(1.0, count / 10.0)`) + pending-tap Backspace-undo guard.
@@ -70,6 +71,27 @@ public struct TouchOffsetCalibrator: Equatable, Sendable {
             self.leftCount = max(leftCount, 0)
             self.rightCount = max(rightCount, 0)
         }
+
+        private enum CodingKeys: String, CodingKey {
+            case leftDx, leftDy, rightDx, rightDy, leftCount, rightCount
+        }
+
+        /// Decoding goes through the memberwise `init`, so a negative persisted count becomes 0.
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.init(
+                leftDx: try c.decode(Double.self, forKey: .leftDx),
+                leftDy: try c.decode(Double.self, forKey: .leftDy),
+                rightDx: try c.decode(Double.self, forKey: .rightDx),
+                rightDy: try c.decode(Double.self, forKey: .rightDy),
+                leftCount: try c.decode(Int.self, forKey: .leftCount),
+                rightCount: try c.decode(Int.self, forKey: .rightCount)
+            )
+        }
+
+        /// `count + 1` that stops at `Int.max` (a loaded `Int.max` count never overflows).
+        @inline(__always)
+        static func incremented(_ count: Int) -> Int { count < Int.max ? count + 1 : Int.max }
 
         /// Returns a copy guaranteed to have finite, clamped offsets and non-negative counts.
         public func sanitized(maxOffsetClamp: Double = 0.25) -> Snapshot {
@@ -227,11 +249,11 @@ public struct TouchOffsetCalibrator: Equatable, Sendable {
         case .left:
             snapshot.leftDx = clamped((1.0 - alpha) * snapshot.leftDx + alpha * relDx)
             snapshot.leftDy = clamped((1.0 - alpha) * snapshot.leftDy + alpha * relDy)
-            snapshot.leftCount += 1
+            snapshot.leftCount = Snapshot.incremented(snapshot.leftCount)
         case .right:
             snapshot.rightDx = clamped((1.0 - alpha) * snapshot.rightDx + alpha * relDx)
             snapshot.rightDy = clamped((1.0 - alpha) * snapshot.rightDy + alpha * relDy)
-            snapshot.rightCount += 1
+            snapshot.rightCount = Snapshot.incremented(snapshot.rightCount)
         }
         return true
     }

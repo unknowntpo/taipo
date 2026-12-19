@@ -12,6 +12,11 @@
 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>zh-Hant</string>
+		<string>en</string>
+	</array>
 	<key>CFBundleName</key>
 	<string>$(PRODUCT_NAME)</string>
 	<key>CFBundlePackageType</key>
@@ -35,6 +40,8 @@
 	<false/>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Taipo 錄下你說的話，在手機上辨識成文字。錄音只在記憶體，不存檔，不上傳。</string>
+	<key>TaipoGitCommit</key>
+	<string>$(TAIPO_GIT_COMMIT)</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

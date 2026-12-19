@@ -69,13 +69,52 @@ public struct SegmentCorrectionModel {
 
     public enum Source: String, Sendable { case original, beam, sentence, homophone, chinese, rawKeys }
 
+    /// Spec 056 Behavior 1: whether a homophone matches the typed tone.
+    public enum ToneMatch: String, Sendable {
+        /// Looked up with the typed keys (or, without keys, the shown characters' own readings).
+        case exact
+        /// Another tone of the same syllables, or a reading that differs from the typed keys.
+        case cross
+        /// Not a homophone (Beam, sentence, raw keys, ...).
+        case notApplicable
+    }
+
     public struct Replacement: Equatable, Sendable {
         public let text: String
         public let source: Source
+        /// Spec 056 Behavior 3: the tone tag the homophone query gave this word, whichever source
+        /// lists it (a Beam or sentence alternative that is also a homophone keeps it);
+        /// `.notApplicable` for raw keys and words the query did not find.
+        public let toneMatch: ToneMatch
+        /// Spec 056 Behavior 3: the position in `allReplacements(at:)`, so a grid cell maps back.
+        public let fullIndex: Int
+
+        public init(text: String, source: Source, toneMatch: ToneMatch = .notApplicable, fullIndex: Int = 0) {
+            self.text = text
+            self.source = source
+            self.toneMatch = toneMatch
+            self.fullIndex = fullIndex
+        }
     }
 
+    /// Spec 056 Behavior 1: one distinct word of the full homophone query.
+    public struct HomophoneHit: Equatable, Sendable {
+        public let text: String
+        public let toneMatch: ToneMatch
+        /// Lexicon log-probability (higher is more frequent).
+        public let score: Double
+        /// Order in which the query first found the word.
+        public let queryIndex: Int
+        /// Spec 051 Behavior 3a ranking bucket: toneless keys rank their tone variants as exact.
+        let ranksAsExact: Bool
+    }
+
+    /// Spec 056 Behavior 4: cells of the legacy replacement view (iOS 1.0 chip row).
     public static let maxReplacements = 24
-    static let homophoneLimit = 48
+    /// Spec 056 Behavior 4: the legacy view lists at most 8 Chinese words for an English segment.
+    static let legacyChineseLimit = 8
+    /// Spec 056 Non-goal: `refine` asks the lexicon whether a word exists; unbounded would change segmentation.
+    static let segmentationLookupLimit = 48
     static let maxChineseSegmentLength = 3
     /// Spec 051 Behavior 3a: exact-tone homophones shown before the cross-tone ones get their turn.
     static let exactToneHead = 8
@@ -129,8 +168,9 @@ public struct SegmentCorrectionModel {
     public var text: String { hasEdits ? Self.join(segments) : sourceText }
     public var isEdited: Bool { text != sourceText }
 
-    /// Spec 051 Behavior 3: replacement candidates for segment `index`, in priority order.
-    public func replacements(at index: Int) -> [Replacement] {
+    /// Spec 056 Behavior 3: every replacement for segment `index`, in priority order, untruncated.
+    /// Sources follow Spec 051 Behavior 3; the raw keys appear at most once, always last.
+    public func allReplacements(at index: Int) -> [Replacement] {
         guard segments.indices.contains(index) else { return [] }
         let segment = segments[index]
         guard !segment.isPunctuation else { return [] }
@@ -139,28 +179,54 @@ public struct SegmentCorrectionModel {
         let raw = Self.trimSpaces(segment.keys)
         let offersRaw = raw != segment.text
             && raw.unicodeScalars.contains(where: { $0.isASCII && (Character($0).isLetter || Character($0).isNumber) })
-        // The raw-keys fallback always fits: the other sources stop one short of the cap.
-        let cap = offersRaw ? Self.maxReplacements - 1 : Self.maxReplacements
+        let keys = Self.normalizedKeys(segment.keys)
+        let query = segment.language == .zh
+            ? lexicon.map { Self.queryHomophones(of: segment.original, keys: keys, lexicon: $0) } ?? [] : []
+        // Spec 056 Behavior 3: a word the homophone query found keeps its tone tag whichever
+        // source lists it first (Beam and sentence alternatives often repeat homophones).
+        var toneByText: [String: ToneMatch] = [:]
+        for hit in query { toneByText[hit.text] = hit.toneMatch }
         func add(_ text: String, _ source: Source) {
             let trimmed = Self.trimSpaces(text)
             guard !trimmed.isEmpty, trimmed != raw || source == .rawKeys,
-                  out.count < (source == .rawKeys ? Self.maxReplacements : cap),
                   seen.insert(trimmed).inserted else { return }
-            out.append(Replacement(text: trimmed, source: source))
+            let tone = source == .rawKeys ? .notApplicable : toneByText[trimmed] ?? .notApplicable
+            out.append(Replacement(text: trimmed, source: source, toneMatch: tone, fullIndex: out.count))
         }
         if segment.text != segment.original { add(segment.original, .original) }
         for alt in segment.beamAlternatives { add(alt, .beam) }
         for alt in alignedSentenceAlternatives(for: segment) { add(alt, .sentence) }
-        let keys = Self.normalizedKeys(segment.keys)
         if let lexicon {
             if segment.language == .zh {
-                for text in Self.homophones(of: segment.original, keys: keys, lexicon: lexicon) { add(text, .homophone) }
+                for hit in Self.rankHomophones(query, excluding: segment.original) { add(hit.text, .homophone) }
             } else if !keys.isEmpty {
-                for entry in lexicon.exactChineseEntries(forKeys: keys, limit: 8) { add(entry.text, .chinese) }
+                for entry in lexicon.exactChineseEntries(forKeys: keys, limit: .max) { add(entry.text, .chinese) }
             }
         }
         if offersRaw { add(raw, .rawKeys) }
         return out
+    }
+
+    /// Spec 051 Behavior 3 / Spec 056 Behavior 4: the legacy view of `allReplacements(at:)` — at
+    /// most `maxReplacements`, with the raw-keys fallback always kept (the others stop one short).
+    /// An English segment keeps only the Chinese words among the first `legacyChineseLimit` query
+    /// results, so a word another source already listed does not let a 9th word in.
+    public func replacements(at index: Int) -> [Replacement] {
+        var all = allReplacements(at: index)
+        if all.contains(where: { $0.source == .chinese }), let lexicon {
+            let keys = Self.normalizedKeys(segments[index].keys)
+            let head = Set(lexicon.exactChineseEntries(forKeys: keys, limit: Self.legacyChineseLimit)
+                .map { Self.trimSpaces($0.text) })
+            all = all.filter { $0.source != .chinese || head.contains($0.text) }
+        }
+        guard all.count > Self.maxReplacements else { return all }
+        guard let raw = all.last, raw.source == .rawKeys else { return Array(all.prefix(Self.maxReplacements)) }
+        return Array(all.prefix(Self.maxReplacements - 1)) + [raw]
+    }
+
+    /// Spec 056 Behavior 5: page `index` of `allReplacements(at: segment)`.
+    public func page(at segment: Int, index: Int, size: Int) -> CorrectionPage {
+        CorrectionPage.slice(allReplacements(at: segment), index: index, size: size)
     }
 
     /// Spec 051 Behavior 4: replaces only segment `index`. Returns false for an out-of-range index or empty text.
@@ -172,6 +238,23 @@ public struct SegmentCorrectionModel {
         hasEdits = true
         editedIndices.insert(index)
         return true
+    }
+
+    /// Spec 056 Behavior 6: the character range of segment `index` inside the joined segments
+    /// (`text` after an edit). Empty at the end for an out-of-range index.
+    public func characterRange(at index: Int) -> Range<Int> {
+        var offset = 0
+        var previous: Segment?
+        for (i, segment) in segments.enumerated() {
+            if let previous, Self.needsSpace(previous: (previous.language, previous.isPunctuation),
+                                             current: (segment.language, segment.isPunctuation, segment.isTail)) {
+                offset += 1
+            }
+            if i == index { return offset..<(offset + segment.text.count) }
+            offset += segment.text.count
+            previous = segment
+        }
+        return offset..<offset
     }
 
     /// Spec 051 Behavior 4: removes only segment `index`.
@@ -221,59 +304,89 @@ public struct SegmentCorrectionModel {
         return true
     }
 
-    /// Spec 051 Behavior 3a: same-length homophones of `text`. Sources: the typed keys, every tone of
-    /// their syllables (toneless or slipped tones), and the readings of the shown characters (keys
-    /// empty or wrong). Exact-tone words come first; cross-tone words follow `exactToneHead` of them.
+    /// Spec 051 Behavior 3a: same-length homophones of `text`, ranked, without `text` itself.
     static func homophones(of text: String, keys: String, lexicon: SegmentCorrectionLexicon) -> [String] {
+        rankHomophones(queryHomophones(of: text, keys: keys, lexicon: lexicon), excluding: text).map(\.text)
+    }
+
+    /// Spec 056 Behavior 1: every same-length homophone of `text`, untruncated, each word once.
+    /// Sources: the typed keys, every tone of their syllables (toneless or slipped tones), and the
+    /// readings of the shown characters (keys empty or wrong). `text` itself is included.
+    public static func queryHomophones(of text: String, keys: String,
+                                       lexicon: SegmentCorrectionLexicon) -> [HomophoneHit] {
         let chars = Array(text)
         let count = chars.count
-        guard count > 0, chars.allSatisfy(isCJK) else {
-            return keys.isEmpty ? [] : lookup(keys, count: count, lexicon).map(\.text)
-        }
-        var exact: [Candidate] = []
-        var cross: [Candidate] = []
-        var looked: Set<String> = []
-        func entries(_ k: String) -> [Candidate] {
-            guard looked.insert(k).inserted else { return [] }
-            return lookup(k, count: count, lexicon)
-        }
-        // The typed keys. Toneless keys have no exact entry: their tone variants are the best match.
-        if !keys.isEmpty {
-            let typed = entries(keys)
-            var variants: [Candidate] = []
-            if count <= maxChineseSegmentLength,
-               let syllables = zhuyinSyllables(keys, count: count, text: chars, lexicon: lexicon) {
-                for combo in toneCombinations(syllables) { variants += entries(combo) }
+        typealias Tagged = (entry: Candidate, tone: ToneMatch)
+        func tagged(_ entries: [Candidate], _ tone: ToneMatch) -> [Tagged] { entries.map { ($0, tone) } }
+        var exact: [Tagged] = []
+        var cross: [Tagged] = []
+        if count > 0, chars.allSatisfy(isCJK) {
+            var looked: Set<String> = []
+            func entries(_ k: String) -> [Candidate] {
+                guard looked.insert(k).inserted else { return [] }
+                return lookup(k, count: count, lexicon)
             }
-            if typed.isEmpty {
-                exact += variants.sorted { $0.score > $1.score }
-            } else {
-                exact += typed
-                cross += variants
-            }
-        }
-        // The shown characters' own readings: a floor when keys are empty, misaligned, or toneless.
-        if count <= maxChineseSegmentLength {
-            let perChar = chars.map { Array(lexicon.zhuyinReadings(of: $0).prefix(2)) }
-            if perChar.allSatisfy({ !$0.isEmpty }) {
-                let readings = product(perChar)
-                // A character with several readings (語: m3, m4) mixes them by frequency.
-                exact += readings.flatMap { entries($0.joined()) }.sorted { $0.score > $1.score }
-                for reading in readings {
-                    for combo in toneCombinations(reading) { cross += entries(combo) }
+            // The typed keys. Toneless keys have no exact entry: their tone variants are the best match.
+            if !keys.isEmpty {
+                let typed = entries(keys)
+                var variants: [Candidate] = []
+                if count <= maxChineseSegmentLength,
+                   let syllables = zhuyinSyllables(keys, count: count, text: chars, lexicon: lexicon) {
+                    for combo in toneCombinations(syllables) { variants += entries(combo) }
+                }
+                if typed.isEmpty {
+                    exact += tagged(variants.sorted { $0.score > $1.score }, .cross)
+                } else {
+                    exact += tagged(typed, .exact)
+                    cross += tagged(variants, .cross)
                 }
             }
+            // The shown characters' own readings: a floor when keys are empty, misaligned, or toneless.
+            if count <= maxChineseSegmentLength {
+                let perChar = chars.map { Array(lexicon.zhuyinReadings(of: $0).prefix(2)) }
+                if perChar.allSatisfy({ !$0.isEmpty }) {
+                    let readings = product(perChar)
+                    // A character with several readings (語: m3, m4) mixes them by frequency.
+                    exact += tagged(readings.flatMap { entries($0.joined()) }.sorted { $0.score > $1.score },
+                                    keys.isEmpty ? .exact : .cross)
+                    for reading in readings {
+                        for combo in toneCombinations(reading) { cross += tagged(entries(combo), .cross) }
+                    }
+                }
+            }
+        } else if !keys.isEmpty {
+            exact = tagged(lookup(keys, count: count, lexicon), .exact)
         }
-        // Distinct words other than the shown one, so the exact-tone head is never padded with repeats.
-        var kept: Set<String> = [text]
-        exact = exact.filter { kept.insert($0.text).inserted }
-        cross = cross.sorted { $0.score > $1.score }.filter { kept.insert($0.text).inserted }
+        // Each word once: the exact-rank bucket first (query order), then cross-tone by frequency.
+        // A word found by several sources keeps the `.exact` tag if any source was exact.
+        var exactTexts: Set<String> = []
+        for item in exact where item.tone == .exact { exactTexts.insert(item.entry.text) }
+        for item in cross where item.tone == .exact { exactTexts.insert(item.entry.text) }
+        var hits: [HomophoneHit] = []
+        var seen: Set<String> = []
+        func append(_ item: Tagged, ranksAsExact: Bool) {
+            guard seen.insert(item.entry.text).inserted else { return }
+            hits.append(HomophoneHit(text: item.entry.text,
+                                     toneMatch: exactTexts.contains(item.entry.text) ? .exact : item.tone,
+                                     score: item.entry.score, queryIndex: hits.count, ranksAsExact: ranksAsExact))
+        }
+        for item in exact { append(item, ranksAsExact: true) }
+        for item in cross.sorted(by: { $0.entry.score > $1.entry.score }) { append(item, ranksAsExact: false) }
+        return hits
+    }
+
+    /// Spec 056 Behavior 2 (= Spec 051 Behavior 3a order): the first `exactToneHead` exact-rank
+    /// words, then cross-tone words by frequency, then the remaining exact-rank words. `text` is dropped.
+    public static func rankHomophones(_ hits: [HomophoneHit], excluding text: String) -> [HomophoneHit] {
+        let kept = hits.filter { $0.text != text }
+        let exact = kept.filter(\.ranksAsExact)
+        let cross = kept.filter { !$0.ranksAsExact }
         let head = cross.isEmpty ? exact.count : min(exactToneHead, exact.count)
-        return (Array(exact[..<head]) + cross + Array(exact[head...])).map(\.text)
+        return Array(exact[..<head]) + cross + Array(exact[head...])
     }
 
     private static func lookup(_ keys: String, count: Int, _ lexicon: SegmentCorrectionLexicon) -> [Candidate] {
-        lexicon.exactChineseEntries(forKeys: keys, limit: homophoneLimit).filter { $0.text.count == count }
+        lexicon.exactChineseEntries(forKeys: keys, limit: .max).filter { $0.text.count == count }
     }
 
     /// Every syllable in every tone (the syllable's own tone first), joined; at most 5^3 keys.
@@ -353,7 +466,7 @@ public struct SegmentCorrectionModel {
                 for length in stride(from: min(maxChineseSegmentLength, chars.count - i), through: 2, by: -1) {
                     let word = chars[i..<(i + length)].joined()
                     let keys = normalizedKeys(syllables[i..<(i + length)].joined())
-                    if lexicon.exactChineseEntries(forKeys: keys, limit: homophoneLimit).contains(where: { $0.text == word }) {
+                    if lexicon.exactChineseEntries(forKeys: keys, limit: segmentationLookupLimit).contains(where: { $0.text == word }) {
                         taken = length
                         break
                     }
@@ -644,4 +757,26 @@ public struct SegmentRedecodeRequest: Equatable, Sendable {
     /// Segments `0...index`, joined like the shown text.
     public let prefix: String
     let revision: Int
+}
+
+/// Spec 056 Behavior 5: one page of a full replacement list; every page together is the list.
+public struct CorrectionPage: Equatable, Sendable {
+    public let items: [SegmentCorrectionModel.Replacement]
+    public let pageIndex: Int
+    public let pageSize: Int
+    public let pageCount: Int
+    public let totalCount: Int
+
+    public static func slice(_ all: [SegmentCorrectionModel.Replacement], index: Int, size: Int) -> CorrectionPage {
+        guard size > 0 else { return CorrectionPage(items: [], pageIndex: index, pageSize: size, pageCount: 0, totalCount: all.count) }
+        // Quotient and remainder, so a huge `size` (`Int.max`) cannot overflow.
+        let count = all.count / size + (all.count % size == 0 ? 0 : 1)
+        guard index >= 0, index < count else {
+            return CorrectionPage(items: [], pageIndex: index, pageSize: size, pageCount: count, totalCount: all.count)
+        }
+        // `index < count` keeps `index * size` below `all.count`.
+        let lower = index * size
+        return CorrectionPage(items: Array(all[lower..<(lower + min(size, all.count - lower))]), pageIndex: index,
+                              pageSize: size, pageCount: count, totalCount: all.count)
+    }
 }

@@ -1,3 +1,4 @@
+import Combine
 import Darwin
 import SwiftUI
 import TaipoCore
@@ -18,6 +19,36 @@ final class KeyboardViewController: UIInputViewController {
     private let notifier = DarwinNotifier()
     /// Spec 053: true once `viewDidLoad` counted this controller in the memory flight recorder.
     private var countedByFlightRecorder = false
+    /// Spec 058 SB27: `.vcInit` is recorded at the first appearance, after the Secure Input check.
+    private var vcInitRecorded = false
+    /// Spec 058 SB27: the controller whose host or user events came last. Only it may lift the process-wide
+    /// diagnostic silence (flight recorder and Key2Text engine telemetry); any controller may switch it on.
+    private static weak var secureInputSilenceOwner: KeyboardViewController?
+    /// Spec 058 SB27 unit-test seam for `textDocumentProxy.isSecureTextEntry`.
+    var secureInputOverrideForTesting: Bool?
+    /// `true` when the host field this controller serves is a Secure Input field.
+    var isHostFieldSecure: Bool { secureInputOverrideForTesting ?? (hostProxy.isSecureTextEntry == true) }
+    /// Spec 065 unit-test seam: a whole host field in place of `textDocumentProxy`.
+    var hostProxyForTesting: UITextDocumentProxy?
+    var hostProxy: UITextDocumentProxy { hostProxyForTesting ?? textDocumentProxy }
+
+    /// Spec 058 SB27: applies `secure` to the process-wide diagnostic silence. `claim`: the call comes from this
+    /// controller's own host or user event, so it becomes the owner. A controller that is not the owner (an
+    /// older keyboard whose late disappear, timer or write arrives after a newer one appeared) can switch the
+    /// silence on but never off, so it cannot unblock a Secure Input field shown by the keyboard in front.
+    static func applySecureInputSilence(_ secure: Bool, from controller: KeyboardViewController?, claim: Bool) {
+        if claim, let controller { secureInputSilenceOwner = controller }
+        guard secure || (controller != nil && secureInputSilenceOwner === controller) else { return }
+        IOSMemoryFlightRecorder.shared.setSecureInputActive(secure)
+        KeyboardModel.key2TextEngine.setSecureInputActive(secure)
+    }
+
+    /// Spec 058 SB27: this controller's `viewWillAppear`, touch or host text activity makes it the owner.
+    /// Broadcast-driven heals (host foreground, layout) and a late `viewDidAppear` do not call this.
+    private func claimSecureInputSilence() {
+        Self.applySecureInputSilence(isHostFieldSecure, from: self, claim: true)
+    }
+
     /// Spec 053 MF10: the lifecycle leak test holds this weakly.
     var modelForLeakTest: KeyboardModel? { model }
 
@@ -51,13 +82,23 @@ final class KeyboardViewController: UIInputViewController {
     private var isKeyboardAttached: Bool { model != nil && hostingView?.superview != nil }
     var isKeyboardAttachedForTesting: Bool { isKeyboardAttached }
     var detachedWhileShownForTesting: Bool { detachedWhileShown }
+    /// Spec 053 MF15 unit-test seam: pool entries, including ones whose controller is gone.
+    static var attachedControllerEntryCountForTesting: Int { attachedControllers.count }
+    /// Spec 053 MF15 unit-test seam: runs at the start of every `evict()`.
+    static var evictionHookForTesting: (() -> Void)?
     static func resetAttachedControllersForTesting() {
         let attached = attachedControllers.compactMap(\.value)
         attachedControllers.removeAll()
         attached.forEach { $0.hideKeyboard(commitToHost: false) }
         KeyboardModel.key2TextEngine.cancelIdleUnload()
+        KeyboardModel.hsbSessionCache.invalidate()
+        // Spec 058 SB27: back to the cold-process state: no owner, silent until a controller confirms a field.
+        secureInputSilenceOwner = nil
+        KeyboardModel.key2TextEngine.setSecureInputActive(true)
+        IOSMemoryFlightRecorder.shared.setSecureInputActive(true)
         idleUnloadTimeout = IOSKey2TextEngine.defaultIdleUnloadTimeout
         evictionInProgress = false
+        evictionHookForTesting = nil
     }
 
     deinit {
@@ -69,13 +110,33 @@ final class KeyboardViewController: UIInputViewController {
         // open (Build 202612121424: liveModels 19/19, ~5 MB each). Detaching the hosting view
         // frees the view graph and the model with this controller. Defense in depth: MF11 has
         // usually detached it already in `viewDidDisappear`.
+        // Spec 053 MF15: iOS also frees a shown controller without `viewDidDisappear`
+        // (Build 202612141206, 22:35:33: `vcDeinit` 0/320, CoreML still loaded 4.5 min later).
+        // Its weak pool entry reads nil here; drop it so the idle unload still runs.
         let hostingView = hostingView
         if Thread.isMainThread {
-            MainActor.assumeIsolated { hostingView?.removeFromSuperview() }
+            MainActor.assumeIsolated {
+                hostingView?.removeFromSuperview()
+                Self.dropFreedControllers()
+            }
         } else {
-            DispatchQueue.main.async { hostingView?.removeFromSuperview() }
+            DispatchQueue.main.async {
+                hostingView?.removeFromSuperview()
+                Self.dropFreedControllers()
+            }
         }
         if countedByFlightRecorder { IOSMemoryFlightRecorder.shared.viewControllerDidDeinit() }
+    }
+
+    /// Spec 053 MF15: removes pool entries whose controller is gone. When that frees the last
+    /// slot, CoreML unloads after the idle timeout, as after the last `viewDidDisappear`. A
+    /// pre-warmed controller that never held a slot does not restart the timer.
+    private static func dropFreedControllers() {
+        let count = attachedControllers.count
+        attachedControllers.removeAll { $0.value == nil }
+        guard attachedControllers.count < count, attachedControllers.isEmpty else { return }
+        malloc_zone_pressure_relief(nil, 0)
+        KeyboardModel.key2TextEngine.scheduleIdleUnload(after: idleUnloadTimeout)
     }
 
     override func viewDidLoad() {
@@ -83,10 +144,11 @@ final class KeyboardViewController: UIInputViewController {
         // Spec 053: only the keyboard process records; numbers and enum codes only.
         IOSMemoryFlightRecorder.shared.activate { KeyboardModel.key2TextEngine.flightRecorderState }
         countedByFlightRecorder = true
-        IOSMemoryFlightRecorder.shared.viewControllerDidInit()
-        // Exact Gboard Taiwan Zhuyin compact height (270 pt, priority 999). It stays on `view`
-        // while the keyboard UI is detached (MF11), so the keyboard frame never collapses.
-        let height = view.heightAnchor.constraint(equalToConstant: GboardKeyboardMetrics.height)
+        // Spec 058 SB27: counted now, recorded in `viewWillAppear` once the field is known.
+        IOSMemoryFlightRecorder.shared.viewControllerDidInit(record: false)
+        // Spec 057 DR8: 270 pt (40 pt top rail + 230 pt key area), priority 999. iOS 27.3 Spotlight caps
+        // the container near 270 pt at priority 1000. It stays on `view` while detached (MF11).
+        let height = view.heightAnchor.constraint(equalToConstant: GboardKeyboardMetrics.totalHeight)
         height.priority = UILayoutPriority(999)
         height.isActive = true
         // Spec 053 MF12: no keyboard UI here. iOS pre-warms controllers that may never appear;
@@ -103,6 +165,14 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        // Spec 058 SB27: no diagnostic or engine-telemetry write for a Secure Input field. This controller takes
+        // the silence and sets it both ways here, before the model exists (its init applies settings, which can
+        // publish engine telemetry) and before the first row of this controller.
+        claimSecureInputSilence()
+        if !vcInitRecorded {
+            vcInitRecorded = true
+            IOSMemoryFlightRecorder.shared.record(.vcInit)
+        }
         IOSMemoryFlightRecorder.shared.record(.appear)
         showKeyboard()
     }
@@ -111,8 +181,8 @@ final class KeyboardViewController: UIInputViewController {
     /// between `viewWillAppear` and here, rebuild it.
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        guard !isKeyboardAttached else { return }
-        showKeyboard()
+        if !isKeyboardAttached { showKeyboard() }
+        if isKeyboardAttached { IOSMemoryFlightRecorder.shared.record(.shown) }
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -141,8 +211,12 @@ final class KeyboardViewController: UIInputViewController {
     /// evicted, else mark it as the most recently used, so a memory warning or a third app
     /// evicts the other keyboard. Not done on host writes: a late write can come from a keyboard
     /// that is no longer in front.
+    /// Spec 053 MF15: no `cancelIdleUnload()` here. iOS also sends text activity to pre-warmed
+    /// and hidden controllers; one of them could cancel the unload after the last keyboard closed,
+    /// and nothing scheduled it again. A rebuild cancels it in `showKeyboard()`; an attached
+    /// keyboard never has a pending unload (TLC `Inv_AttachedTimerOff`).
     private func hostActivity() {
-        KeyboardModel.key2TextEngine.cancelIdleUnload()
+        claimSecureInputSilence()
         rebuildIfDetachedWhileShown()
         guard isKeyboardAttached,
               let index = Self.attachedControllers.firstIndex(where: { $0.value === self }) else { return }
@@ -168,12 +242,14 @@ final class KeyboardViewController: UIInputViewController {
     override func selectionDidChange(_ textInput: UITextInput?) {
         super.selectionDidChange(textInput)
         hostActivity()
+        model?.hostSelectionChanged()
     }
 
     /// Spec 053 MF14: with the keyboard UI gone, a tap reaches this controller's `view`.
     /// Rebuild the keyboard so a blank keyboard always recovers on the first tap.
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesBegan(touches, with: event)
+        claimSecureInputSilence()
         guard !isKeyboardAttached else { return }
         showKeyboard()
     }
@@ -193,22 +269,26 @@ final class KeyboardViewController: UIInputViewController {
     /// commits what the model shows to the host. Spec 053 MF13: a stale controller torn down by
     /// another controller does not write; its host app may be suspended, and a write to its
     /// `UITextDocumentProxy` can stall the main thread.
-    private func hideKeyboard(commitToHost: Bool) {
+    private func hideKeyboard(commitToHost: Bool, scheduleIdleUnload: Bool = true) {
         statusTimer?.invalidate()
         statusTimer = nil
         model?.disappeared(commitToHost: commitToHost)
-        detachKeyboard()
+        detachKeyboard(scheduleIdleUnload: scheduleIdleUnload)
     }
 
     /// Spec 053 MF13/MF14: tears down another controller's keyboard while it may still be
     /// shown in its (possibly suspended) host app: zero `UITextDocumentProxy` writes. Its
     /// pending layout runs now, while `evictionInProgress` keeps it from healing.
+    /// Spec 053 MF15: an eviction never schedules the idle unload. The evicting controller
+    /// attaches right after it; if iOS freed the other pool entry meanwhile, the pool only
+    /// looks empty here (TLC `Inv_AttachedTimerOff`, Astra audit 2026-12-16).
     private func evict() {
+        Self.evictionHookForTesting?()
         detachedWhileShown = true
         Self.evictionInProgress = true
         Self.evictionGeneration += 1
         let generation = Self.evictionGeneration
-        hideKeyboard(commitToHost: false)
+        hideKeyboard(commitToHost: false, scheduleIdleUnload: false)
         if isViewLoaded { view.layoutIfNeeded() }
         DispatchQueue.main.async {
             if Self.evictionGeneration == generation { Self.evictionInProgress = false }
@@ -228,6 +308,9 @@ final class KeyboardViewController: UIInputViewController {
             Self.attachedControllers.removeFirst().value?.evict()
         }
         Self.attachedControllers.append(WeakController(self))
+        // Spec 053 MF15: an attached keyboard never has a pending idle unload, whatever ran
+        // while the older keyboards were evicted.
+        KeyboardModel.key2TextEngine.cancelIdleUnload()
         guard model == nil else { return }
         let model = KeyboardModel(controller: self, notifier: notifier)
         let host = UIHostingController(rootView: KeyboardView(model: model, controller: self))
@@ -250,7 +333,7 @@ final class KeyboardViewController: UIInputViewController {
     /// Spec 053 MF11: iOS keeps up to 10 hidden controllers alive without `deinit`
     /// (Build 202612121525: liveVC 10, liveModels 10). A hidden controller keeps only its
     /// `view` and the 270 pt height; the model and the SwiftUI tree are freed here.
-    private func detachKeyboard() {
+    private func detachKeyboard(scheduleIdleUnload: Bool = true) {
         hostingController?.willMove(toParent: nil)
         hostingView?.removeFromSuperview()
         hostingController?.removeFromParent()
@@ -258,7 +341,7 @@ final class KeyboardViewController: UIInputViewController {
         hostingView = nil
         model = nil
         Self.attachedControllers.removeAll { $0.value == nil || $0.value === self }
-        if Self.attachedControllers.isEmpty {
+        if scheduleIdleUnload, Self.attachedControllers.isEmpty {
             malloc_zone_pressure_relief(nil, 0)
             KeyboardModel.key2TextEngine.scheduleIdleUnload(after: Self.idleUnloadTimeout)
         }
@@ -324,6 +407,10 @@ final class ProxyTarget: TextTarget {
     private let proxy: () -> UITextDocumentProxy?
     var onWillMutate: (() -> Void)?
     var onDidMutate: (() -> Void)?
+    /// Spec 062 TG7: text went to the host: an insert, or marked text made permanent.
+    var onSend: (() -> Void)?
+    /// Spec 065: the text of the field, without marked text, was changed.
+    var onEdited: (() -> Void)?
     /// Spec 053 MF13 unit-test seam: the method name of each write.
     private let onWrite: (String) -> Void
 
@@ -341,7 +428,9 @@ final class ProxyTarget: TextTarget {
     }
 
     func insert(_ string: String) {
+        onSend?()
         performMutation("insertText") { $0.insertText(string) }
+        onEdited?()
     }
     func setMarked(_ string: String) {
         performMutation("setMarkedText") {
@@ -349,10 +438,13 @@ final class ProxyTarget: TextTarget {
         }
     }
     func unmark() {
+        onSend?()
         performMutation("unmarkText") { $0.unmarkText() }
+        onEdited?()
     }
     func deleteBackward() {
         performMutation("deleteBackward") { $0.deleteBackward() }
+        onEdited?()
     }
     func moveCursor(by offset: Int) {
         performMutation("adjustTextPosition") { $0.adjustTextPosition(byCharacterOffset: offset) }
@@ -373,14 +465,13 @@ enum ShiftState: Equatable {
 }
 
 @MainActor
-final class KeyboardModel: ObservableObject {
+final class KeyboardModel: ObservableObject, DraftFocusOwner {
     /// IV6: iOS rebuilds this view controller on return in the same process; memory outlives it.
     static let voiceMemory = KeyboardVoiceMemory()
     /// Shared per-process Key2Text v2.0 CoreML engine so VC rebuilds never load duplicate models.
     static let key2TextEngine = IOSKey2TextEngine()
-    /// Shared per-process lexicon & spatial-LM touch resolver so VC rebuilds never reload twice.
+    /// Shared per-process lexicon so VC rebuilds never reload it.
     private static var cachedLexicon: Lexicon?
-    private static var cachedTouchResolver: InvisibleTouchResolver?
 
     /// Item #170: the keyboard follows the main app's 「跨 App 免跳轉語音待命」 switch (default ON).
     static func voiceS2Enabled(defaults: UserDefaults = IOSAppGroup.defaults) -> Bool {
@@ -397,6 +488,8 @@ final class KeyboardModel: ObservableObject {
     }
 
     @Published private(set) var candidates: [String] = []
+    /// Spec 062 TG2: what the rail offers to lock (trial 「分段上字」 on): prefix words, then homophones.
+    @Published private(set) var segmentPrefixes: [SegmentPrefixCandidate] = []
     @Published private(set) var isComposing = false
     @Published private(set) var status = ""
     @Published private(set) var banner: KeyboardVoiceBanner = .none
@@ -410,8 +503,9 @@ final class KeyboardModel: ObservableObject {
     @Published var shiftState: ShiftState = .off
     /// Keycap legend A/B mode: default `.staticDualColor` (zero flicker) or `.dynamicAutoSwap` (Scheme B).
     @Published private(set) var keycapLegendMode: IOSKeycapLegendMode = .staticDualColor
-    /// Spatial-LM invisible bilingual touch-target resizing toggle (defaults to `true`).
-    @Published private(set) var invisibleTouchEnabled: Bool = true
+    /// Temporary experiments (TestFlight 1.0.1), read from the App Group settings.
+    @Published private(set) var englishLegendStyle: IOSEnglishLegendStyle = .default
+    @Published private(set) var zhuyinLayoutAlignment: IOSZhuyinLayoutAlignment = .standard
     /// Tier 1 online two-thumb EWMA grip-offset calibration toggle (defaults to `true`).
     @Published private(set) var gripCalibrationEnabled: Bool = true
     /// Mirrors `IOSKey2TextSettings.homingHapticsEnabled` (F ㄑ / J ㄨ bump + keycap ridge).
@@ -420,8 +514,16 @@ final class KeyboardModel: ObservableObject {
     @Published private(set) var keycapVisualLead: KeycapVisualLead = .zhuyin
     @Published private(set) var isEnglishLeadManual = false
     @Published private(set) var isSecureInput = false
-    @Published var showTelemetryPill = false
-    /// Spec 050 Behavior 10: the telemetry pill is reachable only in Developer Mode (default off).
+    /// Spec 062 TG7: grows whenever text goes to the host, a part is locked or unlocked, or the keyboard
+    /// closes; never reset. A chip pressed before that is ignored. Published, so the rail is always
+    /// rebuilt with the newest value.
+    @Published var railEpoch = 0
+    private var lastSegmentLockCount = 0
+    /// Spec 063: the usage line is on (the badge choice, persisted) and Developer Mode is on.
+    @Published private(set) var showsUsage = false
+    let usageMonitor = KeyboardUsageMonitor()
+    private var isAppeared = false
+    /// Spec 050 Behavior 10 / Spec 063 US1: the usage badge exists only in Developer Mode (default off).
     @Published private(set) var developerModeEnabled = false
     @Published private(set) var engineState: IOSKey2TextEngineState = .unloaded
     @Published private(set) var lastLatencyMs: Double = 0
@@ -432,20 +534,26 @@ final class KeyboardModel: ObservableObject {
     @Published private(set) var key2TextEnabled: Bool = true
     /// Developer Mode A/B switch: `false` sends discrete top-1 keys while Key2Text stays active.
     @Published private(set) var softKeyMixEnabled: Bool = true
-    @Published private(set) var beamSize: Int = 1
+    @Published private(set) var beamSize: Int = IOSKey2TextSettings.defaultBeamSize
     /// Spec 054 Behavior 5: EN 26-key Key2Text slip rescue (App Group, defaults to `true`).
     @Published private(set) var enKey2TextEnabled: Bool = true
-    /// Spec 054 Behavior 4: loaded (else selected) Key2Text model tag for the Developer pill.
+    /// Spec 054 Behavior 4: loaded (else selected) Key2Text model tag for the usage badge.
     @Published private(set) var modelVariantTag: String = ""
-    /// Spec 051: the segment-tap correction panel (Scheme B).
-    @Published private(set) var isSegmentEditing = false
-    @Published private(set) var segmentChips: [String] = []
-    @Published private(set) var selectedSegmentIndex = 0
-    @Published private(set) var replacementChips: [String] = []
-    @Published private(set) var segmentEditText = ""
+    /// Spec 057: the draft rail. UI state only; every write goes through the session.
+    let inlineDraft = InlineDraftCoordinator()
+    /// EXP-TRIAL-1P1: the five Gboard trial switches and the emoji panel.
+    @Published private(set) var trialFeatures = Set(GboardTrialFeature.allCases.filter(\.defaultEnabled))
+    @Published private(set) var isEmojiPanelOpen = false
+    @Published private(set) var hostReturnKeyType: UIReturnKeyType?
+    /// Spec 057: the rail's coordinator is its own ObservableObject; forward its changes so views
+    /// that read it through this model (the deck: grid vs. keys) re-render too.
+    private var inlineDraftChange: AnyCancellable?
+    /// EXP-TRIAL-1P1 Behavior 11: the letter page `?123` was opened from.
+    private(set) var pageBeforeSymbols: KeyboardPage = .zhuyin
+    let emojiRecents = EmojiRecents()
 
-    private weak var controller: KeyboardViewController?
-    private var bridge: KeyboardBridge?
+    private(set) weak var controller: KeyboardViewController?
+    private(set) var bridge: KeyboardBridge?
     private let target: ProxyTarget
     private var pauseWork: DispatchWorkItem?
     private var voice: KeyboardVoiceController!
@@ -457,49 +565,110 @@ final class KeyboardModel: ObservableObject {
     private var rigidHaptic: UIImpactFeedbackGenerator?
     /// Spec 051 Behavior 11: one tick per segment crossed while scrubbing the segment strip.
     private var selectionHaptic: UISelectionFeedbackGenerator?
-    /// Transient in-memory trailing ASCII letters typed on the 26-key English board for
-    /// zero-IPC `InvisibleTouchResolver` (.englishOnly) context. Cleared on delimiter/page/host change
-    /// and never populated or used in Secure Input.
-    private var englishTypingPrefix = ""
-    /// Tier 1 online two-thumb EWMA grip-offset calibrator (numeric floats only, zero user text).
-    private var touchCalibrator = TouchOffsetCalibrator()
+    /// Spec 060 SG1: the spacebar glide's start bump (`.medium`), prepared on touch-down.
+    private var glideStartHaptic: UIImpactFeedbackGenerator?
+    /// Spec 061 GL2: the step tick generator for the chosen `glideHapticStyle`.
+    private var glideTickHaptic: UIImpactFeedbackGenerator?
+    private var glideTickHapticStyle: SpacebarGlideHapticStyle?
+    private var glideSelectionHaptic: UISelectionFeedbackGenerator?
+    /// Spec 061 GL3: the 30 ms tick cooldown.
+    private var glideHapticThrottle = GlideHapticThrottle(isEnabled: true)
+    /// Spec 061 GL1–GL4: the developer trial flags, re-read with the other settings.
+    @Published private(set) var glideSpeedMode: SpacebarGlideSpeedMode = .defaultMode
+    private(set) var glideHapticStyle: SpacebarGlideHapticStyle = .defaultStyle
+    private(set) var composingGlideBehavior: ComposingGlideBehavior = .defaultBehavior
+    /// Spec 061 BN1: the voice banner the user closed (✕, a key, or the 4 s timer) stays hidden
+    /// until the banner changes.
+    @Published private(set) var dismissedBanner: KeyboardVoiceBanner?
+    private var bannerDismissWork: DispatchWorkItem?
+    static let bannerAutoDismissSeconds: TimeInterval = 4
+    /// Spec 060 SG1: true while the finger glides on the spacebar; the draft rail's own haptics
+    /// stay quiet then, so each glide event gives exactly one impact.
+    private(set) var isSpacebarGliding = false
+    /// The threshold crossing and the first step arrive together: the start bump is that step's impact.
+    private var glideStepTickSuppressed = false
+    /// Unit-test seam: called with `"start"` or `"tick"` for each glide impact.
+    var glideHapticObserverForTesting: ((String) -> Void)?
+    /// Transient in-memory ASCII letters of the word being typed on the 26-key English board (case kept),
+    /// for the word chips (Spec 059 EW1). Cleared on delimiter/page/host change and never populated or used
+    /// in Secure Input.
+    private var englishTypingPrefix = "" {
+        didSet { if englishTypingPrefix != oldValue { refreshEnglishWordChips() } }
+    }
+    /// Spec 059 EW1: `[typed | fix | fix]` on the rail while an English word is typed; empty otherwise and
+    /// always empty in Secure Input.
+    @Published private(set) var englishWordChips: [String] = []
+    /// The word the chips were computed for (`nil` = none), so a repeated refresh never asks the checker again.
+    private var englishWordChipsWord: String?
+    /// Spec 058 SB27: both touch-offset calibrators (two-zone control and hierarchical trial). Both learn from
+    /// every tap; only `variant` shifts touches. Its `isSecureInput` flag is set only in `syncSecureInputState()`.
+    private(set) var spatialCalibrator = SwitchableSpatialCalibrator(variant: .twoZone, isSecureInput: false)
+    /// Spec 058 SB28 / Spec 059 TC1: numeric-only trial telemetry, one slot per variant.
+    private(set) var spatialTelemetry = SpatialCalibrationTelemetryPair()
+    /// `HSBKeyLayout` of the grid last resolved (built once per key grid and width).
+    private var spatialLayoutCache: (keys: [KeyGeometry], width: Double, layout: HSBKeyLayout)?
     /// 1:1 synchronized layout-agnostic Top-3 soft key buffer for SoftKeyMix Key2Text models.
     private var spatialTouchBuffer = SpatialTouchBuffer()
     /// Suppresses self-triggered `textDidChange -> hostChanged()` callbacks caused by our own proxy writes.
     private var hostChangeGuard = HostTextChangeGuard()
-    private let segmentEdit = SegmentEditController()
-    private var segmentLexicon: SegmentCorrectionLexicon?
-    /// Spec 051 Behavior 12: the keys (and soft keys) of the Key2Text sentence the panel opened on;
-    /// `nil` when the composition is not one whole Key2Text sentence or Key2Text is off.
-    private var segmentRedecodeInput: (keys: String, softKeys: [Key2TextSoftKey]?)?
+    /// Spec 065: decides when the draft, a key, a tap or a late result may be written.
+    private var focusGate: DraftFocusGate!
+    private let trialSettings = GboardTrialSettings()
     /// Spec 054 Behavior 7: EN 26-key whole-sentence composition (empty unless EN AI is active).
     private(set) var englishComposition = EnglishKey2TextComposition()
     private var englishShownMarked = ""
     /// Unit-test seam (Spec 054 AB9): stands in for `textDocumentProxy.isSecureTextEntry`.
     var secureInputOverrideForTesting: Bool?
+    /// Spec 060 WG1 unit-test seam: stands in for the proxy's text before the caret and selected text.
+    var hostTextContextForTesting: (() -> (before: String?, selected: String?))?
     /// Spec 054 Behavior 11: beam 2 keeps `consumer` (beam 1 rewrites it to `consuber`).
     static let englishPauseBeamSize = 2
     private var unpersistedCalibrationUpdates = 0
+    private var unpersistedTelemetryUpdates = 0
     private var knownCalibrationResetGeneration = 0
     /// Keystroke-driven settings refresh (at most once per 0.35 s) for instant Host App toggles.
     private var settingsReloadThrottle = IOSSettingsReloadThrottle()
     private var voiceRecordingStartedAt: Date?
     private static let calibrationPersistStride = 5
+    /// Spec 058 SB31: confirmed hierarchical statistics shared by every keyboard model of this process, so a
+    /// rebuilt keyboard keeps its sparse row × zone cells. Numbers only; never a staged tap. Owns the batch
+    /// counter: HSB is written every `HierarchicalSpatialSessionCache.writeStride` new confirmations, never
+    /// forced on close. Dropped at once by a reset or a new reset generation.
+    static var hsbSessionCache = HierarchicalSpatialSessionCache()
 
     init(controller: KeyboardViewController, notifier: DarwinNotifier) {
         self.controller = controller
         IOSMemoryFlightRecorder.shared.modelDidInit()
-        target = ProxyTarget(proxy: { [weak controller] in controller?.textDocumentProxy },
+        target = ProxyTarget(proxy: { [weak controller] in controller?.hostProxy },
                              onWrite: { [weak controller] in controller?.hostWriteObserverForTesting?($0) })
         bundledSupportsSoftKeyMix = IOSKey2TextEngine.bundledModelDeclaresSoftKeyMix()
         knownCalibrationResetGeneration = key2TextSettings.gripCalibrationResetGeneration
-        touchCalibrator = TouchOffsetCalibrator(snapshot: key2TextSettings.readGripCalibrationSnapshot())
+        let variant = key2TextSettings.spatialCalibrationVariant
+        spatialCalibrator = SwitchableSpatialCalibrator(
+            variant: variant,
+            isSecureInput: false,
+            twoZone: TouchOffsetCalibrator(snapshot: key2TextSettings.readGripCalibrationSnapshot()),
+            hierarchical: HierarchicalSpatialCalibrator(snapshot: Self.hsbSessionCache.restoredSnapshot(
+                disk: key2TextSettings.readHierarchicalCalibrationSnapshot(),
+                generation: knownCalibrationResetGeneration))
+        )
+        spatialTelemetry = key2TextSettings.readSpatialCalibrationTelemetry()
+        focusGate = DraftFocusGate(owner: self) { delay, act in
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated(act) }
+        }
         reloadSettings()
+        target.onSend = { [weak self] in
+            MainActor.assumeIsolated {
+                self?.railEpoch += 1
+            }
+        }
         target.onWillMutate = { [weak self] in
             MainActor.assumeIsolated {
+                self?.focusGate.willWrite()
                 self?.hostChangeGuard.beginSelfMutation(now: ProcessInfo.processInfo.systemUptime)
             }
         }
+        target.onEdited = { [weak self] in MainActor.assumeIsolated { self?.focusGate.edited() } }
         target.onDidMutate = { [weak self] in
             MainActor.assumeIsolated {
                 self?.hostChangeGuard.endSelfMutation(
@@ -517,9 +686,6 @@ final class KeyboardModel: ObservableObject {
                 lexicon = try Lexicon.bundled()
                 Self.cachedLexicon = lexicon
             }
-            if Self.cachedTouchResolver == nil {
-                Self.cachedTouchResolver = InvisibleTouchResolver(lexicon: lexicon)
-            }
             let decoder = try Decoder(lexicon: lexicon,
                                       userDictionaryURL: support.appendingPathComponent("Taipo/user.json"))
             // OD6: the iOS keyboard does not learn; Secure Input red line disables Key2Text & learning.
@@ -534,7 +700,7 @@ final class KeyboardModel: ObservableObject {
                 }
             )
             bridge = KeyboardBridge(session: session, target: target)
-            segmentLexicon = decoder
+            if let bridge { inlineDraft.attach(bridge: bridge, lexicon: decoder) }
         } catch {
             status = "詞庫載入失敗"
         }
@@ -557,11 +723,14 @@ final class KeyboardModel: ObservableObject {
                 self?.commitAnyComposition()
             }),
             memory: KeyboardModel.voiceMemory)
-        syncSecureInputState()
+        wireInlineDraft()
+        // Built on a heal too, which is not this controller's own event: never takes the silence.
+        syncSecureInputState(claimSilence: false)
         syncTelemetry()
     }
 
     deinit {
+        bannerDismissWork?.cancel()
         IOSMemoryFlightRecorder.shared.modelDidDeinit()
     }
 
@@ -593,8 +762,7 @@ final class KeyboardModel: ObservableObject {
 
     var isEnglishComposing: Bool { !englishComposition.isEmpty }
 
-    /// True when a SoftKeyMix-capable Key2Text encoder is loaded and active for the current composition.
-    /// In this mode, `InvisibleTouchResolver` single-syllable prior rewriting is bypassed so
+    /// True when a SoftKeyMix-capable Key2Text encoder is loaded and active for the current composition:
     /// Key2Text receives the calibrated geometric nearest key paired 1:1 with its Top-3 soft key.
     var isSoftKeyMixActive: Bool {
         isKey2TextActive && softKeyMixEnabled && Self.key2TextEngine.supportsSoftKeyMix
@@ -606,40 +774,13 @@ final class KeyboardModel: ObservableObject {
         supportsSoftKeyMix || bundledSupportsSoftKeyMix
     }
 
-    var telemetryCompactText: String {
-        let mb = lastFootprintMiB > 0 ? lastFootprintMiB : iosPhysFootprintMiB()
-        let versionTag = modelVariantTag.isEmpty ? (isSoftKeyV3UI ? "v3" : "v2") : modelVariantTag
-        if !key2TextEnabled {
-            return String(format: "規則 · %.0fMB", mb)
-        }
-        switch engineState {
-        case .ready where lastLatencyMs > 0 && supportsSoftKeyMix:
-            return String(format: "%@ · %.0fms · %.0fMB · B%d · 軟%d", versionTag, lastLatencyMs, mb, beamSize, lastSoftKeyCount)
-        case .ready where lastLatencyMs > 0:
-            return String(format: "%@ · %.0fms · %.0fMB · B%d", versionTag, lastLatencyMs, mb, beamSize)
-        case .ready:
-            return String(format: "%@就緒 · %.0fMB", versionTag, mb)
-        case .loading:
-            return "載入中…"
-        case .memoryWarning:
-            return String(format: "備援 · %.0fMB", mb)
-        case .missingModel:
-            return "規則備援"
-        case .unloaded:
-            return String(format: "%@待命 · %.0fMB", versionTag, mb)
-        case .fallback, .disabled:
-            return String(format: "規則 · %.0fMB", mb)
-        }
-    }
-
     // MARK: - Key Input
 
-    /// Resolves a coordinate touch `(x, y)` on the 4-row Zhuyin grid using Tier 1 grip-offset
-    /// compensation followed by either:
-    /// - SoftKeyMix mode (`isSoftKeyMixActive`): calibrated geometric nearest key + layout-agnostic
-    ///   Top-3 `Key2TextSoftKey` (bypassing `InvisibleTouchResolver` prior rewrite to prevent double override).
-    /// - Discrete v2.0 mode (`!isSoftKeyMixActive`): existing `InvisibleTouchResolver` unchanged.
-    /// Both adaptations are strictly bypassed in Secure Input.
+    /// Resolves a coordinate touch `(x, y)` on the 4-row Zhuyin grid. Spec 059 PL1: one pipeline only —
+    /// the selected grip calibrator (two-zone or hierarchical) shifts the point, then the geometric
+    /// nearest key is taken, paired with its Top-3 `Key2TextSoftKey` in SoftKeyMix mode, and Key2Text
+    /// reads it. The old rule-based border rewrite (`InvisibleTouchResolver.resolve`) is never used.
+    /// Secure Input gets the raw geometric key.
     func resolveZhuyinTouch(
         x: Double,
         y: Double,
@@ -647,16 +788,17 @@ final class KeyboardModel: ObservableObject {
         keyboardWidth: Double
     ) -> TouchResolution? {
         syncSecureInputState()
+        let point = calibratedPoint(x: x, y: y, keys: keys, keyboardWidth: keyboardWidth)
         guard let resolved = SpatialTouchNormalizer.resolveZhuyinTouch(
-            x: x,
-            y: y,
+            x: point.x,
+            y: point.y,
             keys: keys,
             keyboardWidth: keyboardWidth,
             rawBuffer: bridge?.session.buffer ?? "",
-            calibrator: touchCalibrator,
-            gripCalibrationEnabled: gripCalibrationEnabled,
-            resolver: Self.cachedTouchResolver,
-            invisibleTouchEnabled: invisibleTouchEnabled,
+            calibrator: TouchOffsetCalibrator(),
+            gripCalibrationEnabled: false,
+            resolver: nil,
+            invisibleTouchEnabled: false,
             supportsSoftKeyMix: isSoftKeyMixActive,
             isSecureInput: isSecureInput
         ) else {
@@ -672,21 +814,19 @@ final class KeyboardModel: ObservableObject {
         )
     }
 
-    /// Commits a resolved Zhuyin grid touch and updates grip calibration + numeric-only rescue counter.
+    /// Commits a resolved Zhuyin grid touch and updates grip calibration.
     func commitResolvedZhuyinTouch(_ resolution: TouchResolution) {
+        // Spec 058 SB27: the field may have changed between resolve and commit.
+        syncSecureInputState()
+        recordProfilingTap(resolution, mode: "zh", horizontalPadding: Double(GboardKeyboardMetrics.horizontalPadding))
         recordCalibrationTap(resolution.tapObservation)
-        if resolution.wasAdapted && invisibleTouchEnabled && !isSecureInput {
-            key2TextSettings.incrementInvisibleTouchRescueCount()
-        }
         let softKey = (isSoftKeyMixActive && !isSecureInput) ? resolution.softKey : nil
         press(.char(resolution.key), softKey: softKey)
     }
 
-    /// Resolves a coordinate touch `(x, y)` on the 4-row English + Number Row QWERTY grid using
-    /// Tier 1 grip-offset compensation followed by English-only Spatial-LM border rescue (bypassed
-    /// in Secure Input or when disabled). Standalone English page inserts directly into the host
-    /// text field without Key2Text composition, so `supportsSoftKeyMix` stays `false` here while
-    /// mixed English typed on the Zhuyin board feeds `Key2TextSoftKey` directly into Key2Text.
+    /// Resolves a coordinate touch `(x, y)` on the 4-row English + Number Row QWERTY grid: the selected
+    /// grip calibrator shifts the point, then the geometric nearest key is taken (Spec 059 PL1, no
+    /// border rewrite). With EN Key2Text active the Top-3 soft key goes with it.
     func resolveEnglishTouch(
         x: Double,
         y: Double,
@@ -694,17 +834,17 @@ final class KeyboardModel: ObservableObject {
         keyboardWidth: Double
     ) -> TouchResolution? {
         syncSecureInputState()
-        let bypassAdaptation = isSecureInput || !invisibleTouchEnabled
+        let point = calibratedPoint(x: x, y: y, keys: keys, keyboardWidth: keyboardWidth)
         guard let resolved = SpatialTouchNormalizer.resolveEnglishTouch(
-            x: x,
-            y: y,
+            x: point.x,
+            y: point.y,
             keys: keys,
             keyboardWidth: keyboardWidth,
-            rawBuffer: bypassAdaptation ? "" : englishTypingPrefix,
-            calibrator: touchCalibrator,
-            gripCalibrationEnabled: gripCalibrationEnabled,
-            resolver: Self.cachedTouchResolver,
-            invisibleTouchEnabled: invisibleTouchEnabled,
+            rawBuffer: "",
+            calibrator: TouchOffsetCalibrator(),
+            gripCalibrationEnabled: false,
+            resolver: nil,
+            invisibleTouchEnabled: false,
             supportsSoftKeyMix: isKey2TextActiveForEnglish && softKeyMixEnabled,
             isSecureInput: isSecureInput
         ) else {
@@ -720,13 +860,12 @@ final class KeyboardModel: ObservableObject {
         )
     }
 
-    /// Commits a resolved 26-key English QWERTY touch with Shift/CapsLock casing, grip calibration,
-    /// and numeric-only rescue counter.
+    /// Commits a resolved 26-key English QWERTY touch with Shift/CapsLock casing and grip calibration.
     func commitResolvedEnglishTouch(_ resolution: TouchResolution) {
+        // Spec 058 SB27: the field may have changed between resolve and commit.
+        syncSecureInputState()
+        recordProfilingTap(resolution, mode: "en", horizontalPadding: Double(GboardKeyboardMetrics.englishHorizontalPadding))
         recordCalibrationTap(resolution.tapObservation)
-        if resolution.wasAdapted && invisibleTouchEnabled && !isSecureInput {
-            key2TextSettings.incrementInvisibleTouchRescueCount()
-        }
         let text = shiftState != .off
             ? String(resolution.key).uppercased()
             : String(resolution.key)
@@ -737,6 +876,7 @@ final class KeyboardModel: ObservableObject {
     /// composition with its Top-3 soft key. Otherwise (disabled, Secure Input, no model):
     /// exactly the original `insertDirect(text, resetOneShotShift: true)`.
     func typeEnglishCharacter(_ text: String, softKey: Key2TextSoftKey? = nil) {
+        if focusGate.waits({ [unowned self] in self.typeEnglishCharacter(text, softKey: softKey) }) { return }
         reloadSettingsIfStale()
         syncSecureInputState()
         if englishComposition.isEmpty, !isSecureInput {
@@ -746,6 +886,7 @@ final class KeyboardModel: ObservableObject {
             insertDirect(text, resetOneShotShift: true)
             return
         }
+        dismissBannerOnTyping()
         exitSegmentEditIfNeeded()
         triggerHaptic(for: ch)
         if bridge?.session.buffer.isEmpty == false {
@@ -769,7 +910,16 @@ final class KeyboardModel: ObservableObject {
     }
 
     func press(_ key: Key, softKey: Key2TextSoftKey? = nil) {
-        exitSegmentEditIfNeeded()
+        if focusGate.waits({ [unowned self] in self.press(key, softKey: softKey) }) { return }
+        focusGate.match()
+        let documentBeforeKey = hostDocument, epochBeforeKey = railEpoch
+        // Spec 061 GL4: a spacebar tap after a focus-only glide opens the focused grain's grid.
+        if key == .space, inlineDraft.openFocusedGrain() {
+            triggerHaptic()
+            return
+        }
+        dismissBannerOnTyping()
+        collapseDraftPicker()
         reloadSettingsIfStale()
         if case .char(let ch) = key {
             triggerHaptic(for: ch)
@@ -780,7 +930,8 @@ final class KeyboardModel: ObservableObject {
 
         switch key {
         case .backspace:
-            touchCalibrator.cancelPendingTap()
+            spatialCalibrator.cancelPendingTap()
+            recordSpatialTelemetryBackspace()
         case .space:
             confirmPendingCalibrationTap(forcePersist: false)
         case .enter, .punctuation:
@@ -791,7 +942,7 @@ final class KeyboardModel: ObservableObject {
 
         // Secure Input red line: pure ASCII direct pass-through, never Key2Text, soft keys, or composition.
         if isSecureInput {
-            touchCalibrator.cancelPendingTap()
+            spatialCalibrator.cancelPendingTap()
             spatialTouchBuffer.clear()
             directPassThrough(key)
             return
@@ -813,6 +964,10 @@ final class KeyboardModel: ObservableObject {
         finishKey2TextBeforeCommitIfNeeded(for: key)
 
         bridge.press(key)
+        // The key began a draft: the last one had ended, however it did, or was full and went out with this key.
+        if wasEmpty || (railEpoch != epochBeforeKey && bridge.session.buffer.count == 1) {
+            draftStartDocument = documentBeforeKey
+        }
         spatialTouchBuffer.reconcile(
             previousBuffer: bufferBefore,
             currentBuffer: bridge.session.buffer,
@@ -826,7 +981,7 @@ final class KeyboardModel: ObservableObject {
             pauseWork?.cancel()
             Self.key2TextEngine.cancelPending()
             if key != .backspace {
-                persistCalibrationSnapshotIfNeeded(force: true)
+                persistSpatialState(force: true)
             }
             return
         }
@@ -840,6 +995,7 @@ final class KeyboardModel: ObservableObject {
     }
 
     func pressPunctuation(_ char: Character) {
+        if focusGate.waits({ [unowned self] in self.pressPunctuation(char) }) { return }
         exitSegmentEditIfNeeded()
         syncSecureInputState()
         if isSecureInput || activePage != .zhuyin {
@@ -857,6 +1013,8 @@ final class KeyboardModel: ObservableObject {
 
     /// Direct character insertion for English QWERTY and Numbers/Symbols sub-layouts.
     func insertDirect(_ text: String, resetOneShotShift: Bool = false) {
+        if focusGate.waits({ [unowned self] in self.insertDirect(text, resetOneShotShift: resetOneShotShift) }) { return }
+        dismissBannerOnTyping()
         exitSegmentEditIfNeeded()
         reloadSettingsIfStale()
         // Homing bumps only exist on letter pages; Numbers/Symbols keep the standard click.
@@ -868,10 +1026,10 @@ final class KeyboardModel: ObservableObject {
         }
         target.insert(text)
         if !isSecureInput, activePage == .english, text.count == 1, let ch = text.first, ch.isASCII, ch.isLetter {
-            englishTypingPrefix.append(ch.lowercased())
-            if englishTypingPrefix.count > 24 {
-                englishTypingPrefix.removeFirst(englishTypingPrefix.count - 24)
+            if englishTypingPrefix.count > EnglishWordChips.maxWordLength * 2 {
+                englishTypingPrefix.removeFirst(englishTypingPrefix.count - EnglishWordChips.maxWordLength * 2)
             }
+            englishTypingPrefix.append(ch)
         } else {
             englishTypingPrefix = ""
         }
@@ -881,9 +1039,15 @@ final class KeyboardModel: ObservableObject {
     }
 
     func pressDirectBackspace() {
-        exitSegmentEditIfNeeded()
+        if focusGate.waits({ [unowned self] in self.pressDirectBackspace() }) { return }
+        collapseDraftPicker()
         triggerHaptic()
-        touchCalibrator.cancelPendingTap()
+        syncSecureInputState()
+        spatialCalibrator.cancelPendingTap()
+        if !isComposing || isEnglishComposing {
+            // `press(.backspace)` counts the composing Zhuyin case itself.
+            recordSpatialTelemetryBackspace()
+        }
         if isEnglishComposing {
             englishComposition.deleteBackward()
             refreshEnglishMarked()
@@ -905,7 +1069,9 @@ final class KeyboardModel: ObservableObject {
     }
 
     func pressDirectSpace() {
-        exitSegmentEditIfNeeded()
+        if focusGate.waits({ [unowned self] in self.pressDirectSpace() }) { return }
+        focusGate.match()
+        collapseDraftPicker()
         triggerHaptic()
         englishTypingPrefix = ""
         if activePage == .zhuyin && !isSecureInput {
@@ -932,7 +1098,9 @@ final class KeyboardModel: ObservableObject {
     }
 
     func pressDirectReturn() {
-        exitSegmentEditIfNeeded()
+        if focusGate.waits({ [unowned self] in self.pressDirectReturn() }) { return }
+        focusGate.match()
+        collapseDraftPicker()
         triggerHaptic()
         englishTypingPrefix = ""
         if activePage == .zhuyin && !isSecureInput {
@@ -951,6 +1119,7 @@ final class KeyboardModel: ObservableObject {
     }
 
     func tap(_ index: Int) {
+        guard focusGate.mayTap() else { return }
         if isEnglishComposing {
             let options = englishComposition.candidates
             guard options.indices.contains(index) else { return }
@@ -969,9 +1138,106 @@ final class KeyboardModel: ObservableObject {
         update()
     }
 
+    /// Spec 057 Behavior 7: a spacebar glide picks the grain to change (instead of moving the
+    /// cursor) while the rail shows the per-grain draft or the picker.
+    var glideSelectsDraftGrain: Bool {
+        !isSecureInput && isComposing && activePage == .zhuyin && !inlineDraft.tokens.isEmpty
+            && (inlineDraft.mode != .idle || inlineDraft.showsGrains(sentenceCandidateCount: candidates.count))
+    }
+
+    /// Spec 060 SG3: composing on the sentence candidates, a spacebar glide switches the rail to the
+    /// per-grain draft and picks grains there (it used to send invisible ← / → to the composition).
+    var glideEntersDraftGrains: Bool {
+        !isSecureInput && isComposing && activePage == .zhuyin && !inlineDraft.tokens.isEmpty
+            && inlineDraft.mode == .idle && !glideSelectsDraftGrain
+    }
+
+    var spacebarGlideHint: String {
+        glideSelectsDraftGrain || glideEntersDraftGrains ? "選要改的字" : "移動游標"
+    }
+
+    /// Spec 060 SG1: touch-down on the spacebar warms the glide haptics (no latency on the first bump).
+    func spacebarTouchDown() {
+        guard key2TextSettings.hapticsEnabled else { return }
+        let start = glideStartHaptic ?? UIImpactFeedbackGenerator(style: .medium)
+        glideStartHaptic = start
+        start.prepare()
+        prepareGlideTickHaptic()
+    }
+
+    /// Spec 061 GL2: one generator for the chosen style, rebuilt only when the style changes.
+    private func prepareGlideTickHaptic() {
+        switch glideHapticStyle {
+        case .selection:
+            let selection = glideSelectionHaptic ?? UISelectionFeedbackGenerator()
+            glideSelectionHaptic = selection
+            selection.prepare()
+        case .rigidSoft, .softFirm, .mediumFirm:
+            if glideTickHapticStyle != glideHapticStyle || glideTickHaptic == nil {
+                glideTickHaptic = UIImpactFeedbackGenerator(style: Self.impactStyle(for: glideHapticStyle))
+                glideTickHapticStyle = glideHapticStyle
+            }
+            glideTickHaptic?.prepare()
+        }
+    }
+
+    static func impactStyle(for style: SpacebarGlideHapticStyle) -> UIImpactFeedbackGenerator.FeedbackStyle {
+        switch style {
+        case .rigidSoft: .rigid
+        case .softFirm: .soft
+        case .mediumFirm, .selection: .medium
+        }
+    }
+
+    /// Spec 060 SG1: the drag crossed the glide threshold: one `.medium` bump.
+    func beginSpacebarGlide() {
+        isSpacebarGliding = true
+        glideStepTickSuppressed = true
+        guard key2TextSettings.hapticsEnabled else { return }
+        let start = glideStartHaptic ?? UIImpactFeedbackGenerator(style: .medium)
+        glideStartHaptic = start
+        start.impactOccurred()
+        start.prepare()
+        glideHapticObserverForTesting?("start")
+    }
+
+    /// Spec 060 SG2 / Spec 061 GL2–GL3: one tick per cursor or grain step in the chosen style, at
+    /// most one per 30 ms when the cooldown is on.
+    private func glideStepTick() {
+        if glideStepTickSuppressed { glideStepTickSuppressed = false; return }
+        guard key2TextSettings.hapticsEnabled,
+              glideHapticThrottle.shouldFire(at: ProcessInfo.processInfo.systemUptime) else { return }
+        prepareGlideTickHaptic()
+        if let intensity = glideHapticStyle.intensity {
+            glideTickHaptic?.impactOccurred(intensity: CGFloat(intensity))
+        } else {
+            glideSelectionHaptic?.selectionChanged()
+        }
+        glideHapticObserverForTesting?("tick")
+    }
+
+    /// True from the first grain step of a spacebar glide until the finger lifts: the key board
+    /// stays mounted under the grid, so the same glide keeps stepping grains.
+    @Published private(set) var isGlidingDraftGrains = false
+
+    func endSpacebarGlide() {
+        if isGlidingDraftGrains { isGlidingDraftGrains = false }
+        isSpacebarGliding = false
+        glideStepTickSuppressed = false
+    }
+
     /// Gboard spacebar horizontal drag cursor glide.
     func glideCursor(by offset: Int) {
-        guard offset != 0 else { return }
+        guard offset != 0, focusGate.mayWriteNow() || !isDraftOpen else { return }
+        glideStepTick()
+        if glideEntersDraftGrains { inlineDraft.enterGrainEditing() }
+        if glideSelectsDraftGrain {
+            // Spec 061 GL4: `previewFocusOnly` moves the rail focus only; the grid stays closed.
+            let openGrid = composingGlideBehavior == .openPicker
+            if openGrid, !isGlidingDraftGrains { isGlidingDraftGrains = true }
+            inlineDraft.stepSelection(by: offset, openGrid: openGrid)
+            return
+        }
         exitSegmentEditIfNeeded()
         englishTypingPrefix = ""
         if isEnglishComposing {
@@ -990,6 +1256,7 @@ final class KeyboardModel: ObservableObject {
 
     /// Spec 051 Behavior 10: a candidate tap resolved against the list the finger started on.
     func tapCandidate(snapshotIndex: Int, text: String) {
+        guard focusGate.mayTap() else { return }
         if isEnglishComposing {
             // Spec 054 Behavior 8: commit exactly the tapped EN text when it is still offered.
             if let index = englishComposition.candidates.firstIndex(of: text) { tap(index) }
@@ -1018,165 +1285,255 @@ final class KeyboardModel: ObservableObject {
         }
     }
 
-    // MARK: - Spec 051 Segment-Tap Correction Panel (Scheme B)
+    // MARK: - Spec 062 segment lock
 
-    /// `改字` shows only with a composition, outside Secure Input and the voice panel.
-    var canBeginSegmentEdit: Bool {
-        isComposing && !isEnglishComposing && !isSecureInput && !isVoicePanelActive && bridge != nil
-    }
-
-    func beginSegmentEdit() {
-        syncSecureInputState()
-        guard canBeginSegmentEdit, let bridge else { return }
+    /// Spec 062 LK1: a tap on a prefix word locks that part inside the composition; nothing goes to the
+    /// host. The rest of the keys is decoded again with the locked text forced.
+    /// TG4: a prefix word of an older draft is ignored.
+    func tapSegmentPrefix(_ prefix: SegmentPrefixCandidate) {
+        guard focusGate.mayTap(), isTrialEnabled(.segmentPrefixCommit), !isEnglishComposing,
+              segmentPrefixes.contains(prefix) else { return }
+        exitSegmentEditIfNeeded()
         triggerHaptic()
         confirmPendingCalibrationTap(forcePersist: true)
-        finishKey2TextBeforeCommitIfNeeded(for: .enter)
         pauseWork?.cancel()
         Self.key2TextEngine.cancelPending()
+        let locked = bridge?.lockSegment(prefix) ?? false
         update()
-        guard segmentEdit.begin(
-            snapshot: bridge.session.segmentEditSnapshot(),
-            isSecureInput: isSecureInput,
-            lexicon: segmentLexicon
-        ) else { return }
-        segmentRedecodeInput = nil
-        IOSMemoryFlightRecorder.shared.record(.segmentEditOpen)
-        if isKey2TextActive, !isSecureInput, let keys = bridge.session.key2TextKeysForWholeComposition {
-            let softKeys = isSoftKeyMixActive
-                ? spatialTouchBuffer.softKeys(forKey2TextInput: keys, isSecureInput: isSecureInput)
-                : nil
-            segmentRedecodeInput = (keys, softKeys)
-            Self.key2TextEngine.prepareForcedPrefix(keys: keys, softKeys: softKeys, isSecureInput: isSecureInput)
-        }
-        // Behavior 5: write the composition again so the host shows it while the panel is open,
-        // even when the host dropped its marked text since our last write.
-        bridge.reassertMarked()
-        syncSegmentEdit()
-        prepareSelectionHaptic()
+        if locked { runForcedDecode() }
     }
 
-    /// Spec 051 Behavior 11: the finger scrubbed onto another segment chip.
-    func scrubSegment(snapshotIndex: Int, text: String) {
-        guard segmentEdit.isActive,
-              case let .index(index) = CandidateTapResolver.resolve(tappedText: text, snapshotIndex: snapshotIndex,
-                                                                    current: segmentChips),
-              index != segmentEdit.selectedIndex else { return }
-        segmentEdit.select(index)
-        syncSegmentEdit()
-        if key2TextSettings.hapticsEnabled {
-            let generator = selectionHaptic ?? UISelectionFeedbackGenerator()
-            selectionHaptic = generator
-            generator.selectionChanged()
-            generator.prepare()
-        }
+    /// The touch probabilities of the draft's keys for the model; nil when the mix is off.
+    private func draftSoftKeys(for keys: String) -> [Key2TextSoftKey]? {
+        isSoftKeyMixActive && !isSecureInput
+            ? spatialTouchBuffer.softKeys(forKey2TextInput: keys, isSecureInput: isSecureInput) : nil
     }
 
-    private func prepareSelectionHaptic() {
-        guard key2TextSettings.hapticsEnabled else { return }
-        let generator = selectionHaptic ?? UISelectionFeedbackGenerator()
-        selectionHaptic = generator
-        generator.prepare()
-    }
-
-    /// Panel chip taps resolve by index and text, so a second thumb changing the list never redirects them.
-    func selectSegment(snapshotIndex: Int, text: String) {
-        guard segmentEdit.isActive,
-              case let .index(index) = CandidateTapResolver.resolve(tappedText: text, snapshotIndex: snapshotIndex,
-                                                                    current: segmentChips) else { return }
-        triggerHaptic()
-        segmentEdit.select(index)
-        syncSegmentEdit()
-    }
-
-    func applySegmentReplacement(snapshotIndex: Int, text: String) {
-        guard case let .index(index) = CandidateTapResolver.resolve(tappedText: text, snapshotIndex: snapshotIndex,
-                                                                    current: replacementChips),
-              segmentEdit.applyReplacement(index) else { return }
-        triggerHaptic()
-        bridge?.previewMarked(segmentEdit.text)
-        syncSegmentEdit()
-        regenerateSegmentTailIfNeeded()
-    }
-
-    /// Spec 051 Behavior 12: after a replacement, Key2Text regenerates the unedited segments after
-    /// it with the edited prefix forced, off the main thread. The result applies only if the panel
-    /// is still open and nothing changed since (`SegmentEditController.applyRedecode`).
-    private func regenerateSegmentTailIfNeeded() {
-        guard let request = segmentEdit.redecodeRequest, let input = segmentRedecodeInput,
-              isKey2TextActive, !isSecureInput else { return }
-        Self.key2TextEngine.regenerateAfterPrefixAsync(
-            keys: input.keys,
-            softKeys: input.softKeys,
-            forcedPrefix: request.prefix,
-            isSecureInput: isSecureInput
-        ) { [weak self] sentence, latencyMs in
+    /// Spec 062 SP4: the forced-prefix decode of the draft's keys while a part is locked (Beam 2, latest wins).
+    private func runForcedDecode() {
+        guard isKey2TextActive, let bridge, let request = bridge.session.segmentForcedDecodeRequest else { return }
+        Self.key2TextEngine.decodeWithForcedPrefixAsync(
+            keys: request.keys, softKeys: draftSoftKeys(for: request.keys), forcedPrefix: request.prefix,
+            beamSize: min(max(beamSize, 1), 2), isSecureInput: isSecureInput
+        ) { [weak self] suffixes in
             MainActor.assumeIsolated {
-                guard let self, self.segmentEdit.isActive, !self.isSecureInput,
-                      self.segmentEdit.applyRedecode(request, suffix: sentence?.suffix) else { return }
-                self.lastLatencyMs = latencyMs
-                self.bridge?.previewMarked(self.segmentEdit.text)
-                self.syncSegmentEdit()
+                self?.applyForcedDecode(suffixes, for: request)
             }
         }
     }
 
-    func deleteSelectedSegment() {
-        guard segmentEdit.deleteSelected() else { return }
-        triggerHaptic()
-        bridge?.previewMarked(segmentEdit.text)
-        syncSegmentEdit()
+    /// Spec 062 SP4/SP11: the forced decode's reply. After a failure the rest is decoded like an
+    /// ordinary sentence; the shown draft and the locked text never change because of it.
+    func applyForcedDecode(_ suffixes: [String]?, for request: SegmentForcedDecodeRequest) {
+        guard focusGate.mayWriteLate(), let bridge, !inlineDraft.isPicking else { return }
+        if let suffixes {
+            if bridge.insertForcedContinuations(suffixes, for: request) { update() }
+        } else if isKey2TextActive, bridge.session.segmentForcedDecodeRequest == request {
+            // LK6: without a running model the decode was cancelled, not failed.
+            bridge.session.stopForcingLockedPrefix()
+            schedulePauseConversion()
+        }
+        syncTelemetry()
     }
 
-    /// `返回鍵盤`: drops the edit and shows the composition as it was (Spec 051 OD1).
-    func cancelSegmentEdit() {
-        guard segmentEdit.isActive else { return }
-        triggerHaptic()
-        exitSegmentEditIfNeeded()
+    // MARK: - Spec 062 LK7: recompute the text to the right of a pick
+
+    /// The recompute on its way and the field it belongs to. It holds keys and text of the draft, so it goes
+    /// as soon as it cannot be written any more: `update()`, the field changes, the model stops, or time is up.
+    private struct Recompute {
+        let request: InlineRecomputeRequest
+        let started: TimeInterval
+        /// The draft before the pick: the host may still show it.
+        let textBeforePick: String
+        /// The result, while a finger holds the grid.
+        var held: String?
+    }
+    private var recompute: Recompute?
+    static let recomputeTimeout: TimeInterval = 3
+
+    /// The host reported a change: ours (the marked text, perhaps late or cut short) keeps the recompute, any other ends it.
+    private func endRecomputeIfTheHostMoved() {
+        if recompute != nil, focusGate.match() != .same { recompute = nil }
     }
 
-    /// `確認送出`: commits the edited sentence with `insertText` through the guarded target.
-    func commitSegmentEdit() {
-        guard let text = segmentEdit.commit() else { return }
-        triggerHaptic()
+    /// A pick was written. Beam 2 at most, latest wins; without a running model the pick stays alone.
+    private func runInlineRecompute() {
+        recompute = nil
+        guard isTrialEnabled(.segmentPrefixCommit), isKey2TextActive,
+              let session = bridge?.session, let request = session.inlineRecomputeRequest else { return }
+        let started = ProcessInfo.processInfo.systemUptime
+        recompute = Recompute(request: request, started: started, textBeforePick: inlineDraft.textBeforePick)
+        // A cancelled decode never replies.
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.recomputeTimeout) { [weak self] in
+            if self?.recompute?.started == started { self?.recompute = nil }
+        }
+        Self.key2TextEngine.decodeWithForcedPrefixAsync(
+            keys: request.keys, softKeys: draftSoftKeys(for: session.buffer).map { Array($0.prefix(request.keys.count)) },
+            forcedPrefix: request.prefix, beamSize: min(max(beamSize, 1), 2), isSecureInput: isSecureInput
+        ) { [weak self] continuations in
+            MainActor.assumeIsolated { self?.finishInlineRecompute(continuations, for: request) }
+        }
+    }
+
+    /// The reply: all of the text to the right, or nothing. It waits while a finger is on the grid.
+    func finishInlineRecompute(_ continuations: [String]?, for request: InlineRecomputeRequest) {
+        guard let running = recompute, running.request == request else { return }
+        guard let text = continuations?.first, isTrialEnabled(.segmentPrefixCommit), isKey2TextActive, !isSecureInput,
+              !focusGate.isMoving, !focusGate.isFieldLost, focusGate.match() == .same,
+              ProcessInfo.processInfo.systemUptime - running.started <= Self.recomputeTimeout else {
+            recompute = nil
+            return
+        }
+        if inlineDraft.isGridPressed {
+            recompute?.held = text
+            return
+        }
+        recompute = nil
+        guard bridge?.applyInlineRecompute(text, for: request) == true else { return }
+        inlineDraft.followRecompute()
+        update()
+        syncTelemetry()
+    }
+
+    var recomputeForTesting: InlineRecomputeRequest? { recompute?.request }
+
+    /// Spec 062 TG2: prefix words, then homophones of the first character (SP14), only for a settled
+    /// Key2Text result (no per-key split cost while typing), with the trial on and nothing picked.
+    private func refreshSegmentPrefixes(_ session: CompositionSession) {
+        guard isTrialEnabled(.segmentPrefixCommit), isKey2TextActive, !session.buffer.isEmpty,
+              session.hasGeneratedForCurrentBuffer, !inlineDraft.isPicking else {
+            if !segmentPrefixes.isEmpty { segmentPrefixes = [] }
+            return
+        }
+        let words = session.segmentPrefixCandidates()
+        if !words.isEmpty, segmentPrefixes.starts(with: words) { return }
+        let homophones = session.firstSegmentCharacter.map { inlineDraft.homophones(of: $0) } ?? []
+        let list = words + session.segmentHomophoneCandidates(Array(homophones.prefix(Self.railHomophoneLimit)))
+        if list != segmentPrefixes { segmentPrefixes = list }
+    }
+
+    static let railHomophoneLimit = 3
+
+    /// Spec 062 TG5: the trial was switched off while composing: the prefix words and the locks go at
+    /// once; the text on screen and every key stay, and the draft goes on as an ordinary sentence.
+    private func endSegmentLocks() {
+        if !segmentPrefixes.isEmpty { segmentPrefixes = [] }
+        recompute = nil
+        inlineDraft.trialEnded()
+        // The lock is the keyboard's own: it ends also while nothing may be written to the host.
+        guard let bridge, bridge.session.endSegmentLocks() else { return }
+        if focusGate.mayWriteNow() { bridge.syncMarkedText() }
+        update()
+        if !bridge.session.buffer.isEmpty { schedulePauseConversion() }
+    }
+
+    // MARK: - Spec 057 Draft Rail
+
+    /// Spec 062 CX3: only into the field of the draft, never later: a key that waits could go into another field.
+    /// The field must have told its identifier when the draft began, and must tell the same one now. The first look is
+    /// before `mayTap`, which may take an identifier that came later for the one of the draft.
+    private var maySendPickedSentence: Bool {
+        guard let start = draftStartDocument else { return false }
+        return focusGate.mayTap() && hostDocument == start
+    }
+    /// The identifier the host told just before the first key of the draft wrote anything. Never learned later: that one
+    /// can be of another field.
+    private var draftStartDocument: UUID?
+
+    /// Spec 062 CX3: the last character was picked: the sentence goes out as with 「確認」, now or not at all.
+    private func sendPickedSentence() {
+        guard maySendPickedSentence, let bridge, !bridge.session.buffer.isEmpty else { return }
+        confirmPendingCalibrationTap(forcePersist: true)
+        finishKey2TextBeforeCommitIfNeeded(for: .enter)
+        bridge.press(.enter)
+        spatialTouchBuffer.clear()
         pauseWork?.cancel()
         Self.key2TextEngine.cancelPending()
-        bridge?.commitEdited(text)
-        spatialTouchBuffer.clear()
         update()
-        syncSegmentEdit()
+        persistSpatialState(force: true)
     }
 
-    /// Spec 051 Behavior 9: every other action first closes the panel and restores the composition.
-    private func exitSegmentEditIfNeeded() {
-        guard segmentEdit.isActive else { return }
-        segmentEdit.cancel()
-        bridge?.syncMarkedText()
-        syncSegmentEdit()
-    }
-
-    /// Closes the panel without writing to the host (host change, Secure Input flip, keyboard gone).
-    private func closeSegmentEditWithoutWriting() {
-        guard segmentEdit.isActive else { return }
-        segmentEdit.cancel()
-        syncSegmentEdit()
-    }
-
-    private func syncSegmentEdit() {
-        if !segmentEdit.isActive, segmentRedecodeInput != nil {
-            segmentRedecodeInput = nil
-            Self.key2TextEngine.releaseForcedPrefixResources()
+    private func wireInlineDraft() {
+        inlineDraftChange = inlineDraft.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
         }
-        isSegmentEditing = segmentEdit.isActive
-        segmentChips = segmentEdit.segments.map(\.text)
-        selectedSegmentIndex = segmentEdit.selectedIndex
-        replacementChips = segmentEdit.replacements.map(\.text)
-        segmentEditText = segmentEdit.text
+        inlineDraft.keepsPickerOpen = { [weak self] in self?.isTrialEnabled(.segmentPrefixCommit) ?? false }
+        inlineDraft.isAnswerPending = { [weak self] in
+            guard let self, self.isKey2TextActive, let session = self.bridge?.session else { return false }
+            return !session.hasGeneratedForCurrentBuffer && Key2TextPolicy.shouldConvert(session)
+        }
+        inlineDraft.requestAnswer = { [weak self] in self?.schedulePauseConversion() }
+        inlineDraft.maySendPick = { [weak self] in self?.maySendPickedSentence ?? false }
+        inlineDraft.onPickedLast = { [weak self] in self?.sendPickedSentence() }
+        inlineDraft.onPicked = { [weak self] in self?.runInlineRecompute() }
+        inlineDraft.onUserMoved = { [weak self] in self?.recompute = nil }
+        inlineDraft.onGridReleased = { [weak self] in
+            guard let self, let running = self.recompute, let held = running.held else { return }
+            self.finishInlineRecompute([held], for: running.request)
+        }
+        inlineDraft.afterWrite = { [weak self] in
+            guard let self, self.focusGate.mayTap() else { return }
+            self.pauseWork?.cancel()
+            Self.key2TextEngine.cancelPending()
+            self.bridge?.syncMarkedText()
+            self.update()
+        }
+        inlineDraft.haptic = { [weak self] in
+            // Spec 060 SG1: during a spacebar glide the glide's own bump and ticks are the haptics.
+            guard let self, !self.isSpacebarGliding else { return }
+            self.triggerHaptic()
+        }
+        inlineDraft.onPickerOpen = { [weak self] in
+            guard let self else { return }
+            self.pauseWork?.cancel()
+            Self.key2TextEngine.cancelPending()
+            IOSMemoryFlightRecorder.shared.record(.segmentEditOpen)
+        }
+    }
+
+    /// Spec 057 Behavior 7: a key closes the grid (edits stay).
+    private func collapseDraftPicker() {
+        inlineDraft.collapse()
+    }
+
+    /// Every other action closes the grid (edits stay).
+    private func exitSegmentEditIfNeeded() {
+        inlineDraft.leave()
+    }
+
+    /// Host change, Secure Input flip, keyboard gone: no write to the host.
+    private func closeSegmentEditWithoutWriting() {
+        recompute = nil
+        inlineDraft.dropWithoutWriting()
+    }
+
+    // EXP-TRIAL-1P1 Behavior 9–10
+    func isTrialEnabled(_ feature: GboardTrialFeature) -> Bool { trialFeatures.contains(feature) }
+
+    func toggleEmojiPanel() {
+        if isEmojiPanelOpen {
+            isEmojiPanelOpen = false
+            return
+        }
+        guard isTrialEnabled(.emojiPanel), !isSecureInput else { return }
+        inlineDraft.leave()
+        triggerHaptic()
+        isEmojiPanelOpen = true
+    }
+
+    func insertEmoji(_ emoji: String) {
+        insertDirect(emoji)
+    }
+
+    func insertIdlePunctuation(_ symbol: String) {
+        insertDirect(symbol)
     }
 
     // MARK: - Sub-layouts & Controls
 
     func switchPage(_ page: KeyboardPage) {
         exitSegmentEditIfNeeded()
+        isEmojiPanelOpen = false
         reloadSettingsIfStale()
         triggerHaptic()
         syncSecureInputState()
@@ -1190,6 +1547,9 @@ final class KeyboardModel: ObservableObject {
             commitAnyComposition()
         } else if page != activePage {
             spatialTouchBuffer.clear()
+        }
+        if page == .symbols1 || page == .symbols2, activePage == .zhuyin || activePage == .english {
+            pageBeforeSymbols = activePage
         }
         activePage = page
         if page != .english {
@@ -1241,11 +1601,20 @@ final class KeyboardModel: ObservableObject {
         lastShiftTapTime = now
     }
 
-    func toggleTelemetryPill() {
+    /// Spec 063 US1: the badge turns the usage line on or off and remembers the choice.
+    func toggleUsage() {
         guard developerModeEnabled else { return }
         triggerHaptic()
         syncTelemetry()
-        showTelemetryPill.toggle()
+        key2TextSettings.keyboardUsageShown.toggle()
+        syncUsage()
+    }
+
+    /// Spec 063 US3: readings are taken only while the line is on and the keyboard is on screen.
+    private func syncUsage() {
+        let shows = developerModeEnabled && key2TextSettings.keyboardUsageShown
+        if shows != showsUsage { showsUsage = shows }
+        if shows && isAppeared { usageMonitor.start() } else { usageMonitor.stop() }
     }
 
     func dismissKeyboard() {
@@ -1261,22 +1630,36 @@ final class KeyboardModel: ObservableObject {
     func previewUpdated() { voice.previewUpdatedSignal(); syncVoice() }
 
     func appeared() {
+        // Spec 058 SB27: the Secure Input flag is current before settings (and a variant switch) apply. A heal
+        // after an eviction also gets here, so this never takes the silence; the controller claims it.
+        syncSecureInputState(claimSilence: false)
         reloadSettings()
         prepareHaptics()
-        syncSecureInputState()
+        syncHostReturnKeyType()
         voice.viewWillAppear()
         voice.refreshStatus()
         syncVoice()
         syncTelemetry()
+        isAppeared = true
+        syncUsage()
     }
 
     /// Spec 053 MF13: `commitToHost` is `false` when another controller tears this one down;
     /// then nothing is written to the (possibly suspended) host.
     func disappeared(commitToHost: Bool) {
+        isAppeared = false
+        railEpoch += 1
+        usageMonitor.stop()
+        defer { focusGate.closed() }
+        // Spec 058 SB27: while closing, the proxy may no longer report the field, so this sync can only
+        // switch Secure Input on, never off.
+        syncSecureInputState(upgradeOnly: true)
         closeSegmentEditWithoutWriting()
+        bannerDismissWork?.cancel()
+        bannerDismissWork = nil
         // Spec 053 MF11: this model is freed right after; commit what is shown so the host
         // keeps no orphaned marked text that the next model would overwrite.
-        if commitToHost {
+        if commitToHost, focusGate.mayWriteOnClose() {
             if isEnglishComposing {
                 commitEnglishText(englishComposition.commitText)
             }
@@ -1294,14 +1677,18 @@ final class KeyboardModel: ObservableObject {
     func resultReady() { voice.resultReadySignal(); syncVoice() }
 
     func refreshStatus() {
+        // A timer tick is not a host or user event: it never takes the process-wide silence.
+        syncSecureInputState(claimSilence: false)
         reloadSettings()
-        syncSecureInputState()
         voice.refreshStatus()
         syncVoice()
         syncTelemetry()
     }
 
     func hostChanged() {
+        focusGate.hostReported()
+        let match = focusGate.match()
+        endRecomputeIfTheHostMoved()
         let secureBefore = isSecureInput
         syncSecureInputState()
         let secureChanged = isSecureInput != secureBefore
@@ -1313,28 +1700,21 @@ final class KeyboardModel: ObservableObject {
         ) {
             return
         }
-        // Spec 051 Behavior 9: a real host change closes the panel without writing to the host;
-        // the composition itself is handled exactly as before. A late echo of our own preview
-        // (the text before the caret still ends with it) keeps the panel open.
-        if segmentEdit.isActive {
-            let before = controller?.textDocumentProxy.documentContextBeforeInput
-            if let before, !before.hasSuffix(segmentEdit.text) {
-                closeSegmentEditWithoutWriting()
-            } else {
-                return
-            }
-        }
-        // Spec 054 Behavior 8: like the segment panel above, a late echo of our own marked text
+        focusGate.hostChanged()
+        syncHostReturnKeyType()
+        // Spec 057: a real host change ends the retype slot without writing; the composition is
+        // handled exactly as before (the host always shows the session's own text). A late echo
+        // of our own marked text (the text before the caret still ends with it) keeps the picker.
+        let showsDraft = isDraftOpen && (match == .same || HostDraftField.shows(shownDrafts, hostField) != false)
+        if !showsDraft { closeSegmentEditWithoutWriting() }
+        // Spec 054 Behavior 8: a late echo of our own marked text
         // (the text before the caret still ends with it, or the host gives no or empty context) keeps
         // the EN composition.
         if isEnglishComposing {
-            let before = controller?.textDocumentProxy.documentContextBeforeInput
-            if before?.isEmpty ?? true || before?.hasSuffix(englishComposition.markedText) == true {
-                return
-            }
+            if showsDraft { return }
         }
-        touchCalibrator.cancelPendingTap()
-        persistCalibrationSnapshotIfNeeded(force: true)
+        spatialCalibrator.cancelPendingTap()
+        persistSpatialState(force: true)
         englishTypingPrefix = ""
         if isEnglishComposing {
             // Spec 054 Behavior 8: a real host change (caret moved) keeps the typed text as is.
@@ -1349,10 +1729,53 @@ final class KeyboardModel: ObservableObject {
     }
 
     func handleMemoryWarning() {
+        recompute = nil
         pauseWork?.cancel()
         Self.key2TextEngine.unload(dueToMemoryWarning: true)
         Self.releaseMemoryWarningCaches()
         syncTelemetry()
+    }
+
+    // MARK: - Spec 065: the draft stays in its field
+
+    var isDraftOpen: Bool { isEnglishComposing || bridge?.session.buffer.isEmpty == false }
+    private var shownMarked: String { isEnglishComposing ? englishComposition.markedText : bridge?.session.markedText ?? "" }
+    /// What the field may show: the draft, or the one before the last pick while the host follows late.
+    var shownDrafts: [String] { [shownMarked, recompute?.textBeforePick ?? ""] }
+
+    var hostField: HostFieldSnapshot {
+        // Nothing of a secure field is kept.
+        if isSecureInput || controller?.isHostFieldSecure == true { return HostFieldSnapshot(document: hostDocument) }
+        let text = hostTextContext
+        return HostFieldSnapshot(document: hostDocument, before: text.before,
+                                 after: controller?.hostProxy.documentContextAfterInput, selected: text.selected)
+    }
+
+    /// Read by selector: the Swift property traps when the host has no document (while the focus moves).
+    var hostDocument: UUID? {
+        let selector = #selector(getter: UITextDocumentProxy.documentIdentifier)
+        guard let proxy = controller?.hostProxy as? NSObject, proxy.responds(to: selector) else { return nil }
+        return proxy.perform(selector)?.takeUnretainedValue() as? UUID
+    }
+
+    /// Shows the draft again, and asks for the answer it still lacks.
+    func resumeDraft() {
+        if isEnglishComposing { refreshEnglishMarked() } else { bridge?.syncMarkedText() }
+        if bridge?.session.hasGeneratedForCurrentBuffer == false { schedulePauseConversion() }
+    }
+
+    /// The old field keeps the text it shows; the new one gets nothing, not even an empty marked text.
+    func dropDraft() {
+        pauseWork?.cancel()
+        Self.key2TextEngine.cancelPending()
+        closeSegmentEditWithoutWriting()
+        bridge?.discardComposition()
+        englishComposition.clear()
+        englishShownMarked = ""
+        englishTypingPrefix = ""
+        spatialCalibrator.cancelPendingTap()
+        spatialTouchBuffer.clear()
+        update()
     }
 
     // MARK: - Spec 054 EN 26-Key Key2Text Composition
@@ -1364,6 +1787,7 @@ final class KeyboardModel: ObservableObject {
 
     /// Commits whichever composition is active (EN 26-key or Zhuyin) before a non-composing action.
     private func commitAnyComposition() {
+        guard focusGate.mayWriteNow() else { return }
         if isEnglishComposing {
             commitEnglishComposition()
             return
@@ -1377,7 +1801,7 @@ final class KeyboardModel: ObservableObject {
     /// Spec 054 Behavior 8: commits the v4 output for the current keys; without one, waits at most
     /// 0.25 s (beam 1), then falls back to the typed text.
     private func commitEnglishComposition() {
-        guard isEnglishComposing else { return }
+        guard focusGate.mayWriteNow(), isEnglishComposing else { return }
         pauseWork?.cancel()
         let keys = englishComposition.keys
         if englishComposition.converted == nil, !isSecureInput, key2TextEnabled,
@@ -1462,9 +1886,9 @@ final class KeyboardModel: ObservableObject {
         pauseWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, let bridge = self.bridge, !self.segmentEdit.isActive else { return }
+                guard let self, let bridge = self.bridge else { return }
                 let session = bridge.session
-                guard !session.buffer.isEmpty else { return }
+                guard !session.buffer.isEmpty, self.focusGate.mayWriteLate() else { return }
 
                 // Fast rule-engine deepen when Key2Text hasn't answered yet.
                 if !session.hasGeneratedForCurrentBuffer {
@@ -1475,12 +1899,17 @@ final class KeyboardModel: ObservableObject {
                 guard self.isKey2TextActive,
                       !session.hasGeneratedForCurrentBuffer,
                       Key2TextPolicy.shouldConvert(session) else { return }
+                // Spec 062 SP4: with a lock the rest is decoded with the locked text forced.
+                if session.segmentForcedDecodeRequest != nil {
+                    self.runForcedDecode()
+                    return
+                }
 
                 let input = session.key2TextInput
+                // Spec 057 Behavior 4: the reply applies only to this revision of the draft.
+                let revision = session.draftRevision
                 let currentBeam = self.beamSize
-                let softKeys = (self.isSoftKeyMixActive && !self.isSecureInput)
-                    ? self.spatialTouchBuffer.softKeys(forKey2TextInput: input, isSecureInput: self.isSecureInput)
-                    : nil
+                let softKeys = self.draftSoftKeys(for: input)
                 Self.key2TextEngine.convertAsync(
                     keys: input,
                     softKeys: softKeys,
@@ -1488,9 +1917,10 @@ final class KeyboardModel: ObservableObject {
                 ) { [weak self] result in
                     MainActor.assumeIsolated {
                         guard let self, let bridge = self.bridge else { return }
-                        // Spec 051 Behavior 5: never rewrite the composition under the open panel.
-                        if case let .success(conversion) = result, !self.segmentEdit.isActive, !conversion.candidateTexts.isEmpty {
-                            _ = bridge.insertGenerated(conversion.candidateTexts, ifBuffer: input)
+                        // Spec 057 Behavior 4: a late reply never rewrites an inline edit or an open grid.
+                        if case let .success(conversion) = result, !self.inlineDraft.isPicking, !conversion.candidateTexts.isEmpty,
+                           self.focusGate.mayWriteLate() {
+                            _ = bridge.insertGenerated(conversion.candidateTexts, ifBuffer: input, ifRevision: revision)
                             self.update()
                         }
                         self.syncTelemetry()
@@ -1515,10 +1945,17 @@ final class KeyboardModel: ObservableObject {
               Key2TextPolicy.shouldConvert(session) else { return }
 
         pauseWork?.cancel()
+        // Spec 062 SP4: the commit wait never guesses the rest alone while a part is locked.
+        if let request = session.segmentForcedDecodeRequest {
+            if let suffixes = Self.key2TextEngine.decodeWithForcedPrefixSync(
+                   keys: request.keys, softKeys: draftSoftKeys(for: request.keys), forcedPrefix: request.prefix, timeout: 0.25) {
+                _ = bridge.insertForcedContinuations(suffixes, for: request)
+                syncTelemetry()
+            }
+            return
+        }
         let input = session.key2TextInput
-        let softKeys = (isSoftKeyMixActive && !isSecureInput)
-            ? spatialTouchBuffer.softKeys(forKey2TextInput: input, isSecureInput: isSecureInput)
-            : nil
+        let softKeys = draftSoftKeys(for: input)
         if let conversion = Self.key2TextEngine.convertSync(
             keys: input,
             softKeys: softKeys,
@@ -1547,10 +1984,24 @@ final class KeyboardModel: ObservableObject {
         let enabled = key2TextSettings.key2textEnabled
         let beam = key2TextSettings.key2textBeamSize
         let legendMode = key2TextSettings.keycapLegendMode
-        let invisibleTouch = key2TextSettings.invisibleTouchEnabled
+        let englishStyle = key2TextSettings.englishLegendStyle
+        let alignment = key2TextSettings.zhuyinLayoutAlignment
+        if englishStyle != englishLegendStyle { englishLegendStyle = englishStyle }
+        if alignment != zhuyinLayoutAlignment { zhuyinLayoutAlignment = alignment }
+        let trials = trialSettings.snapshot  // EXP-TRIAL-1P1
+        if trials != trialFeatures {
+            trialFeatures = trials
+            if !trials.contains(.segmentPrefixCommit) { endSegmentLocks() }
+        }
+        if !trials.contains(.emojiPanel), isEmojiPanelOpen { isEmojiPanelOpen = false }
         let gripCalibration = key2TextSettings.gripCalibrationEnabled
         let resetGen = key2TextSettings.gripCalibrationResetGeneration
         let homingHaptics = key2TextSettings.homingHapticsEnabled
+        let speedMode = key2TextSettings.glideSpeedMode
+        if speedMode != glideSpeedMode { glideSpeedMode = speedMode }
+        glideHapticStyle = key2TextSettings.glideHapticStyle
+        glideHapticThrottle.isEnabled = key2TextSettings.glideHapticCooldownEnabled
+        composingGlideBehavior = key2TextSettings.composingGlideBehavior
         let developerMode = key2TextSettings.developerModeEnabled
         let enKey2Text = key2TextSettings.enKey2TextEnabled
         if enKey2Text != enKey2TextEnabled {
@@ -1566,7 +2017,7 @@ final class KeyboardModel: ObservableObject {
         }
         if developerMode != developerModeEnabled {
             developerModeEnabled = developerMode
-            if !developerMode { showTelemetryPill = false }
+            syncUsage()
         }
         if homingHaptics != homingHapticsEnabled {
             homingHapticsEnabled = homingHaptics
@@ -1576,6 +2027,7 @@ final class KeyboardModel: ObservableObject {
             key2TextEnabled = enabled
             Self.key2TextEngine.setDisabledState(!enabled)
             if !enabled {
+                recompute = nil
                 Self.key2TextEngine.unload(dueToMemoryWarning: false)
             }
         } else if !enabled {
@@ -1584,20 +2036,17 @@ final class KeyboardModel: ObservableObject {
         if beam != beamSize {
             beamSize = beam
         }
-        if invisibleTouch != invisibleTouchEnabled {
-            invisibleTouchEnabled = invisibleTouch
-        }
         if gripCalibration != gripCalibrationEnabled {
             gripCalibrationEnabled = gripCalibration
             if !gripCalibration {
-                touchCalibrator.cancelPendingTap()
+                spatialCalibrator.cancelPendingTap()
             }
         }
         if resetGen != knownCalibrationResetGeneration {
             knownCalibrationResetGeneration = resetGen
-            touchCalibrator.reset()
-            unpersistedCalibrationUpdates = 0
+            resetSpatialCalibrationInMemory()
         }
+        applySpatialVariantIfNeeded()
         if legendMode != keycapLegendMode {
             keycapLegendMode = legendMode
             if legendMode == .staticDualColor {
@@ -1618,8 +2067,9 @@ final class KeyboardModel: ObservableObject {
         keys: [KeyGeometry],
         keyboardWidth: Double
     ) -> TouchResolution {
-        guard gripCalibrationEnabled,
-              !isSecureInput,
+        // Spec 055: the observation is attached even with grip calibration off, so Touch Profiling
+        // gets the raw point; `recordCalibrationTap` still ignores it when calibration is off.
+        guard !isSecureInput,
               let resolvedFrame = keys.first(where: { $0.char == resolution.key })?.frame else {
             return resolution
         }
@@ -1641,49 +2091,172 @@ final class KeyboardModel: ObservableObject {
         )
     }
 
+    /// Spec 055: one Touch Profiling tap line, written only while the Taipo app's sandbox holds an
+    /// unexpired heartbeat lock, with Full Access, and never in a secure (password) field.
+    private func recordProfilingTap(_ resolution: TouchResolution, mode: String, horizontalPadding: Double) {
+        let hasFullAccess = controller?.hasFullAccess ?? false
+        guard hasFullAccess, !isSecureInput, let tap = resolution.tapObservation else { return }
+        Self.profilingBridge?.recordKeyboardTap(
+            hasFullAccess: hasFullAccess,
+            isSecureInput: isSecureInput,
+            now: Date().timeIntervalSince1970,
+            mode: mode,
+            key: String(resolution.key),
+            x: tap.rawX,
+            y: tap.rawY,
+            keyCenterX: tap.keyCenterX,
+            keyCenterY: tap.keyCenterY,
+            keyboardWidth: tap.keyboardWidth + horizontalPadding * 2
+        )
+    }
+
+    private static let profilingBridge = TouchProfilingAppGroupBridge.appGroup()
+
+    /// Spec 058 SB27: the raw touch shifted by the selected calibrator (raw when grip calibration is off or in
+    /// Secure Input), and whether the background calibrator would pick another key. The two-zone midline is
+    /// `keyboardWidth`, exactly as the normalizer used before.
+    private func calibratedPoint(x: Double, y: Double, keys: [KeyGeometry], keyboardWidth: Double) -> (x: Double, y: Double) {
+        guard gripCalibrationEnabled, !isSecureInput, let first = keys.first else { return (x: x, y: y) }
+        let layout = spatialLayout(keys: keys, width: keyboardWidth)
+        // Spec 058 SB30: the first `.hierarchical` touch on a grid with no HSB table seeds it from the
+        // two-zone offsets (memory only; existing tables and in-memory learning are kept).
+        if spatialCalibrator.variant == .hierarchical,
+           spatialCalibrator.seedHierarchicalFromTwoZoneIfMissing(layout: layout) {
+            Self.hsbSessionCache.record(spatialCalibrator.hierarchical, generation: knownCalibrationResetGeneration,
+                                        newConfirmations: 0)
+        }
+        return spatialCalibrator.resolvePoint(x: x, y: y, keys: keys, layout: layout,
+                                              unitKeyWidth: first.frame.width, keyHeight: first.frame.height).point
+    }
+
+    private func spatialLayout(keys: [KeyGeometry], width: Double) -> HSBKeyLayout {
+        if let cache = spatialLayoutCache, cache.width == width, cache.keys == keys { return cache.layout }
+        let layout = HSBKeyLayout(keys: keys, gridWidth: width)
+        spatialLayoutCache = (keys, width, layout)
+        return layout
+    }
+
     private func recordCalibrationTap(_ tap: TouchOffsetCalibrator.PendingTap?) {
-        guard gripCalibrationEnabled, !isSecureInput, let tap else {
-            touchCalibrator.cancelPendingTap()
+        guard gripCalibrationEnabled, !isSecureInput, let tap, let cache = spatialLayoutCache, let first = cache.keys.first else {
+            spatialCalibrator.cancelPendingTap()
             return
         }
-        if touchCalibrator.recordTap(tap, isSecureInput: isSecureInput) {
-            unpersistedCalibrationUpdates += 1
-            persistCalibrationSnapshotIfNeeded(force: false)
-        }
+        // Divergence is computed here, at commit, from this tap's own raw point (several fingers can be down
+        // between a touch's resolve and its commit), and before the tap changes either state.
+        let diverged = spatialCalibrator.resolvePoint(x: tap.rawX, y: tap.rawY, keys: cache.keys, layout: cache.layout,
+                                                      unitKeyWidth: first.frame.width, keyHeight: first.frame.height).diverged
+        recordSpatialTelemetryTap(diverged: diverged)
+        let update = spatialCalibrator.recordTap(tap, layout: cache.layout)
+        noteSpatialUpdate(update)
+        if update.any { persistSpatialState(force: false) }
     }
 
     private func confirmPendingCalibrationTap(forcePersist: Bool) {
         guard gripCalibrationEnabled, !isSecureInput else {
-            touchCalibrator.cancelPendingTap()
+            spatialCalibrator.cancelPendingTap()
             return
         }
-        if touchCalibrator.confirmPendingTap(isSecureInput: isSecureInput) {
-            unpersistedCalibrationUpdates += 1
-        }
-        persistCalibrationSnapshotIfNeeded(force: forcePersist)
+        noteSpatialUpdate(spatialCalibrator.confirmPendingTap())
+        persistSpatialState(force: forcePersist)
     }
 
-    private func persistCalibrationSnapshotIfNeeded(force: Bool) {
-        guard unpersistedCalibrationUpdates > 0 else { return }
-        guard force || unpersistedCalibrationUpdates >= Self.calibrationPersistStride else { return }
+    /// Spec 059 TC1: counted into the slot of the selected variant; never in Secure Input or with grip
+    /// calibration off.
+    private func recordSpatialTelemetryTap(diverged: Bool) {
+        guard gripCalibrationEnabled else { return }
+        if spatialTelemetry.recordTap(variant: spatialCalibrator.variant, diverged: diverged,
+                                      isSecureInput: spatialCalibrator.isSecureInput) {
+            unpersistedTelemetryUpdates += 1
+        }
+    }
+
+    private func recordSpatialTelemetryBackspace() {
+        guard gripCalibrationEnabled else { return }
+        if spatialTelemetry.recordBackspace(variant: spatialCalibrator.variant, isSecureInput: spatialCalibrator.isSecureInput) {
+            unpersistedTelemetryUpdates += 1
+        }
+    }
+
+    /// Clears both calibrators, the process-wide HSB cache and the trial telemetry in memory (the App already
+    /// cleared the files).
+    private func resetSpatialCalibrationInMemory() {
+        spatialCalibrator.reset()
+        Self.hsbSessionCache.invalidate()
+        spatialTelemetry = SpatialCalibrationTelemetryPair()
+        unpersistedCalibrationUpdates = 0
+        unpersistedTelemetryUpdates = 0
+    }
+
+    /// Counts a calibrator update and copies the confirmed hierarchical statistics into the process cache.
+    private func noteSpatialUpdate(_ update: SwitchableSpatialCalibrator.Update) {
+        if update.twoZone { unpersistedCalibrationUpdates += 1 }
+        if update.hierarchical {
+            Self.hsbSessionCache.record(spatialCalibrator.hierarchical, generation: knownCalibrationResetGeneration,
+                                        newConfirmations: 1)
+        }
+    }
+
+    /// Spec 058 SB27/SB30: applies a variant chosen in the App. In Secure Input nothing happens; the switch is
+    /// applied when the field is left (`syncSecureInputState()`). Both calibrator states and both telemetry
+    /// slots are kept (Spec 059 TC1); switching to `.twoZone` stops every HSB write.
+    private func applySpatialVariantIfNeeded() {
+        let variant = key2TextSettings.spatialCalibrationVariant
+        guard variant != spatialCalibrator.variant, !isSecureInput, !spatialCalibrator.isSecureInput else { return }
+        persistSpatialState(force: true)
+        guard !isSecureInput else { return }
+        spatialCalibrator.variant = variant
+    }
+
+    /// Spec 058 SB27: the ONLY place the keyboard writes calibration or trial telemetry. Writes nothing in
+    /// Secure Input (checked again here, switch-on only). Every write carries the known reset generation, so a
+    /// write that raced a reset is dropped by the reader.
+    /// - Two-zone snapshot: every `calibrationPersistStride` updates, or when `force` (unchanged behavior).
+    /// - HSB data (`persistedData()` only): only for `.hierarchical`, only when the process cache reports
+    ///   `writeStride` new confirmations. Never forced, so closing the keyboard does not write it.
+    /// - Trial telemetry (both slots, Spec 059 TC1): every `calibrationPersistStride` counts, or when `force`.
+    private func persistSpatialState(force: Bool) {
+        syncSecureInputState(upgradeOnly: true)
+        guard !isSecureInput, !spatialCalibrator.isSecureInput else { return }
         let currentResetGen = key2TextSettings.gripCalibrationResetGeneration
         if currentResetGen != knownCalibrationResetGeneration {
             knownCalibrationResetGeneration = currentResetGen
-            touchCalibrator.reset()
-            unpersistedCalibrationUpdates = 0
+            resetSpatialCalibrationInMemory()
             return
         }
-        key2TextSettings.writeGripCalibrationSnapshot(touchCalibrator.snapshot)
-        unpersistedCalibrationUpdates = 0
+        let gen = knownCalibrationResetGeneration
+        if unpersistedCalibrationUpdates > 0, force || unpersistedCalibrationUpdates >= Self.calibrationPersistStride {
+            key2TextSettings.writeGripCalibrationSnapshot(spatialCalibrator.twoZone.snapshot, generation: gen)
+            unpersistedCalibrationUpdates = 0
+        }
+        if unpersistedTelemetryUpdates > 0, force || unpersistedTelemetryUpdates >= Self.calibrationPersistStride {
+            key2TextSettings.writeSpatialCalibrationTelemetry(spatialTelemetry, generation: gen)
+            unpersistedTelemetryUpdates = 0
+        }
+        guard spatialCalibrator.variant == .hierarchical else { return }
+        if Self.hsbSessionCache.isWriteDue,
+           key2TextSettings.writeHierarchicalCalibration(spatialCalibrator.hierarchical, generation: gen) {
+            Self.hsbSessionCache.markWritten()
+        }
     }
 
-    private func syncSecureInputState() {
-        let secureNow = secureInputOverrideForTesting ?? (controller?.textDocumentProxy.isSecureTextEntry == true)
+    /// `upgradeOnly`: only switch Secure Input on (used while closing and right before a write, when the proxy
+    /// may no longer describe the field). `claimSilence`: this is the controller's own host or user event, so its
+    /// controller takes the process-wide diagnostic silence (`KeyboardViewController.applySecureInputSilence`).
+    private func syncSecureInputState(upgradeOnly: Bool = false, claimSilence: Bool? = nil) {
+        focusGate.match()  // first: what follows may write to the field
+        let proxySecure = secureInputOverrideForTesting ?? (controller?.isHostFieldSecure ?? false)
+        let secureNow = upgradeOnly ? (proxySecure || isSecureInput || spatialCalibrator.isSecureInput) : proxySecure
+        // Spec 058 SB27: the calibrator flag follows every field change, before the early return.
+        // Entering a secure field drops both staged taps immediately.
+        if spatialCalibrator.isSecureInput != secureNow { spatialCalibrator.setSecureInput(secureNow) }
+        KeyboardViewController.applySecureInputSilence(secureNow, from: controller,
+                                                       claim: claimSilence ?? !upgradeOnly)
         guard secureNow != isSecureInput else { return }
         isSecureInput = secureNow
         closeSegmentEditWithoutWriting()
+        isEmojiPanelOpen = false
         if secureNow {
-            touchCalibrator.cancelPendingTap()
+            spatialCalibrator.cancelPendingTap()
             englishTypingPrefix = ""
             spatialTouchBuffer.clear()
             pauseWork?.cancel()
@@ -1691,12 +2264,12 @@ final class KeyboardModel: ObservableObject {
             if isEnglishComposing {
                 englishComposition.clear()
                 englishShownMarked = ""
-                target.setMarked("")
+                if !focusGate.isMoving { target.setMarked("") }
             }
-            if isComposing {
-                bridge?.discardComposition()
-                update()
-            }
+            // Spec 062 SP5: also with no key left, so nothing of an old draft stays while the field is secure.
+            let wasComposing = isComposing
+            bridge?.discardComposition()
+            if wasComposing { update() }
             if activePage != .english {
                 pageBeforeSecureInput = activePage
                 activePage = .english
@@ -1705,6 +2278,8 @@ final class KeyboardModel: ObservableObject {
             pageBeforeSecureInput = nil
             activePage = prior
         }
+        // Spec 058 SB27: a variant switch made while in the secure field applies now.
+        if !secureNow { applySpatialVariantIfNeeded() }
     }
 
     private func syncTelemetry() {
@@ -1768,6 +2343,7 @@ final class KeyboardModel: ObservableObject {
     }
 
     private func syncVoice() {
+        if voice.banner != banner { bannerDidChange(to: voice.banner) }
         banner = voice.banner
         recordingLive = voice.isRecordingLive
         voicePreviewText = voice.previewText
@@ -1786,16 +2362,22 @@ final class KeyboardModel: ObservableObject {
         }
     }
 
+    /// Spec 061 BN1: what the rail shows for the voice banner; `nil` after the user closed it.
     var bannerText: String? {
+        guard banner != dismissedBanner else { return nil }
+        return Self.bannerText(for: banner)
+    }
+
+    static func bannerText(for banner: KeyboardVoiceBanner) -> String? {
         switch banner {
         case .none, .insertResult, .recording: nil
         case .needsFullAccess: "語音需要完整取用：設定 → 一般 → 鍵盤 → 鍵盤 → Taipo → 允許完整取用"
-        case .containerUnavailable: "語音無法使用（共用容器）"
+        case .containerUnavailable: "語音暫時無法使用，重新打開 Taipo App 再試"
         case .cannotOpen: "無法開啟 Taipo"
         case .recognizing: "辨識中…"
         case .interrupted: "語音中斷"
         case let .error(code): switch code {
-            case .micDenied: "麥克風權限被拒"
+            case .micDenied: "麥克風未開啟：打開 Taipo App 允許麥克風"
             case .modelUnavailable: "請先打開 Taipo App 下載離線語音模型"
             case .tooShort: "錄音太短"
             case .empty: "沒有辨識到文字"
@@ -1804,17 +2386,173 @@ final class KeyboardModel: ObservableObject {
         }
     }
 
-    private func update() {
+    // MARK: - Spec 061 BN1 dismissible voice banner
+
+    /// A banner that only informs (an error or a hint) can be closed and closes itself after 4 s.
+    /// Recording, 「辨識中…」 and 「插入語音結果」 (it has an action) never close on their own.
+    static func isDismissibleBanner(_ banner: KeyboardVoiceBanner) -> Bool {
+        switch banner {
+        case .none, .insertResult, .recording, .recognizing: false
+        case .needsFullAccess, .containerUnavailable, .cannotOpen, .interrupted, .error: true
+        }
+    }
+
+    /// `✕` on the rail.
+    func dismissBanner() {
+        guard Self.isDismissibleBanner(banner) else { return }
+        bannerDismissWork?.cancel()
+        bannerDismissWork = nil
+        dismissedBanner = banner
+    }
+
+    /// The next key clears a shown error or hint.
+    private func dismissBannerOnTyping() {
+        guard dismissedBanner != banner, Self.isDismissibleBanner(banner) else { return }
+        dismissBanner()
+    }
+
+    private func bannerDidChange(to new: KeyboardVoiceBanner) {
+        bannerDismissWork?.cancel()
+        bannerDismissWork = nil
+        if dismissedBanner != nil { dismissedBanner = nil }
+        guard Self.isDismissibleBanner(new) else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.banner == new else { return }
+            self.dismissedBanner = new
+            self.bannerDismissWork = nil
+        }
+        bannerDismissWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.bannerAutoDismissSeconds, execute: work)
+    }
+
+    func update() {
+        refreshEnglishWordChips()
+        focusGate.wrote(shownMarked)
         if isEnglishComposing {
             isComposing = true
             candidates = englishComposition.candidates
             return
         }
         guard let session = bridge?.session else { return }
+        // LK7: the draft changed or ended: the recompute, and the keys it holds, are of no use.
+        if let recompute, session.inlineRecomputeRequest != recompute.request { self.recompute = nil }
         isComposing = !session.buffer.isEmpty
         candidates = session.buffer.isEmpty ? [] : Array(session.currentDisplayCandidates.prefix(12))
         syncKeycapVisualLead(session: session)
+        if session.segmentLockCount != lastSegmentLockCount {
+            lastSegmentLockCount = session.segmentLockCount
+            railEpoch += 1
+        }
+        inlineDraft.sync()
+        refreshSegmentPrefixes(session)
+        syncHostReturnKeyType()
     }
+
+    // MARK: - Spec 059 English word chips
+
+    /// The word the chips are for: the trailing word of the EN Key2Text composition, else the word typed
+    /// directly on the English board. `nil` in Secure Input, off the English board, or while Zhuyin composes.
+    private var englishChipWord: String? {
+        guard !isSecureInput, activePage == .english else { return nil }
+        if isEnglishComposing {
+            let keys = englishComposition.keys
+            guard let last = keys.last, !last.isWhitespace else { return nil }
+            return String(keys.split(separator: " ", omittingEmptySubsequences: false).last ?? "")
+        }
+        guard bridge?.session.buffer.isEmpty ?? true else { return nil }
+        return englishTypingPrefix
+    }
+
+    private func refreshEnglishWordChips() {
+        let word = englishChipWord
+        guard word != englishWordChipsWord else { return }
+        englishWordChipsWord = word
+        let chips = word.map { EnglishSpellingSuggester.shared.wordChips(for: $0, isSecureInput: isSecureInput) } ?? []
+        if chips != englishWordChips { englishWordChips = chips }
+    }
+
+    /// Spec 059 EW2: replaces the word being typed with `text` and adds a space. The first chip (the typed
+    /// word) only adds the space. In an EN Key2Text composition, the composition is committed with its last
+    /// word replaced. Never in Secure Input; a chip from an older word is ignored.
+    func tapEnglishWordChip(_ text: String) {
+        syncSecureInputState()
+        guard !isSecureInput else { clearEnglishWordChips(); return }
+        guard let typed = englishWordChips.first, englishWordChips.contains(text),
+              let word = englishChipWord, word == typed else { return }
+        guard focusGate.mayTap() else { return }
+        // Spec 060 WG1: a direct word is replaced only when the host proves the caret is right after
+        // it: no selected text, and the text before the caret ends with the word (not inside a longer
+        // word). Missing context, a mismatch or a selection clears the chips and writes nothing.
+        if !isEnglishComposing, !hostEndsWithTypedWord(word) {
+            clearEnglishWordChips()
+            return
+        }
+        triggerHaptic()
+        confirmPendingCalibrationTap(forcePersist: false)
+        if isEnglishComposing {
+            let base = englishComposition.commitText
+            let words = base.split(separator: " ", omittingEmptySubsequences: false)
+            let replaced = text == typed ? base : (words.dropLast() + [Substring(text)]).joined(separator: " ")
+            commitEnglishText(replaced)
+            target.insert(" ")
+        } else {
+            if text != word {
+                for _ in 0..<word.count { target.deleteBackward() }
+                target.insert(text)
+            }
+            target.insert(" ")
+        }
+        englishTypingPrefix = ""
+        if shiftState == .once { shiftState = .off }
+        update()
+    }
+
+    /// The host's text before the caret and its selected text (`nil` when the host gives none).
+    private var hostTextContext: (before: String?, selected: String?) {
+        if let hostTextContextForTesting { return hostTextContextForTesting() }
+        let proxy = controller?.hostProxy
+        return (proxy?.documentContextBeforeInput, proxy?.selectedText)
+    }
+
+    /// Spec 060 WG1: true when nothing is selected and the text before the caret ends with `word`
+    /// as a whole word.
+    private func hostEndsWithTypedWord(_ word: String) -> Bool {
+        let context = hostTextContext
+        guard !word.isEmpty, context.selected?.isEmpty ?? true, let before = context.before,
+              before.hasSuffix(word) else { return false }
+        return !(before.dropLast(word.count).last.map { $0.isLetter || $0 == "'" } ?? false)
+    }
+
+    private func clearEnglishWordChips() {
+        englishTypingPrefix = ""
+        refreshEnglishWordChips()
+    }
+
+    /// Spec 060 WG1: the caret or selection moved. Our own writes (inside the host-change window)
+    /// keep the word; any other move that leaves the caret off the word's end, selects text, or
+    /// hides the context ends the word and its chips.
+    func hostSelectionChanged() {
+        focusGate.match()
+        endRecomputeIfTheHostMoved()
+        guard !englishTypingPrefix.isEmpty else { return }
+        let secureBefore = isSecureInput
+        syncSecureInputState()
+        if !isSecureInput, isSecureInput == secureBefore,
+           hostChangeGuard.shouldIgnoreHostChange(now: ProcessInfo.processInfo.systemUptime,
+                                                  currentBuffer: compositionGuardBuffer) {
+            return
+        }
+        if isSecureInput || !hostEndsWithTypedWord(englishTypingPrefix) { clearEnglishWordChips() }
+    }
+
+    /// EXP-TRIAL-1P1 Behavior 13: the field's return key type, read on appear, host change and update.
+    private func syncHostReturnKeyType() {
+        let returnType = controller?.hostProxy.returnKeyType
+        if returnType != hostReturnKeyType { hostReturnKeyType = returnType }
+    }
+
+    /// EXP-TRIAL-1P1: trial haptics follow the same 觸覺回饋 switch as key haptics.
+    var trialHapticsEnabled: Bool { key2TextSettings.hapticsEnabled }
 
     private func syncKeycapVisualLead(session: CompositionSession) {
         guard keycapLegendMode == .dynamicAutoSwap else {

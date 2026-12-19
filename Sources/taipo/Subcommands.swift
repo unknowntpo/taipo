@@ -150,10 +150,17 @@ enum TaipoSubcommand {
         header["profile"] = config.profile.rawValue
         header["mode"] = config.mode.rawValue
         header["pause beam"] = String(beam)
-        header["personal dictionary"] = (config.userDictionary.map { "temporary copy of \($0.lastPathComponent)" } ?? "empty (isolated)")
+        header["personal dictionary"] = (config.userDictionary.map {
+            FileManager.default.fileExists(atPath: $0.path) ? "temporary copy of \($0.lastPathComponent)" : "empty (no file at --user-dict)"
+        } ?? "empty (isolated)")
             + (config.seeds.isEmpty ? "" : " + \(config.seeds.count) seeded")
 
-        let model = converter.map { c in SimKey2Text { keys, b in try c.convertTopK(keys, beamSize: b).map(\.text) } }
+        let model = converter.map { c in
+            SimKey2Text({ keys, b in try c.convertTopK(keys, beamSize: b).map(\.text) },
+                        forced: { keys, prefix, b in
+                            try c.decodeWithForcedPrefix(keys: keys, forcedPrefixText: prefix, beamSize: b)?.suffixes ?? []
+                        })
+        }
         let runner = SimRunner(lexicon: try Lexicon.bundled(), model: model, config: config)
 
         if command == "trace" {

@@ -18,6 +18,8 @@ public enum IOSMemoryEvent: Int, CaseIterable, Sendable {
     case segmentEditOpen = 7
     case memoryWarning = 8
     case decodeDone = 9
+    /// The keyboard is on screen (`viewDidAppear`). `appear` without it, then a new pid: it died while showing.
+    case shown = 10
 
     /// Short fixed English tag for the report (never user text).
     public var tag: String {
@@ -31,6 +33,7 @@ public enum IOSMemoryEvent: Int, CaseIterable, Sendable {
         case .segmentEditOpen: "segEdit"
         case .memoryWarning: "memWarn"
         case .decodeDone: "decode"
+        case .shown: "shown"
         }
     }
 }
@@ -166,6 +169,9 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
     private let lock = NSLock()
 
     private var active = false
+    /// Spec 058 SB27: while the keyboard serves a Secure Input field nothing is written (not even timings).
+    /// Starts `true`: a cold keyboard is silent until the controller in front confirms a normal field.
+    private var secureInputActive = true
     private var state: () -> (modelLoaded: Bool, beamSize: Int) = { (false, 1) }
     private var liveVC = 0
     private var totalVCInits = 0
@@ -202,9 +208,10 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
 
     // MARK: Keyboard hooks (numbers and enum codes only)
 
-    public func viewControllerDidInit() {
+    /// `record: false` only counts; the keyboard records `.vcInit` after its first Secure Input check.
+    public func viewControllerDidInit(record recordRow: Bool = true) {
         lock.withLock { liveVC += 1; totalVCInits += 1 }
-        record(.vcInit)
+        if recordRow { record(.vcInit) }
     }
 
     public func viewControllerDidDeinit() {
@@ -240,13 +247,24 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
     }
 
     private var isRecording: Bool {
-        lock.withLock { active } && fileURL != nil && isEnabled()
+        lock.withLock { active && !secureInputActive } && fileURL != nil && isEnabled()
     }
+
+    /// Spec 058 SB27: `true` suppresses every write until set back to `false`. It takes the write lock, so once
+    /// it returns with `true`, no write that sampled before the call can still reach the file.
+    public func setSecureInputActive(_ secure: Bool) {
+        lock.withLock { secureInputActive = secure }
+    }
+
+    /// Spec 058 SB27: the current silence flag (tests).
+    public var isSecureInputActiveForTesting: Bool { lock.withLock { secureInputActive } }
 
     private func write(_ event: IOSMemoryEvent, snapshot: IOSMemorySnapshot) {
         guard let fileURL else { return }
         let (loaded, beam) = lock.withLock { state }()
         lock.withLock {
+            // Spec 058 SB27: checked again under the write lock; the field can change while sampling.
+            guard active, !secureInputActive else { return }
             let entry = IOSMemoryFlightEntry(
                 time: now(), pid: pid, event: event, snapshot: snapshot,
                 liveVC: liveVC, totalVCInits: totalVCInits, liveModels: liveModels,
@@ -296,6 +314,11 @@ public struct IOSMemoryFlightSummary: Equatable, Sendable {
     /// Consecutive rows whose PID differs: each is a new keyboard process (respawn or Jetsam).
     public var pidChanges: Int
     public var count: Int
+    /// Spec 063 US4: the last row of the keyboard process before the latest one.
+    public var previousEnd: IOSMemoryFlightEntry?
+    /// Spec 063 US4: that process has no row for closing its keyboard: it ended abnormally, or the
+    /// keyboard was closed in a password field, where nothing is recorded (Spec 058 SB27).
+    public var previousHasNoCloseRow = false
 
     public init(_ entries: [IOSMemoryFlightEntry]) {
         latest = entries.last
@@ -303,6 +326,24 @@ public struct IOSMemoryFlightSummary: Equatable, Sendable {
         maxLedgerPeakMB = entries.map(\.snapshot.peakMB).max() ?? 0
         pidChanges = zip(entries, entries.dropFirst()).filter { $0.pid != $1.pid }.count
         count = entries.count
+        if let pid = latest?.pid, let end = entries.lastIndex(where: { $0.pid != pid }) {
+            previousEnd = entries[end]
+            let previous = entries[...end].reversed().prefix { $0.pid == entries[end].pid }
+            previousHasNoCloseRow = Self.isOpen(previous.reversed())
+        }
+    }
+
+    /// `true` when the last thing that says anything about visibility says "on screen". Decodes and
+    /// the picker only happen on screen; a warning or an unload says nothing.
+    static func isOpen(_ rows: [IOSMemoryFlightEntry]) -> Bool {
+        for row in rows.reversed() {
+            switch row.event {
+            case .appear, .shown, .decodeDone, .segmentEditOpen: return true
+            case .disappear: return false
+            case .vcInit, .vcDeinit, .modelLoad, .modelUnload, .memoryWarning: continue
+            }
+        }
+        return false
     }
 
     public static let columns = "time     pid    event       phys  peak   int   ext   cmp  vc/tot  mdl  dec  ml b"
@@ -334,6 +375,10 @@ public struct IOSMemoryFlightSummary: Equatable, Sendable {
         }
         describe("latest", summary.latest)
         describe("peak", summary.peak)
+        if let end = summary.previousEnd {
+            lines.append("previous process: \(summary.previousHasNoCloseRow ? "no close row (abnormal end, or closed in a password field)" : "closed normally")")
+            describe("previousLast", end)
+        }
         lines.append("--- last \(min(lastRows, entries.count)) rows (MB)")
         lines.append(columns)
         lines.append(contentsOf: entries.suffix(lastRows).map(row))

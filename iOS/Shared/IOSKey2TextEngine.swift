@@ -80,8 +80,12 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
     /// Loads a converter from a model directory; injectable so tests can observe load order.
     public typealias ConverterLoader = @Sendable (URL, Key2TextComputeUnits) throws -> Key2TextConverter
 
+    /// iOS always sends the `<ios>` domain prefix after `<bos>` (Key2Text v4.2).
+    /// A model whose key tokenizer has no `ios` id ignores it.
+    public static let domainPrefix: Key2TextDomainPrefix = .ios
+
     public static let defaultConverterLoader: ConverterLoader = { directory, units in
-        try Key2TextConverter.load(directory: directory, computeUnits: units)
+        try Key2TextConverter.load(directory: directory, computeUnits: units, domainPrefix: domainPrefix)
     }
 
     /// Reads `coreml_config.json` from the bundled model directory to report whether the bundled
@@ -125,6 +129,15 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
     private let settings: IOSKey2TextSettings?
     private let worker = DispatchQueue(label: "com.unknowntpo.taipo.ios.key2text", qos: .userInitiated)
     private let lock = NSLock()
+    /// Spec 058 SB27: guards `secureInputActive` and every `settings.writeTelemetry` call, so a field change
+    /// never lands in the middle of a write. Lock order: `telemetryGate`, then `lock`.
+    private let telemetryGate = NSLock()
+    /// Guarded by `telemetryGate`. While the keyboard serves a Secure Input field, telemetry is not written.
+    /// The state change is still kept, so the first publish after leaving the field writes it. Starts `true`:
+    /// nothing is published until `setSecureInputActive(false)` confirms a normal field.
+    private var secureInputActive = true
+    /// Spec 058 SB27 test seam: runs after a publish read its snapshot and before the gated write.
+    public var beforeTelemetryWriteForTesting: (() -> Void)?
 
     // Guarded by `lock`.
     private var generation: UInt64 = 0
@@ -272,6 +285,12 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
     /// Number of times `settings.writeTelemetry` has been invoked (tests only).
     public var telemetryWriteCountForTesting: Int {
         lock.withLock { telemetryWriteCount }
+    }
+
+    /// Spec 053 MF16 (tests only): returns after every block already queued on the worker
+    /// queue ran, e.g. the converter release that `unload()` queues.
+    public func drainWorkerForTesting() {
+        worker.sync {}
     }
 
     /// Injectable timeout for deterministic idle-unload tests.
@@ -592,6 +611,109 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
         }
     }
 
+    /// Spec 062 SP4: Key2Text over the whole `keys` (the committed prefix's keys and the keys still
+    /// in the draft) with `forcedPrefix` fixed as the start of the sentence, Beam 1 or 2; latest
+    /// wins. `completion` runs on the main queue with the continuations after the prefix, best first
+    /// (nil on failure, cancellation, Secure Input or a memory-warning hold). A stale request never
+    /// calls it.
+    public func decodeWithForcedPrefixAsync(
+        keys: String,
+        softKeys: [Key2TextSoftKey]?,
+        forcedPrefix: String,
+        beamSize: Int,
+        isSecureInput: Bool,
+        completion: @escaping @Sendable ([String]?) -> Void
+    ) {
+        guard !isSecureInput, !keys.isEmpty, !forcedPrefix.isEmpty,
+              keys.utf8.count <= Key2TextFrame.maxKeysBytes else {
+            DispatchQueue.main.async { completion(nil) }
+            return
+        }
+        let beam = min(max(beamSize, 1), 2)
+        let (token, held): (UInt64, Bool) = lock.withLock {
+            cancelIdleUnloadLocked()
+            generation &+= 1
+            return (generation, memoryWarningHold)
+        }
+        guard !held else {
+            DispatchQueue.main.async { completion(nil) }
+            return
+        }
+        worker.async { [weak self] in
+            guard let self, self.isLatest(token), let converter = self.ensureLoadedOnWorker() else { return }
+            let started = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+            let result: Key2TextForcedPrefixResult? = autoreleasepool {
+                try? converter.decodeWithForcedPrefix(
+                    keys: keys,
+                    softKeys: converter.supportsSoftKeyMix ? softKeys : nil,
+                    forcedPrefixText: forcedPrefix,
+                    beamSize: beam,
+                    shouldCancel: { [weak self] in
+                        guard let self else { return true }
+                        return !self.isLatest(token)
+                    }
+                )
+            }
+            let elapsedMs = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - started) / 1e6
+            lock.withLock {
+                if self.generation == token, result != nil { self.lastLatencyMs = elapsedMs }
+            }
+            if result != nil { IOSMemoryFlightRecorder.shared.decodeDidFinish() }
+            guard self.isLatest(token) else { return }
+            let suffixes = result?.suffixes
+            DispatchQueue.main.async {
+                guard self.isLatest(token) else { return }
+                completion(suffixes)
+            }
+        }
+    }
+
+    /// Spec 062 SP4: the Enter / punctuation commit wait with a hidden context: Beam 1 forced decode,
+    /// bounded by `timeout`; nil when it times out (then cancelled), fails, or the model is held.
+    public func decodeWithForcedPrefixSync(
+        keys: String,
+        softKeys: [Key2TextSoftKey]?,
+        forcedPrefix: String,
+        timeout: TimeInterval = 0.25
+    ) -> [String]? {
+        guard !keys.isEmpty, !forcedPrefix.isEmpty, keys.utf8.count <= Key2TextFrame.maxKeysBytes else { return nil }
+        let (token, canRun): (UInt64, Bool) = lock.withLock {
+            cancelIdleUnloadLocked()
+            generation &+= 1
+            return (generation, !memoryWarningHold && isModelBundledLocked)
+        }
+        guard canRun else { return nil }
+        let semaphore = DispatchSemaphore(value: 0)
+        final class Box: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value: [String]?
+            func set(_ v: [String]?) { lock.withLock { value = v } }
+            func get() -> [String]? { lock.withLock { value } }
+        }
+        let box = Box()
+        worker.async { [weak self] in
+            defer { semaphore.signal() }
+            guard let self, self.isLatest(token), let converter = self.ensureLoadedOnWorker() else { return }
+            let result = autoreleasepool {
+                try? converter.decodeWithForcedPrefix(
+                    keys: keys, softKeys: converter.supportsSoftKeyMix ? softKeys : nil,
+                    forcedPrefixText: forcedPrefix, beamSize: 1,
+                    shouldCancel: { [weak self] in
+                        guard let self else { return true }
+                        return !self.isLatest(token)
+                    })
+            }
+            if result != nil { IOSMemoryFlightRecorder.shared.decodeDidFinish() }
+            box.set(result?.suffixes)
+        }
+        let waitNs = max(0, Int64((timeout * 1e9).rounded()))
+        if semaphore.wait(timeout: .now() + .nanoseconds(Int(clamping: waitNs))) == .timedOut {
+            _ = cancelPending()
+            return nil
+        }
+        return box.get()
+    }
+
     /// Immediately releases the loaded `CoreMLKey2TextNetwork` and frees malloc zones.
     /// Called from `UIInputViewController.didReceiveMemoryWarning()` and on disable.
     public func unload(dueToMemoryWarning: Bool = false) {
@@ -812,8 +934,22 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
     /// Persists telemetry to App Group `UserDefaults` ONLY on meaningful state transitions
     /// (loaded / unloaded / variant / fallback / memory warning / disabled) in normal user mode,
     /// or on every decode when `developerModeEnabled` is on — avoiding 9 UserDefaults writes per decode.
+    /// Spec 058 SB27: `true` suppresses every telemetry write; `false` writes any state change held meanwhile.
+    /// It waits for a write in progress, so once it returns with `true` no further write starts.
+    public func setSecureInputActive(_ secure: Bool) {
+        let wasActive: Bool = telemetryGate.withLock {
+            let old = secureInputActive
+            secureInputActive = secure
+            return old
+        }
+        if wasActive && !secure { publishTelemetry() }
+    }
+
+    /// Spec 058 SB27: the current telemetry silence flag (tests).
+    public var isSecureInputActiveForTesting: Bool { telemetryGate.withLock { secureInputActive } }
+
     private func publishTelemetry(isDecodeUpdate: Bool = false) {
-        guard let settings else { return }
+        guard let settings, !telemetryGate.withLock({ secureInputActive }) else { return }
         let (key, stateChanged): (PersistedTelemetryKey, Bool) = lock.withLock {
             let current = PersistedTelemetryKey(
                 state: state,
@@ -826,10 +962,15 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
             guard isDecodeUpdate, settings.developerModeEnabled else { return }
         }
         let snapshot = currentTelemetry()
-        lock.withLock {
-            lastPersistedTelemetryKey = key
-            telemetryWriteCount += 1
+        beforeTelemetryWriteForTesting?()
+        telemetryGate.withLock {
+            // Checked again with the write: the field can change after the snapshot was read.
+            guard !secureInputActive else { return }
+            lock.withLock {
+                lastPersistedTelemetryKey = key
+                telemetryWriteCount += 1
+            }
+            settings.writeTelemetry(snapshot)
         }
-        settings.writeTelemetry(snapshot)
     }
 }

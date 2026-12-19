@@ -50,6 +50,10 @@ public struct SimCase: Codable, Equatable, Sendable {
     public var seedLearned: [SimSeed]?
     /// Exact text the whole case commits (all commits joined, plus passed-through characters).
     public var expectCommit: String?
+    /// The same text split by send: one entry per commit. A whole sentence sent in two parts fails.
+    public var expectCommits: [String]?
+    /// `prefix:<n>` actions that must find nothing to lock, in order. Any other one that locks nothing fails the case.
+    public var expectUnavailable: [String]?
     /// `#1` of the `↓` candidate list at the probe point (after typing, and after the pause in pause mode).
     public var expectTop: String?
     public var expectCandidateContains: [String]?
@@ -64,6 +68,7 @@ public struct SimCase: Codable, Equatable, Sendable {
 
     public init(id: String, keys: String, actions: [String]? = nil, mode: SimMode? = nil, profile: SimProfile? = nil,
                 learning: Bool? = nil, seedLearned: [SimSeed]? = nil, expectCommit: String? = nil,
+                expectCommits: [String]? = nil, expectUnavailable: [String]? = nil,
                 expectTop: String? = nil, expectCandidateContains: [String]? = nil, expectTop4Contains: [String]? = nil,
                 expectCandidateNotContains: [String]? = nil, expectFirstPageNotContains: [String]? = nil, expectTabContains: [String]? = nil, note: String? = nil) {
         self.id = id
@@ -74,6 +79,8 @@ public struct SimCase: Codable, Equatable, Sendable {
         self.learning = learning
         self.seedLearned = seedLearned
         self.expectCommit = expectCommit
+        self.expectCommits = expectCommits
+        self.expectUnavailable = expectUnavailable
         self.expectTop = expectTop
         self.expectCandidateContains = expectCandidateContains
         self.expectTop4Contains = expectTop4Contains
@@ -84,7 +91,7 @@ public struct SimCase: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, keys, actions, mode, profile, learning, seedLearned, expectCommit, expectTop
+        case id, keys, actions, mode, profile, learning, seedLearned, expectCommit, expectCommits, expectUnavailable, expectTop
         case expectCandidateContains, expectTop4Contains, expectCandidateNotContains, expectFirstPageNotContains, expectTabContains, note
     }
 
@@ -98,6 +105,8 @@ public struct SimCase: Codable, Equatable, Sendable {
         learning = try c.decodeIfPresent(Bool.self, forKey: .learning)
         seedLearned = try c.decodeIfPresent([SimSeed].self, forKey: .seedLearned)
         expectCommit = try c.decodeIfPresent(String.self, forKey: .expectCommit)
+        expectCommits = try Self.stringOrList(c, .expectCommits)
+        expectUnavailable = try Self.stringOrList(c, .expectUnavailable)
         expectTop = try c.decodeIfPresent(String.self, forKey: .expectTop)
         expectCandidateContains = try Self.stringOrList(c, .expectCandidateContains)
         expectTop4Contains = try Self.stringOrList(c, .expectTop4Contains)

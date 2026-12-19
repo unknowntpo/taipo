@@ -143,7 +143,10 @@ public enum GboardZhuyinGeometry {
     }
 
     /// Exact deterministic frames of all 41 character keys in Rows 1–4 for `keyboardWidth`.
-    public static func makeKeys(keyboardWidth: Double = 402.0) -> [KeyGeometry] {
+    /// `rowInsetPitchFraction` is the leading inset of Rows 2 and 3 in column pitches: the default
+    /// `0.5` is the standard stagger; `0` aligns every Dachen column in one straight line (iOS
+    /// Grid experiment). The keyboard draws and hit-tests with the same value.
+    public static func makeKeys(keyboardWidth: Double = 402.0, rowInsetPitchFraction: Double? = nil) -> [KeyGeometry] {
         let unitWidth = unitKeyWidth(forKeyboardWidth: keyboardWidth)
         let pitch = columnPitch(forKeyboardWidth: keyboardWidth)
         let rowPitch = keyHeight + rowSpacing
@@ -153,8 +156,8 @@ public enum GboardZhuyinGeometry {
 
         let rowLeading: [Double] = [
             0.0,
-            pitch * row2LeadingPitchFraction,
-            pitch * row3LeadingPitchFraction,
+            pitch * (rowInsetPitchFraction ?? row2LeadingPitchFraction),
+            pitch * (rowInsetPitchFraction ?? row3LeadingPitchFraction),
             0.0,
         ]
 

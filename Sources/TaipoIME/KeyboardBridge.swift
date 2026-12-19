@@ -51,8 +51,8 @@ public final class KeyboardBridge {
 
     /// Inserts Key2Text candidates into the session and updates marked text if changed.
     @discardableResult
-    public func insertGenerated(_ texts: [String], ifBuffer expected: String) -> Bool {
-        let changed = session.insertGenerated(texts, ifBuffer: expected)
+    public func insertGenerated(_ texts: [String], ifBuffer expected: String, ifRevision revision: Int? = nil) -> Bool {
+        let changed = session.insertGenerated(texts, ifBuffer: expected, ifRevision: revision)
         if changed { refreshMarked() }
         return changed
     }
@@ -80,6 +80,32 @@ public final class KeyboardBridge {
         shownMarked = marked
     }
 
+    /// Spec 062 LK1: locks a prefix word inside the composition. Nothing is sent: the marked text
+    /// stays the whole sentence (it changes only when a homophone replaces the first character).
+    /// False when the prefix is stale.
+    @discardableResult
+    public func lockSegment(_ prefix: SegmentPrefixCandidate) -> Bool {
+        guard session.lockSegment(prefix) else { return false }
+        refreshMarked()
+        return true
+    }
+
+    /// Spec 062 SP3/SP4: applies a forced-prefix decode and re-marks the draft when it changed.
+    @discardableResult
+    public func insertForcedContinuations(_ suffixes: [String], for request: SegmentForcedDecodeRequest) -> Bool {
+        let changed = session.insertForcedContinuations(suffixes, for: request)
+        if changed { refreshMarked() }
+        return changed
+    }
+
+    /// Spec 062 LK7: the text to the right of a pick, decoded again. Only the marked text changes.
+    @discardableResult
+    public func applyInlineRecompute(_ continuation: String, for request: InlineRecomputeRequest) -> Bool {
+        let changed = session.applyInlineRecompute(continuation, for: request)
+        if changed { refreshMarked() }
+        return changed
+    }
+
     /// Spec 051 Behavior 7: commits the edited sentence with `insertText` (clear marked, unmark,
     /// insert) so search and URL fields that dislike marked text still get the final string.
     public func commitEdited(_ text: String) {
@@ -92,7 +118,7 @@ public final class KeyboardBridge {
 
     /// Drops an active composition after an external cursor or field change in the host app.
     public func discardComposition() {
-        _ = session.handle(.escape)
+        session.discardComposition()
         shownMarked = ""
     }
 

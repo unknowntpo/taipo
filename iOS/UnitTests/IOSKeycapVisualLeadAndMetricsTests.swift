@@ -9,6 +9,18 @@ import XCTest
 final class IOSKeycapVisualLeadAndMetricsTests: XCTestCase {
     func testGboardMetricsExactCompactProportions() {
         XCTAssertEqual(GboardKeyboardMetrics.height, 270)
+        // Spec 057 DR8: one 40 pt top rail + the 230 pt key area; the whole keyboard is 270 pt in
+        // every state. iOS 27.3 Spotlight on device (Build 202612160637) caps the keyboard container
+        // near 270 pt at priority 1000, so 306 pt was clipped by 20 pt and squeezed the keys.
+        XCTAssertLessThanOrEqual(GboardKeyboardMetrics.totalHeight, 270, "iOS 27.3 Spotlight cap")
+        XCTAssertEqual(GboardKeyboardMetrics.totalHeight, 270)
+        XCTAssertEqual(GboardKeyboardMetrics.keyAreaHeight, 230)
+        XCTAssertEqual(GboardKeyboardMetrics.candidateBarHeight + GboardKeyboardMetrics.keyAreaHeight,
+                       GboardKeyboardMetrics.totalHeight)
+        XCTAssertEqual(CGFloat(GboardKeyboardMetrics.keyRows) * GboardKeyboardMetrics.keyHeight
+                       + CGFloat(GboardKeyboardMetrics.keyRows - 1) * GboardKeyboardMetrics.rowSpacing
+                       + GboardKeyboardMetrics.topPadding + GboardKeyboardMetrics.bottomPadding,
+                       GboardKeyboardMetrics.keyAreaHeight, "5 rows of 38 pt keys fit the key area unsqueezed")
         XCTAssertEqual(GboardKeyboardMetrics.contentHeight, 270)
         XCTAssertEqual(GboardKeyboardMetrics.candidateBarHeight, 40)
         XCTAssertEqual(GboardKeyboardMetrics.keyHeight, 38)
@@ -319,29 +331,22 @@ final class IOSKeycapVisualLeadAndMetricsTests: XCTestCase {
         XCTAssertFalse(secureRes.wasAdapted)
     }
 
-    func testSettingsABModeAndNumericOnlyRescueCounter() {
+    func testSettingsABMode_retiredInvisibleTouchKeysRemovedByReset() {
         let suiteName = "com.unknowntpo.taipo.tests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let settings = IOSKey2TextSettings(defaults: defaults)
-        // Defaults: static dual-color (zero flicker), invisible touch ON, rescue count 0
         XCTAssertEqual(settings.keycapLegendMode, .staticDualColor)
-        XCTAssertTrue(settings.invisibleTouchEnabled)
-        XCTAssertEqual(settings.invisibleTouchRescueCount, 0)
-
-        // Switch A/B mode & toggle
         settings.keycapLegendMode = .dynamicAutoSwap
-        settings.invisibleTouchEnabled = false
         XCTAssertEqual(settings.keycapLegendMode, .dynamicAutoSwap)
-        XCTAssertFalse(settings.invisibleTouchEnabled)
 
-        // Numeric-only counter increment & reset
-        XCTAssertEqual(settings.incrementInvisibleTouchRescueCount(), 1)
-        XCTAssertEqual(settings.incrementInvisibleTouchRescueCount(), 2)
-        XCTAssertEqual(settings.invisibleTouchRescueCount, 2)
-        settings.resetInvisibleTouchRescueCount()
-        XCTAssertEqual(settings.invisibleTouchRescueCount, 0)
+        // Spec 059 PL1: the old border-rewrite switch and its counter are never read; a reset removes them.
+        defaults.set(true, forKey: IOSKey2TextSettings.Keys.invisibleTouchEnabled)
+        defaults.set(7, forKey: IOSKey2TextSettings.Keys.invisibleTouchRescueCount)
+        settings.resetGripCalibration()
+        XCTAssertNil(defaults.object(forKey: IOSKey2TextSettings.Keys.invisibleTouchEnabled))
+        XCTAssertNil(defaults.object(forKey: IOSKey2TextSettings.Keys.invisibleTouchRescueCount))
     }
 
     func testGripCalibrationSettingsPersistenceAndResetGeneration() {

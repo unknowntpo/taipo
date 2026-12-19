@@ -430,3 +430,48 @@ func snapshotCodableAndReset() throws {
     #expect(calibrator.snapshot == .zero)
     #expect(calibrator.pendingTap == nil)
 }
+
+@Test("SB26: TouchOffsetCalibrator loaded Int.max / Int.min counts saturate instead of overflowing; HSB snapshots check vector length")
+func sb26CountsSaturate() throws {
+    let w = zhuyinKey("d").width, h = zhuyinKey("d").height
+    func tap(_ ch: Character) -> TouchOffsetCalibrator.PendingTap {
+        let f = zhuyinKey(ch)
+        return .init(rawX: f.midX + 2, rawY: f.midY + 3, keyCenterX: f.midX, keyCenterY: f.midY,
+                     keyboardWidth: airGridWidth, unitKeyWidth: w, keyHeight: h)
+    }
+    // JSON from an older or corrupt writer: decode itself clamps the negative count.
+    let json = "{\"leftDx\":0,\"leftDy\":0,\"rightDx\":0,\"rightDy\":0,\"leftCount\":9223372036854775807,\"rightCount\":-9223372036854775808}"
+    let decoded = try JSONDecoder().decode(TouchOffsetCalibrator.Snapshot.self, from: Data(json.utf8))
+    #expect(decoded.leftCount == Int.max && decoded.rightCount == 0)
+    let both = TouchOffsetCalibrator.Snapshot(leftCount: Int.max, rightCount: Int.max)
+
+    // Direct calibrator: consecutive confirmed taps on both sides stay at Int.max.
+    var c = TouchOffsetCalibrator(snapshot: both)
+    for _ in 0..<5 {
+        let l = c.observeConfirmedTap(tap("d")), r = c.observeConfirmedTap(tap("i"))
+        #expect(l && r)
+    }
+    #expect(c.snapshot.leftCount == Int.max && c.snapshot.rightCount == Int.max)
+    #expect(c.warmupScale(for: .left) == 1.0)
+
+    // The A/B switch path the audit reproduced: it updates the two-zone side on every tap.
+    let keys = airZhuyinKeys
+    let layout = HSBKeyLayout(keys: keys, gridWidth: airGridWidth)
+    var s = SwitchableSpatialCalibrator(variant: .hierarchical, isSecureInput: false,
+                                        twoZone: TouchOffsetCalibrator(snapshot: decoded),
+                                        hierarchical: HierarchicalSpatialCalibrator(
+                                            snapshot: .migrating(decoded, layout: layout)))
+    for ch in Array("didididi") { s.recordTap(tap(ch), layout: layout) }
+    s.confirmPendingTap()
+    #expect(s.twoZone.snapshot.leftCount == Int.max)
+    #expect(s.twoZone.snapshot.rightCount == 4)
+    #expect(s.hierarchical.snapshot.tables[layout.signature]!.global.weight.isFinite)
+
+    // HSB snapshot cells: the vector length, not each axis, is bounded by weight · 2.
+    typealias HSB = HierarchicalSpatialCalibrator
+    for (cell, ok) in [(HSB.Cell(weight: 1, sumDx: 2, sumDy: 0), true), (HSB.Cell(weight: 1, sumDx: 1.5, sumDy: 1.5), false),
+                       (HSB.Cell(weight: 1, sumDx: 2, sumDy: 2), false)] {
+        let kept = HSB(snapshot: HSB.Snapshot(tables: [layout.signature: HSB.Table(global: cell)])).snapshot.tables.count == 1
+        #expect(kept == ok, "\(cell)")
+    }
+}

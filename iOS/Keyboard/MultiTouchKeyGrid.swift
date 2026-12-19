@@ -1,5 +1,6 @@
 import SwiftUI
 import TaipoIME
+import TaipoIOSShared
 import UIKit
 
 /// Bridge allowing Row 5 controls (Space, Return, Punctuation, EN/注 switch) to flush any
@@ -25,6 +26,8 @@ struct MultiTouchTouchCaptureView: UIViewRepresentable {
     let onBackspace: () -> Void
     var onShift: () -> Void = {}
     let onHighlightChange: (TouchResolution?) -> Void
+    /// EXP-TRIAL-1P1 Behavior 12: words selected by sliding left from Backspace; `ended` on release.
+    var onBackspaceSwipe: ((_ words: Int, _ ended: Bool) -> Void)? = nil
     let onBackspacePressedChange: (Bool) -> Void
     var onShiftPressedChange: (Bool) -> Void = { _ in }
 
@@ -50,6 +53,7 @@ struct MultiTouchTouchCaptureView: UIViewRepresentable {
         view.onHighlightChange = onHighlightChange
         view.onBackspacePressedChange = onBackspacePressedChange
         view.onShiftPressedChange = onShiftPressedChange
+        view.onBackspaceSwipe = onBackspaceSwipe
     }
 }
 
@@ -72,6 +76,9 @@ final class MultiTouchCaptureUIView: UIView {
     var onHighlightChange: ((TouchResolution?) -> Void)?
     var onBackspacePressedChange: ((Bool) -> Void)?
     var onShiftPressedChange: ((Bool) -> Void)?
+    var onBackspaceSwipe: ((Int, Bool) -> Void)?
+    /// EXP-TRIAL-1P1 Behavior 12: the Backspace touch's start x and the words selected so far.
+    private var backspaceSwipe: (id: RolloverTouchID, startX: CGFloat, words: Int)?
 
     private var tracker = MultiTouchRolloverTracker()
     private var lastHighlightedChar: TouchResolution?
@@ -146,6 +153,7 @@ final class MultiTouchCaptureUIView: UIView {
             let id = touchID(for: touch)
 
             if hitsBackspace(x: x, y: y) {
+                if onBackspaceSwipe != nil { backspaceSwipe = (id, pt.x, 0) }
                 apply(tracker.touchBegan(id: id, kind: .backspace))
             } else if hitsShift(x: x, y: y) {
                 apply(tracker.touchBegan(id: id, kind: .shift))
@@ -164,6 +172,16 @@ final class MultiTouchCaptureUIView: UIView {
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches {
             let id = touchID(for: touch)
+            if let swipe = backspaceSwipe, swipe.id == id {
+                // Sliding left takes over from the repeat timer; one callback per word step.
+                let words = BackspaceSwipeDelete.words(forTranslation: touch.location(in: self).x - swipe.startX)
+                if words > 0 { stopBackspaceRepeatTimer() }
+                if words != swipe.words {
+                    backspaceSwipe?.words = words
+                    onBackspaceSwipe?(words, false)
+                }
+                continue
+            }
             guard tracker.isUncommittedCharTouch(id: id) else { continue }
             let pt = touch.location(in: self)
             let x = Double(pt.x)
@@ -181,6 +199,10 @@ final class MultiTouchCaptureUIView: UIView {
         let ordered = sortedTouches(touches)
         for touch in ordered {
             let id = touchID(for: touch)
+            if let swipe = backspaceSwipe, swipe.id == id {
+                backspaceSwipe = nil
+                if swipe.words > 0 { onBackspaceSwipe?(swipe.words, true) }
+            }
             let resolution: TouchResolution?
             if tracker.isUncommittedCharTouch(id: id) {
                 let pt = touch.location(in: self)
@@ -196,6 +218,7 @@ final class MultiTouchCaptureUIView: UIView {
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches {
+            if backspaceSwipe?.id == touchID(for: touch) { backspaceSwipe = nil }
             apply(tracker.touchCancelled(id: touchID(for: touch)))
         }
     }

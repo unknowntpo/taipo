@@ -1,0 +1,3 @@
+# TLC output (run-tlc.sh and validate_trace.py work in a temp directory)
+*_TTrace_*.tla
+states/

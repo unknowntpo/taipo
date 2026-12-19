@@ -2,16 +2,22 @@
 # Archive, verify, and optionally upload Taipo iOS (Host App + TaipoKeyboard) to TestFlight.
 #
 # Usage:
-#   scripts/ios/upload-testflight.sh [--dry-run] [--build-number YYYYMMDDHHMM] [--archive-path PATH]
+#   scripts/ios/upload-testflight.sh [--dry-run] [--build-number NUM] [--archive-path PATH]
+#                                    [--include-v5-exp DIR]
 #   ASC_API_KEY_ID=<KEY_ID> ASC_API_ISSUER_ID=<ISSUER_ID> scripts/ios/upload-testflight.sh --upload
 #
 # Modes:
 #   --dry-run (default): Verify iOS/Vendor assets, run xcodegen, build a Release .xcarchive with a
-#                        synchronized UTC build number, run 6 archive integrity checks, and print
+#                        synchronized UTC build number, run 8 archive integrity checks, and print
 #                        the exact upload command without contacting App Store Connect.
 #   --upload:            Require ASC_API_KEY_ID, ASC_API_ISSUER_ID, and
 #                        ~/.appstoreconnect/private_keys/AuthKey_${ASC_API_KEY_ID}.p8, run the full
-#                        archive + 6 integrity checks, then upload via xcodebuild -exportArchive.
+#                        archive + 8 integrity checks, then upload via xcodebuild -exportArchive.
+#   --include-v5-exp DIR: TEMPORARY TestFlight-only experiment. Stage the 5-file Key2Text v5 iOS subset
+#                        from DIR into iOS/Vendor/key2text-v5 (git-ignored) and archive with
+#                        TAIPO_BUNDLE_V5_EXP=1, so the app bundles key2text-v4 AND key2text-v5. Never
+#                        use this for an App Store submission. Without it the archive is built with
+#                        TAIPO_BUNDLE_V5_EXP=0 and check 4 requires key2text-v5 to be absent.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -21,8 +27,14 @@ EXPORT_OPTIONS="$IOS_DIR/ExportOptions-TestFlight.plist"
 ICON_SOURCE="$IOS_DIR/App/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"
 
 MODE="dry-run"
-BUILD_NUMBER="${BUILD_NUMBER:-$(date -u +%Y%m%d%H%M)}"
+# iOS/project.yml is the one source of the version and the build number: add 1 to
+# CURRENT_PROJECT_VERSION and commit before every build the owner gets (USB install or TestFlight).
+project_setting() { awk -F'"' -v key="$1:" '$0 ~ "^ *" key {print $2; exit}' "$IOS_DIR/project.yml"; }
+MARKETING_VERSION="$(project_setting MARKETING_VERSION)"
+# Only --build-number overrides it; a BUILD_NUMBER in the environment is ignored.
+BUILD_NUMBER="$(project_setting CURRENT_PROJECT_VERSION)"
 ARCHIVE_PATH=""
+V5_EXP_DIR=""
 
 usage() {
   cat <<'EOF'
@@ -33,8 +45,10 @@ Usage:
 Options:
   --dry-run                Build & verify Release .xcarchive locally without uploading (default).
   --upload                 Build, verify, and upload to App Store Connect / TestFlight.
-  --build-number NUM       Override CFBundleVersion (default: UTC YYYYMMDDHHMM).
+  --build-number NUM       Override CFBundleVersion (default: CURRENT_PROJECT_VERSION in iOS/project.yml).
+  --print-version          Print "VERSION (BUILD)" and exit; nothing is built.
   --archive-path PATH      Override .xcarchive output path.
+  --include-v5-exp DIR     TestFlight-only: also bundle Key2Text v5 from DIR (never for App Store).
   -h, --help               Show this help message.
 EOF
 }
@@ -42,6 +56,7 @@ EOF
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) MODE="dry-run"; shift ;;
+    --print-version) MODE="print-version"; shift ;;
     --upload) MODE="upload"; shift ;;
     --build-number)
       [ $# -ge 2 ] || { echo "error: --build-number requires a value" >&2; exit 2; }
@@ -49,6 +64,9 @@ while [ $# -gt 0 ]; do
     --archive-path)
       [ $# -ge 2 ] || { echo "error: --archive-path requires a value" >&2; exit 2; }
       ARCHIVE_PATH="$2"; shift 2 ;;
+    --include-v5-exp)
+      [ $# -ge 2 ] || { echo "error: --include-v5-exp requires a directory" >&2; exit 2; }
+      V5_EXP_DIR="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "error: unknown argument: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -85,10 +103,14 @@ See docs/ios-testflight-setup.md for the full 5-minute checklist.
 EOF
 }
 
-# Validate build number format (digits only, monotonic integer/timestamp for CFBundleVersion).
+# Validate build number format (digits only).
 case "$BUILD_NUMBER" in
-  ''|*[!0-9]*) fail "invalid --build-number '$BUILD_NUMBER' (must be digits only, e.g. YYYYMMDDHHMM)" ;;
+  ''|*[!0-9]*) fail "invalid --build-number '$BUILD_NUMBER' (must be digits only)" ;;
 esac
+if [ "$MODE" = "print-version" ]; then
+  echo "$MARKETING_VERSION ($BUILD_NUMBER)"
+  exit 0
+fi
 
 require_cmd xcodegen
 require_cmd xcodebuild
@@ -141,6 +163,9 @@ if [ "$MODE" = "upload" ]; then
   fi
   [ -f "$EXPORT_OPTIONS" ] || fail "missing $EXPORT_OPTIONS"
   plutil -lint "$EXPORT_OPTIONS" >/dev/null || fail "invalid plist: $EXPORT_OPTIONS"
+  echo "==> [Pre-flight] Checking $MARKETING_VERSION ($BUILD_NUMBER) on App Store Connect..."
+  ASC_API_KEY_ID="$ASC_API_KEY_ID" ASC_API_ISSUER_ID="$ASC_API_ISSUER_ID" \
+    python3 "$ROOT/scripts/ios/check-testflight-build.py" --version "$MARKETING_VERSION" --build "$BUILD_NUMBER" --key "$KEY_PATH"
 fi
 
 echo "==> [Pre-flight] Checking iOS/Vendor assets and AppIcon source..."
@@ -156,12 +181,16 @@ K2T_REQUIRED=(
 )
 K2T_MAX_BYTES=$((27 * 1024 * 1024))
 K2T_V4_CONFIG_SHA="2513b14ff4f613949520ce7f1eeb844061237aa1d222faa1f4b4c7833b02b60e"
-K2T_V4_ENCODER_WEIGHT_SHA="11d36f392b52de13eb7d711965eea7fb43c7b2ef13c74a7ee413973dd02a3244"
+K2T_V4_ENCODER_WEIGHT_SHA="c52af933572f93eea1263fc84a5ce468a52ca88c7981fc0df2c68e3194bf2f42"
+K2T_V4_KEY_TOKENIZER_SHA="9b351592a7837029d00d37a5e2eb67b21df8aa16412eee4fb32436a8cbadb968"
+# Temporary Key2Text v5 experiment (int4_mixed), only with --include-v5-exp.
+K2T_V5_ENCODER_WEIGHT_SHA="00f04a2bc20316cb089ab880b019470a8ff5cd04174c694e5c978aac299a9fe9"
 
-# iOS 1.0.0 ships Key2Text v4 exclusively: 5 required items, pinned v4 SHA-256 fingerprints,
+# iOS 1.0.1 ships Key2Text v4.2 exclusively (folder name stays key2text-v4): 5 required items,
+# pinned v4.2 SHA-256 fingerprints, an `ios` domain id in key_tokenizer.json,
 # no SharedDecoderStepB4.mlmodelc, no .mlpackage sources, and <= 27 MiB.
 check_k2t_dir() {  # check_k2t_dir LABEL DIR
-  local label="$1" dir="$2" item bytes cfg_sha enc_sha
+  local label="$1" dir="$2" item bytes cfg_sha enc_sha tok_sha
   for item in "${K2T_REQUIRED[@]}"; do
     [ -e "$dir/$item" ] || fail "$label missing $item in $dir"
   done
@@ -170,13 +199,46 @@ check_k2t_dir() {  # check_k2t_dir LABEL DIR
   cfg_sha="$(shasum -a 256 "$dir/coreml_config.json" | awk '{print $1}')"
   [ "$cfg_sha" = "$K2T_V4_CONFIG_SHA" ] || fail "$label coreml_config.json sha256 mismatch in $dir (got $cfg_sha, want $K2T_V4_CONFIG_SHA)"
   enc_sha="$(shasum -a 256 "$dir/KeyEncoder.mlmodelc/weights/weight.bin" | awk '{print $1}')"
-  [ "$enc_sha" = "$K2T_V4_ENCODER_WEIGHT_SHA" ] || fail "$label KeyEncoder weight.bin sha256 mismatch in $dir (got $enc_sha, want $K2T_V4_ENCODER_WEIGHT_SHA — stale v3.1?)"
+  [ "$enc_sha" = "$K2T_V4_ENCODER_WEIGHT_SHA" ] || fail "$label KeyEncoder weight.bin sha256 mismatch in $dir (got $enc_sha, want $K2T_V4_ENCODER_WEIGHT_SHA — stale v4 or v3.1?)"
+  tok_sha="$(shasum -a 256 "$dir/key_tokenizer.json" | awk '{print $1}')"
+  [ "$tok_sha" = "$K2T_V4_KEY_TOKENIZER_SHA" ] || fail "$label key_tokenizer.json sha256 mismatch in $dir (got $tok_sha, want $K2T_V4_KEY_TOKENIZER_SHA)"
+  grep -q '"ios": *101' "$dir/key_tokenizer.json" || fail "$label key_tokenizer.json in $dir has no \"ios\": 101 domain id"
   bytes="$(find "$dir" -type f -exec stat -f %z {} + | awk '{s+=$1} END {print s+0}')"
   [ "$bytes" -le "$K2T_MAX_BYTES" ] || fail "$label $dir is $bytes bytes (> 27 MiB limit)"
   K2T_LAST_BYTES="$bytes"
 }
 
 check_k2t_dir "[Pre-flight]" "$VENDOR_DIR/key2text-v4"
+
+# The v5 experiment folder: same 5-file shape and limits as v4, its own encoder fingerprint.
+check_k2t_v5_dir() {  # check_k2t_v5_dir LABEL DIR
+  local label="$1" dir="$2" item bytes enc_sha
+  for item in "${K2T_REQUIRED[@]}"; do
+    [ -e "$dir/$item" ] || fail "$label missing $item in $dir"
+  done
+  [ ! -e "$dir/SharedDecoderStepB4.mlmodelc" ] || fail "$label unexpected desktop-only SharedDecoderStepB4.mlmodelc in $dir"
+  [ -z "$(find "$dir" -name '*.mlpackage' -print -quit)" ] || fail "$label unexpected .mlpackage in $dir"
+  enc_sha="$(shasum -a 256 "$dir/KeyEncoder.mlmodelc/weights/weight.bin" | awk '{print $1}')"
+  [ "$enc_sha" = "$K2T_V5_ENCODER_WEIGHT_SHA" ] || fail "$label v5 KeyEncoder weight.bin sha256 mismatch in $dir (got $enc_sha)"
+  grep -q '"ios": *101' "$dir/key_tokenizer.json" || fail "$label key_tokenizer.json in $dir has no \"ios\": 101 domain id"
+  bytes="$(find "$dir" -type f -exec stat -f %z {} + | awk '{s+=$1} END {print s+0}')"
+  [ "$bytes" -le "$K2T_MAX_BYTES" ] || fail "$label $dir is $bytes bytes (> 27 MiB limit)"
+  K2T_V5_LAST_BYTES="$bytes"
+}
+
+BUNDLE_V5_EXP=0
+if [ -n "$V5_EXP_DIR" ]; then
+  [ -d "$V5_EXP_DIR" ] || fail "--include-v5-exp: no directory at $V5_EXP_DIR"
+  rm -rf "$VENDOR_DIR/key2text-v5"
+  mkdir -p "$VENDOR_DIR/key2text-v5"
+  for item in "${K2T_REQUIRED[@]}"; do
+    [ -e "$V5_EXP_DIR/$item" ] || fail "--include-v5-exp: missing $item in $V5_EXP_DIR"
+    ditto "$V5_EXP_DIR/$item" "$VENDOR_DIR/key2text-v5/$item"
+  done
+  check_k2t_v5_dir "[Pre-flight v5 exp]" "$VENDOR_DIR/key2text-v5"
+  BUNDLE_V5_EXP=1
+  echo "    EXPERIMENT: Key2Text v5 staged in iOS/Vendor/key2text-v5 (TestFlight only, never App Store)"
+fi
 
 [ -f "$ICON_SOURCE" ] || fail "missing AppIcon source at $ICON_SOURCE"
 ICON_W="$(sips -g pixelWidth "$ICON_SOURCE" 2>/dev/null | awk '/pixelWidth:/{print $2}')"
@@ -205,6 +267,8 @@ xcodebuild archive \
   -destination 'generic/platform=iOS' \
   -archivePath "$ARCHIVE_PATH" \
   CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+  TAIPO_GIT_COMMIT="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || true)" \
+  TAIPO_BUNDLE_V5_EXP="$BUNDLE_V5_EXP" \
   -quiet
 
 APP_PATH="$ARCHIVE_PATH/Products/Applications/Taipo.app"
@@ -213,6 +277,7 @@ EXT_PATH="$APP_PATH/PlugIns/TaipoKeyboard.appex"
 EXT_PLIST="$EXT_PATH/Info.plist"
 K2T_V4_FW_DIR="$APP_PATH/Frameworks/TaipoKey2TextCoreML.framework/key2text-v4"
 K2T_LEGACY_FW_DIR="$APP_PATH/Frameworks/TaipoKey2TextCoreML.framework/key2text-v2"
+K2T_V5_FW_DIR="$APP_PATH/Frameworks/TaipoKey2TextCoreML.framework/key2text-v5"
 
 [ -d "$APP_PATH" ] || fail "missing Taipo.app inside archive: $APP_PATH"
 [ -f "$APP_PLIST" ] || fail "missing Taipo.app/Info.plist"
@@ -239,6 +304,8 @@ APP_VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP_PLIST" 2>/d
 EXT_VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$EXT_PLIST" 2>/dev/null || true)"
 APP_SHORT="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_PLIST" 2>/dev/null || true)"
 EXT_SHORT="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$EXT_PLIST" 2>/dev/null || true)"
+EXPECTED_SHORT="$MARKETING_VERSION"
+[ "$APP_SHORT" = "$EXPECTED_SHORT" ] || fail "[3/8] CFBundleShortVersionString ($APP_SHORT) != iOS/project.yml MARKETING_VERSION ($EXPECTED_SHORT)"
 [ "$APP_VER" = "$BUILD_NUMBER" ] || fail "[3/8] Taipo.app CFBundleVersion ($APP_VER) != requested ($BUILD_NUMBER)"
 [ "$EXT_VER" = "$APP_VER" ] || fail "[3/8] CFBundleVersion mismatch: Taipo.app=$APP_VER vs TaipoKeyboard.appex=$EXT_VER"
 [ -n "$APP_SHORT" ] && [ "$EXT_SHORT" = "$APP_SHORT" ] || fail "[3/8] CFBundleShortVersionString mismatch: Taipo.app=$APP_SHORT vs TaipoKeyboard.appex=$EXT_SHORT"
@@ -249,7 +316,14 @@ echo "    [3/8] PASS: Version sync verified (CFBundleShortVersionString=$APP_SHO
 [ ! -e "$K2T_LEGACY_FW_DIR" ] || fail "[4/8] legacy v3.1 folder key2text-v2 must not be bundled in archive: $K2T_LEGACY_FW_DIR"
 check_k2t_dir "[4/8]" "$K2T_V4_FW_DIR"
 K2T_COUNT="$(find "$K2T_V4_FW_DIR" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')"
-echo "    [4/8] PASS: TaipoKey2TextCoreML.framework/key2text-v4 verified as sole model (${K2T_COUNT} entries, legacy key2text-v2 absent, ${K2T_LAST_BYTES} bytes <= 27 MiB)"
+if [ "$BUNDLE_V5_EXP" = "1" ]; then
+  [ -d "$K2T_V5_FW_DIR" ] || fail "[4/8] --include-v5-exp but $K2T_V5_FW_DIR is missing in archive"
+  check_k2t_v5_dir "[4/8]" "$K2T_V5_FW_DIR"
+  echo "    [4/8] PASS: EXPERIMENT build: key2text-v4 (${K2T_COUNT} entries, ${K2T_LAST_BYTES} bytes) AND key2text-v5 (${K2T_V5_LAST_BYTES} bytes) verified, each <= 27 MiB; legacy key2text-v2 absent"
+else
+  [ ! -e "$K2T_V5_FW_DIR" ] || fail "[4/8] key2text-v5 must not be bundled without --include-v5-exp: $K2T_V5_FW_DIR"
+  echo "    [4/8] PASS: TaipoKey2TextCoreML.framework/key2text-v4 verified as sole model (${K2T_COUNT} entries, legacy key2text-v2 and key2text-v5 absent, ${K2T_LAST_BYTES} bytes <= 27 MiB)"
+fi
 
 # Check 5: SenseVoice weights (model.int8.onnx) MUST be absent from shipping Taipo.app (Apache-2.0 clean; Qwen3-ASR downloads on demand)
 SENSEVOICE_HITS="$(find "$APP_PATH" -name 'model.int8.onnx' -print)"

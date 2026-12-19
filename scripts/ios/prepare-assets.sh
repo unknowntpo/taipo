@@ -7,8 +7,8 @@
 #   --cache DIR            look for archives in DIR first; otherwise download them.
 #   --corpus DIR           Tier 1 public clips (Common Voice zh-TW, ASCEND), 16 kHz mono wav, checked against
 #                          scripts/ios/corpus.sha256. Only the UI-test app bundles them (Behavior 10).
-#   --key2text-v4-dir DIR  stage the 5-file Key2Text v4 CoreML iOS subset (excluding desktop-only
-#                          SharedDecoderStepB4.mlmodelc) into iOS/Vendor/key2text-v4/ (sole iOS 1.0.0 model).
+#   --key2text-v4-dir DIR  stage the 5-file Key2Text v4.2 CoreML iOS subset (excluding desktop-only
+#                          SharedDecoderStepB4.mlmodelc) into iOS/Vendor/key2text-v4/ (sole iOS 1.0.1 model).
 #                          (--key2text-dir is accepted as an alias.)
 #   --shipping-only        skip the UI-test-only SenseVoice model (shipping Taipo.app downloads
 #                          Apache-2.0 Qwen3-ASR 0.6B int8 on demand and never bundles Vendor/model).
@@ -20,9 +20,10 @@ XCF_SHA="6e35088e42c7ccbacea6377d198cca5e0e05262b11f17c9225af445a5bbb5c5e"
 MODEL_TAR="sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09.tar.bz2"
 MODEL_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$MODEL_TAR"
 MODEL_SHA="7305f7905bfcf77fa0b39388a313f3da35c68d971661a65475b56fb2162c8e63"
-# Pinned Key2Text v4 fingerprints so a stale legacy v3.1 directory fails fast.
+# Pinned Key2Text v4.2 fingerprints so a stale v4 or legacy v3.1 directory fails fast.
 K2T_V4_CONFIG_SHA="2513b14ff4f613949520ce7f1eeb844061237aa1d222faa1f4b4c7833b02b60e"
-K2T_V4_ENCODER_WEIGHT_SHA="11d36f392b52de13eb7d711965eea7fb43c7b2ef13c74a7ee413973dd02a3244"
+K2T_V4_ENCODER_WEIGHT_SHA="c52af933572f93eea1263fc84a5ce468a52ca88c7981fc0df2c68e3194bf2f42"
+K2T_V4_KEY_TOKENIZER_SHA="9b351592a7837029d00d37a5e2eb67b21df8aa16412eee4fb32436a8cbadb968"
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 VENDOR="$ROOT/iOS/Vendor"
@@ -96,7 +97,7 @@ if [ -n "$CORPUS" ]; then
   done < "$ROOT/scripts/ios/corpus.sha256"
 fi
 
-# Key2Text v4 CoreML iOS 5-file subset (~25.5 MiB, sole shipped model in iOS 1.0.0; legacy v3.1 removed).
+# Key2Text v4.2 CoreML iOS 5-file subset (~26.6 MiB, sole shipped model in iOS 1.0.1; legacy v3.1 removed).
 # Explicitly excludes desktop-only SharedDecoderStepB4.mlmodelc.
 V4_SRC="${KEY2TEXT_V4_DIR:-$KEY2TEXT_DIR}"
 if [ -n "$V4_SRC" ]; then
@@ -112,6 +113,9 @@ if [ -n "$V4_SRC" ]; then
   done
   check "$V4_SRC/coreml_config.json" "$K2T_V4_CONFIG_SHA"
   check "$V4_SRC/KeyEncoder.mlmodelc/weights/weight.bin" "$K2T_V4_ENCODER_WEIGHT_SHA"
+  check "$V4_SRC/key_tokenizer.json" "$K2T_V4_KEY_TOKENIZER_SHA"
+  # Start from an empty folder so no file from an earlier model stays behind.
+  rm -rf "$VENDOR/key2text-v4"
   mkdir -p "$VENDOR/key2text-v4"
   for item in "${K2T_FILES[@]}"; do
     ditto "$V4_SRC/$item" "$VENDOR/key2text-v4/$item"
@@ -120,7 +124,7 @@ if [ -n "$V4_SRC" ]; then
     echo "unexpected desktop-only SharedDecoderStepB4.mlmodelc in $VENDOR/key2text-v4" >&2
     exit 1
   fi
-  echo "Key2Text v4 iOS subset staged in iOS/Vendor/key2text-v4"
+  echo "Key2Text v4.2 iOS subset staged in iOS/Vendor/key2text-v4"
 elif [ ! -d "$VENDOR/key2text-v4" ]; then
   mkdir -p "$VENDOR/key2text-v4"
   echo "note: Key2Text v4 model directory not found; created empty iOS/Vendor/key2text-v4 (keyboard will use rule fallback)" >&2

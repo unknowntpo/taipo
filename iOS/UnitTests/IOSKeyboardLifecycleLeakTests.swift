@@ -111,9 +111,10 @@ final class IOSKeyboardLifecycleLeakTests: XCTestCase {
         // reference outlives the check.
         try autoreleasepool {
             let last = try XCTUnwrap(cached.last).vc
-            // The 270 pt height stays on the view while hidden, so the keyboard frame does not collapse.
+            // The 270 pt height (Spec 057: 40 pt top rail + 230 pt key area) stays on the view while hidden, so the
+            // keyboard frame does not collapse.
             XCTAssertTrue(last.view.constraints.contains {
-                $0.firstAttribute == .height && $0.constant == GboardKeyboardMetrics.height && $0.isActive
+                $0.firstAttribute == .height && $0.constant == GboardKeyboardMetrics.totalHeight && $0.isActive
             })
             let start = CFAbsoluteTimeGetCurrent()
             appear(last, true)
@@ -281,8 +282,15 @@ final class IOSKeyboardLifecycleLeakTests: XCTestCase {
         autoreleasepool { kept.append(newShownController(writes: writesA)) }
         pump(0.05)
         try compose(kept[0].vc, writesA)
-        // A's own pending Key2Text work may still update its marked text; let it settle.
+        // A's own pending Key2Text work may still update its marked text; let it settle (the
+        // default pause decode is Beam=2, ~315 ms on the simulator): no write for 0.3 s, at most 3 s.
         pump(0.5)
+        var quiet = 0
+        for _ in 0 ..< 30 where quiet < 3 {
+            let count = writesA.names.count
+            pump(0.1)
+            quiet = writesA.names.count == count ? quiet + 1 : 0
+        }
         writesA.names.removeAll()
         autoreleasepool { kept.append(newShownController()) }
         pump(0.05)

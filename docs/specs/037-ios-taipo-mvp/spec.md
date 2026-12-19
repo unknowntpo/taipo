@@ -213,7 +213,8 @@ Pattern：「主程序代辦」。受限的元件（鍵盤擴充）只發出指�
      - S2 段落中按「停」也把該段落記為最近開始的段落。
      - 為什麼：使用者在 S1 沒按停止就自己回到原 App 時，主 App 在背景仍在錄音。鍵盤顯示真實狀態，使用者就不會開第二個段落（2026-11-26 verifier 發現）。
    - 有完整取用、App Group 可用、沒有進行中的段落時，鍵盤建立段落 ID，寫 `command.json`：`action: start`、段落 ID、時間。鍵盤記住這個段落 ID 是「最近開始的段落」。
-   - 鍵盤不讀 `textDocumentProxy.documentIdentifier`（OD8）。鍵盤隱藏時它是 nil，而它的型別不是 optional；Stage 0 在這裡閃退（報告第 4 節第 2 項）。不讀就沒有這個閃退。
+   - 語音功能不用 `textDocumentProxy.documentIdentifier` 判斷輸入框（OD8）。任何程式都不直接讀這個屬性：鍵盤隱藏時它是 nil，而它的型別不是 optional；Stage 0 在這裡閃退（報告第 4 節第 2 項）。
+     - 唯一的例外是 Spec 065：草稿不能跟著焦點寫進另一個欄位，而兩個空白欄只有識別碼分得出來。`KeyboardViewController.swift` 的 `hostDocument` 用 selector 讀取，先確認方法存在，nil 就當成沒有識別碼，所以不會閃退。
    - 組字區不空時，先送出組字區（同 Spec 012 的 `commitComposition` 再送字）。
    - 以 responder chain 開啟 `taipo://voice/start?session=<段落 ID>`。順序：先找 `UIApplication`，以 `NSDictionary` 當 options；找不到時用 `UIScene`，options 傳 nil；兩個都找不到時，候選列顯示「無法開啟 Taipo」，不寫指令（Stage 0 報告第 4 節第 3 項）。
    - 不用任何私有 API，例如 `_hostBundleID`、`_UIRemoteKeyboards`、`_systemNavigationAction`、`_UIKeyboardArbiterClient`、`LSApplicationWorkspace`（OD8、OD16）。
@@ -346,6 +347,9 @@ Pattern：「主程序代辦」。受限的元件（鍵盤擴充）只發出指�
 - IV63：具名測試（注入時鐘）：S2 段落存在時收到開始 URL：開始錄音，段落開始時間不變；第一次開始後 600 秒段落結束。這時自動返回 1 次。
 - IV64：具名測試（靜態，Owner 決定 J）：`iOS/UITests/` 不呼叫 `screenshot()`、`XCTAttachment`、`add(`；`iOS/project.yml` 的 `TaipoUITests` scheme 關閉自動截圖；`scripts/ios/check-xcresult-attachments.sh` 存在。另外，Stage 1 的 XCUITest 結果以這支腳本檢查為 0 個附件（指令與結果寫在 PR）。
 - IV65：具名測試（Owner 決定 L）：鍵盤顯示「插入語音結果」（別的段落的舊結果），目前段落正在錄音。按「停」：按鈕收起，候選列是錄音中。主 App 停止並寫入新結果後：`result.json` 是新段落的結果，自動插入 1 次，插入的是新結果；舊結果插入 0 次。按「停」時先刪除 `result.json`，再寫停止指令（S1 與 S2）。按「停」後鍵盤隱藏再出現（新結果寫入前）：按鈕不出現，`result.json` 不存在。按「停」後辨識失敗或結果為空：插入 0 次，按鈕不出現。S2 段落中按「停」也刪除舊結果。
+- IV66：具名測試（Spec 066，2026-12-19）：沒有語音模型時，主 App 收到開始 URL 立刻寫 `model_unavailable`：詢問麥克風 0 次、錄音器開始 0 次、沒有 `s2.json`、不開啟目標 App（S1 與 S2 都一樣）。段落中模型不見了：start 指令不錄音，段落結束，`state.json` 是 `model_unavailable`。模型下載完：`state.json` 變回 `idle`，下一次照常錄音。對照組：有模型時，段落中的 start 指令直接錄音，不開啟 URL。
+- IV67：具名測試（Spec 066，2026-12-19）：S2 段落結束後（按鈕、關掉開關、閒置），「請點左上角返回」的狀態一起清除；段落中取消錄音則保留。
+- IV68：具名測試（Spec 066，2026-12-19）：刪除語音模型時，錄音中的聲音不辨識；辨識中的結果晚到也不寫 `result.json`，`state.json` 是 `idle`（S1 與 S2 都一樣）。之後的錄音照常辨識。沒有錄音也沒有辨識時，已完成的結果保留。
 - IV52：具名測試（假辨識器）：S2 段落結束時卸載模型 1 次；段落結束時還在辨識，就在辨識完成後卸載。對照組：S2 段落中停止一段，卸載 0 次。
 
 ### Failure and retry
@@ -384,7 +388,7 @@ Pattern：「主程序代辦」。受限的元件（鍵盤擴充）只發出指�
 - IV44：具名測試（注入時鐘，OD15）：沒有被插入的結果，鍵盤出現時建立後 9 分 59.9 秒：顯示「插入語音結果」，`result.json` 保留；10 分 0.1 秒：`result.json` 被刪除，不顯示按鈕，插入 0 次。
 - IV45：具名測試（OD15）：容器有沒有被插入的結果時按語音鍵開始新段落：舊的 `result.json` 在寫新的 `command.json` 前被刪除；新段落照常開始。
 - IV46：具名測試（OD16）：狀態機只經 `ReturnTargetResolver` 取得目標。注入一個回傳 `taipotesthost://` 的假實作：S1 停止後開啟的 URL 是它；回傳「不返回」時開啟 0 次。
-- IV43：具名測試（靜態）：測試用錄音器與公開語料只在 `TaipoUITestApp`。`iOS/project.yml` 的 `Taipo` target 不含 `iOS/TestSupport`；`CorpusRecorder` 只定義在 `iOS/TestSupport/` 下，其他 iOS 檔案只在 `#if TAIPO_UITEST` 區塊內引用它；iOS 程式碼不出現 `_hostBundleID`、`_UIRemoteKeyboards`、`_systemNavigationAction`、`_UIKeyboardArbiterClient`、`LSApplicationWorkspace`、`documentIdentifier`（OD8、OD16）。另外，模擬器 build 的 `Taipo.app` 裡 `.wav` 檔數為 0（指令與結果寫在 PR）。
+- IV43：具名測試（靜態）：測試用錄音器與公開語料只在 `TaipoUITestApp`。`iOS/project.yml` 的 `Taipo` target 不含 `iOS/TestSupport`；`CorpusRecorder` 只定義在 `iOS/TestSupport/` 下，其他 iOS 檔案只在 `#if TAIPO_UITEST` 區塊內引用它；iOS 程式碼不出現 `_hostBundleID`、`_UIRemoteKeyboards`、`_systemNavigationAction`、`_UIKeyboardArbiterClient`、`LSApplicationWorkspace`（OD8、OD16）。`documentIdentifier` 只能出現在 `KeyboardViewController.swift` 的 `hostDocument`，剛好一次，而且函式內容逐字相同（Spec 065 的例外，理由見 Behavior 4）；直接讀屬性、第二次讀取、拿掉方法檢查，都會讓測試失敗。單元測試的假輸入框 `iOS/UnitTests/FakeHostField.swift` 必須宣告這個屬性，不進 App，所以不檢查。另外，模擬器 build 的 `Taipo.app` 裡 `.wav` 檔數為 0（指令與結果寫在 PR）。
 
 ### Test plan
 

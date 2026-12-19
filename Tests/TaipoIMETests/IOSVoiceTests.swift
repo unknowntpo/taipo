@@ -120,6 +120,8 @@ final class Harness {
     var s2Enabled = false
     var pipActive = false
     var microphoneGranted = true
+    var modelReady = true
+    var microphoneRequests = 0
     var responders: [ResponderKind] = [.other, .scene, .application]
     var storeCalls = 0
     var keyboardOpens: [(OpenRoute, URL)] = []
@@ -133,6 +135,8 @@ final class Harness {
     var microphonePromptOpen = false
     private var microphoneWaiters: [(Bool) -> Void] = []
     func grantMicrophone() { let w = microphoneWaiters; microphoneWaiters = []; w.forEach { $0(microphoneGranted) } }
+    /// Answers only the oldest open prompt (Spec 056 CC10: a revoked reply arriving before the new one).
+    func answerOldestMicrophonePrompt() { guard !microphoneWaiters.isEmpty else { return }; microphoneWaiters.removeFirst()(microphoneGranted) }
     /// Keyboard events in order: "commit", "insert".
     var keyboardEvents: [String] = []
     var logs: [String] = []
@@ -170,6 +174,7 @@ final class Harness {
         },
         s2Enabled: { [unowned self] in s2Enabled },
         requestMicrophone: { [unowned self] done in
+            microphoneRequests += 1
             if microphonePromptOpen { microphoneWaiters.append(done) } else { done(microphoneGranted) }
         },
         log: { [unowned self] in logs.append($0) },
@@ -180,7 +185,8 @@ final class Harness {
             container.journal.append("bg begin")
             return { [unowned self] in container.journal.append("bg end") }
         },
-        isPiPActive: { [unowned self] in pipActive }
+        isPiPActive: { [unowned self] in pipActive },
+        isModelReady: { [unowned self] in modelReady }
     ))
     let postProcess: (String) -> String
 
@@ -761,7 +767,7 @@ func iosSwiftFiles() -> [URL] {
         .filter { $0.pathExtension == "swift" }
 }
 
-@Test("IV43: the test recorder and corpus live only in TaipoUITestApp; no private API or documentIdentifier in iOS code")
+@Test("IV43: the test recorder and corpus live only in TaipoUITestApp; no private API in iOS code; documentIdentifier only in the one safe read")
 func iv43TestOnlyCodeAndNoPrivateAPI() throws {
     let yml = try String(contentsOf: repoRoot.appendingPathComponent("iOS/project.yml"), encoding: .utf8)
     // The block of a target under `targets:`: its two-space header line plus every deeper line.
@@ -801,10 +807,24 @@ func iv43TestOnlyCodeAndNoPrivateAPI() throws {
     for file in files {
         let text = try String(contentsOf: file, encoding: .utf8)
         for forbidden in ["_hostBundleID", "_UIRemoteKeyboards", "_systemNavigationAction", "_UIKeyboardArbiterClient",
-                          "LSApplicationWorkspace", "documentIdentifier"] {
+                          "LSApplicationWorkspace"] {
             #expect(!text.contains(forbidden), "\(file.lastPathComponent) contains \(forbidden)")
         }
+        #expect(unsafeDocumentIdentifierLines(text, path: file.path).isEmpty,
+                "\(file.lastPathComponent) reads documentIdentifier outside the safe read of Spec 065")
     }
+    // Positive controls: the safe read exists once, and every other read is found.
+    let path = "/iOS/Keyboard/KeyboardViewController.swift"
+    let keyboard = try String(contentsOf: repoRoot.appendingPathComponent(path), encoding: .utf8)
+    #expect(keyboard.components(separatedBy: safeDocumentIdentifierRead).count == 2, "the safe read of Spec 065 exists once")
+    let direct = "        let id = textDocumentProxy.documentIdentifier\n"
+    #expect(unsafeDocumentIdentifierLines(keyboard + direct, path: path).count == 1, "a direct read in the same file")
+    #expect(unsafeDocumentIdentifierLines(direct, path: "/iOS/Keyboard/KeyboardModel+Trial.swift") == [1], "a direct read elsewhere")
+    #expect(unsafeDocumentIdentifierLines(direct, path: "/iOS/UnitTests/IOSKeyboardDraftFieldTests.swift") == [1], "a direct read in a test")
+    #expect(!unsafeDocumentIdentifierLines(safeDocumentIdentifierRead, path: "/iOS/App/TaipoApp.swift").isEmpty, "the safe read elsewhere")
+    #expect(!unsafeDocumentIdentifierLines(keyboard + safeDocumentIdentifierRead, path: path).isEmpty, "a second safe read")
+    let unchecked = keyboard.replacingOccurrences(of: ", proxy.responds(to: selector)", with: "")
+    #expect(!unsafeDocumentIdentifierLines(unchecked, path: path).isEmpty, "the safe read without its check")
 }
 
 @Test("IV7: a Darwin notification posted by one notifier reaches an observer, and carries no data")
@@ -977,6 +997,29 @@ func iv52UnloadOnS2End() {
     #expect(late.unloads == 0, "recognition still pending")
     late.transcriber.finish()
     #expect(late.unloads == 1)
+}
+
+/// Spec 065: the only read of `documentIdentifier`. The property is not optional, but the host has none while the
+/// keyboard is hidden or the focus moves, and then reading it directly traps (Stage 0 report 4.2).
+let safeDocumentIdentifierRead = """
+    var hostDocument: UUID? {
+        let selector = #selector(getter: UITextDocumentProxy.documentIdentifier)
+        guard let proxy = controller?.hostProxy as? NSObject, proxy.responds(to: selector) else { return nil }
+        return proxy.perform(selector)?.takeUnretainedValue() as? UUID
+    }
+
+"""
+
+/// IV43: 1-based line numbers that name `documentIdentifier` outside that one read. The unit tests' stand-in for a
+/// host field has to declare the property.
+func unsafeDocumentIdentifierLines(_ text: String, path: String) -> [Int] {
+    if path.hasSuffix("/iOS/UnitTests/FakeHostField.swift") { return [] }
+    var rest = text
+    if path.hasSuffix("/iOS/Keyboard/KeyboardViewController.swift"), let safe = rest.range(of: safeDocumentIdentifierRead) {
+        let lines = safeDocumentIdentifierRead.filter { $0 == "\n" }.count
+        rest.replaceSubrange(safe, with: String(repeating: "\n", count: lines))
+    }
+    return rest.components(separatedBy: "\n").enumerated().filter { $0.element.contains("documentIdentifier") }.map { $0.offset + 1 }
 }
 
 /// IV43: 1-based line numbers that contain `needle` outside any `#if TAIPO_UITEST` branch.
@@ -1843,4 +1886,111 @@ func item145PiPStandbyFailurePathsAndSettings() {
     #expect(VoiceSettings(defaults: defaults).pipEnabled == true)
     settings.pipEnabled = false
     #expect(VoiceSettings(defaults: defaults).pipEnabled == false)
+}
+
+// MARK: - No voice model, and the end of a standby (Spec 066, 2026-12-19)
+
+@Test("IV66: without the voice model a start URL opens no microphone and no standby; it reports model_unavailable at once", arguments: [true, false])
+func iv66NoModelStartsNothing(s2: Bool) throws {
+    let h = Harness()
+    h.s2Enabled = s2
+    h.modelReady = false
+    h.keyboard.voiceKeyTapped()
+    let session = try #require(h.keyboard.latestSession)
+    h.app.handle(url: VoiceURL.start(session: session), inForeground: true)
+    #expect(h.microphoneRequests == 0 && h.recorder.starts == 0)
+    #expect(h.app.recordingSession == nil && !h.app.s2Active && h.store.s2 == nil)
+    #expect(h.app.returnStatus == .none && h.appOpens.isEmpty)
+    #expect(h.app.lastCode == .modelUnavailable && h.store.state?.code == .modelUnavailable)
+    h.keyboard.refreshStatus()
+    #expect(h.keyboard.banner == .error(.modelUnavailable), "the keyboard that started it says why")
+    // The download ends: the reason goes away on both sides, and the next key records as before.
+    h.modelReady = true
+    h.app.modelBecameReady()
+    #expect(h.app.lastCode == .idle && h.store.state?.code == .idle)
+    h.app.handle(url: VoiceURL.start(session: "NEXT"), inForeground: true)
+    #expect(h.app.recordingSession == "NEXT" && h.recorder.starts == 1 && h.microphoneRequests == 1)
+    #expect(h.app.s2Active == s2)
+    h.app.modelBecameReady()
+    #expect(h.app.lastCode == .recording, "only the missing-model state is cleared")
+}
+
+@Test("IV66: the model is gone during a standby — an in-place start records nothing, ends the standby and says why")
+func iv66ModelGoneDuringStandby() throws {
+    let h = Harness()
+    h.s2Enabled = true
+    h.run("start")
+    h.run("stop")
+    #expect(h.app.s2Active)
+    h.modelReady = false
+    h.keyboard.voiceKeyTapped()  // in place: a command, no URL
+    h.app.commandSignal(inForeground: false)
+    #expect(h.recorder.starts == 1 && h.app.recordingSession == nil)
+    #expect(!h.app.s2Active && h.store.s2 == nil && h.recorder.sessionEnds == 1)
+    #expect(h.store.state?.code == .modelUnavailable)
+    h.keyboard.refreshStatus()
+    #expect(h.keyboard.banner == .error(.modelUnavailable))
+    // Positive control: with the model the same key records in place, without another microphone request.
+    let c = Harness()
+    c.s2Enabled = true
+    c.run("start")
+    c.run("stop")
+    c.keyboard.voiceKeyTapped()
+    c.app.commandSignal(inForeground: false)
+    #expect(c.recorder.starts == 2 && c.app.recordingSession != nil && c.app.s2Active)
+    #expect(c.microphoneRequests == 1 && c.keyboardOpens.isEmpty)
+}
+
+@Test("IV67: a standby that ended has nothing to go back to: the manual-return hint ends with it", arguments: ["button", "switch", "idle"])
+func iv67StandbyEndClearsManualReturn(how: String) {
+    let h = Harness(resolver: FixedResolver(.none))
+    h.s2Enabled = true
+    h.run("start")
+    #expect(h.app.returnStatus == .manualReturn, "the hint is there during the standby")
+    h.app.cancelTapped()
+    #expect(h.app.returnStatus == .manualReturn && h.app.s2Active)
+    switch how {
+    case "button": h.app.endS2Session()
+    case "switch": h.app.s2SwitchChanged(enabled: false)
+    default: h.clock.now += VoiceTiming.s2IdleSeconds + 1; h.app.tick()
+    }
+    #expect(!h.app.s2Active && h.app.lastCode == .idle)
+    #expect(h.app.returnStatus == .none)
+}
+
+// MARK: - Deleting the voice model (Spec 066, 2026-12-19)
+
+@Test("IV68: deleting the model discards the recording and what is being recognized: a late text is never inserted", arguments: [true, false])
+func iv68DiscardedRecognitionGivesNothing(s2: Bool) {
+    let h = Harness()
+    h.s2Enabled = s2
+    h.transcriber.deferred = true
+    h.run("start")
+    h.run("stop")
+    #expect(h.app.lastCode == .recognizing)
+    h.app.discardRecordings()
+    h.app.endS2Session()
+    h.transcriber.finish()
+    #expect(h.store.result == nil && h.app.lastCode == .idle && h.store.state?.code == .idle)
+    #expect(!h.app.s2Active && h.store.s2 == nil)
+    // The next recording is recognized as before.
+    h.run("start")
+    h.run("stop")
+    h.transcriber.finish()
+    #expect(h.store.result != nil && h.app.lastCode == .ready)
+    // While recording: the samples are dropped, nothing is recognized.
+    let calls = h.transcriber.calls
+    h.run("start")
+    h.app.discardRecordings()
+    #expect(h.app.recordingSession == nil && h.transcriber.calls == calls && h.store.result == nil)
+}
+
+@Test("IV68: with nothing recorded or recognized a finished result stays")
+func iv68FinishedResultStays() {
+    let h = Harness()
+    h.run("start")
+    h.run("stop")
+    #expect(h.store.result != nil)
+    h.app.discardRecordings()
+    #expect(h.store.result != nil && h.app.lastCode == .ready)
 }

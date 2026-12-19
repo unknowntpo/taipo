@@ -1,5 +1,6 @@
 import AVFoundation
 import SwiftUI
+import TaipoIOSShared
 import TaipoVoiceIPC
 
 // Spec 037 Behavior 10: test-only code. Compiled into TaipoUITestApp only (TAIPO_UITEST); the
@@ -72,7 +73,10 @@ final class CorpusRecorder: VoiceAudioRecorder {
 
 /// OD16 seam: in the simulator there is no Notes, so the UI-test app returns to TaipoTestHost.
 final class TestHostReturnTargetResolver: ReturnTargetResolver {
-    func target() -> ReturnTarget { .url(URL(string: "taipotesthost://")!) }
+    /// `TAIPO_UITEST_NO_RETURN`: no app to go back to, as after a voice key pressed in Taipo itself.
+    private let staysInTheApp = ProcessInfo.processInfo.environment["TAIPO_UITEST_NO_RETURN"] != nil
+
+    func target() -> ReturnTarget { staysInTheApp ? .none : .url(URL(string: "taipotesthost://")!) }
 }
 
 /// IV42: writes leftover state the way a killed app would leave it.
@@ -86,5 +90,33 @@ struct TestSupportSection: View {
             }
             .accessibilityIdentifier("writeStaleState")
         }
+    }
+}
+
+/// What a test finds when the app starts. Nothing is left from the test before.
+enum UITestStart {
+    static func prepare() {
+        let environment = ProcessInfo.processInfo.environment
+        let settings = TaipoVoiceIPC.VoiceSettings(defaults: AppGroup.defaults)
+        settings.restoreS2DefaultOnce()  // the app does it once; not after this
+        settings.s2Enabled = environment["TAIPO_UITEST_NO_STANDBY"] == nil
+        AppGroup.store?.removeResult()
+        if environment["TAIPO_UITEST_WAITING_RESULT"] != nil {
+            try? AppGroup.store?.write(VoiceResult(session: "waiting", text: "測試", createdAt: Date().timeIntervalSince1970))
+        }
+        let folder = IOSQwen3ASRModelManifest.defaultModelDirectory()
+        try? FileManager.default.removeItem(at: folder)
+        if environment["TAIPO_UITEST_MODEL_FILES"] != nil { installModelFiles(in: folder) }
+    }
+
+    /// Small files in place of the downloaded voice model, so the voice page shows 「已下載」 and
+    /// 「刪除模型」. The recognition does not use them.
+    private static func installModelFiles(in folder: URL) {
+        for file in IOSQwen3ASRModelManifest.files {
+            let url = folder.appendingPathComponent(file.relativePath)
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? Data([1]).write(to: url)
+        }
+        try? IOSQwen3ASRModelManifest.writeVerifiedMarker(in: folder)
     }
 }

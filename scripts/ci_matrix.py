@@ -519,13 +519,14 @@ def doctor_problems(text):
 
 # Spec 019 G42: the public ios-sim job (scripts/ci-ios-sim.sh). It builds without iOS/Vendor/ and points the
 # Qwen3-ASR smoke test at a missing folder, so the tests that need the real Key2Text v4 or Qwen3-ASR model skip;
-# exactly these may skip, every other test must pass.
+# exactly these and IOS_ON_DEMAND_TESTS may skip, every other test must pass.
 IOS_MIN = "17.0"
 IOS_RUNTIME = re.compile(r"com\.apple\.CoreSimulator\.SimRuntime\.iOS-(\d+)-(\d+)(?:-(\d+))?")
 IPHONE_TYPE = "com.apple.CoreSimulator.SimDeviceType.iPhone"
 IOS_MODEL_TESTS = {
     "IOSKey2TextABTests/testAB8_singleV4ResidentModelLoadsUnloadsAndReloadsCleanly()",
     "IOSKey2TextABTests/testAB10_realCoreMLv4FixesEnglishSlips()",
+    "IOSKey2TextABTests/testAB11_variantSwitchReleasesOldModelBeforeLoadingNew()",
     "IOSKey2TextSmokeTests/testBundledModelSubsetExcludesDesktopB4()",
     "IOSKey2TextSmokeTests/testCoreMLSmokeBenchmarkBeam1AndBeam2()",
     "IOSKey2TextSmokeTests/test0SustainedTypingMemoryStability()",
@@ -534,8 +535,94 @@ IOS_MODEL_TESTS = {
     "IOSMemoryHardeningTests/testIdleCoreMLUnloadTimerCancelsOnAttachAndFiresWhenEmpty()",
     "IOSMemoryHardeningTests/testIdleUnloadHasZeroRaceWithConcurrentDecode()",
     "IOSMemoryHardeningTests/testDecodeTelemetryThrottledInNormalModeAndLiveInDeveloperMode()",
-    "IOSTouchProfilingTests/testCandidateSelectOrderingAndSnapshotTextResolution_Issue52()",
     "IOSQwen3ASRSmokeTests/testQwen3ASRRealLoadAndDecodeSmoke()",
+    "IOSSegmentPrefixKeyboardTests/testTG3LockOnTheRealKeyboard()",
+    "IOSSegmentPrefixKeyboardTests/testTG4HeldPrefixWordOfAnOlderDraftDoesNothing()",
+    "IOSSegmentPrefixKeyboardTests/testTG4HeldChipAcrossALockOrUnlockDoesNothing()",
+    "IOSSegmentPrefixKeyboardTests/testTG7HeldSentenceAfterAFailedForcedDecodeSendsNothing()",
+    "IOSSegmentPrefixKeyboardTests/testTG7HeldCandidateAfterAnySendIsIgnored()",
+    "IOSSegmentPrefixKeyboardTests/testTG7HeldSentenceAfterTheKeyboardClosedSendsNothing()",
+    "IOSSegmentPrefixKeyboardTests/testTG5SwitchingTheTrialOffEndsPrefixWordsAndForcedDecodes()",
+    "IOSSegmentPrefixKeyboardTests/testLK6MemoryWarningNeverSendsALockedDraftEarly()",
+    "IOSSegmentPrefixKeyboardTests/testLK6TheModelComesBackForALockedDraft()",
+    "IOSSegmentPrefixKeyboardTests/testLK6WithoutALockTheTrialChangesNothingAfterAMemoryWarning()",
+    "IOSSegmentPrefixKeyboardTests/testSP5NothingOfAnOldDraftReachesASecureField()",
+    "IOSSegmentPrefixKeyboardTests/testTG5UndoAfterSwitchingOffBringsNoLockBack()",
+    "IOSSegmentPrefixKeyboardTests/testSP11FailedForcedDecodeFallsBackToTheOrdinaryDecode()",
+    "IOSSegmentPrefixKeyboardTests/testSP11KeyLimitMatchesTheShippedModel()",
+    "IOSSegmentPrefixKeyboardTests/testCX1CollapseKeyStaysWhereTheExpandKeyWas()",
+    "IOSSegmentPrefixKeyboardTests/testCX2CollapseKeyStaysAfterAPick()",
+    "IOSSegmentPrefixKeyboardTests/testCX1ExpandOpensTheFirstCharacter()",
+    "IOSSegmentPrefixKeyboardTests/testCX3PickingTheLastCharacterSendsOnce()",
+    "IOSSegmentPrefixKeyboardTests/testCX3NothingIsSentIntoAnotherField()",
+    "IOSSegmentPrefixKeyboardTests/testCX3NothingIsSentWhenTheMoveWasNotReported()",
+    "IOSSegmentPrefixKeyboardTests/testCX3NothingIsSentWhenTheDraftBeganWithoutAnIdentifier()",
+    "IOSSegmentPrefixKeyboardTests/testCX3AnIdentifierThatComesLaterDoesNotCount()",
+    "IOSSegmentPrefixKeyboardTests/testCX3NothingIsSentWhenAKeyWaitsAndTheMoveWasNotReported()",
+    "IOSSegmentPrefixKeyboardTests/testCX3TheDraftAfterAnEmptiedOneIsSentInItsOwnField()",
+    "IOSSegmentPrefixKeyboardTests/testCX3TheDraftAfterAnEmptiedOneIsNotSentIntoTheOldField()",
+    "IOSSegmentPrefixKeyboardTests/testCX3TheFieldIsTheOneBeforeTheFirstWrite()",
+    "IOSSegmentPrefixKeyboardTests/testCX3TheDraftAfterAFullOneHasItsOwnField()",
+    "IOSSegmentPrefixKeyboardTests/testCX3TrialOffSendsNothing()",
+    "IOSSegmentPrefixKeyboardTests/testLK7PickRecomputesTheRight()",
+    "IOSSegmentPrefixKeyboardTests/testLK7TrialOffChangesOneCharacter()",
+    "IOSSegmentPrefixKeyboardTests/testLK7ALateResultIsDropped()",
+    "IOSSegmentPrefixKeyboardTests/testLK7NothingIsWrittenAfterTheFieldOrTheCaretChanged()",
+    "IOSSegmentPrefixKeyboardTests/testLK7TheOwnEchoKeepsTheRecompute()",
+    "IOSSegmentPrefixKeyboardTests/testLK7NothingOfTheRecomputeStays()",
+    "IOSSegmentPrefixKeyboardTests/testLK7ARecomputeWithoutAReplyIsForgotten()",
+    "IOSSegmentPrefixKeyboardTests/testLK7TwoQuickPicks()",
+    "IOSSegmentPrefixKeyboardTests/testLK7TheGridWaitsForTheFinger()",
+    "IOSSegmentPrefixKeyboardTests/testLK7WithoutAResultOnlyThePickStays()",
+    "IOSSegmentPrefixKeyboardTests/testTG8OwnersSentence()",
+    "IOSSegmentPrefixKeyboardTests/testTG6TrialOffIsTheOrdinaryKeyboard()",
+    "IOSKeyboardDraftFieldTests/testDF1NothingOfTheOldDraftIsWrittenInAnotherField()",
+    "IOSKeyboardDraftFieldTests/testDF1TheEnglishDraftStaysToo()",
+    "IOSKeyboardDraftFieldTests/testDF2TheDraftStaysWhileTypingInItsField()",
+    "IOSKeyboardDraftFieldTests/testDF2TheAnswerIsWrittenInAHostThatTellsNothing()",
+    "IOSKeyboardDraftFieldTests/testDF5KeysDuringTheMoveGoToTheNewField()",
+    "IOSKeyboardDraftFieldTests/testDF5TheNextKeyFindsTheNewField()",
+    "IOSKeyboardDraftFieldTests/testDF8AHeldCandidateDoesNotReplaceTheNewKey()",
+    "IOSKeyboardDraftFieldTests/testDF8LateTextThatIsCutKeepsTheDraft()",
+    "IOSKeyboardDraftFieldTests/testDF8TheNextMoveHasItsOwnWait()",
+    "IOSKeyboardDraftFieldTests/testDF8AKeyWaitsBeforeTheReport()",
+    "IOSKeyboardDraftFieldTests/testDF5SwitchingTheTrialOffDuringTheMoveEndsTheLock()",
+    "IOSKeyboardDraftFieldTests/testDF5BackInTheSameField()",
+    "IOSKeyboardDraftFieldTests/testDF5TheWaitEnds()",
+    "IOSKeyboardDraftFieldTests/testDF5NoLateResultAfterTheWaitEnded()",
+    "IOSKeyboardDraftFieldTests/testDF5TheAnswerComesWhenTheFieldIsBackLate()",
+    "IOSKeyboardDraftFieldTests/testDF5ClosingDuringTheMoveWritesNothing()",
+    "IOSKeyboardDraftFieldTests/testDF1BackInTheFirstField()",
+    "IOSKeyboardLifecycleMF15Tests/testMF15_deinitWithoutDisappearCleansPoolAndUnloadsModel()",
+    "IOSKeyboardLifecycleMF15Tests/testMF15_deinitWithoutDisappearKeepsModelWhileAnotherKeyboardIsAttached()",
+    "IOSKeyboardLifecycleMF15Tests/testMF15_hostActivityOnUnattachedControllerKeepsIdleUnload()",
+    "IOSKeyboardLifecycleMF15Tests/testMF15_hostActivityOnAttachedControllerKeepsModelLoaded()",
+    "IOSKeyboardLifecycleMF15Tests/testMF15_hundredTwentyMixedLifecyclesStayBounded()",
+    "IOSKeyboardLifecycleMF15Tests/testMF15_backgroundDeinitDuringEvictionKeepsNewKeyboardLoaded()",
+    "IOSSegmentPrefixRailTests/testLT1ForcedDecodeFootprintDelta()",
+    "IOSTouchProfilingTests/testTP5BundledTokenizerDeclaresIOSToken()",
+    "IOSTrialEnglishWordChipsTests/testEW2_v4CompositionOffersLastWordFixes_tapCommitsReplacedSentence()",
+    "IOSKey2TextDomainPrefixTests/testDefaultLoaderSendsIOSDomainTokenWithBundledModel()",
+}
+# These skip on every ordinary run, with or without a model: measurements that run only with TAIPO_MEASURE, and the
+# mail sheet, which needs a mail account on the device.
+IOS_ON_DEMAND_TESTS = {
+    "IOSMemoryChurnMeasureTests/testMF16a_measureControllerAndHostingChurn()",
+    "IOSMemoryChurnMeasureTests/testMF16b_measureCoreMLLoadUnloadChurn()",
+    "IOSMemoryChurnMeasureTests/testMF16c_measureDecodeChurn()",
+    "IOSMemoryChurnMeasureTests/testMF16d_measureFullLifecycleWithTypingAndIdleUnload()",
+    "IOSMemoryChurnMeasureTests/testMF16e_diagnoseControllerChurnSurvivors()",
+    "IOSMemoryChurnMeasureTests/testMF16f1_controlPlainViewControllerChurn()",
+    "IOSMemoryChurnMeasureTests/testMF16f2_controlBareInputViewControllerChurn()",
+    "IOSMemoryChurnMeasureTests/testMF16f3_keyboardViewControllerChurn()",
+    "IOSMemoryChurnMeasureTests/testMF16g_heapCensusOfControllerChurn()",
+    "IOSMemoryChurnMeasureTests/testMF16h_heapCensusOfBareInputViewControllerChurn()",
+    "IOSMemoryChurnMeasureTests/testMF16i_heapCensusOfDarwinNotifierChurn()",
+    "IOSMemoryChurnMeasureTests/testMF16j_heapCensusOfPreparedHapticGeneratorChurn()",
+    "IOSMemoryChurnMeasureTests/testMF16l_heapCensusOfCoreMLLoadUnloadChurn()",
+    "IOSMemoryChurnMeasureTests/testMF16k_heapCensusOfKeyboardControllerWithoutAppear()",
+    "IOSKeyboardUsageTests/testUS5MeasureCost()",
+    "IOSTouchProfilingMailTests/testCoordinatorForwardsDelegateResult()",
 }
 XCRESULT_COUNTS = ("passedTests", "failedTests", "skippedTests", "expectedFailures", "totalTestCount")
 
@@ -580,7 +667,7 @@ def _test_cases(node):
 def ios_results(summary_text, tests_text, exit_code):
     """(problems, counts, skipped ids) of an xcodebuild test run: `xcresulttool get test-results summary` and
     `... tests`. It passes only when xcodebuild exited 0, the run result is Passed, at least one test passed,
-    none failed, the counts add up and match the test tree, and only IOS_MODEL_TESTS skipped."""
+    none failed, the counts add up and match the test tree, and only IOS_MODEL_TESTS and IOS_ON_DEMAND_TESTS skipped."""
     problems = [f"xcodebuild exit {exit_code}"] if exit_code else []
     try:
         summary, tests = json.loads(summary_text), json.loads(tests_text)
@@ -613,7 +700,7 @@ def ios_results(summary_text, tests_text, exit_code):
         problems.append("test tree does not match the summary")
     skipped = sorted(by_result.get("Skipped", []))
     for s in skipped:
-        if s not in IOS_MODEL_TESTS:
+        if s not in IOS_MODEL_TESTS | IOS_ON_DEMAND_TESTS:
             problems.append(f"skipped without a model reason: {s}")
     return problems, counts, skipped
 

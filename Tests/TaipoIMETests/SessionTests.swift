@@ -244,6 +244,29 @@ func deepenRecoversMessyPhrase() throws {
     #expect(!session.deepen(), "the same buffer is not deepened twice")
 }
 
+@Test("R9: the same keys typed twice in one session give the same first candidate and the same sent text",
+      arguments: ["{Esc}", String(repeating: "{BS}", count: 12), "{Enter}"])
+func sameKeysTwiceGiveTheSameResult(ending: String) throws {
+    let keys = "ao6vu;3q2lr3"
+    let path = FileManager.default.temporaryDirectory.appendingPathComponent("taipo-ime-\(UUID().uuidString)/user.json")
+    // Learning is off, so a remembered first answer cannot hide a second search that did not run.
+    let session = CompositionSession(decoder: try Decoder(lexicon: sharedLexicon.get(), userDictionaryURL: path),
+                                     isLearningEnabled: { false }, punctuationStyle: { .defaults })
+    func typeAndPause() throws -> String {
+        for key in parseKeys(keys) { #expect(session.handle(key).commit == nil) }
+        #expect(session.markedText != "沒想到", "positive control: only the search after the pause finds it")
+        #expect(session.deepen(), "the search runs again, not only the first time")
+        return try #require(session.displayCandidates.first)
+    }
+    #expect(try typeAndPause() == "沒想到")
+    var sent = ""
+    for key in parseKeys(ending) { sent += session.handle(key).commit ?? "" }
+    #expect(sent == (ending == "{Enter}" ? "沒想到" : ""))
+    #expect(session.buffer.isEmpty)
+    #expect(try typeAndPause() == "沒想到")
+    #expect(session.handle(.enter).commit == "沒想到")
+}
+
 @Test("R2: deepening is a no-op for short input and for input that already has an exact parse")
 func deepenNoOp() throws {
     let short = try makeSession()

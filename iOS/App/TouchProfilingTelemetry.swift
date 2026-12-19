@@ -3,25 +3,79 @@ import Foundation
 import TaipoCore
 import TaipoIME
 import TaipoIOSShared
-import TaipoKey2Text
 import UIKit
 
-// MARK: - Touch Profiling Telemetry Schema (Strictly inside Taipo main app — ZERO system keyboard logging)
+// MARK: - Touch Profiling Telemetry Schema (Spec 055)
+//
+// Taps come from the real Taipo system keyboard, and only while the app's sandbox holds the
+// heartbeat lock (`TouchProfilingAppGroupBridge`). This file turns those taps into the exported
+// JSON session, the summary statistics, and the fixed-template email report.
 
-/// Active keyboard layout mode inside the main-app Touch Profiling Sandbox.
+/// Keyboard board that produced a tap.
 enum TouchProfilingKeyboardMode: String, Codable, Equatable, Sendable {
     case zh
     case en
 
     var displayName: String {
         switch self {
-        case .zh: return "中文注音"
-        case .en: return "英文 QWERTY"
+        case .zh: return "注音"
+        case .en: return "英文"
         }
     }
 }
 
-/// Recorded event types for freeform blind-typing touch diagnostics.
+/// How the user holds the phone while profiling (Spec 055 Behavior 7).
+enum TouchProfilingGripMode: String, Codable, CaseIterable, Equatable, Sendable, Identifiable {
+    case twoThumb = "two_thumb"
+    case oneHandRight = "one_hand_right"
+    case oneHandLeft = "one_hand_left"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .twoThumb: return "雙手拇指"
+        case .oneHandRight: return "右手單手"
+        case .oneHandLeft: return "左手單手"
+        }
+    }
+}
+
+/// How much the user looks at the keys while typing (Spec 055 Behavior 7b). `custom` carries
+/// the user's own words in `TouchProfilingSession.typingHabitCustom`.
+enum TouchProfilingTypingHabit: String, Codable, CaseIterable, Equatable, Sendable, Identifiable {
+    case blind
+    case semiBlind = "semi_blind"
+    case lookAtKeys = "look_at_keys"
+    case custom
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .blind: return "幾乎盲打"
+        case .semiBlind: return "偶爾看鍵"
+        case .lookAtKeys: return "常看鍵找字"
+        case .custom: return "自訂"
+        }
+    }
+}
+
+/// Spec 055 Behavior 7c: the built-in quick-test pack. Together the three sentences reach all
+/// four rows of the Dachen layout, the tone keys, and mixed English.
+enum TouchProfilingPresets {
+    static let sentences = [
+        "今天天氣很好我們下午三點去捷運站附近喝咖啡",
+        "我明天要跟朋友去宜蘭泡溫泉順便吃海鮮",
+        "這個 API 的 delay 有點高先幫我測一下吧",
+    ]
+
+    /// `第 2/3 句` for index 1.
+    static func label(at index: Int) -> String { "第 \(index + 1)/\(sentences.count) 句" }
+}
+
+/// Recorded event types. The system keyboard records only `key_tap`; the other cases keep
+/// schema 1 files decodable.
 enum TouchProfilingEventType: String, Codable, Equatable, Sendable {
     case keyTap = "key_tap"
     case backspace
@@ -47,39 +101,21 @@ struct TouchProfilingSize: Codable, Equatable, Sendable {
     let height: Double
 }
 
-struct TouchProfilingSoftKeyProb: Codable, Equatable, Sendable {
-    let key: String
-    let prob: Double
-}
-
-/// One recorded event inside a Touch Profiling Sandbox session.
+/// One recorded tap inside a Touch Profiling session.
 struct TouchProfilingEvent: Codable, Equatable, Sendable, Identifiable {
     let seq: Int
     let tMs: Int
     let dtMs: Int
     let eventType: TouchProfilingEventType
     let keyboardMode: TouchProfilingKeyboardMode
-
-    // `key_tap` fields
     let touchPt: TouchProfilingPoint?
     let touchNorm: TouchProfilingPoint?
     let primaryKey: String?
     let keyCenterPt: TouchProfilingPoint?
     let offsetPt: TouchProfilingOffset?
     let distancePt: Double?
-    let top3Probs: [TouchProfilingSoftKeyProb]?
-
-    // Live decoder state fields
-    var composingKeysAfter: String?
-    var decodedTop1After: String?
-    var decodedCandidatesAfter: [String]?
-
-    // State transition fields (`backspace` / `commit` / `candidate_select` / `mode_switch`)
-    let deletedKey: String?
-    let beforeText: String?
-    let afterText: String?
-    let selectedCandidate: String?
-    let newMode: TouchProfilingKeyboardMode?
+    /// Full keyboard width the tap was measured on.
+    let keyboardWidthPt: Double?
 
     var id: Int { seq }
 
@@ -95,23 +131,17 @@ struct TouchProfilingEvent: Codable, Equatable, Sendable, Identifiable {
         case keyCenterPt = "key_center_pt"
         case offsetPt = "offset_pt"
         case distancePt = "distance_pt"
-        case top3Probs = "top3_probs"
-        case composingKeysAfter = "composing_keys_after"
-        case decodedTop1After = "decoded_top1_after"
-        case decodedCandidatesAfter = "decoded_candidates_after"
-        case deletedKey = "deleted_key"
-        case beforeText = "before_text"
-        case afterText = "after_text"
-        case selectedCandidate = "selected_candidate"
-        case newMode = "new_mode"
+        case keyboardWidthPt = "keyboard_width_pt"
     }
 }
 
-/// Complete JSON-serializable Touch Profiling session exported on user tap.
+/// Complete JSON session attached to the report.
 struct TouchProfilingSession: Codable, Equatable, Sendable {
-    static let currentSchemaVersion = 1
+    static let currentSchemaVersion = 2
+    static let systemKeyboardSource = "system_keyboard"
 
     let schemaVersion: Int
+    let source: String
     let recordedAtISO: String
     let appVersion: String
     let buildNumber: String
@@ -121,11 +151,20 @@ struct TouchProfilingSession: Codable, Equatable, Sendable {
     let orientation: String
     let keyboardSizePt: TouchProfilingSize
     let activeModel: String
+    let gripMode: TouchProfilingGripMode
+    /// Absent in files written before Spec 055 Behavior 7b; decodes as nil.
+    var typingHabit: TouchProfilingTypingHabit? = nil
+    /// The user's own words, only when `typingHabit == .custom`.
+    var typingHabitCustom: String? = nil
+    /// `standard` or `grid` (temporary Zhuyin alignment experiment); absent in older files.
+    var layoutAlignment: String? = nil
     let intendedText: String?
+    let userNote: String?
     let events: [TouchProfilingEvent]
 
     enum CodingKeys: String, CodingKey {
         case schemaVersion = "schema_version"
+        case source
         case recordedAtISO = "recorded_at_iso"
         case appVersion = "app_version"
         case buildNumber = "build_number"
@@ -135,7 +174,12 @@ struct TouchProfilingSession: Codable, Equatable, Sendable {
         case orientation
         case keyboardSizePt = "keyboard_size_pt"
         case activeModel = "active_model"
+        case gripMode = "grip_mode"
+        case typingHabit = "typing_habit"
+        case typingHabitCustom = "typing_habit_custom"
+        case layoutAlignment = "layout_alignment"
         case intendedText = "intended_text"
+        case userNote = "user_note"
         case events
     }
 
@@ -150,7 +194,7 @@ struct TouchProfilingSession: Codable, Equatable, Sendable {
     }
 }
 
-/// Metadata snapshot collected once when a recording session starts.
+/// Device and build snapshot collected when a session starts.
 struct TouchProfilingSessionMetadata: Equatable, Sendable {
     let recordedAtISO: String
     let appVersion: String
@@ -164,37 +208,45 @@ struct TouchProfilingSessionMetadata: Equatable, Sendable {
 
     @MainActor
     static func current(
-        keyboardWidth: CGFloat,
         activeModel: IOSKey2TextModelVariant,
         now: Date = Date()
     ) -> TouchProfilingSessionMetadata {
         let screenBounds = UIScreen.main.bounds
-        let scale = Double(UIScreen.main.scale)
-        let orientation: String
-        if screenBounds.width > screenBounds.height {
-            orientation = "landscape"
-        } else {
-            orientation = "portrait"
-        }
+        let orientation = screenBounds.width > screenBounds.height ? "landscape" : "portrait"
         let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0"
         let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
-        let kbWidth = keyboardWidth > 0 ? Double(keyboardWidth) : Double(screenBounds.width)
         return TouchProfilingSessionMetadata(
-            recordedAtISO: Self.iso8601String(from: now),
+            recordedAtISO: iso8601String(from: now),
             appVersion: appVersion,
             buildNumber: buildNumber,
-            deviceModel: Self.hardwareModelIdentifier(),
+            deviceModel: hardwareModelIdentifier(),
             screenSizePt: TouchProfilingSize(
-                width: TouchProfilingRecorder.round2(Double(screenBounds.width)),
-                height: TouchProfilingRecorder.round2(Double(screenBounds.height))
+                width: TouchProfilingMath.round2(Double(screenBounds.width)),
+                height: TouchProfilingMath.round2(Double(screenBounds.height))
             ),
-            screenScale: TouchProfilingRecorder.round2(scale),
+            screenScale: TouchProfilingMath.round2(Double(UIScreen.main.scale)),
             orientation: orientation,
             keyboardSizePt: TouchProfilingSize(
-                width: TouchProfilingRecorder.round2(kbWidth),
-                height: TouchProfilingRecorder.round2(Double(GboardKeyboardMetrics.height))
+                width: TouchProfilingMath.round2(Double(screenBounds.width)),
+                height: TouchProfilingMath.round2(Double(GboardKeyboardMetrics.height))
             ),
-            activeModel: activeModel.rawValue
+            activeModel: activeModel.displayTag
+        )
+    }
+
+    /// The same snapshot with the keyboard width measured by the keyboard itself.
+    func withKeyboardWidth(_ width: Double) -> TouchProfilingSessionMetadata {
+        guard width > 0 else { return self }
+        return TouchProfilingSessionMetadata(
+            recordedAtISO: recordedAtISO,
+            appVersion: appVersion,
+            buildNumber: buildNumber,
+            deviceModel: deviceModel,
+            screenSizePt: screenSizePt,
+            screenScale: screenScale,
+            orientation: orientation,
+            keyboardSizePt: TouchProfilingSize(width: TouchProfilingMath.round2(width), height: keyboardSizePt.height),
+            activeModel: activeModel
         )
     }
 
@@ -219,9 +271,50 @@ struct TouchProfilingSessionMetadata: Equatable, Sendable {
     }
 }
 
-// MARK: - Overlay Point & Summary Statistics
+/// Single-source geometry accessor so the heatmap draws exactly what `TaipoKeyboard` lays out.
+enum TouchProfilingKeyboardGeometry {
+    static func zhuyinKeys(forKeyboardWidth width: CGFloat, alignment: IOSZhuyinLayoutAlignment = .standard) -> [KeyGeometry] {
+        GboardKeyboardMetrics.zhuyinKeyGeometries(forKeyboardWidth: width, alignment: alignment)
+    }
 
-/// Visual plot descriptor for one recorded tap on the red-dot keyboard overlay.
+    static func englishKeys(forKeyboardWidth width: CGFloat) -> [KeyGeometry] {
+        GboardKeyboardMetrics.englishKeyGeometries(forKeyboardWidth: width)
+    }
+
+    static func keys(
+        for mode: TouchProfilingKeyboardMode,
+        keyboardWidth width: CGFloat,
+        alignment: IOSZhuyinLayoutAlignment = .standard
+    ) -> [KeyGeometry] {
+        switch mode {
+        case .zh: return zhuyinKeys(forKeyboardWidth: width, alignment: alignment)
+        case .en: return englishKeys(forKeyboardWidth: width)
+        }
+    }
+
+    /// Letter-grid size, the coordinate space of every recorded touch.
+    static func gridSize(for mode: TouchProfilingKeyboardMode, keyboardWidth width: CGFloat) -> CGSize {
+        switch mode {
+        case .zh:
+            return CGSize(width: GboardKeyboardMetrics.usableWidth(forKeyboardWidth: width),
+                          height: GboardKeyboardMetrics.fourRowGridHeight)
+        case .en:
+            return CGSize(width: max(width - GboardKeyboardMetrics.englishHorizontalPadding * 2, 200),
+                          height: GboardKeyboardMetrics.englishThreeRowGridHeight)
+        }
+    }
+
+    /// Row index (0-based) of `key` on `mode`'s board.
+    static func rowIndex(of key: String, mode: TouchProfilingKeyboardMode) -> Int? {
+        guard key.count == 1, let ch = key.first else { return nil }
+        let rows = mode == .zh ? KeyboardLayout.rows : GboardEnglishGeometry.rows
+        return rows.firstIndex { $0.contains(ch) }
+    }
+}
+
+// MARK: - Overlay Point & Statistics
+
+/// One red dot on the static heatmap.
 struct TouchOverlayDot: Equatable, Sendable, Identifiable {
     let seq: Int
     let keyboardMode: TouchProfilingKeyboardMode
@@ -231,12 +324,12 @@ struct TouchOverlayDot: Equatable, Sendable, Identifiable {
     let offsetPt: TouchProfilingOffset
     let distancePt: Double
     let isFarFromCenter: Bool
-    let followedByBackspace: Bool
+    let keyboardWidthPt: Double
 
     var id: Int { seq }
 }
 
-/// Per-key aggregated offset stats for the Top-5 off-center summary.
+/// Per-key mean offset for the Top 5 off-center keys.
 struct TouchProfilingKeyBias: Equatable, Sendable, Identifiable {
     let key: String
     let displayLabel: String
@@ -248,605 +341,44 @@ struct TouchProfilingKeyBias: Equatable, Sendable, Identifiable {
     var id: String { "\(key)-\(displayLabel)" }
 }
 
-/// Compact summary computed from recorded events for the single-screenshot banner and clipboard report.
-struct TouchProfilingSummary: Equatable, Sendable {
+/// Mean offset of one row or one left/middle/right zone.
+struct TouchProfilingGroupBias: Equatable, Sendable, Identifiable {
+    let label: String
+    let tapCount: Int
+    let meanDxPt: Double
+    let meanDyPt: Double
+
+    var id: String { label }
+}
+
+/// Summary statistics of one session (Spec 055 Behavior 9).
+struct TouchProfilingStats: Equatable, Sendable {
     static let farOffsetThresholdPt: Double = 10.0
 
-    let totalEvents: Int
-    let totalTaps: Int
-    let backspaceCount: Int
-    let retypedTapCount: Int
-    let farTapCount: Int
+    let tapCount: Int
+    let durationSeconds: Double
+    /// Words per minute, counting 5 taps as one word.
+    let wpm: Double
+    let medianDtMs: Double
     let meanDxPt: Double
     let meanDyPt: Double
     let meanDistancePt: Double
+    let medianDistancePt: Double
+    let p90DistancePt: Double
+    let maxDistancePt: Double
+    let farTapCount: Int
+    let rows: [TouchProfilingGroupBias]
+    let zones: [TouchProfilingGroupBias]
     let topOffCenterKeys: [TouchProfilingKeyBias]
 
-    static let empty = TouchProfilingSummary(
-        totalEvents: 0,
-        totalTaps: 0,
-        backspaceCount: 0,
-        retypedTapCount: 0,
-        farTapCount: 0,
-        meanDxPt: 0,
-        meanDyPt: 0,
-        meanDistancePt: 0,
-        topOffCenterKeys: []
+    static let empty = TouchProfilingStats(
+        tapCount: 0, durationSeconds: 0, wpm: 0, medianDtMs: 0,
+        meanDxPt: 0, meanDyPt: 0, meanDistancePt: 0, medianDistancePt: 0, p90DistancePt: 0, maxDistancePt: 0,
+        farTapCount: 0, rows: [], zones: [], topOffCenterKeys: []
     )
 }
 
-// MARK: - Deterministic In-Memory Touch Profiling Recorder
-
-/// Pure in-memory recorder for the Taipo main-app Touch Profiling Sandbox.
-/// Deterministic clock injection (`nowSeconds`) makes unit tests fast and exact.
-struct TouchProfilingRecorder: Sendable {
-    private let clock: @Sendable () -> TimeInterval
-
-    private(set) var isRecording = false
-    private(set) var metadata: TouchProfilingSessionMetadata?
-    private(set) var events: [TouchProfilingEvent] = []
-    private var startedAt: TimeInterval?
-    private var lastEventAt: TimeInterval?
-
-    init(clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
-        self.clock = clock
-    }
-
-    var eventCount: Int { events.count }
-    var tapCount: Int { events.filter { $0.eventType == .keyTap }.count }
-
-    mutating func start(metadata: TouchProfilingSessionMetadata) {
-        self.metadata = metadata
-        self.events.removeAll(keepingCapacity: true)
-        let now = clock()
-        self.startedAt = now
-        self.lastEventAt = now
-        self.isRecording = true
-    }
-
-    mutating func stop() {
-        isRecording = false
-    }
-
-    mutating func clear() {
-        isRecording = false
-        events.removeAll(keepingCapacity: false)
-        metadata = nil
-        startedAt = nil
-        lastEventAt = nil
-    }
-
-    mutating func updateKeyboardWidth(_ width: Double) {
-        guard width > 0, let current = metadata else { return }
-        metadata = TouchProfilingSessionMetadata(
-            recordedAtISO: current.recordedAtISO,
-            appVersion: current.appVersion,
-            buildNumber: current.buildNumber,
-            deviceModel: current.deviceModel,
-            screenSizePt: current.screenSizePt,
-            screenScale: current.screenScale,
-            orientation: current.orientation,
-            keyboardSizePt: TouchProfilingSize(
-                width: Self.round2(width),
-                height: current.keyboardSizePt.height
-            ),
-            activeModel: current.activeModel
-        )
-    }
-
-    /// Computes normalized Top-3 probabilities from a `Key2TextSoftKey` using the exact same
-    /// `SpatialTouchNormalizer.computeTopKSoftKeys` distribution used during Key2Text inference.
-    static func softKeyProbs(from softKey: Key2TextSoftKey?) -> [TouchProfilingSoftKeyProb] {
-        guard let softKey else { return [] }
-        return softKey.candidates.map { candidate in
-            TouchProfilingSoftKeyProb(
-                key: String(candidate.key),
-                prob: round4(Double(candidate.probability))
-            )
-        }
-    }
-
-    @discardableResult
-    mutating func recordKeyTap(
-        mode: TouchProfilingKeyboardMode,
-        touchX: Double,
-        touchY: Double,
-        gridWidth: Double,
-        gridHeight: Double,
-        primaryKey: Character,
-        keyCenterX: Double,
-        keyCenterY: Double,
-        softKey: Key2TextSoftKey?,
-        composingKeysAfter: String,
-        decodedTop1After: String,
-        decodedCandidatesAfter: [String]
-    ) -> TouchProfilingEvent? {
-        guard isRecording else { return nil }
-        let timing = nextTiming()
-        let dx = touchX - keyCenterX
-        let dy = touchY - keyCenterY
-        let dist = hypot(dx, dy)
-        let normX = gridWidth > 0 ? min(max(touchX / gridWidth, 0.0), 1.0) : 0.0
-        let normY = gridHeight > 0 ? min(max(touchY / gridHeight, 0.0), 1.0) : 0.0
-
-        let event = TouchProfilingEvent(
-            seq: timing.seq,
-            tMs: timing.tMs,
-            dtMs: timing.dtMs,
-            eventType: .keyTap,
-            keyboardMode: mode,
-            touchPt: TouchProfilingPoint(x: Self.round2(touchX), y: Self.round2(touchY)),
-            touchNorm: TouchProfilingPoint(x: Self.round4(normX), y: Self.round4(normY)),
-            primaryKey: String(primaryKey),
-            keyCenterPt: TouchProfilingPoint(x: Self.round2(keyCenterX), y: Self.round2(keyCenterY)),
-            offsetPt: TouchProfilingOffset(dx: Self.round2(dx), dy: Self.round2(dy)),
-            distancePt: Self.round2(dist),
-            top3Probs: Self.softKeyProbs(from: softKey),
-            composingKeysAfter: composingKeysAfter,
-            decodedTop1After: decodedTop1After,
-            decodedCandidatesAfter: Array(decodedCandidatesAfter.prefix(3)),
-            deletedKey: nil,
-            beforeText: nil,
-            afterText: nil,
-            selectedCandidate: nil,
-            newMode: nil
-        )
-        events.append(event)
-        return event
-    }
-
-    @discardableResult
-    mutating func recordBackspace(
-        mode: TouchProfilingKeyboardMode,
-        deletedKey: String?,
-        beforeText: String,
-        afterText: String,
-        composingKeysAfter: String,
-        decodedTop1After: String,
-        decodedCandidatesAfter: [String]
-    ) -> TouchProfilingEvent? {
-        guard isRecording else { return nil }
-        let timing = nextTiming()
-        let event = TouchProfilingEvent(
-            seq: timing.seq,
-            tMs: timing.tMs,
-            dtMs: timing.dtMs,
-            eventType: .backspace,
-            keyboardMode: mode,
-            touchPt: nil,
-            touchNorm: nil,
-            primaryKey: nil,
-            keyCenterPt: nil,
-            offsetPt: nil,
-            distancePt: nil,
-            top3Probs: nil,
-            composingKeysAfter: composingKeysAfter,
-            decodedTop1After: decodedTop1After,
-            decodedCandidatesAfter: Array(decodedCandidatesAfter.prefix(3)),
-            deletedKey: deletedKey,
-            beforeText: beforeText,
-            afterText: afterText,
-            selectedCandidate: nil,
-            newMode: nil
-        )
-        events.append(event)
-        return event
-    }
-
-    @discardableResult
-    mutating func recordSpace(
-        mode: TouchProfilingKeyboardMode,
-        beforeText: String,
-        afterText: String,
-        composingKeysAfter: String,
-        decodedTop1After: String,
-        decodedCandidatesAfter: [String]
-    ) -> TouchProfilingEvent? {
-        guard isRecording else { return nil }
-        let timing = nextTiming()
-        let event = TouchProfilingEvent(
-            seq: timing.seq,
-            tMs: timing.tMs,
-            dtMs: timing.dtMs,
-            eventType: .space,
-            keyboardMode: mode,
-            touchPt: nil,
-            touchNorm: nil,
-            primaryKey: nil,
-            keyCenterPt: nil,
-            offsetPt: nil,
-            distancePt: nil,
-            top3Probs: nil,
-            composingKeysAfter: composingKeysAfter,
-            decodedTop1After: decodedTop1After,
-            decodedCandidatesAfter: Array(decodedCandidatesAfter.prefix(3)),
-            deletedKey: nil,
-            beforeText: beforeText,
-            afterText: afterText,
-            selectedCandidate: nil,
-            newMode: nil
-        )
-        events.append(event)
-        return event
-    }
-
-    @discardableResult
-    mutating func recordEnter(
-        mode: TouchProfilingKeyboardMode,
-        beforeText: String,
-        afterText: String
-    ) -> TouchProfilingEvent? {
-        guard isRecording else { return nil }
-        let timing = nextTiming()
-        let event = TouchProfilingEvent(
-            seq: timing.seq,
-            tMs: timing.tMs,
-            dtMs: timing.dtMs,
-            eventType: .enter,
-            keyboardMode: mode,
-            touchPt: nil,
-            touchNorm: nil,
-            primaryKey: nil,
-            keyCenterPt: nil,
-            offsetPt: nil,
-            distancePt: nil,
-            top3Probs: nil,
-            composingKeysAfter: "",
-            decodedTop1After: nil,
-            decodedCandidatesAfter: nil,
-            deletedKey: nil,
-            beforeText: beforeText,
-            afterText: afterText,
-            selectedCandidate: nil,
-            newMode: nil
-        )
-        events.append(event)
-        return event
-    }
-
-    @discardableResult
-    mutating func recordCommit(
-        mode: TouchProfilingKeyboardMode,
-        beforeText: String,
-        afterText: String
-    ) -> TouchProfilingEvent? {
-        guard isRecording else { return nil }
-        let timing = nextTiming()
-        let event = TouchProfilingEvent(
-            seq: timing.seq,
-            tMs: timing.tMs,
-            dtMs: timing.dtMs,
-            eventType: .commit,
-            keyboardMode: mode,
-            touchPt: nil,
-            touchNorm: nil,
-            primaryKey: nil,
-            keyCenterPt: nil,
-            offsetPt: nil,
-            distancePt: nil,
-            top3Probs: nil,
-            composingKeysAfter: "",
-            decodedTop1After: nil,
-            decodedCandidatesAfter: nil,
-            deletedKey: nil,
-            beforeText: beforeText,
-            afterText: afterText,
-            selectedCandidate: nil,
-            newMode: nil
-        )
-        events.append(event)
-        return event
-    }
-
-    @discardableResult
-    mutating func recordCandidateSelect(
-        mode: TouchProfilingKeyboardMode,
-        selectedCandidate: String,
-        beforeText: String,
-        afterText: String,
-        composingKeysAfter: String
-    ) -> TouchProfilingEvent? {
-        guard isRecording else { return nil }
-        let timing = nextTiming()
-        let event = TouchProfilingEvent(
-            seq: timing.seq,
-            tMs: timing.tMs,
-            dtMs: timing.dtMs,
-            eventType: .candidateSelect,
-            keyboardMode: mode,
-            touchPt: nil,
-            touchNorm: nil,
-            primaryKey: nil,
-            keyCenterPt: nil,
-            offsetPt: nil,
-            distancePt: nil,
-            top3Probs: nil,
-            composingKeysAfter: composingKeysAfter,
-            decodedTop1After: nil,
-            decodedCandidatesAfter: nil,
-            deletedKey: nil,
-            beforeText: beforeText,
-            afterText: afterText,
-            selectedCandidate: selectedCandidate,
-            newMode: nil
-        )
-        events.append(event)
-        return event
-    }
-
-    @discardableResult
-    mutating func recordModeSwitch(
-        from previousMode: TouchProfilingKeyboardMode,
-        to newMode: TouchProfilingKeyboardMode,
-        beforeText: String,
-        afterText: String
-    ) -> TouchProfilingEvent? {
-        guard isRecording else { return nil }
-        let timing = nextTiming()
-        let event = TouchProfilingEvent(
-            seq: timing.seq,
-            tMs: timing.tMs,
-            dtMs: timing.dtMs,
-            eventType: .modeSwitch,
-            keyboardMode: previousMode,
-            touchPt: nil,
-            touchNorm: nil,
-            primaryKey: nil,
-            keyCenterPt: nil,
-            offsetPt: nil,
-            distancePt: nil,
-            top3Probs: nil,
-            composingKeysAfter: "",
-            decodedTop1After: nil,
-            decodedCandidatesAfter: nil,
-            deletedKey: nil,
-            beforeText: beforeText,
-            afterText: afterText,
-            selectedCandidate: nil,
-            newMode: newMode
-        )
-        events.append(event)
-        return event
-    }
-
-    /// Backfills async neural Key2Text decode results onto the latest event whose `composingKeysAfter`
-    /// matches `keys` so both immediate rule-engine and v4 CoreML outputs are captured faithfully.
-    mutating func annotateLatestDecode(
-        forComposingKeys keys: String,
-        top1: String,
-        candidates: [String]
-    ) {
-        guard !keys.isEmpty else { return }
-        for index in events.indices.reversed() {
-            let ev = events[index]
-            if ev.eventType == .keyTap || ev.eventType == .space || ev.eventType == .backspace {
-                if ev.composingKeysAfter == keys {
-                    events[index].decodedTop1After = top1
-                    events[index].decodedCandidatesAfter = Array(candidates.prefix(3))
-                }
-                break
-            }
-        }
-    }
-
-    /// Builds the full serializable `TouchProfilingSession` snapshot.
-    func buildSession(intendedText: String?) -> TouchProfilingSession? {
-        guard let metadata else { return nil }
-        let trimmed = intendedText?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let normalizedIntended = (trimmed?.isEmpty == false) ? trimmed : nil
-        return TouchProfilingSession(
-            schemaVersion: TouchProfilingSession.currentSchemaVersion,
-            recordedAtISO: metadata.recordedAtISO,
-            appVersion: metadata.appVersion,
-            buildNumber: metadata.buildNumber,
-            deviceModel: metadata.deviceModel,
-            screenSizePt: metadata.screenSizePt,
-            screenScale: metadata.screenScale,
-            orientation: metadata.orientation,
-            keyboardSizePt: metadata.keyboardSizePt,
-            activeModel: metadata.activeModel,
-            intendedText: normalizedIntended,
-            events: events
-        )
-    }
-
-    /// Computes overlay dots for `mode` (or all modes if `nil`), accurately marking taps that landed
-    /// far from key center or were deleted by subsequent backspace(s).
-    func overlayDots(
-        for mode: TouchProfilingKeyboardMode? = nil,
-        farThresholdPt: Double = TouchProfilingSummary.farOffsetThresholdPt
-    ) -> [TouchOverlayDot] {
-        let retypedSeqs = Self.retypedTapSequences(in: events)
-        var result: [TouchOverlayDot] = []
-        result.reserveCapacity(events.count)
-        for event in events {
-            guard event.eventType == .keyTap,
-                  let touchPt = event.touchPt,
-                  let centerPt = event.keyCenterPt,
-                  let offsetPt = event.offsetPt,
-                  let distancePt = event.distancePt,
-                  let primaryKey = event.primaryKey else { continue }
-            if let mode, event.keyboardMode != mode { continue }
-            result.append(
-                TouchOverlayDot(
-                    seq: event.seq,
-                    keyboardMode: event.keyboardMode,
-                    primaryKey: primaryKey,
-                    touchPt: touchPt,
-                    keyCenterPt: centerPt,
-                    offsetPt: offsetPt,
-                    distancePt: distancePt,
-                    isFarFromCenter: distancePt >= farThresholdPt,
-                    followedByBackspace: retypedSeqs.contains(event.seq)
-                )
-            )
-        }
-        return result
-    }
-
-    /// Computes compact summary stats (total taps, backspace count, mean dx/dy, Top-5 off-center keys).
-    func summary(
-        for mode: TouchProfilingKeyboardMode? = nil,
-        farThresholdPt: Double = TouchProfilingSummary.farOffsetThresholdPt
-    ) -> TouchProfilingSummary {
-        let dots = overlayDots(for: mode, farThresholdPt: farThresholdPt)
-        let relevantEvents = mode == nil ? events : events.filter { $0.keyboardMode == mode }
-        let backspaceCount = relevantEvents.filter { $0.eventType == .backspace }.count
-
-        guard !dots.isEmpty else {
-            return TouchProfilingSummary(
-                totalEvents: relevantEvents.count,
-                totalTaps: 0,
-                backspaceCount: backspaceCount,
-                retypedTapCount: 0,
-                farTapCount: 0,
-                meanDxPt: 0,
-                meanDyPt: 0,
-                meanDistancePt: 0,
-                topOffCenterKeys: []
-            )
-        }
-
-        let count = Double(dots.count)
-        let sumDx = dots.reduce(0.0) { $0 + $1.offsetPt.dx }
-        let sumDy = dots.reduce(0.0) { $0 + $1.offsetPt.dy }
-        let sumDist = dots.reduce(0.0) { $0 + $1.distancePt }
-        let retypedCount = dots.filter(\.followedByBackspace).count
-        let farCount = dots.filter(\.isFarFromCenter).count
-
-        struct Accumulator {
-            let key: String
-            let mode: TouchProfilingKeyboardMode
-            var count: Int = 0
-            var sumDx: Double = 0
-            var sumDy: Double = 0
-            var sumDist: Double = 0
-        }
-
-        var grouped: [String: Accumulator] = [:]
-        for dot in dots {
-            let groupKey = "\(dot.keyboardMode.rawValue):\(dot.primaryKey)"
-            var acc = grouped[groupKey] ?? Accumulator(key: dot.primaryKey, mode: dot.keyboardMode)
-            acc.count += 1
-            acc.sumDx += dot.offsetPt.dx
-            acc.sumDy += dot.offsetPt.dy
-            acc.sumDist += dot.distancePt
-            grouped[groupKey] = acc
-        }
-
-        let topKeys = grouped.values
-            .map { acc -> TouchProfilingKeyBias in
-                let n = Double(acc.count)
-                let display = Self.displayLabel(forKey: acc.key, mode: acc.mode)
-                return TouchProfilingKeyBias(
-                    key: acc.key,
-                    displayLabel: display,
-                    tapCount: acc.count,
-                    meanDxPt: Self.round2(acc.sumDx / n),
-                    meanDyPt: Self.round2(acc.sumDy / n),
-                    meanDistancePt: Self.round2(acc.sumDist / n)
-                )
-            }
-            .sorted { lhs, rhs in
-                if lhs.meanDistancePt != rhs.meanDistancePt { return lhs.meanDistancePt > rhs.meanDistancePt }
-                if lhs.tapCount != rhs.tapCount { return lhs.tapCount > rhs.tapCount }
-                return lhs.key < rhs.key
-            }
-
-        return TouchProfilingSummary(
-            totalEvents: relevantEvents.count,
-            totalTaps: dots.count,
-            backspaceCount: backspaceCount,
-            retypedTapCount: retypedCount,
-            farTapCount: farCount,
-            meanDxPt: Self.round2(sumDx / count),
-            meanDyPt: Self.round2(sumDy / count),
-            meanDistancePt: Self.round2(sumDist / count),
-            topOffCenterKeys: Array(topKeys.prefix(5))
-        )
-    }
-
-    /// Concise copyable diagnostic summary in Taiwanese Mandarin for pasting into LINE/chat.
-    func diagnosticSummaryText(intendedText: String?) -> String {
-        let overall = summary(for: nil)
-        let meta = metadata
-        var lines: [String] = []
-        lines.append("【Taipo 觸控落點診斷摘要】")
-        if let meta {
-            lines.append("版本：v\(meta.appVersion) (\(meta.buildNumber)) · 模型：\(meta.activeModel)")
-            lines.append("裝置：\(meta.deviceModel) · 螢幕 \(Int(meta.screenSizePt.width))×\(Int(meta.screenSizePt.height)) pt @\(Int(meta.screenScale))x · 鍵盤寬 \(Int(meta.keyboardSizePt.width)) pt")
-        }
-        lines.append("總點擊：\(overall.totalTaps) 次 · 退格：\(overall.backspaceCount) 次（重打 \(overall.retypedTapCount) 次）· 偏離中心：\(overall.farTapCount) 次")
-        lines.append(String(
-            format: "平均偏移：dx %@ pt, dy %@ pt（平均距離 %.1f pt）",
-            Self.signedPt(overall.meanDxPt),
-            Self.signedPt(overall.meanDyPt),
-            overall.meanDistancePt
-        ))
-        if !overall.topOffCenterKeys.isEmpty {
-            let formatted = overall.topOffCenterKeys.map { item in
-                String(
-                    format: "%@(%d次: %@,%@)",
-                    item.displayLabel,
-                    item.tapCount,
-                    Self.signedPt(item.meanDxPt),
-                    Self.signedPt(item.meanDyPt)
-                )
-            }.joined(separator: "、")
-            lines.append("Top-5 最偏鍵：\(formatted)")
-        }
-        if let intended = intendedText?.trimmingCharacters(in: .whitespacesAndNewlines), !intended.isEmpty {
-            lines.append("原本想打：\(intended)")
-        }
-        return lines.joined(separator: "\n")
-    }
-
-    static func signedPt(_ value: Double) -> String {
-        if value > 0.05 { return String(format: "+%.1f", value) }
-        if value < -0.05 { return String(format: "%.1f", value) }
-        return "0.0"
-    }
-
-    static func displayLabel(forKey key: String, mode: TouchProfilingKeyboardMode) -> String {
-        if mode == .zh, key.count == 1, let ch = key.first, let zh = Layout.zhuyinSymbol(for: ch) {
-            return zh
-        }
-        return key.uppercased()
-    }
-
-    /// Identifies `key_tap` event sequences that were undone by subsequent `.backspace` events
-    /// within the same composing run (stack-based so consecutive backspaces tag each retyped key).
-    static func retypedTapSequences(in events: [TouchProfilingEvent]) -> Set<Int> {
-        var retyped = Set<Int>()
-        var tapStack: [Int] = []
-        for event in events {
-            switch event.eventType {
-            case .keyTap:
-                tapStack.append(event.seq)
-            case .backspace:
-                if let lastSeq = tapStack.popLast() {
-                    retyped.insert(lastSeq)
-                }
-            case .enter, .commit, .candidateSelect, .modeSwitch:
-                tapStack.removeAll(keepingCapacity: true)
-            case .space:
-                // Space in English or Zhuyin Tone-1 stays inside composition; keep stack intact.
-                break
-            }
-        }
-        return retyped
-    }
-
-    private mutating func nextTiming() -> (seq: Int, tMs: Int, dtMs: Int) {
-        let now = clock()
-        let start = startedAt ?? now
-        let prev = lastEventAt ?? start
-        let tMs = max(0, Int(((now - start) * 1000.0).rounded()))
-        let dtMs = events.isEmpty ? 0 : max(0, Int(((now - prev) * 1000.0).rounded()))
-        lastEventAt = now
-        return (events.count + 1, tMs, dtMs)
-    }
-
+enum TouchProfilingMath {
     static func round2(_ value: Double) -> Double {
         guard value.isFinite else { return 0 }
         return (value * 100.0).rounded() / 100.0
@@ -856,21 +388,353 @@ struct TouchProfilingRecorder: Sendable {
         guard value.isFinite else { return 0 }
         return (value * 10_000.0).rounded() / 10_000.0
     }
+
+    static func median(_ values: [Double]) -> Double {
+        guard !values.isEmpty else { return 0 }
+        let sorted = values.sorted()
+        let mid = sorted.count / 2
+        return sorted.count % 2 == 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid]
+    }
+
+    /// Nearest-rank percentile (`p` in 0...1).
+    static func percentile(_ values: [Double], _ p: Double) -> Double {
+        guard !values.isEmpty else { return 0 }
+        let sorted = values.sorted()
+        let rank = Int((p * Double(sorted.count)).rounded(.up))
+        return sorted[min(max(rank - 1, 0), sorted.count - 1)]
+    }
+
+    static func signedPt(_ value: Double) -> String {
+        if value > 0.05 { return String(format: "+%.1f", value) }
+        if value < -0.05 { return String(format: "%.1f", value) }
+        return "0.0"
+    }
 }
 
-/// On-demand temporary JSON exporter strictly for the Taipo main-app Touch Profiling Sandbox.
+// MARK: - Analysis
+
+/// Converts keyboard taps into session events and computes statistics. Pure and deterministic.
+struct TouchProfilingAnalysis: Equatable, Sendable {
+    let events: [TouchProfilingEvent]
+
+    init(events: [TouchProfilingEvent]) {
+        self.events = events
+    }
+
+    /// Builds events from the keyboard's App Group taps, sorted by time. `t_ms` counts from
+    /// `startedAt` (the lock's start); `dt_ms` from the previous tap.
+    init(taps: [TouchProfilingKeyboardTap], startedAt: TimeInterval) {
+        let sorted = taps.sorted { $0.time < $1.time }
+        var events: [TouchProfilingEvent] = []
+        events.reserveCapacity(sorted.count)
+        var previous: TimeInterval?
+        for tap in sorted {
+            guard let mode = TouchProfilingKeyboardMode(rawValue: tap.mode) else { continue }
+            let dx = tap.x - tap.keyCenterX
+            let dy = tap.y - tap.keyCenterY
+            let grid = TouchProfilingKeyboardGeometry.gridSize(for: mode, keyboardWidth: CGFloat(tap.keyboardWidth))
+            let normX = grid.width > 0 ? min(max(tap.x / Double(grid.width), 0), 1) : 0
+            let normY = grid.height > 0 ? min(max(tap.y / Double(grid.height), 0), 1) : 0
+            events.append(TouchProfilingEvent(
+                seq: events.count + 1,
+                tMs: max(0, Int(((tap.time - startedAt) * 1000).rounded())),
+                dtMs: previous.map { max(0, Int(((tap.time - $0) * 1000).rounded())) } ?? 0,
+                eventType: .keyTap,
+                keyboardMode: mode,
+                touchPt: TouchProfilingPoint(x: TouchProfilingMath.round2(tap.x), y: TouchProfilingMath.round2(tap.y)),
+                touchNorm: TouchProfilingPoint(x: TouchProfilingMath.round4(normX), y: TouchProfilingMath.round4(normY)),
+                primaryKey: tap.key,
+                keyCenterPt: TouchProfilingPoint(x: TouchProfilingMath.round2(tap.keyCenterX),
+                                                 y: TouchProfilingMath.round2(tap.keyCenterY)),
+                offsetPt: TouchProfilingOffset(dx: TouchProfilingMath.round2(dx), dy: TouchProfilingMath.round2(dy)),
+                distancePt: TouchProfilingMath.round2(hypot(dx, dy)),
+                keyboardWidthPt: TouchProfilingMath.round2(tap.keyboardWidth)
+            ))
+            previous = tap.time
+        }
+        self.events = events
+    }
+
+    var tapCount: Int { dots().count }
+
+    /// Most recent keyboard width reported by the keyboard, or `nil` before any tap.
+    var keyboardWidthPt: Double? { events.last(where: { $0.keyboardWidthPt != nil })?.keyboardWidthPt }
+
+    /// Modes that have at least one tap, in board order.
+    var modes: [TouchProfilingKeyboardMode] {
+        let present = Set(events.map(\.keyboardMode))
+        return [.zh, .en].filter { present.contains($0) }
+    }
+
+    func dots(
+        for mode: TouchProfilingKeyboardMode? = nil,
+        farThresholdPt: Double = TouchProfilingStats.farOffsetThresholdPt
+    ) -> [TouchOverlayDot] {
+        events.compactMap { event in
+            guard event.eventType == .keyTap,
+                  let touchPt = event.touchPt,
+                  let centerPt = event.keyCenterPt,
+                  let offsetPt = event.offsetPt,
+                  let distancePt = event.distancePt,
+                  let primaryKey = event.primaryKey else { return nil }
+            if let mode, event.keyboardMode != mode { return nil }
+            return TouchOverlayDot(
+                seq: event.seq,
+                keyboardMode: event.keyboardMode,
+                primaryKey: primaryKey,
+                touchPt: touchPt,
+                keyCenterPt: centerPt,
+                offsetPt: offsetPt,
+                distancePt: distancePt,
+                isFarFromCenter: distancePt >= farThresholdPt,
+                keyboardWidthPt: event.keyboardWidthPt ?? 402
+            )
+        }
+    }
+
+    func stats(farThresholdPt: Double = TouchProfilingStats.farOffsetThresholdPt) -> TouchProfilingStats {
+        let dots = dots(farThresholdPt: farThresholdPt)
+        guard !dots.isEmpty else { return .empty }
+        let taps = events.filter { $0.eventType == .keyTap }
+        let n = Double(dots.count)
+        let distances = dots.map(\.distancePt)
+        let durationMs = Double((taps.last?.tMs ?? 0) - (taps.first?.tMs ?? 0))
+        let durationSeconds = durationMs / 1000
+        let wpm = durationSeconds > 0 ? (n / 5.0) / (durationSeconds / 60.0) : 0
+        let dts = taps.dropFirst().map { Double($0.dtMs) }
+
+        return TouchProfilingStats(
+            tapCount: dots.count,
+            durationSeconds: TouchProfilingMath.round2(durationSeconds),
+            wpm: TouchProfilingMath.round2(wpm),
+            medianDtMs: TouchProfilingMath.round2(TouchProfilingMath.median(dts)),
+            meanDxPt: TouchProfilingMath.round2(dots.reduce(0) { $0 + $1.offsetPt.dx } / n),
+            meanDyPt: TouchProfilingMath.round2(dots.reduce(0) { $0 + $1.offsetPt.dy } / n),
+            meanDistancePt: TouchProfilingMath.round2(distances.reduce(0, +) / n),
+            medianDistancePt: TouchProfilingMath.round2(TouchProfilingMath.median(distances)),
+            p90DistancePt: TouchProfilingMath.round2(TouchProfilingMath.percentile(distances, 0.9)),
+            maxDistancePt: TouchProfilingMath.round2(distances.max() ?? 0),
+            farTapCount: dots.filter(\.isFarFromCenter).count,
+            rows: rowBiases(dots),
+            zones: zoneBiases(dots),
+            topOffCenterKeys: topKeys(dots)
+        )
+    }
+
+    private func rowBiases(_ dots: [TouchOverlayDot]) -> [TouchProfilingGroupBias] {
+        var order: [String] = []
+        var groups: [String: [TouchOverlayDot]] = [:]
+        let keyed = dots.compactMap { dot -> (String, Int, TouchOverlayDot)? in
+            guard let row = TouchProfilingKeyboardGeometry.rowIndex(of: dot.primaryKey, mode: dot.keyboardMode) else { return nil }
+            return ("\(dot.keyboardMode.displayName)第\(row + 1)列", (dot.keyboardMode == .zh ? 0 : 10) + row, dot)
+        }.sorted { $0.1 < $1.1 }
+        for (label, _, dot) in keyed {
+            if groups[label] == nil { order.append(label) }
+            groups[label, default: []].append(dot)
+        }
+        return order.map { Self.bias(label: $0, dots: groups[$0] ?? []) }
+    }
+
+    private func zoneBiases(_ dots: [TouchOverlayDot]) -> [TouchProfilingGroupBias] {
+        var left: [TouchOverlayDot] = []
+        var middle: [TouchOverlayDot] = []
+        var right: [TouchOverlayDot] = []
+        for dot in dots {
+            let width = Double(TouchProfilingKeyboardGeometry.gridSize(
+                for: dot.keyboardMode,
+                keyboardWidth: CGFloat(dot.keyboardWidthPt)
+            ).width)
+            let fraction = width > 0 ? dot.touchPt.x / width : 0
+            if fraction < 1.0 / 3.0 { left.append(dot) } else if fraction < 2.0 / 3.0 { middle.append(dot) } else { right.append(dot) }
+        }
+        return [("左", left), ("中", middle), ("右", right)]
+            .filter { !$0.1.isEmpty }
+            .map { Self.bias(label: $0.0, dots: $0.1) }
+    }
+
+    private func topKeys(_ dots: [TouchOverlayDot]) -> [TouchProfilingKeyBias] {
+        var grouped: [String: (key: String, mode: TouchProfilingKeyboardMode, dots: [TouchOverlayDot])] = [:]
+        for dot in dots {
+            let groupKey = "\(dot.keyboardMode.rawValue):\(dot.primaryKey)"
+            grouped[groupKey, default: (dot.primaryKey, dot.keyboardMode, [])].dots.append(dot)
+        }
+        return grouped.values
+            .map { group -> TouchProfilingKeyBias in
+                let n = Double(group.dots.count)
+                return TouchProfilingKeyBias(
+                    key: group.key,
+                    displayLabel: Self.displayLabel(forKey: group.key, mode: group.mode),
+                    tapCount: group.dots.count,
+                    meanDxPt: TouchProfilingMath.round2(group.dots.reduce(0) { $0 + $1.offsetPt.dx } / n),
+                    meanDyPt: TouchProfilingMath.round2(group.dots.reduce(0) { $0 + $1.offsetPt.dy } / n),
+                    meanDistancePt: TouchProfilingMath.round2(group.dots.reduce(0) { $0 + $1.distancePt } / n)
+                )
+            }
+            .sorted { lhs, rhs in
+                if lhs.meanDistancePt != rhs.meanDistancePt { return lhs.meanDistancePt > rhs.meanDistancePt }
+                if lhs.tapCount != rhs.tapCount { return lhs.tapCount > rhs.tapCount }
+                return lhs.id < rhs.id
+            }
+            .prefix(5)
+            .map { $0 }
+    }
+
+    private static func bias(label: String, dots: [TouchOverlayDot]) -> TouchProfilingGroupBias {
+        let n = Double(max(dots.count, 1))
+        return TouchProfilingGroupBias(
+            label: label,
+            tapCount: dots.count,
+            meanDxPt: TouchProfilingMath.round2(dots.reduce(0) { $0 + $1.offsetPt.dx } / n),
+            meanDyPt: TouchProfilingMath.round2(dots.reduce(0) { $0 + $1.offsetPt.dy } / n)
+        )
+    }
+
+    static func displayLabel(forKey key: String, mode: TouchProfilingKeyboardMode) -> String {
+        if mode == .zh, key.count == 1, let ch = key.first, let zh = Layout.zhuyinSymbol(for: ch) {
+            return zh
+        }
+        return key.uppercased()
+    }
+
+    /// The JSON session attached to the report.
+    func buildSession(
+        metadata: TouchProfilingSessionMetadata,
+        gripMode: TouchProfilingGripMode,
+        typingHabit: TouchProfilingTypingHabit? = nil,
+        typingHabitCustom: String? = nil,
+        layoutAlignment: IOSZhuyinLayoutAlignment? = nil,
+        intendedText: String?,
+        userNote: String?
+    ) -> TouchProfilingSession {
+        let meta = metadata.withKeyboardWidth(keyboardWidthPt ?? 0)
+        return TouchProfilingSession(
+            schemaVersion: TouchProfilingSession.currentSchemaVersion,
+            source: TouchProfilingSession.systemKeyboardSource,
+            recordedAtISO: meta.recordedAtISO,
+            appVersion: meta.appVersion,
+            buildNumber: meta.buildNumber,
+            deviceModel: meta.deviceModel,
+            screenSizePt: meta.screenSizePt,
+            screenScale: meta.screenScale,
+            orientation: meta.orientation,
+            keyboardSizePt: meta.keyboardSizePt,
+            activeModel: meta.activeModel,
+            gripMode: gripMode,
+            typingHabit: typingHabit,
+            typingHabitCustom: typingHabit == .custom ? Self.trimmedOrNil(typingHabitCustom) : nil,
+            layoutAlignment: layoutAlignment?.rawValue,
+            intendedText: Self.trimmedOrNil(intendedText),
+            userNote: Self.trimmedOrNil(userNote),
+            events: events
+        )
+    }
+
+    static func trimmedOrNil(_ text: String?) -> String? {
+        guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        return trimmed
+    }
+}
+
+// MARK: - Fixed-Template Email Report (Spec 055 Behavior 10)
+
+/// One builder for the subject and plain-text body, so the preview shows every byte the mail sends.
+struct TouchProfilingReport: Equatable, Sendable {
+    static let recipient = "support@taipo.dev"
+    static let attachmentMimeType = "application/json"
+
+    let subject: String
+    let body: String
+
+    init(session: TouchProfilingSession, stats: TouchProfilingStats, attachmentFileName: String) {
+        subject = Self.subject(
+            keyboardWidthPt: session.keyboardSizePt.width,
+            gripMode: session.gripMode,
+            tapCount: stats.tapCount
+        )
+        body = Self.body(session: session, stats: stats, attachmentFileName: attachmentFileName)
+    }
+
+    static func subject(keyboardWidthPt: Double, gripMode: TouchProfilingGripMode, tapCount: Int) -> String {
+        "[Taipo Touch Profile] \(Int(keyboardWidthPt.rounded()))pt / \(gripMode.rawValue) / \(tapCount) taps"
+    }
+
+    static func body(session: TouchProfilingSession, stats: TouchProfilingStats, attachmentFileName: String) -> String {
+        let s = TouchProfilingMath.signedPt
+        var lines: [String] = []
+        lines.append("Taipo 觸控落點報告")
+        lines.append("")
+        lines.append("裝置：\(session.deviceModel) · 螢幕 \(Int(session.screenSizePt.width))×\(Int(session.screenSizePt.height)) pt @\(Int(session.screenScale))x · 鍵盤寬 \(Int(session.keyboardSizePt.width.rounded())) pt")
+        lines.append("版本：App \(session.appVersion) (\(session.buildNumber)) · 模型 \(session.activeModel)")
+        lines.append("握法：\(session.gripMode.displayName) (\(session.gripMode.rawValue))")
+        lines.append("打字習慣：\(Self.typingHabitText(session))")
+        lines.append("原意：\(session.intendedText ?? "（未填）")")
+        lines.append(String(
+            format: "點擊：%d 次 · 時長 %.1f 秒 · 速度 %.1f WPM · dt 中位數 %.0f ms",
+            stats.tapCount, stats.durationSeconds, stats.wpm, stats.medianDtMs
+        ))
+        lines.append(String(
+            format: "偏移距離（pt）：平均 %.1f · 中位數 %.1f · p90 %.1f · 最大 %.1f",
+            stats.meanDistancePt, stats.medianDistancePt, stats.p90DistancePt, stats.maxDistancePt
+        ))
+        lines.append("平均偏移方向：dx \(s(stats.meanDxPt)), dy \(s(stats.meanDyPt)) pt")
+        lines.append("")
+        lines.append("各列 dx/dy（pt）：")
+        if stats.rows.isEmpty { lines.append("- （無）") }
+        for row in stats.rows {
+            lines.append("- \(row.label)：\(row.tapCount) 次 · dx \(s(row.meanDxPt)), dy \(s(row.meanDyPt))")
+        }
+        lines.append("")
+        lines.append("左／中／右區 dx/dy（pt）：")
+        if stats.zones.isEmpty { lines.append("- （無）") }
+        for zone in stats.zones {
+            lines.append("- \(zone.label)：\(zone.tapCount) 次 · dx \(s(zone.meanDxPt)), dy \(s(zone.meanDyPt))")
+        }
+        lines.append("")
+        lines.append("Top 5 偏離最多的按鍵：")
+        if stats.topOffCenterKeys.isEmpty { lines.append("- （無）") }
+        for (index, item) in stats.topOffCenterKeys.enumerated() {
+            lines.append(String(
+                format: "%d. %@：%d 次 · 距離 %.1f · dx %@, dy %@",
+                index + 1, item.displayLabel, item.tapCount, item.meanDistancePt, s(item.meanDxPt), s(item.meanDyPt)
+            ))
+        }
+        lines.append("")
+        lines.append("使用者備註：\(session.userNote ?? "（無）")")
+        lines.append("")
+        lines.append("附檔：\(attachmentFileName)（完整點擊紀錄 JSON）")
+        lines.append("此報告由使用者手動寄出；Taipo 不會自動上傳任何資料。")
+        return lines.joined(separator: "\n")
+    }
+}
+
+extension TouchProfilingReport {
+    /// `幾乎盲打 (blind)`, `自訂：單手看鍵 (custom)`, or `（未填）`.
+    static func typingHabitText(_ session: TouchProfilingSession) -> String {
+        guard let habit = session.typingHabit else { return "（未填）" }
+        if habit == .custom, let custom = session.typingHabitCustom {
+            return "\(habit.displayName)：\(custom) (\(habit.rawValue))"
+        }
+        return "\(habit.displayName) (\(habit.rawValue))"
+    }
+}
+
+/// Writes the session JSON to a temporary file for the mail attachment or the share sheet.
 enum TouchProfilingFileExporter {
-    static func writeSessionJSON(
-        _ session: TouchProfilingSession,
-        directory: URL = FileManager.default.temporaryDirectory
-    ) throws -> URL {
-        let data = try session.encodedJSONData(prettyPrinted: true)
+    static func fileName(for session: TouchProfilingSession) -> String {
         let stamp = session.recordedAtISO
             .replacingOccurrences(of: ":", with: "")
             .replacingOccurrences(of: "-", with: "")
             .replacingOccurrences(of: ".", with: "")
             .prefix(15)
-        let url = directory.appendingPathComponent("taipo-touch-profile-\(stamp).json")
+        return "taipo-touch-profile-\(stamp).json"
+    }
+
+    static func writeSessionJSON(
+        _ session: TouchProfilingSession,
+        directory: URL = FileManager.default.temporaryDirectory
+    ) throws -> URL {
+        let data = try session.encodedJSONData(prettyPrinted: true)
+        let url = directory.appendingPathComponent(fileName(for: session))
         try data.write(to: url, options: .atomic)
         return url
     }

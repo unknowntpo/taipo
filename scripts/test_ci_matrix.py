@@ -9,6 +9,7 @@ import io
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tarfile
@@ -629,6 +630,115 @@ def xcresult(passed=120, failed=(), skipped=None, result=None, expected=(), **su
     return json.dumps(summary), json.dumps(tests)
 
 
+# These skip only when the checkout is not on the machine that runs the simulator, so never in the ios-sim job.
+IOS_SOURCE_SKIPS = {
+    "IOSExperimentTogglesTests/testEX3_composingReturnKeyReadsConfirm()",
+    "IOSTouchProfilingTests/testTP6PrivacyGuardKeyboardWritesOnlyThroughGatedBridge()",
+}
+SWIFT_SKIP = re.compile(r"\bXCTSkip(?:Unless|If)?\b")
+SWIFT_FUNC = re.compile(r"\bfunc\s+(\w+)\s*(?:<[^>]*>)?\(")
+SWIFT_TEST_CLASS = re.compile(r"^(?:@MainActor )?final class (\w+): XCTestCase \{", re.M)
+SWIFT_STRING = r'(?P<raw>#+)".*?"(?P=raw)|""".*?"""|"(?:\\.|[^"\\\n])*"'
+SWIFT_COMMENT = r"(?P<comment>//[^\n]*|/\*.*?\*/)"
+
+
+def swift_views(source):
+    """(code, shape) of the same length as the source: code without comments, shape without comments and the
+    contents of strings, so a `//` or a brace inside a string is neither a comment nor a block."""
+    token = re.compile(SWIFT_COMMENT + "|" + SWIFT_STRING, re.S)
+
+    def blank(text):
+        return re.sub(r"[^\n]", " ", text)
+    return (token.sub(lambda m: blank(m.group(0)) if m.group("comment") else m.group(0), source),
+            token.sub(lambda m: blank(m.group(0)), source))
+
+
+def swift_functions(shape):
+    """([(name, start, end, start of the enclosing block or None, indentation)], blocks) by matching braces.
+    blocks is None when the braces do not match."""
+    blocks, stack = {}, []
+    for m in re.finditer(r"[{}]", shape):
+        if m.group(0) == "{":
+            stack.append(m.start())
+        elif stack:
+            blocks[stack.pop()] = m.start()
+        else:
+            return [], None
+    if stack:
+        return [], None
+    functions = []
+    for m in SWIFT_FUNC.finditer(shape):
+        depth, i = 1, m.end()
+        while depth and i < len(shape):
+            depth += {"(": 1, ")": -1}.get(shape[i], 0)
+            i += 1
+        start = shape.find("{", i)
+        if start < 0:
+            continue  # a declaration without a body
+        outer = max((o for o, c in blocks.items() if o < m.start() < c), default=None)
+        line = shape.rfind("\n", 0, m.start()) + 1
+        indentation = len(shape[line:]) - len(shape[line:].lstrip(" \t"))
+        functions.append((m.group(1), start, blocks[start], outer, indentation))
+    return functions, blocks
+
+
+def tests_that_may_skip(sources):
+    """(tests, problems) of the Swift files. tests: every `Suite/test()` whose body, a helper it calls by its bare
+    name (in its class or at file level) or its class setUp can throw XCTSkip. problems: ways to skip that this
+    reading does not follow; each one fails the check instead of passing unseen."""
+    def reach(bodies, skips):
+        skips = skips | {n for n, (_, b) in bodies.items() if SWIFT_SKIP.search(b)}
+        while True:
+            more = {n for n, (b, _) in bodies.items() if n not in skips
+                    and any(re.search(rf"(?<![\w.]){s}\(", b) for s in skips)}
+            if not more:
+                return skips
+            skips |= more
+
+    def merge(bodies, functions, code, shape):
+        """Adds the functions to `bodies`; overloads share one name, also when they are in different files."""
+        for name, start, end, _, _ in functions:
+            old = bodies.get(name, ("", ""))
+            bodies[name] = (old[0] + code[start:end], old[1] + shape[start:end])
+        return bodies
+    files, problems = [], []
+    for source in sources:
+        code, shape = swift_views(source)
+        functions, blocks = swift_functions(shape)
+        if blocks is None:
+            problems.append("braces that do not match, so no function can be told from another")
+        files.append((code, shape, functions, blocks or {}))
+    free = {}
+    for code, shape, functions, _ in files:
+        merge(free, [f for f in functions if f[3] is None], code, shape)
+    shared = reach(free, set())
+    found = set()
+    for code, shape, functions, blocks in files:
+        known = [(f[1], f[2]) for f in functions if f[3] is None]
+        for head in SWIFT_TEST_CLASS.finditer(shape):
+            suite, opening = head.group(1), head.end() - 1
+            if opening not in blocks:
+                continue
+            members = [f for f in functions if f[3] == opening]
+            known += [(f[1], f[2]) for f in members]
+            bodies = merge({}, members, code, shape)
+            skips = reach(bodies, shared)
+            if "setUpWithError" in skips:
+                problems.append(f"{suite}: setUpWithError may skip (use setUp)")
+            for name, _, _, _, indentation in members:
+                if name in skips and indentation != 4:
+                    problems.append(f"{suite}: {name}() may skip and is not indented as a member")
+            for name in skips:
+                if re.search(rf"\b(?:self|Self|super|[A-Z]\w*)\.{name}\(", code[opening:blocks[opening]]):
+                    problems.append(f"{suite}: {name}() may skip and is called with a dot")
+            found |= {f"{suite}/{n}()" for n in bodies if n.startswith("test") and (n in skips or "setUp" in skips)}
+        if any(not any(a < m.start() < b for a, b in known) for m in SWIFT_SKIP.finditer(shape)):
+            problems.append("XCTSkip outside a function of a final XCTestCase class or a file-level function")
+        if re.search(r"^import Testing\b", shape, re.M) and re.search(r"\.(?:enabled|disabled)\b", shape):
+            problems.append("a Swift Testing .enabled or .disabled condition")
+    return found, problems
+
+
 class IosResultsTests(unittest.TestCase):
     """G42: the model-less simulator run passes only with real passing tests, no failure and only model skips."""
 
@@ -741,6 +851,90 @@ class IosResultsTests(unittest.TestCase):
         with open(os.path.join(HERE, "ci-ios-sim.sh"), encoding="utf-8") as f:
             sim = f.read()
         self.assertIn('TEST_RUNNER_TAIPO_QWEN3_ASR_MODEL_DIR="$work/no-model" xcodebuild test', sim)
+
+    def test_G42_every_test_that_may_skip_is_listed(self):
+        # The other direction: a test that skips without the model but is missing from the lists fails here.
+        folder = os.path.join(ROOT, "iOS", "UnitTests")
+        sources = []
+        for name in sorted(os.listdir(folder)):
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                sources.append(f.read())
+        listed = M.IOS_MODEL_TESTS | M.IOS_ON_DEMAND_TESTS | IOS_SOURCE_SKIPS
+        found, problems = tests_that_may_skip(sources)
+        self.assertEqual((found ^ listed, problems), (set(), []))
+
+    SHARED = ("func needModel() throws {\n    throw XCTSkip(\"no model\")\n}\n"
+              "private func needBoth() throws {\n    try needModel()\n}\n")
+    SUITE = ("final class NewTests: XCTestCase {\n    private func open() throws {\n        try needBoth()\n    }\n"
+             "    func testDirect() throws {\n        throw XCTSkip(\"no model\")\n    }\n"
+             "    func testThroughHelpers() throws {\n        try open()\n    }\n"
+             "    func testPlain() {\n        // open() is only named here\n        model.open()\n    }\n}\n")
+
+    def test_G42_the_skip_reading_follows_helpers_and_setUp(self):
+        found, problems = tests_that_may_skip([self.SHARED, self.SUITE])
+        self.assertEqual((found, problems), ({"NewTests/testDirect()", "NewTests/testThroughHelpers()"}, []))
+        set_up = self.SUITE.replace("    private func open()", "    override func setUp() async throws {\n"
+                                    "        try needModel()\n    }\n    private func open()")
+        self.assertIn("NewTests/testPlain()", tests_that_may_skip([self.SHARED, set_up])[0])
+
+    def test_G42_a_skip_belongs_to_its_own_function(self):
+        listed = "    func testListed() throws {\n        throw XCTSkip(\"x\")\n    }\n"
+        for spaces in (0, 2, 6, 8):
+            with self.subTest(indentation=spaces):
+                found, problems = tests_that_may_skip(["final class A: XCTestCase {\n" + listed + " " * spaces
+                                                       + "func testOther() throws { throw XCTSkip(\"x\") }\n}\n"])
+                self.assertEqual(found, {"A/testListed()", "A/testOther()"})
+                self.assertNotEqual(problems, [])
+        same_line = ("    func testOther() throws {\n        let url = \"https://example.org\"; throw XCTSkip(url)\n    }\n"
+                     "    func testBraces() {\n        let a = \"}\", b = #\"}\"}\"#  // }\n    }\n"
+                     "    func testBlock() throws { /* } */ try XCTSkipIf(true) }\n"
+                     "    func testLocal() throws {\n        func helper() throws { throw XCTSkip(\"x\") }\n        try helper()\n    }\n"
+                     "    func testOnlyText() {\n        let a = \"throw XCTSkip()\"  // throw XCTSkip()\n    }\n")
+        found, problems = tests_that_may_skip(["final class A: XCTestCase {\n" + listed + same_line + "}\n"])
+        self.assertEqual((found, problems), ({"A/testListed()", "A/testOther()", "A/testBlock()", "A/testLocal()"}, []))
+        self.assertNotEqual(tests_that_may_skip(["final class A: XCTestCase {\n" + listed])[1], [], "a missing brace")
+
+    def test_G42_helpers_of_one_name_in_several_files_are_read_together(self):
+        files = ["import XCTest\nfunc needModel() throws {\n    throw XCTSkip(\"no model\")\n}\n",
+                 "import XCTest\nfunc needModel(_ value: Int) {\n    print(value)\n}\n",
+                 "import XCTest\nfinal class X: XCTestCase {\n    func testOther() throws { try needModel() }\n}\n"]
+        for order in (files, files[::-1]):
+            self.assertEqual(tests_that_may_skip(order), ({"X/testOther()"}, []))
+
+    def test_G42_a_skip_the_reading_cannot_follow_fails(self):
+        cases = {
+            "self-call": self.SUITE.replace("        try open()", "        try self.open()"),
+            "type-call": self.SUITE.replace("        try open()", "        try Self.open()"),
+            "setUpWithError": self.SUITE.replace("    private func open()", "    override func setUpWithError() throws {\n"
+                                                 "        try needModel()\n    }\n    private func open()"),
+            "enabled": "import Testing\n@Test(.enabled(if: hasModel)) func a() {}\n",
+            "disabled": "import Testing\n@Suite(.disabled(\"no model\")) struct S {}\n",
+            "disabled-on-its-own-line": "import Testing\n@Test(\n    .disabled()\n) func a() {}\n",
+            "extension": self.SUITE + "extension NewTests {\n    func testMore() throws {\n"
+                         "        throw XCTSkip(\"no model\")\n    }\n}\n",
+            "indentation": self.SUITE.replace("    func testDirect()", "  func testDirect()").replace("    private func open()",
+                                                                                                   "  private func open()"),
+        }
+        for name, source in cases.items():
+            with self.subTest(form=name):
+                self.assertNotEqual(tests_that_may_skip([self.SHARED, source])[1], [])
+
+    def test_G42_the_spec_gives_the_size_of_both_lists(self):
+        with open(os.path.join(ROOT, "docs", "specs", "019-public-sync", "spec.md"), encoding="utf-8") as f:
+            spec = f.read()
+        self.assertIn(f"`IOS_MODEL_TESTS` 共 {len(M.IOS_MODEL_TESTS)} 項", spec)
+        self.assertIn(f"`IOS_ON_DEMAND_TESTS` 共 {len(M.IOS_ON_DEMAND_TESTS)} 項", spec)
+
+    def test_G42_on_demand_tests_exist_and_skip_for_their_own_reason(self):
+        self.assertFalse(M.IOS_ON_DEMAND_TESTS & M.IOS_MODEL_TESTS)
+        self.assertEqual(M.ios_results(*xcresult(skipped=sorted(M.IOS_ON_DEMAND_TESTS)), 0)[0], [])
+        for test in M.IOS_ON_DEMAND_TESTS:
+            suite, func = test.split("/")
+            with self.subTest(test=test):
+                with open(os.path.join(ROOT, "iOS", "UnitTests", suite + ".swift"), encoding="utf-8") as f:
+                    source = f.read()
+                self.assertIn(f"    func {func} throws {{", source)
+                self.assertTrue('environment["TAIPO_MEASURE"]' in source or "canSendMail()" in source)
 
 
 class IosOverlayTests(unittest.TestCase):

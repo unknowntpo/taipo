@@ -295,6 +295,13 @@ public final class Decoder {
         return false
     }
 
+    /// Spec 062 SP1: true when `text` is a word of the bundled lexicon for `keys` (the personal
+    /// dictionary is not asked, so a learned phrase never moves a word boundary).
+    public func isBundledChineseWord(_ text: String, forKeys keys: String) -> Bool {
+        guard !text.isEmpty, !keys.isEmpty else { return false }
+        return lexicon.containsChinese(text, keys: keys)
+    }
+
     /// True when `keys` is a valid single-syllable Dachen Zhuyin key sequence with at least one
     /// single-character Chinese reading in the bundled lexicon or user dictionary.
     public func isSingleZhuyinSyllable(_ keys: String) -> Bool {
