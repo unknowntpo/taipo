@@ -153,12 +153,12 @@
           <header class="privacy-head">
             <p class="eyebrow">TAIPO PRIVACY POLICY</p>
             <h1 class="privacy-title">隱私權政策</h1>
-            <p class="privacy-meta">最後更新：2026-12-14 · 適用範圍：Taipo iOS、Taipo macOS 與 taipo.dev</p>
+            <p class="privacy-meta">最後更新：2026-12-19 · 適用範圍：Taipo iOS、Taipo macOS 與 taipo.dev</p>
           </header>
 
           <section class="privacy-summary-card">
-            <h2>一句話總結：你的打字與語音，永遠留在你的裝置上</h2>
-            <p>Taipo 是一款全本機離線輸入法。我們不收集、不儲存、也不上傳你的任何按鍵內容、輸入文字、語音錄音或個人詞彙。Taipo 在 Apple App Store 隱私權標示為「不收集任何資料（Data Not Collected）」。</p>
+            <h2>一句話總結：你的打字與語音，都在你的裝置上處理</h2>
+            <p>Taipo 是一款全本機離線輸入法。Taipo 不會自動收集或上傳你的按鍵內容、輸入文字、語音錄音或個人詞彙。有些資料會存在你的裝置上，種類和清除方式列在第 3 節。Taipo 在 Apple App Store 隱私權標示為「不收集任何資料（Data Not Collected）」。</p>
             <div class="privacy-badges">
               <span class="privacy-badge">App Store：不收集任何資料</span>
               <span class="privacy-badge">0 bytes 按鍵上傳</span>
@@ -170,9 +170,9 @@
           <section class="privacy-section">
             <h2>1. 零按鍵上傳與離線打字</h2>
             <ul>
-              <li>所有中文大千注音、英文混打、整句選字與手滑容錯推論皆在你的 iPhone 或 Mac 本機執行，絕不將任何按鍵事件或輸入文字傳送到任何伺服器。</li>
+              <li>所有中文大千注音、英文混打、整句選字與手滑容錯推論皆在你的 iPhone 或 Mac 本機執行，Taipo 不會自動把按鍵事件或輸入文字傳送到任何伺服器。</li>
               <li>在 iOS 上，一般打字與本地 AI 整句選字完全不需要開啟「允許完整取用（Allow Full Access）」。</li>
-              <li>偵測到系統密碼欄（Secure Input）時，Taipo 會自動停用智慧整句選字、握姿學習與選字記憶，確保密碼與敏感憑證絕不被處理或記錄。</li>
+              <li>偵測到系統密碼欄（Secure Input）時，Taipo 會自動停用智慧整句選字、握姿學習與選字記憶，密碼不會交給 AI 模型，也不會被記錄。</li>
             </ul>
           </section>
 
@@ -181,16 +181,30 @@
             <ul>
               <li>語音輸入為選配功能。在 iOS 上僅於你主動點選「允許完整取用」並授予麥克風權限後，於鍵盤與 Taipo 主 App 的本機 App Group 之間傳遞辨識結果。</li>
               <li>所有語音錄音僅暫存於裝置記憶體（RAM）中進行離線辨識，不寫入磁碟，也不會上傳至任何雲端伺服器。</li>
-              <li>點選「停止」或「取消」時立即結束錄音並釋放麥克風與音訊工作階段；Taipo 不會在背景待命或靜默監聽。</li>
+              <li>iOS 上辨識出的文字會暫存在裝置上，讓鍵盤讀取；上字時就刪除。沒有上字的結果，超過 10 分鐘後會在鍵盤下次檢查時刪除。</li>
+              <li>跨 App 語音待命（iOS，預設開啟）：你按語音鍵開始錄音後，麥克風會保持開啟，讓你在其他 App 繼續說話時不用再跳回 Taipo。按「停止」或「取消」只會結束那一段錄音，不會關閉麥克風。待命時收到的聲音會直接捨棄，不保存也不辨識。錄音和辨識都結束後，兩分鐘沒有再錄音就會結束待命；每次待命從開始算起最長 10 分鐘。</li>
+              <li>你可以隨時在 Taipo App 按「結束語音待命」，或在語音設定關閉「跨 App 語音待命」（1.0 版的名稱是「跨 App 免跳轉語音待命」），麥克風就會關閉。關閉這個設定後，每次停止或取消錄音都會立即關閉麥克風。</li>
+              <li>Mac 版沒有語音待命，停止或取消錄音後就會關閉麥克風。</li>
             </ul>
           </section>
 
           <section class="privacy-section">
             <h2>3. 本機個人詞庫與握姿校準</h2>
             <ul>
-              <li>你選擇過的常用詞彙（macOS）或雙拇指握姿偏移數值（iOS，僅記錄相對座標偏移數字，不含任何文字）皆只保存在你的裝置本機。</li>
-              <li>你可以在 Taipo 設定中隨時關閉學習或握姿適應，或一鍵清除全部本機紀錄。</li>
-              <li>iOS「開發者／實驗功能」（預設關閉）內的觸控測試區與記憶體取樣僅在本機運作，絕不在系統鍵盤記錄任何打字內容；所有資料只會在你手動匯出時離開 App。</li>
+              <li>你選擇過的常用詞彙和對應的按鍵（macOS）、雙拇指握姿的偏移和次數等數字（iOS，不含文字），以及最近用過的表情符號（iOS 1.1 版起）都保存在你的裝置上，Taipo 不會上傳。如果你有開啟 iCloud 或 Time Machine 備份，這些資料可能會包含在你自己的備份裡。</li>
+              <li>你可以在 Taipo 設定中隨時關閉學習或握姿適應。本機紀錄要分別清除：
+                <ul>
+                  <li>常用詞彙（macOS）：在「個人常用詞」按「清除自動記住的詞…」；要連手動加入的詞一起清除，按「全部重置…」。</li>
+                  <li>握姿數字（iOS）：按「重設個人握姿」。1.1 版在「手滑修正」頁。</li>
+                  <li>觸控落點測試（iOS 1.1 版起）：按「清除結果」或關閉測試頁。預覽報告時產生的暫存檔由 iOS 清理。</li>
+                  <li>打字紀錄（macOS）：刪除 <code>~/Library/Application Support/Taipo/traces/</code> 資料夾。</li>
+                  <li>記憶體取樣（iOS）：在「記憶體取樣紀錄」按「清除紀錄」。</li>
+                  <li>最近用過的表情符號（iOS）：目前沒有清除按鈕，移除 Taipo App 時會一起刪除。</li>
+                </ul>
+              </li>
+              <li>觸控落點測試（iOS 1.1 版起）：只有你在 Taipo App 按下「開始錄製」，而且測試頁開著時，Taipo 鍵盤才會記錄你按了哪些注音鍵和英文字母鍵、按的位置和時間。從這些紀錄可能看得出測試時打了什麼，請不要輸入私人內容。密碼欄不會記錄。寄出或匯出的報告還會附上要打的句子、你填的打字習慣和備註，以及握法、機型和 App 版本等資訊。這些資料只留在你的裝置，只有你自己寄出或匯出時才會離開。1.0 版的觸控測試在「開發者／實驗功能」內，只記錄 App 測試區裡的操作，不會從系統鍵盤記錄。</li>
+              <li>打字紀錄（macOS）：只有打開「開發者／實驗功能」，再打開打字紀錄後才會記錄（兩者都預設關閉），內容是按鍵位置、時間、候選和送出的文字，可以還原你打的每一個字。密碼欄和語音不會記錄。紀錄只存在你的 Mac，Taipo 不會上傳，也不會自動刪除。</li>
+              <li>記憶體取樣（iOS）：只有打開「開發者／實驗功能」（預設關閉）後才會記錄，內容是記憶體用量、時間和事件代碼等數字，不含打字內容或按鍵。紀錄只留在你的裝置，只有你自己複製報告並貼到別處時才會離開。</li>
             </ul>
           </section>
 
@@ -198,10 +212,10 @@
             <h2>4. App 內零追蹤 SDK 與連網時機</h2>
             <ul>
               <li>Taipo iOS 與 macOS App 內不含任何第三方廣告 SDK、行為分析 SDK、當機追蹤 SDK 或跨 App 追蹤機制（<code>NSPrivacyTracking = false</code>）。</li>
-              <li>App 僅在你主動操作下列功能時才會連網：
+              <li>iOS 版只有在你下載語音模型時才會連網。Mac 版還會檢查更新。詳細情況如下：
                 <ul>
                   <li>主動點選「下載離線語音模型」（從 Hugging Face 下載公開的 Apache-2.0 語音模型檔案，下載後完全離線運作）。</li>
-                  <li>在 macOS 設定 App 主動點選「檢查更新」。</li>
+                  <li>Mac 的 Taipo App 開啟時，預設每天自動檢查一次更新，從 <code>taipo.dev</code> 讀取更新清單；你也可以自己按「檢查更新」。要停止自動檢查，請在 Taipo App 關閉「自動檢查更新」。你選擇更新後，App 會從 GitHub 下載新版。</li>
                 </ul>
               </li>
               <li>Taipo 客戶端原始碼以 Apache License 2.0 公開於 <a href="https://github.com/unknowntpo/taipo" target="_blank" rel="noopener noreferrer">GitHub</a>，任何人皆可自行審計網路與隱私實作。</li>
@@ -233,12 +247,12 @@
           <header class="privacy-head">
             <p class="eyebrow">TAIPO PRIVACY POLICY</p>
             <h1 class="privacy-title">Privacy Policy</h1>
-            <p class="privacy-meta">Last updated: 2026-12-14 · Applies to Taipo for iOS, Taipo for macOS, and taipo.dev</p>
+            <p class="privacy-meta">Last updated: 2026-12-19 · Applies to Taipo for iOS, Taipo for macOS, and taipo.dev</p>
           </header>
 
           <section class="privacy-summary-card">
-            <h2>In short: your typing and voice never leave your device</h2>
-            <p>Taipo is a 100% on-device, offline input method. We do not collect, store, or transmit your keystrokes, typed text, voice audio, or personal vocabulary. Taipo’s Apple App Store privacy label is <strong>Data Not Collected</strong>.</p>
+            <h2>In short: your typing and voice are processed on your device</h2>
+            <p>Taipo is a 100% on-device, offline input method. Taipo does not automatically collect or upload your keystrokes, typed text, voice audio, or personal vocabulary. Some data is stored on your device; section 3 lists what it is and how to clear it. Taipo’s Apple App Store privacy label is <strong>Data Not Collected</strong>.</p>
             <div class="privacy-badges">
               <span class="privacy-badge">App Store: Data Not Collected</span>
               <span class="privacy-badge">0 bytes keystrokes uploaded</span>
@@ -250,27 +264,41 @@
           <section class="privacy-section">
             <h2>1. Zero Keystroke Upload &amp; Offline Typing</h2>
             <ul>
-              <li>All Traditional Chinese (Dachen Zhuyin), English mixed typing, sentence conversion, and typo-tolerance inference run exclusively on your iPhone or Mac. Zero keystrokes or typed text are ever transmitted to any server.</li>
+              <li>All Traditional Chinese (Dachen Zhuyin), English mixed typing, sentence conversion, and typo-tolerance inference run exclusively on your iPhone or Mac. Taipo does not automatically send keystrokes or typed text to any server.</li>
               <li>On iOS, everyday typing and on-device AI sentence conversion work completely without enabling <strong>Allow Full Access</strong>.</li>
-              <li>When the operating system reports a password or Secure Input field, Taipo automatically disables AI conversion, grip calibration, and choice learning so credentials are never processed or recorded.</li>
+              <li>When the operating system reports a password or Secure Input field, Taipo automatically disables AI conversion, grip calibration, and choice learning so passwords are not sent to the AI model and are not recorded.</li>
             </ul>
           </section>
 
           <section class="privacy-section">
             <h2>2. Zero Voice Upload &amp; RAM-Only Audio</h2>
             <ul>
-              <li>Offline voice dictation is optional. On iOS, <strong>Allow Full Access</strong> and microphone permission are used solely to exchange recognition results locally between the keyboard extension and the containing Taipo app via the on-device App Group container.</li>
+              <li>Offline voice dictation is optional. On iOS, <strong>Allow Full Access</strong> and microphone permission let Taipo record your voice and exchange recognition results locally between the keyboard extension and the containing Taipo app via the on-device App Group container.</li>
               <li>Recorded audio stays strictly in RAM while transcribing on-device, is never written to disk, and is never uploaded to any cloud server.</li>
-              <li>Stopping or canceling dictation immediately stops audio capture and deactivates the audio session. Taipo never listens in idle background standby.</li>
+              <li>On iOS, recognized text is stored temporarily on your device for the keyboard to read, and is deleted when it is inserted. A result that is not inserted is deleted the next time the keyboard checks after 10 minutes.</li>
+              <li>Cross-app voice standby (iOS, on by default): after you press the voice key and start recording, the microphone stays on so you can keep dictating in other apps without returning to Taipo. Stop or Cancel ends only that recording and does not turn the microphone off. Audio received during standby is discarded immediately; it is not saved or transcribed. Standby ends after two minutes without another recording, counted once recording and recognition have finished, and lasts at most 10 minutes from when it started.</li>
+              <li>You can tap “結束語音待命” (End voice standby) in the Taipo app at any time, or turn off “跨 App 語音待命” (Cross-app voice standby; “跨 App 免跳轉語音待命” in version 1.0) in the voice settings, and the microphone turns off. With this setting off, the microphone turns off immediately each time you stop or cancel a recording.</li>
+              <li>Taipo for macOS has no voice standby. The microphone turns off after you stop or cancel a recording.</li>
             </ul>
           </section>
 
           <section class="privacy-section">
             <h2>3. Local-Only Personal Dictionary &amp; Grip Calibration</h2>
             <ul>
-              <li>Your preferred word choices (macOS) and numeric thumb-offset calibration statistics (iOS; relative coordinates only, zero text) remain strictly on your device.</li>
-              <li>You can turn off learning or grip adaptation, or wipe all stored local data, at any time in Taipo Settings.</li>
-              <li>Optional iOS Developer / Experimental diagnostics (off by default) run locally only, never log keystrokes from the system keyboard, and never leave your device unless you explicitly export them.</li>
+              <li>Your preferred word choices and their keys (macOS), thumb-grip numbers such as offsets and counts (iOS; no text), and recently used emoji (iOS 1.1 and later) are stored on your device. Taipo does not upload them. If you have iCloud or Time Machine backup turned on, this data may be included in your own backups.</li>
+              <li>You can turn off learning or grip adaptation at any time in Taipo Settings. Each kind of local data is cleared separately:
+                <ul>
+                  <li>Word choices (macOS): under “個人常用詞” (Personal words), click “清除自動記住的詞…” (Clear learned words). To also remove words you added yourself, click “全部重置…” (Reset all).</li>
+                  <li>Grip numbers (iOS): tap “重設個人握姿” (Reset personal grip). In version 1.1 it is on the “手滑修正” (Slip correction) page.</li>
+                  <li>Touch test (iOS 1.1 and later): tap “清除結果” (Clear results) or close the test page. iOS cleans up the temporary file created when you preview a report.</li>
+                  <li>Typing trace (macOS): delete the <code>~/Library/Application Support/Taipo/traces/</code> folder.</li>
+                  <li>Memory samples (iOS): under “記憶體取樣紀錄” (Memory samples), tap “清除紀錄” (Clear records).</li>
+                  <li>Recently used emoji (iOS): there is no clear button yet. They are deleted when you remove the Taipo app.</li>
+                </ul>
+              </li>
+              <li>Touch test (iOS 1.1 and later): only after you tap “開始錄製” (Start recording) in the Taipo app, and only while the test page is open, the Taipo keyboard records which Zhuyin and English letter keys you press, where you touch them, and when. These records may reveal what you typed during the test, so please do not enter anything private. Password fields are never recorded. A report you send or export also includes the sentence to type, any typing habit and note you entered, and details such as your grip, device model, and app version. This data stays on your device and leaves it only when you send or export it yourself. In version 1.0, the touch tests are under Developer / Experimental and record only what you do in the app’s test area, not from the system keyboard.</li>
+              <li>Typing trace (macOS): records only after you turn on Developer / Experimental and then the typing trace (both off by default). It stores key positions, times, candidates, and committed text, so every word you typed can be reconstructed. Password fields and voice are not recorded. The files stay on your Mac; Taipo never uploads them and does not delete them automatically.</li>
+              <li>Memory sampling (iOS): records only after you turn on “開發者／實驗功能” (Developer / Experimental, off by default). It stores numbers such as memory use, times, and event codes, never typed text or keys. The records stay on your device and leave it only when you copy the report and paste it elsewhere yourself.</li>
             </ul>
           </section>
 
@@ -278,10 +306,10 @@
             <h2>4. Zero Third-Party Tracking SDKs &amp; When Network Is Used</h2>
             <ul>
               <li>Neither the Taipo iOS app nor the Taipo macOS app contains any third-party advertising SDK, analytics SDK, crash-reporting SDK, or cross-app tracker (<code>NSPrivacyTracking = false</code>).</li>
-              <li>The apps access the network only when you explicitly request:
+              <li>Taipo for iOS goes online only when you download the voice model. Taipo for macOS also checks for updates. In detail:
                 <ul>
                   <li>Downloading the optional on-device offline voice model (open-source Apache-2.0 weights hosted on Hugging Face; once downloaded, dictation works 100% offline).</li>
-                  <li>Clicking “Check for updates” in the macOS Settings app.</li>
+                  <li>While the Taipo app is open on your Mac, it checks for updates once a day by default by reading the update list from <code>taipo.dev</code>. You can also click “檢查更新” (Check for updates) yourself. To stop automatic checks, turn off “自動檢查更新” (Check for updates automatically) in the Taipo app. If you choose to update, the app downloads the new version from GitHub.</li>
                 </ul>
               </li>
               <li>Taipo’s client source code is open source under the Apache License 2.0 on <a href="https://github.com/unknowntpo/taipo" target="_blank" rel="noopener noreferrer">GitHub</a> so anyone can independently audit its network and privacy behavior.</li>
