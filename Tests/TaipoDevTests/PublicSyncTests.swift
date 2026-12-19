@@ -16,8 +16,23 @@ let fixtureCorpus = fixtureSentences.enumerated().map { "f\($0.offset + 1)\t\($0
 let fixturePatterns = "someone@example.com\n"
 /// Made-up private phrase list (Behavior 5, rule 8).
 let fixturePhrases = "# made up\nQuorvex Lattice Set\n"
-/// The three entries every exclude list must keep (Behavior 3).
-let requiredExcludes = "private/\n.public-exclude\n.github/workflows/public-sync.yml\n"
+/// The entries every exclude list must keep (Behavior 3), under a made-up rule ID (Behavior 19).
+let requiredEntries = ["private/", ".public-exclude", ".github/workflows/public-sync.yml", "docs/", "AGENTS.md"]
+let requiredExcludes = "# PRV-01 made up\n" + requiredEntries.map { "\($0)\n" }.joined()
+/// The public entries of the fixtures: the sync refuses a path that the list does not classify (Behavior 19).
+let fixturePublic = "# PUB-01 made up\n" + ["README.md", "CONTRIBUTING.md", "A.md", "B.md", "CustomerName.md", "data.txt", "private.md", "#notes.md",
+                                            ".gitignore", ".gitattributes", "guide/", "Sources/", "site/", "notes/sub/", "notes/a.tmpx"]
+    .map { "!\($0)\n" }.joined()
+
+/// An exclude list that names the top-level file or folder of each path as public, and `links` as the allowed symlinks.
+func exclusions(public paths: [String], links: [String: String] = [:]) -> String {
+    let entries = Set(paths.map { path -> String in
+        guard let slash = path.firstIndex(of: "/"), !path.hasPrefix(".github/") else { return path }
+        return String(path[...slash])
+    }).subtracting(requiredEntries)
+    return requiredExcludes + "# PUB-01 made up\n" + entries.sorted().map { "!\($0)\n" }.joined()
+        + links.sorted { $0.key < $1.key }.map { "!\($0.key) -> \($0.value)\n" }.joined()
+}
 let fakeSyncedFrom = String(repeating: "0123456789abcdef", count: 3).prefix(40)
 
 struct Run {
@@ -100,7 +115,7 @@ struct Fixture {
     let p0: String
 
     static let baseFiles: [String: String] = [
-        ".public-exclude": "# fixture\n" + requiredExcludes,
+        ".public-exclude": "# fixture\n" + requiredExcludes + fixturePublic,
         "private/asr-eval/sentences.tsv": fixtureCorpus,
         "private/leak-patterns.txt": fixturePatterns,
         "private/leak-phrases.txt": fixturePhrases,
@@ -191,7 +206,7 @@ func exists(_ dir: URL, _ path: String) -> Bool { FileManager.default.fileExists
 
 /// Runs the gate directly on a tree directory built from `files` (or `data` for binary files).
 func gate(_ files: [String: String], data: [String: Data] = [:], links: [String: String] = [:], meta: String? = nil,
-          exclude: String = requiredExcludes,
+          exclude: String? = nil,
           corpus: String = fixtureCorpus, patterns: String = fixturePatterns, phrases: String = fixturePhrases) throws -> Run {
     let dir = try tempDir()
     let tree = dir.appendingPathComponent("tree")
@@ -207,7 +222,8 @@ func gate(_ files: [String: String], data: [String: Data] = [:], links: [String:
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try FileManager.default.createSymbolicLink(atPath: url.path, withDestinationPath: target)
     }
-    try write(dir, ["exclude": exclude, "corpus.tsv": corpus, "patterns.txt": patterns, "phrases.txt": phrases])
+    let list = exclude ?? exclusions(public: Array(files.keys) + data.keys + links.keys, links: links)
+    try write(dir, ["exclude": list, "corpus.tsv": corpus, "patterns.txt": patterns, "phrases.txt": phrases])
     var args = ["-I", gateScript, "--tree", tree.path, "--exclude", dir.appendingPathComponent("exclude").path,
                 "--corpus", dir.appendingPathComponent("corpus.tsv").path, "--patterns", dir.appendingPathComponent("patterns.txt").path,
                 "--phrases", dir.appendingPathComponent("phrases.txt").path]
@@ -225,16 +241,16 @@ func meta(author: String = noreply, committer: String = noreply,
 
 // MARK: Behavior
 
-@Test("G1: the generated tree drops excluded paths and keeps the rest (dir/ and * glob boundaries)")
+@Test("G1: the generated tree drops excluded paths and keeps the rest (a folder and an exact file name)")
 func g1Exclusion() throws {
     var files = Fixture.baseFiles
-    files[".public-exclude"] = requiredExcludes + "notes/*.tmp\n"
+    files[".public-exclude"] = requiredExcludes + "notes/a.tmp\n" + fixturePublic
     files["private/a.tsv"] = "a\tb\n"
-    files["docs/x.md"] = "x\n"
+    files["guide/x.md"] = "x\n"
     files["private.md"] = "not the private directory\n"
     files["notes/a.tmp"] = "scratch\n"
-    files["notes/sub/b.tmp"] = "* does not cross /\n"
-    files["notes/a.tmpx"] = "not *.tmp\n"
+    files["notes/sub/b.tmp"] = "another folder\n"
+    files["notes/a.tmpx"] = "a longer name\n"
     let f = try Fixture(files: files)
     let r = try f.sync(dryRun: true)
     #expect(r.status == 0, "\(r.all)")
@@ -243,7 +259,7 @@ func g1Exclusion() throws {
     #expect(!exists(tree, "private"))
     #expect(!exists(tree, ".public-exclude"))
     #expect(!exists(tree, "notes/a.tmp"))
-    #expect(exists(tree, "docs/x.md"))      // positive control
+    #expect(exists(tree, "guide/x.md"))      // positive control
     #expect(exists(tree, "private.md"))     // dir/ matches the directory only
     #expect(exists(tree, "notes/sub/b.tmp"))
     #expect(exists(tree, "notes/a.tmpx"))
@@ -252,7 +268,7 @@ func g1Exclusion() throws {
 @Test("G2: --dry-run leaves both repos unchanged, keeps the generated tree and lists the changed files")
 func g2DryRun() throws {
     let f = try Fixture()
-    try f.commitPrivate(["docs/x.md": "x\n"], "Add docs (#12)")
+    try f.commitPrivate(["guide/x.md": "x\n"], "Add docs (#12)")
     let publicBefore = try f.publicState()
     let privateBefore = try git(f.priv, "for-each-ref", "--format=%(refname) %(objectname)")
     let r = try f.sync(dryRun: true)
@@ -260,14 +276,14 @@ func g2DryRun() throws {
     #expect(try f.publicState() == publicBefore)
     #expect(try git(f.priv, "for-each-ref", "--format=%(refname) %(objectname)") == privateBefore)
     let tree = try #require(treeDir(r))
-    #expect(exists(tree, "docs/x.md"))
-    #expect(r.out.contains("A\tdocs/x.md"))
+    #expect(exists(tree, "guide/x.md"))
+    #expect(r.out.contains("A\tguide/x.md"))
 }
 
 @Test("G3: a second sync with no new private commit makes no public commit and says already in sync")
 func g3Idempotent() throws {
     let f = try Fixture()
-    try f.commitPrivate(["docs/x.md": "x\n"], "Add docs")
+    try f.commitPrivate(["guide/x.md": "x\n"], "Add docs")
     let first = try f.sync()
     #expect(first.status == 0, "\(first.all)")
     let head = try f.publicHead()
@@ -280,9 +296,9 @@ func g3Idempotent() throws {
 @Test("G4: the sync commit sits on the old public head, by noreply, with the fixed message and Synced-From")
 func g4CommitShape() throws {
     let f = try Fixture()
-    try f.commitPrivate(["docs/x.md": "x\n"], "Add docs (#12)")
+    try f.commitPrivate(["guide/x.md": "x\n"], "Add docs (#12)")
     try run("git", ["-C", f.priv.path, "checkout", "-q", "-b", "topic"])
-    try f.commitPrivate(["docs/y.md": "y\n"], "Spec 099: y")
+    try f.commitPrivate(["guide/y.md": "y\n"], "Spec 099: y")
     try run("git", ["-C", f.priv.path, "checkout", "-q", "main"])
     _ = try git(f.priv, "merge", "-q", "--no-ff", "topic", "-m", "Merge pull request #13 from someone/topic\n\nSpec 099: add y for #7")
     let privateHead = try git(f.priv, "rev-parse", "HEAD")
@@ -295,42 +311,62 @@ func g4CommitShape() throws {
     #expect(message.range(of: #"#[0-9]"#, options: .regularExpression) == nil)
 }
 
+@Test("G52: no public file links to a file that is not public")
+func g52PublicLinks() throws {
+    let suite = try pythonSuite("test_public_docs.py")
+    #expect(suite.status == 0, "\(suite.all)")
+}
+
+@Test("G55: each rule of the public boundary passes on good repositories and fails when it is broken; the sync stops at an unclassified path")
+func g55PublicBoundary() throws {
+    let suite = try pythonSuite("test_public_rules.py")
+    #expect(suite.status == 0, "\(suite.all)")
+}
+
+@Test("G54: checks that read docs/ say why they skip in a public checkout and fail in a private one")
+func g54DocsChecks() throws {
+    for (file, testClass) in [("test_check_release_consistency.py", "PrivatePhraseListTests"), ("test_ci_matrix.py", "SpecListSizeTests")] {
+        let suite = try pythonSuite(file, testClass)
+        #expect(suite.status == 0, "\(testClass): \(suite.all)")
+    }
+}
+
 // MARK: Failure and retry
 
 @Test("G8: a full private sentence (other spacing and case) fails as path:line private-sentence without printing it")
 func g8FullSentence() throws {
     let f = try Fixture()
-    try f.commitPrivate(["docs/s.md": "intro\n企鵝在zorbletonia   圖書館借了三本 COOKBOOK!\n"], "Add s")
+    try f.commitPrivate(["guide/s.md": "intro\n企鵝在zorbletonia   圖書館借了三本 COOKBOOK!\n"], "Add s")
     let r = try f.sync(dryRun: true)
     #expect(r.status != 0)
-    #expect(r.out.contains(finding("docs/s.md", "2 private-sentence")), "\(r.all)")
+    #expect(r.out.contains(finding("guide/s.md", "2 private-sentence")), "\(r.all)")
     for leak in ["Zorbletonia", "zorbletonia", "企鵝", "圖書館", "cookbook"] { #expect(!r.all.contains(leak)) }
     #expect(try f.publicHead() == f.p0)
 
     let control = try Fixture()
-    try control.commitPrivate(["docs/s.md": "intro\n長頸鹿在 Quibbleton 公園跳了兩小時 tango\n"], "Add s")
+    try control.commitPrivate(["guide/s.md": "intro\n長頸鹿在 Quibbleton 公園跳了兩小時 tango\n"], "Add s")
     let ok = try control.sync(dryRun: true)
     #expect(ok.status == 0, "\(ok.all)")
 }
 
 @Test("G9: a 10-character fragment with 2 non-ASCII characters fails; 9 characters, 1 non-ASCII or ASCII-only pass")
 func g9Fragment() throws {
-    let hit = try gate(["docs/f.md": "note: 鵝在zorbleto\n"])
+    let hit = try gate(["guide/f.md": "note: 鵝在zorbleto\n"])
     #expect(hit.status != 0)
-    #expect(hit.out.contains(finding("docs/f.md", "1 private-fragment")), "\(hit.all)")
+    #expect(hit.out.contains(finding("guide/f.md", "1 private-fragment")), "\(hit.all)")
     #expect(!hit.all.contains("zorbleto"))
     for line in ["note: 圖書館借了三本co", "note: 在zorbleton", "note: zorbletoni"] {
-        let r = try gate(["docs/f.md": line + "\n"])
+        let r = try gate(["guide/f.md": line + "\n"])
         #expect(r.status == 0, "\(line.count) chars: \(r.all)")
     }
 }
 
 @Test("G10: the gate fails a tree that still has an excluded path, independently of the generator")
 func g10ExcludedPath() throws {
-    let r = try gate(["private/x": "anything\n", "docs/ok.md": "ok\n"])
+    let r = try gate(["private/x": "anything\n", "guide/ok.md": "ok\n"])
     #expect(r.status != 0)
     #expect(r.out.contains(finding("private/x", "0 excluded-path")), "\(r.all)")
-    #expect(try gate(["docs/ok.md": "ok\n"]).status == 0)
+    #expect(try gate(["guide/ok.md": "ok\n"]).status == 0)
 }
 
 @Test("G11: audio and weight files fail by extension, header or size; a 5 MB text file passes")
@@ -356,20 +392,20 @@ func g11Media() throws {
 @Test("G12: an absolute home path fails; ~/Library/Application Support/Taipo passes")
 func g12HomePath() throws {
     let home = "/Us" + "ers/" + "alice/Projects/taipo"
-    let r = try gate(["docs/p.md": "a\nsee \(home)\n"])
+    let r = try gate(["guide/p.md": "a\nsee \(home)\n"])
     #expect(r.status != 0)
-    #expect(r.out.contains(finding("docs/p.md", "2 home-path")), "\(r.all)")
+    #expect(r.out.contains(finding("guide/p.md", "2 home-path")), "\(r.all)")
     #expect(!r.all.contains("alice"))
-    #expect(try gate(["docs/p.md": "see ~/Library/Application Support/Taipo\n"]).status == 0)
+    #expect(try gate(["guide/p.md": "see ~/Library/Application Support/Taipo\n"]).status == 0)
 }
 
 @Test("G13: a string listed in leak-patterns.txt fails; an unlisted email passes")
 func g13Identity() throws {
-    let r = try gate(["docs/m.md": "contact Someone@Example.com\n"])
+    let r = try gate(["guide/m.md": "contact Someone@Example.com\n"])
     #expect(r.status != 0)
-    #expect(r.out.contains(finding("docs/m.md", "1 private-identity")), "\(r.all)")
+    #expect(r.out.contains(finding("guide/m.md", "1 private-identity")), "\(r.all)")
     #expect(!r.all.lowercased().contains("someone@"))
-    #expect(try gate(["docs/m.md": "contact other@example.com\n"]).status == 0)
+    #expect(try gate(["guide/m.md": "contact other@example.com\n"]).status == 0)
 }
 
 @Test("G14: each key format fails; one character shorter passes")
@@ -386,26 +422,26 @@ func g14Keys() throws {
         ("xo" + "xb-" + x(10), "xo" + "xb-" + x(9)),
     ]
     for (bad, short) in keys {
-        let r = try gate(["docs/k.md": "key = \(bad)\n"])
+        let r = try gate(["guide/k.md": "key = \(bad)\n"])
         #expect(r.status != 0, "\(bad.prefix(4))")
-        #expect(r.out.contains(finding("docs/k.md", "1 secret")), "\(bad.prefix(4)): \(r.all)")
+        #expect(r.out.contains(finding("guide/k.md", "1 secret")), "\(bad.prefix(4)): \(r.all)")
         #expect(!r.all.contains(bad))
-        let ok = try gate(["docs/k.md": "key = \(short)\n"])
+        let ok = try gate(["guide/k.md": "key = \(short)\n"])
         #expect(ok.status == 0, "\(short.prefix(4)) short: \(ok.all)")
     }
-    #expect(try gate(["docs/k.md": "a desk-organizer-with-long-name\n"]).status == 0)
+    #expect(try gate(["guide/k.md": "a desk-organizer-with-long-name\n"]).status == 0)
 }
 
 @Test("G15: commit author or committer other than noreply fails; a private sentence in the message fails")
 func g15CommitMeta() throws {
-    #expect(try gate(["docs/ok.md": "ok\n"], meta: meta()).status == 0)
-    let author = try gate(["docs/ok.md": "ok\n"], meta: meta(author: "someone@example.org"))
+    #expect(try gate(["guide/ok.md": "ok\n"], meta: meta()).status == 0)
+    let author = try gate(["guide/ok.md": "ok\n"], meta: meta(author: "someone@example.org"))
     #expect(author.status != 0)
     #expect(author.out.contains("commit:0 author"), "\(author.all)")
-    let committer = try gate(["docs/ok.md": "ok\n"], meta: meta(committer: "someone@example.org"))
+    let committer = try gate(["guide/ok.md": "ok\n"], meta: meta(committer: "someone@example.org"))
     #expect(committer.status != 0)
     #expect(committer.out.contains("commit:0 committer"), "\(committer.all)")
-    let message = try gate(["docs/ok.md": "ok\n"], meta: meta(message: "Sync from private main\n\n- 河馬喜歡在月亮上烤 marshmallow\n"))
+    let message = try gate(["guide/ok.md": "ok\n"], meta: meta(message: "Sync from private main\n\n- 河馬喜歡在月亮上烤 marshmallow\n"))
     #expect(message.status != 0)
     #expect(message.out.contains("commit:3 private-sentence"), "\(message.all)")
     #expect(!message.all.contains("河馬"))
@@ -426,7 +462,7 @@ func g16FailClosed() throws {
         ("phrase list of comments", try Fixture(files: comments)),
     ]
     for (name, f) in fixtures {
-        try f.commitPrivate(["docs/x.md": "x\n"], "Add docs")
+        try f.commitPrivate(["guide/x.md": "x\n"], "Add docs")
         let before = try f.publicState()
         let r = try f.sync()
         #expect(r.status != 0, "\(name)")
@@ -445,7 +481,7 @@ func g17ForeignCommit() throws {
     #expect(blocked.all.contains(foreign), "\(blocked.all)")
     #expect(try f.publicState() == before)
 
-    try f.commitPrivate(["CONTRIBUTING.md": "be nice\n", "docs/x.md": "x\n"], "Add contributing guide\n\nPorted-From: unknowntpo/taipo@\(foreign)")
+    try f.commitPrivate(["CONTRIBUTING.md": "be nice\n", "guide/x.md": "x\n"], "Add contributing guide\n\nPorted-From: unknowntpo/taipo@\(foreign)")
     let r = try f.sync()
     #expect(r.status == 0, "\(r.all)")
     #expect(try git(f.pub, "log", "-1", "--format=%P", "main") == foreign)
@@ -454,7 +490,7 @@ func g17ForeignCommit() throws {
 @Test("G18: when public main moves during a sync the push is rejected without force; a rerun succeeds")
 func g18Race() throws {
     let f = try Fixture()
-    try f.commitPrivate(["docs/x.md": "x\n"], "Add docs")
+    try f.commitPrivate(["guide/x.md": "x\n"], "Add docs")
     let root = try git(f.priv, "rev-list", "--max-parents=0", "HEAD")
     let racer = f.dir.appendingPathComponent("racer")
     try run("git", ["clone", "-q", f.pub.path, racer.path])
@@ -476,13 +512,17 @@ func g18Race() throws {
 @Test("G19: the gate passes this repository's own generated public tree")
 func g19OwnTree() throws {
     var args = [syncScript, "--repo", repoRoot.path, "--dry-run", "--source", "worktree"]
-    // The public copy has no private/ and no .public-exclude: scan it with made-up inputs instead.
+    // The public copy has no private/ and no .public-exclude: scan it with made-up inputs and a list of its own files instead.
     if !exists(repoRoot, ".public-exclude") {
         let dir = try tempDir()
         // Built at run time: the fixture sentences above appear in this file, so they would match it.
         let token = UUID().uuidString
         let corpus = "g1\t企鵝 \(token) 圖書館\n", patterns = "\(token.lowercased())@example.invalid\n"
-        try write(dir, ["exclude": requiredExcludes, "corpus.tsv": corpus, "patterns.txt": patterns,
+        let files = try git(repoRoot, "ls-files", "-co", "--exclude-standard", "-z").split(separator: "\0").map(String.init)
+        let links = Dictionary(uniqueKeysWithValues: files.compactMap { path in
+            (try? FileManager.default.destinationOfSymbolicLink(atPath: repoRoot.appendingPathComponent(path).path)).map { (path, $0) }
+        })
+        try write(dir, ["exclude": exclusions(public: files, links: links), "corpus.tsv": corpus, "patterns.txt": patterns,
                         "phrases.txt": "phrase \(token)\n"])
         args += ["--exclude-file", dir.appendingPathComponent("exclude").path,
                  "--corpus", dir.appendingPathComponent("corpus.tsv").path,
@@ -499,31 +539,31 @@ func g19OwnTree() throws {
 @Test("G1: a comment line in .public-exclude is ignored even when it names a real path")
 func g1CommentLine() throws {
     var files = Fixture.baseFiles
-    files[".public-exclude"] = "#notes.md\n  # docs/\n" + requiredExcludes
+    files[".public-exclude"] = "#notes.md\n# guide/\n" + requiredExcludes + fixturePublic
     files["#notes.md"] = "kept\n"
-    files["docs/x.md"] = "kept\n"
+    files["guide/x.md"] = "kept\n"
     let f = try Fixture(files: files)
     let r = try f.sync(dryRun: true)
     #expect(r.status == 0, "\(r.all)")
     let tree = try #require(treeDir(r))
     #expect(exists(tree, "#notes.md"))
-    #expect(exists(tree, "docs/x.md"))
+    #expect(exists(tree, "guide/x.md"))
     #expect(!exists(tree, "private"))   // positive control: the real patterns still apply
-    let g = try gate(["#notes.md": "kept\n", "docs/x.md": "kept\n"], exclude: "#notes.md\n  # docs/\n" + requiredExcludes)
+    let g = try gate(["#notes.md": "kept\n", "guide/x.md": "kept\n"], exclude: "#notes.md\n# guide/\n" + exclusions(public: ["#notes.md", "guide/x.md"]))
     #expect(g.status == 0, "\(g.all)")
 }
 
 @Test("G1: dir/ is anchored at the repo root; a nested directory with the same name is kept")
 func g1AnchoredDir() throws {
     var files = Fixture.baseFiles
-    files["docs/private/x.md"] = "kept\n"
+    files["guide/private/x.md"] = "kept\n"
     let f = try Fixture(files: files)
     let r = try f.sync(dryRun: true)
     #expect(r.status == 0, "\(r.all)")
     let tree = try #require(treeDir(r))
-    #expect(exists(tree, "docs/private/x.md"))
+    #expect(exists(tree, "guide/private/x.md"))
     #expect(!exists(tree, "private"))
-    let g = try gate(["docs/private/x.md": "kept\n"])
+    let g = try gate(["guide/private/x.md": "kept\n"])
     #expect(g.status == 0, "\(g.all)")
     let hit = try gate(["private/x.md": "x\n"])
     #expect(hit.out.contains(finding("private/x.md", "0 excluded-path")), "\(hit.all)")
@@ -532,10 +572,10 @@ func g1AnchoredDir() throws {
 @Test("G9: a fragment that is the last window of the line and of the sentence fails")
 func g9LastWindow() throws {
     // "三本cookbook" is the last 10-character window of fixture sentence 1 and ends the line.
-    let r = try gate(["docs/f.md": "note: 三本cookbook\n"])
+    let r = try gate(["guide/f.md": "note: 三本cookbook\n"])
     #expect(r.status != 0)
-    #expect(r.out.contains(finding("docs/f.md", "1 private-fragment")), "\(r.all)")
-    #expect(try gate(["docs/f.md": "note: 本cookbook\n"]).status == 0)   // 9 characters
+    #expect(r.out.contains(finding("guide/f.md", "1 private-fragment")), "\(r.all)")
+    #expect(try gate(["guide/f.md": "note: 本cookbook\n"]).status == 0)   // 9 characters
 }
 
 @Test("G11: an ftyp header fails; a file inside a directory with a media extension fails")
@@ -552,10 +592,10 @@ func g11FtypAndPackage() throws {
 func g14AkiaBoundary() throws {
     let tail = "AK" + "IA" + String(repeating: "X", count: 16)
     for prefix in ["X", "x", "7"] {
-        let r = try gate(["docs/k.md": "id \(prefix)\(tail)\n"])
+        let r = try gate(["guide/k.md": "id \(prefix)\(tail)\n"])
         #expect(r.status == 0, "\(prefix): \(r.all)")
     }
-    #expect(try gate(["docs/k.md": "id=\(tail)\n"]).status != 0)   // positive control
+    #expect(try gate(["guide/k.md": "id=\(tail)\n"]).status != 0)   // positive control
 }
 
 /// A finding whose path was redacted: `redacted-<12 hex>:<line> <rule>`.
@@ -567,15 +607,15 @@ func redacted(_ r: Run, _ suffix: String) -> String? {
 
 @Test("G22: a private sentence, home path or key in a file path fails as a redacted path; the path is never printed")
 func g22PathNames() throws {
-    let sentencePath = "docs/企鵝在 Zorbletonia 圖書館借了三本 cookbook.md"
+    let sentencePath = "guide/企鵝在 Zorbletonia 圖書館借了三本 cookbook.md"
     let home = "/Us" + "ers/" + "alice/"
     let key = "gh" + "p_" + String(repeating: "x", count: 36)
     let cases: [(String, String)] = [
         (sentencePath, "private-sentence"),
-        ("docs/n" + "鵝在zorbleto.md", "private-fragment"),
-        ("docs" + home + "notes.md", "home-path"),
-        ("docs/someone@example.com.md", "private-identity"),
-        ("docs/\(key).md", "secret"),
+        ("guide/n" + "鵝在zorbleto.md", "private-fragment"),
+        ("guide" + home + "notes.md", "home-path"),
+        ("guide/someone@example.com.md", "private-identity"),
+        ("guide/\(key).md", "secret"),
     ]
     for (path, rule) in cases {
         let r = try gate([path: "intro\nsee \(home)x\n"])
@@ -600,7 +640,7 @@ func g22PathNames() throws {
     #expect(s.status != 0)
     #expect(redacted(s, "0 private-sentence") != nil, "\(s.all)")
     #expect(!s.all.contains("Zorbletonia"))
-    #expect(try gate(["docs/plain-name.md": "ok\n"]).status == 0)   // positive control
+    #expect(try gate(["guide/plain-name.md": "ok\n"]).status == 0)   // positive control
 }
 
 @Test("G23: a private sentence in UTF-16 (with or without BOM) or Big5 fails")
@@ -615,29 +655,28 @@ func g23Encodings() throws {
         ("big5", try #require(line.data(using: big5))),
     ]
     for (name, bytes) in cases {
-        let r = try gate([:], data: ["docs/\(name).txt": bytes])
+        let r = try gate([:], data: ["guide/\(name).txt": bytes])
         #expect(r.status != 0, "\(name)")
-        #expect(r.out.contains(finding("docs/\(name).txt", "2 private-sentence")), "\(name): \(r.all)")
+        #expect(r.out.contains(finding("guide/\(name).txt", "2 private-sentence")), "\(name): \(r.all)")
         #expect(!r.all.contains("河馬"))
     }
     let control = try #require("intro\n長頸鹿在 Quibbleton 公園跳了兩小時 tango\n".data(using: big5))
-    #expect(try gate([:], data: ["docs/ok.txt": control]).status == 0)
+    #expect(try gate([:], data: ["guide/ok.txt": control]).status == 0)
     let key = "AK" + "IA" + String(repeating: "X", count: 16)
     let utf16Key = try #require("id=\(key)\n".data(using: .utf16LittleEndian))
-    #expect(try gate([:], data: ["docs/k.txt": utf16Key]).out.contains(finding("docs/k.txt", "1 secret")))
+    #expect(try gate([:], data: ["guide/k.txt": utf16Key]).out.contains(finding("guide/k.txt", "1 secret")))
 }
 
-@Test("G24: a symlink pointing outside the tree fails; an in-tree symlink passes and its target text is scanned")
+@Test("G24: only a symlink that the list names with exactly this target passes; the target text is scanned")
 func g24Symlinks() throws {
-    let outside = try gate(["docs/a.md": "a\n"], links: ["docs/up": "../../outside.txt", "docs/abs": "/etc/hosts"])
-    #expect(outside.out.contains(finding("docs/up", "0 symlink")), "\(outside.all)")
-    #expect(outside.out.contains(finding("docs/abs", "0 symlink")), "\(outside.all)")
-    let dirLink = try gate(["docs/a.md": "a\n"], links: ["docs/dir": "/tmp"])
-    #expect(dirLink.out.contains(finding("docs/dir", "0 symlink")), "\(dirLink.all)")
-    let inside = try gate(["docs/a.md": "a\n"], links: ["docs/b.md": "a.md", "c": "docs"])
-    #expect(inside.status == 0, "\(inside.all)")
-    let leaky = try gate(["docs/a.md": "a\n"], links: ["docs/l": "企鵝在zorbletonia圖書館借了三本cookbook"])
-    #expect(leaky.out.contains(finding("docs/l", "1 private-sentence")), "\(leaky.all)")
+    let tree = ["guide/a.md": "a\n"]
+    let allowed = try gate(tree, links: ["guide/b.md": "a.md", "c": "guide"])   // the default list allows `links`
+    #expect(allowed.status == 0, "\(allowed.all)")
+    let links = ["guide/b.md": "a.md", "guide/up": "../../outside.txt", "guide/abs": "/etc/hosts", "guide/dir": "/tmp", "c": "guide"]
+    let refused = try gate(tree, links: links, exclude: exclusions(public: ["guide/a.md", "c"], links: ["guide/b.md": "./a.md"]))
+    for path in links.keys { #expect(refused.out.contains(finding(path, "0 symlink")), "\(path): \(refused.all)") }
+    let leaky = try gate(tree, links: ["guide/l": "企鵝在zorbletonia圖書館借了三本cookbook"])
+    #expect(leaky.out.contains(finding("guide/l", "1 private-sentence")), "\(leaky.all)")
     #expect(!leaky.all.contains("zorbletonia"))
 }
 
@@ -645,25 +684,25 @@ func g24Symlinks() throws {
 func g25WorktreeSource() throws {
     let f = try Fixture()
     try f.commitPrivate([".gitignore": "build/\n"], "Ignore build")
-    try write(f.priv, ["docs/new.md": "untracked\n", "build/out.txt": "ignored\n"])
+    try write(f.priv, ["guide/new.md": "untracked\n", "build/out.txt": "ignored\n"])
     let r = try run("bash", [syncScript, "--repo", f.priv.path, "--dry-run", "--source", "worktree"], env: ["TAIPO_PYTHON": python])
     #expect(r.status == 0, "\(r.all)")
     let tree = try #require(treeDir(r))
-    #expect(exists(tree, "docs/new.md"))
+    #expect(exists(tree, "guide/new.md"))
     #expect(!exists(tree, "build/out.txt"))
     #expect(exists(tree, "README.md"))
-    #expect(try git(f.priv, "status", "--porcelain", "--untracked-files=all").contains("?? docs/new.md"))   // the real index is untouched
+    #expect(try git(f.priv, "status", "--porcelain", "--untracked-files=all").contains("?? guide/new.md"))   // the real index is untouched
 }
 
 @Test("G21: a dry run writes the changed files and the gate counts to the job summary, without file content")
 func g21DryRunSummary() throws {
     let f = try Fixture()
-    try f.commitPrivate(["docs/x.md": "quietly unique body text\n"], "Add docs")
+    try f.commitPrivate(["guide/x.md": "quietly unique body text\n"], "Add docs")
     let summaryFile = f.dir.appendingPathComponent("summary.md")
     let r = try f.sync(dryRun: true, env: ["GITHUB_STEP_SUMMARY": summaryFile.path])
     #expect(r.status == 0, "\(r.all)")
     let text = (try? String(contentsOf: summaryFile, encoding: .utf8)) ?? ""
-    #expect(text.contains("docs/x.md"), "\(text)")
+    #expect(text.contains("guide/x.md"), "\(text)")
     #expect(text.contains("| private-sentence | 0 |"), "\(text)")
     #expect(text.lowercased().contains("dry run"), "\(text)")
     #expect(!text.contains("quietly unique body text"))
@@ -688,16 +727,16 @@ func pythonSuite(_ file: String, _ testClass: String? = nil) throws -> Run {
 
 @Test("G26: the sync and the gate fail closed when .public-exclude drops a required entry")
 func g26RequiredExcludes() throws {
-    for entry in ["private/", ".public-exclude", ".github/workflows/public-sync.yml"] {
+    for entry in requiredEntries {
         var files = Fixture.baseFiles
-        files[".public-exclude"] = requiredExcludes.split(separator: "\n").filter { $0 != entry }.joined(separator: "\n") + "\n"
+        files[".public-exclude"] = requiredExcludes.split(separator: "\n").filter { $0 != entry }.joined(separator: "\n") + "\n" + fixturePublic
         let f = try Fixture(files: files)
-        try f.commitPrivate(["docs/x.md": "x\n"], "Add docs")
+        try f.commitPrivate(["guide/x.md": "x\n"], "Add docs")
         let before = try f.publicState()
         for dryRun in [true, false] {
             let r = try f.sync(dryRun: dryRun)
             #expect(r.status != 0, "\(entry)")
-            #expect(r.err.contains("lacks the required entry \(entry)"), "\(entry): \(r.all)")
+            #expect(r.out.contains("PB1 FAIL (1)") && r.err.contains("fail closed"), "\(entry): \(r.all)")
         }
         #expect(try f.publicState() == before, "\(entry)")
     }
@@ -708,7 +747,7 @@ func g26RequiredExcludes() throws {
 @Test("G27: a real sync refuses overrides, the pre-push hook, worktree sources, other remotes or branches and commits off private main")
 func g27PushGuard() throws {
     let f = try Fixture()
-    try f.commitPrivate(["docs/x.md": "x\n"], "Add docs")
+    try f.commitPrivate(["guide/x.md": "x\n"], "Add docs")
     let before = try f.publicState()
     let dir = try tempDir()
     try write(dir, ["exclude": requiredExcludes])
@@ -734,7 +773,7 @@ func g27PushGuard() throws {
     #expect(worktree.status != 0 && worktree.err.contains("dry runs only"), "\(worktree.all)")
     // A commit that is not on private main (a topic branch) is never pushed.
     try run("git", ["-C", f.priv.path, "checkout", "-q", "-b", "topic"])
-    try f.commitPrivate(["docs/t.md": "t\n"], "Topic work")
+    try f.commitPrivate(["guide/t.md": "t\n"], "Topic work")
     let topic = try f.sync()
     #expect(topic.status != 0 && topic.err.contains("not on private main"), "\(topic.all)")
     #expect(try f.publicState() == before)
@@ -757,7 +796,7 @@ func g28ObjectCheck() throws {
     ]
     for (name, hook, message) in hooks {
         let f = try Fixture()
-        try f.commitPrivate(["docs/x.md": "x\n"], "Add docs")
+        try f.commitPrivate(["guide/x.md": "x\n"], "Add docs")
         let before = try f.publicState()
         let r = try f.sync(env: ["PUBLIC_SYNC_BEFORE_PUSH": hook])
         #expect(r.status != 0, "\(name)")
@@ -765,7 +804,7 @@ func g28ObjectCheck() throws {
         #expect(try f.publicState() == before, "\(name)")
     }
     let f = try Fixture()
-    try f.commitPrivate(["docs/x.md": "x\n"], "Add docs")
+    try f.commitPrivate(["guide/x.md": "x\n"], "Add docs")
     let ok = try f.sync(dryRun: true)
     #expect(ok.status == 0 && ok.out.contains("verified: commit "), "\(ok.all)")
 }
@@ -815,13 +854,13 @@ func g29SyncedFrom() throws {
     try c.commitPrivate(["CONTRIBUTING.md": "be nice\n"], "Add contributing guide\n\nPorted-From: unknowntpo/taipo@\(foreign.prefix(7))")
     let r3 = try c.sync(dryRun: true)
     #expect(r3.status != 0 && r3.err.contains(foreign), "\(r3.all)")
-    try c.commitPrivate(["docs/x.md": "x\n"], "Port again\n\nPorted-From: unknowntpo/taipo@\(foreign)")
+    try c.commitPrivate(["guide/x.md": "x\n"], "Port again\n\nPorted-From: unknowntpo/taipo@\(foreign)")
     let ok = try c.sync()
     #expect(ok.status == 0, "\(ok.all)")
     // Astra reproduction C: a commit with a full, ancestral Synced-From does not count as a sync unless it has the
     // fixed title and exactly the public tree of that private commit, so it cannot hide unported commits.
     let d = try Fixture()
-    try d.commitPrivate(["docs/x.md": "x\n"], "Add docs")
+    try d.commitPrivate(["guide/x.md": "x\n"], "Add docs")
     #expect(try d.sync().status == 0)
     let synced = try git(d.priv, "rev-parse", "HEAD")
     let unported = try d.commitPublic(["unported": "x\n"], "Unported change")
@@ -870,7 +909,7 @@ func g33FixedMessage() throws {
     let marker = "Zentrapod" + "Marker"
     let f = try Fixture()
     try f.commitPrivate(["private/notes.md": "n\n"], "Tune \(marker) weights")
-    try f.commitPrivate(["docs/x.md": "x\n"], "Add docs")
+    try f.commitPrivate(["guide/x.md": "x\n"], "Add docs")
     let privateHead = try git(f.priv, "rev-parse", "HEAD")
     let summaryFile = f.dir.appendingPathComponent("summary.md")
     let r = try f.sync(env: ["GITHUB_STEP_SUMMARY": summaryFile.path])
@@ -892,7 +931,7 @@ func g33FixedMessage() throws {
     _ = try git(g.priv, "add", "-A")
     try run("git", ["-C", g.priv.path, "commit", "-q", "-m", "Add B\n\nPorted-From: unknowntpo/taipo@\(p2)"],
             env: ["GIT_AUTHOR_NAME": "Bob", "GIT_AUTHOR_EMAIL": "bob@corp.example"])
-    try g.commitPrivate(["docs/x.md": "x\n"], "Add docs")
+    try g.commitPrivate(["guide/x.md": "x\n"], "Add docs")
     let s = try g.sync()
     #expect(s.status == 0, "\(s.all)")
     let credited = try git(g.pub, "log", "-1", "--format=%B", "main")

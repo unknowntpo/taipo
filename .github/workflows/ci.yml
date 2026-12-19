@@ -6,6 +6,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+env:
+  # Which repository this is (Spec 019 G54): docs/ is private, so a check that reads it may skip only in the public one.
+  TAIPO_REPOSITORY: ${{ github.repository == 'unknowntpo/taipo-private' && 'private' || 'public' }}
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -13,7 +16,8 @@ jobs:
   changes:
     # Skip the Swift suite only when every changed file is site, prose or linux/ (the Linux IME has its
     # own job below and no Swift). Anything else, or an unknown
-    # diff base, runs it (fail-safe). docs/specs/** runs it: traceability and the test plan read specs.
+    # diff base, runs it (fail-safe). docs/specs/** (private repo only) runs it: traceability and the test
+    # plan read specs.
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -117,6 +121,8 @@ jobs:
           python3 -I scripts/test_ci_matrix.py
           python3 -I scripts/test_k2t_snapshot_bench.py
           python3 -I scripts/test_prop_diff.py
+          python3 -I scripts/test_public_docs.py
+          python3 -I scripts/test_public_rules.py
       - name: Site script syntax
         run: node --check site/app.js
   core:
@@ -357,11 +363,15 @@ jobs:
     # Spec 019 (Behavior 13): a PR that would leak private data fails here, before merge.
     if: github.repository == 'unknowntpo/taipo-private'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20  # the mutation test takes about 4 minutes on 4 cores
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Public boundary rules (Behavior 19)
+        run: python3 -I scripts/public_rules.py check
       - name: Public sync dry run
         run: scripts/public-sync.sh --dry-run --public https://github.com/unknowntpo/taipo.git
+      - name: Mutation test of the public boundary rules
+        run: python3 -I scripts/mutate_public_rules.py

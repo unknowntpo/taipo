@@ -64,12 +64,19 @@ scripts/install-ime.sh
 ## 開發
 
 ```bash
-swift test
-swift run taipo-dev check-traceability
-swift run taipo-dev render-test-plan --check
+TAIPO_REPOSITORY=public swift test
 ```
 
-每個功能先寫 spec（`docs/specs/`），流程見 [docs/process/workflow.md](docs/process/workflow.md)。除錯 log：`/usr/bin/log stream --predicate 'subsystem == "com.unknowntpo.inputmethod.Taipo"'`。
+`TAIPO_REPOSITORY=public` 表示這是公開庫：讀規格文件的檢查會略過，並印出原因。
+
+- macOS 版與共用核心在 `Sources/`，iPhone 版在 `iOS/`。Linux 版的編譯與測試見 [linux/README.md](linux/README.md)。
+- 想查證隱私做法，可以看這幾處：
+  - 會連網的程式：下載語音模型在 `Sources/TaipoIME/QwenModelDownloader.swift`（iPhone 版在 `iOS/Shared/IOSQwen3ASRModelManager.swift`），檢查更新在 `Sources/TaipoSettingsApp/UpdaterModel.swift`。
+  - 密碼欄不記錄、不學習的測試在 [contracts/composition-golden/a-security-privacy.json](contracts/composition-golden/a-security-privacy.json)。
+  - 隱私權政策全文在 <https://taipo.dev/privacy/>。
+- 設計規格與決策文件不公開。註解裡的「Spec 055」這類編號指的是那些文件，編譯與測試都用不到。
+
+除錯 log：`/usr/bin/log stream --predicate 'subsystem == "com.unknowntpo.inputmethod.Taipo"'`。
 
 ## 授權
 

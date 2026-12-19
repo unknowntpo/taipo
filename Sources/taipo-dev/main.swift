@@ -4,6 +4,7 @@ import Foundation
 //   taipo-dev render-test-plan [--check]   render case files into specs; --check fails on drift
 //   taipo-dev check-traceability            every untagged acceptance ID (one or two capital letters + digits,
 //                                           e.g. C6 or QW8; Spec 034 Behavior 14) has a test or case row
+// Both read docs/specs, which is private (Spec 019 G53): a public checkout skips them and says so.
 
 let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
 let marker = try! NSRegularExpression(pattern: #"<!-- test-plan:start (\S+) -->\n[\s\S]*?<!-- test-plan:end -->"#)
@@ -153,10 +154,24 @@ let marker = try! NSRegularExpression(pattern: #"<!-- test-plan:start (\S+) -->\
     return missing.isEmpty ? 0 : 1
 }
 
+/// The exit code when there are no specs to check, or nil. Only the root of a public checkout may skip, and only when
+/// the caller says that it is one with TAIPO_REPOSITORY=public, as ci.yml does (the same rule: scripts/public_list.py).
+@MainActor func exitWithoutSpecs(_ command: String) throws -> Int32? {
+    func has(_ path: String) -> Bool { FileManager.default.fileExists(atPath: root.appendingPathComponent(path).path) }
+    if has("docs/specs"), try !specs().isEmpty { return nil }
+    guard ProcessInfo.processInfo.environment["TAIPO_REPOSITORY"] == "public", has("Package.swift"), has("Sources/taipo-dev/main.swift"),
+          !has("docs/specs"), !has("private"), !has(".public-exclude") else {
+        print("\(command): no specs in docs/specs (run it from the root; in the public repository set TAIPO_REPOSITORY=public)")
+        return 1
+    }
+    print("\(command) skipped: docs/specs is not in the public repository; the private repository runs this check")
+    return 0
+}
+
 let args = Array(CommandLine.arguments.dropFirst())
 switch args.first {
-case "render-test-plan": exit(try renderTestPlan(check: args.contains("--check")))
-case "check-traceability": exit(try checkTraceability())
+case "render-test-plan": exit(try exitWithoutSpecs("render-test-plan") ?? renderTestPlan(check: args.contains("--check")))
+case "check-traceability": exit(try exitWithoutSpecs("check-traceability") ?? checkTraceability())
 default:
     print("usage: taipo-dev render-test-plan [--check] | check-traceability")
     exit(2)

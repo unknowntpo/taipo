@@ -20,8 +20,8 @@ Checks:
      required notices.
   d. Public text: README.md, CHANGELOG.md, site/index.html, site/app.js, NOTICE,
      THIRD_PARTY_NOTICES.md, MODEL_LICENSE.md and docs/process/release-checklist.md contain no stale
-     or confidential phrase. In a private checkout (private/ exists) the private list must exist and have
-     entries (Spec 019 G34).
+     or confidential phrase. docs/ is private: the public repository skips the checklist and says so; only TAIPO_REPOSITORY=public at the
+     root of a public checkout makes it one (Spec 019 G54). Everywhere else the private list must exist and have entries (Spec 019 G34).
   e. Updater (Spec 050 Behavior 14): Packaging/Settings-Info.plist has SUFeedURL
      https://taipo.dev/appcast.xml, an SUPublicEDKey that is a base64 32-byte Ed25519 public key, and
      SUEnableAutomaticChecks; both plists have a numeric CFBundleVersion; site/appcast.xml is a valid
@@ -41,6 +41,9 @@ import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # -I drops the script directory
+import public_list  # noqa: E402
+
 # (d) Stale product wording that must not come back. Confidential phrases (internal document IDs,
 # training-data names, exact model size, quantization recipe) are listed, one per line, in
 # private/release-forbidden-phrases.txt, which never reaches the public repo (.public-exclude:
@@ -54,6 +57,7 @@ FORBIDDEN_PHRASES = [
 PRIVATE_PHRASES_FILE = "private/release-forbidden-phrases.txt"
 PUBLIC_TEXT_FILES = ["README.md", "CHANGELOG.md", "site/index.html", "site/privacy/index.html", "site/app.js", "NOTICE",
                      "THIRD_PARTY_NOTICES.md", "MODEL_LICENSE.md", "docs/process/release-checklist.md"]
+PRIVATE_TEXT_FILES = {"docs/process/release-checklist.md"}  # absent from the public repo
 
 # (c) file -> notices it must contain.
 REQUIRED_NOTICES = {
@@ -357,17 +361,25 @@ def check_phrases(root: Path, errors: list) -> str:
         note = f"{len(phrases)} phrases incl. private list"
     else:
         note = f"{len(phrases)} public phrases; {PRIVATE_PHRASES_FILE} not found"
-    # Spec 019 G34: a private checkout (it has private/) must carry a non-empty private list; the public repo
-    # has no private/ and checks the public phrases only. Two separate lists, two separate scopes:
+    # Spec 019 G34: a private checkout must carry a non-empty private list; the public repo
+    # (public_list.is_public_copy) has no private/ and checks the public phrases only. Two separate lists, two separate scopes:
     #   private/release-forbidden-phrases.txt (this check): release wording banned from the 9 public release
     #     files in PUBLIC_TEXT_FILES only.
     #   private/leak-phrases.txt (scripts/public_leak_gate.py via public-sync.sh): confidential words banned
     #     from every path, line and commit of the whole public tree.
     # The leak gate never reads this release list, so a confidential word must be in private/leak-phrases.txt
     # to be kept out of the public repo; listing it here only keeps it out of the 9 release files.
-    if (root / "private").is_dir() and not any(not show for _, show in phrases):
+    try:
+        public = public_list.is_public_copy(root)
+    except public_list.NotACheckout as e:
+        errors.append(f"phrases: {e}")
+        public = False
+    if not public and not any(not show for _, show in phrases):
         errors.append(f"phrases: {PRIVATE_PHRASES_FILE} is missing or has no entries in a private checkout")
     for rel in PUBLIC_TEXT_FILES:
+        if rel in PRIVATE_TEXT_FILES and public and not (root / rel).exists():
+            note += f"; {rel} skipped: not in the public repository"
+            continue
         lowered = read(root, rel, errors).lower()
         for phrase, show in phrases:
             index = lowered.find(phrase.lower())

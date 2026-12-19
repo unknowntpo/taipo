@@ -24,7 +24,15 @@ CORPUS = "f1\t企鵝在 Zorbletonia 圖書館借了三本 cookbook\nf2\t河馬�
 PATTERNS = "someone@example.com\n"
 PHRASE = "Quorvex Lattice Set"
 PHRASES = f"# made-up confidential phrases\n{PHRASE}\n"
-EXCLUDE = "private/\n.public-exclude\n.github/workflows/public-sync.yml\n"
+REQUIRED = ("private/", ".public-exclude", ".github/workflows/public-sync.yml", "docs/", "AGENTS.md")
+EXCLUDE = "# PRV-01 made up\n" + "".join(p + "\n" for p in REQUIRED)
+
+
+def listing(paths, links=None):
+    """The exclude list that names the top-level file or folder of each of `paths` as public, and `links` as allowed."""
+    public = {p if p.startswith(".github/") else p.split("/")[0] + ("/" if "/" in p else "") for p in paths}
+    return (EXCLUDE + "# PUB-01 made up\n" + "".join(f"!{p}\n" for p in sorted(public) if p not in REQUIRED)
+            + "".join(f"!{path} -> {target}\n" for path, target in (links or {}).items()))
 
 
 def png_chunk(kind, body):
@@ -91,9 +99,12 @@ def bad_pngs():
         "iend-body": sig + ihdr() + idat + png_chunk(b"IEND", b"x"),
         "no-iend": sig + ihdr() + idat,
         "trailing-bytes": sig + ihdr() + idat + iend + b"\x00",
+        "no-palette": sig + ihdr(colour=3) + idat + iend,
+        "late-palette": sig + ihdr(colour=3) + idat + png_chunk(b"PLTE", b"\x00" * 3) + iend,
+        "cut-palette": sig + ihdr(colour=3) + png_chunk(b"PLTE", b"\x00" * 4) + idat + iend,
         "two-ihdr": sig + ihdr() + ihdr() + idat + iend,
     }
-# Not UTF-8, UTF-16 (an unpaired surrogate in both byte orders) or Big5 (NUL) text.
+# Not UTF-8 or Big5 text.
 BINARY = (b"\xd8\x00\x41\x00\x00\xd8\x41\x00" + bytes([0xFF, 0x80, 0x00, 0x01])) * 32
 
 
@@ -123,7 +134,7 @@ def meta(message, author=NOREPLY, committer=NOREPLY):
             f"committer Eric Chang <{committer}> 1761609600 +0000\n\n{message}")
 
 
-def run_gate(files=None, links=None, message=None, exclude=EXCLUDE, phrases=PHRASES, corpus=CORPUS,
+def run_gate(files=None, links=None, message=None, exclude=None, phrases=PHRASES, corpus=CORPUS,
              patterns=PATTERNS):
     """Builds a tree from `files` (str or bytes values) and runs the gate. Returns (status, stdout, stderr)."""
     d = tempfile.mkdtemp(prefix="taipo-gate-")
@@ -138,6 +149,8 @@ def run_gate(files=None, links=None, message=None, exclude=EXCLUDE, phrases=PHRA
         path = os.path.join(tree, rel)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         os.symlink(target, path)
+    if exclude is None:
+        exclude = listing([*(files or {}), *(links or {})], links)
     inputs = {"exclude": exclude, "corpus.tsv": corpus, "patterns.txt": patterns, "phrases.txt": phrases}
     for name, text in inputs.items():
         if text is not None:
@@ -219,7 +232,7 @@ class EncodedIdentityTests(GateCase):
 
     def test_paths_and_the_commit_message_are_read_too(self):
         percent = "".join(f"%{ord(c):02X}" for c in self.NAME)
-        for path in (f"docs/{self.NAME}.md", f"docs/{percent}.md", f"docs/{percent.lower()}/a.md"):
+        for path in (f"guide/{self.NAME}.md", f"guide/{percent}.md", f"guide/{percent.lower()}/a.md"):
             with self.subTest(path=path):
                 self.assertFinding(self.gate("x\n", name=path), f"{path}:0 private-identity")
         codes = ", ".join(f"0x{ord(c):x}" for c in self.NAME)
@@ -273,22 +286,32 @@ class EncodedIdentityTests(GateCase):
 
 
 class RequiredExcludeTests(GateCase):
-    """G26: the gate fails closed when the exclude list drops one of the three required entries."""
+    """G26: the gate fails closed when the exclude list drops a required entry or has any other problem."""
+
+    ok = listing(["guide/ok.md"])
+
+    def refused(self, exclude):
+        status, out, err = run_gate({"guide/ok.md": "ok\n"}, exclude=exclude)
+        self.assertEqual(status, 2, f"{exclude}: {out}{err}")
+        self.assertIn("the exclude list has ", err)
+        self.assertIn("fail closed", err)
 
     def test_G26_each_required_entry(self):
-        for entry in ("private/", ".public-exclude", ".github/workflows/public-sync.yml"):
-            lines = [l for l in EXCLUDE.splitlines() if l != entry]
-            status, out, err = run_gate({"docs/ok.md": "ok\n"}, exclude="\n".join(lines) + "\n")
-            self.assertEqual(status, 2, f"{entry}: {out}{err}")
-            self.assertIn("required", err, entry)
-            self.assertIn("fail closed", err, entry)
+        self.assertClean(run_gate({"guide/ok.md": "ok\n"}, exclude=self.ok))
+        for entry in REQUIRED:
+            with self.subTest(entry=entry):
+                self.refused(self.ok.replace(f"\n{entry}\n", "\n", 1))
+                self.refused(self.ok.replace(f"\n{entry}\n", f"\n# {entry}\n", 1))
 
-    def test_G26_commented_out_entry_does_not_count(self):
-        status, _, err = run_gate({"docs/ok.md": "ok\n"}, exclude=EXCLUDE.replace("private/", "# private/"))
-        self.assertEqual(status, 2, err)
+    def test_G26_every_other_problem_of_the_list_fails_too(self):
+        for extra in ("!guide/*.md\n", "!!new\n", "!\n", "!/new\n", "!guide/ok.md\n", "!Guide/\n"):
+            with self.subTest(extra=extra):
+                self.refused(self.ok + extra)
 
-    def test_G26_leading_slash_and_extra_entries_are_fine(self):
-        self.assertClean(run_gate({"docs/ok.md": "ok\n"}, exclude="/private/\n" + EXCLUDE + "notes/*.tmp\n"))
+    def test_G26_a_path_that_the_list_does_not_name_as_public_fails(self):
+        for path in ("new.md", "Guide/ok.md", "docs/plan.md", "guide2/ok.md"):
+            with self.subTest(path=path):
+                self.assertFinding(run_gate({path: "ok\n"}, exclude=self.ok), f"{path}:0 excluded-path")
 
 
 class PrivateAssetTests(GateCase):
@@ -366,15 +389,12 @@ class PrivateAssetTests(GateCase):
         self.assertClean(run_gate({
             "site/app-config.json": at_limit,
             "site/str-config.json": brackets_in_strings,
-            "site/le-config.json": at_limit.encode("utf-16-le"),
         }))
 
     def test_G31_plain_config_json_and_model_named_code_pass(self):
         plain = '{"theme": "dark", "lang": "zh-TW"}\n'
         self.assertClean(run_gate({
             "site/config.json": plain,
-            "site/app-config.json": plain.encode("utf-16"),
-            "site/le-config.json": plain.encode("utf-16-le"),
             "Sources/taipo-key2text-helper/main.swift": "print(1)\n",
             "benchmarks/submissions/taipo-key2text-v1.json": '{"score": 1}\n',
         }))
@@ -400,9 +420,11 @@ class PrivateAssetTests(GateCase):
             "site/tpk1.png": make_png(png_chunk(b"IDAT", b"TPK1" + b"\x00" * 8)),  # valid PNG carrying TPK1
             "site/text.png": make_png(png_chunk(b"tEXt", b"Comment\x00hidden")),  # text chunks fail
             "Packaging/icon.png": PNG,              # a valid PNG outside the allowed paths
-            "docs/x.jpg": b"\xff\xd8\xff" + BINARY + b"\xff\xd9",  # JPEG only under site/
-            "Sources/Res/x.gif": b"GIF89a" + BINARY + b";",
-            "site/short.woff2": b"wOF2" + BINARY,   # length field does not match
+            # Formats that no public file uses are refused whatever the bytes are.
+            "site/x.jpg": b"\xff\xd8\xff" + BINARY + b"\xff\xd9",
+            "site/x.gif": b"GIF89a;",
+            "site/a.woff2": sized(b"wOF2", 8, b"\x00" * 8 + BINARY),
+            "site/AppIcon.icns": sized(b"icns", 4, b"\x00\x00\x00\x00" + BINARY),
         }
         cases.update({f"site/bad-{k}.png": v for k, v in bad_pngs().items()})
         for rel, content in cases.items():
@@ -416,17 +438,21 @@ class PrivateAssetTests(GateCase):
             "site/assets/laced.png": make_interlaced_png(),
             "iOS/App/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png": PNG,
             "site/assets/mark.svg": "<svg xmlns='http://www.w3.org/2000/svg'/>\n",
-            "site/fonts/a.woff2": sized(b"wOF2", 8, b"\x00" * 4 + b"\x00\x00\x00\x00" + BINARY),
-            "site/icons/AppIcon.icns": sized(b"icns", 4, b"\x00\x00\x00\x00" + BINARY),
             "Sources/TaipoCore/Resources/zh.tlex": b"TLEX\x01\x00\x01\x00" + BINARY,
             "Sources/TaipoCore/Resources/en.tlex": b"TLEX\x01\x00\x02\x00" + BINARY,
             "Sources/TaipoCore/Resources/zh.tsv": "字\tzi4\n",
             "Sources/TaipoKey2Text/KeyTokenizer.swift": "struct KeyTokenizer {}\n",
-            "docs/tokenizer-notes.md": "how the tokenizer works\n",
-            "docs/big5.txt": "長頸鹿在 Quibbleton 公園跳了兩小時 tango\n".encode("cp950"),
-            "docs/utf16.txt": "﻿plain words\n".encode("utf-16-le"),
+            "guide/tokenizer-notes.md": "how the tokenizer works\n",
+            "guide/big5.txt": "長頸鹿在 Quibbleton 公園跳了兩小時 tango\n".encode("cp950"),
         }
         self.assertClean(run_gate(files))
+
+    def test_PB10_utf16_is_not_text(self):
+        """Weights can be valid UTF-16, so no UTF-16 file passes, with or without a byte order mark."""
+        for label, data in {"words": "plain words\n".encode("utf-16-le"), "mark": "plain words\n".encode("utf-16"),
+                            "letters": ("\u0100\u0141" * 64).encode("utf-16-be")}.items():
+            with self.subTest(data=label):
+                self.assertFinding(run_gate({"guide/a.txt": data}), "guide/a.txt:0 binary")
 
 
     def test_G31_png_validator_accepts_real_and_synthetic_pngs(self):
@@ -462,28 +488,36 @@ class PrivatePhraseTests(GateCase):
         self.assertNotPrinted(r, "quorvex")
 
     def test_G32_phrase_in_path_symlink_and_message(self):
-        r = run_gate({"docs/quorvex-lattice-set.md": "ok\n"})
+        r = run_gate({"guide/quorvex-lattice-set.md": "ok\n"})
         status, out, _ = r
         self.assertNotEqual(status, 0)
         self.assertRegex(out, r"(?m)^redacted-[0-9a-f]{12}:0 private-phrase$")
         self.assertNotPrinted(r, "quorvex")
-        self.assertFinding(run_gate({"docs/a.md": "a\n"}, links={"docs/l": "QuorvexLatticeSet"}),
-                           "docs/l:1 private-phrase")
-        m = run_gate({"docs/ok.md": "ok\n"}, message=f"Sync from private main\n\nSynced-From: {SYNC_SHA}\n{PHRASE}\n")
+        self.assertFinding(run_gate({"guide/a.md": "a\n"}, links={"guide/l": "QuorvexLatticeSet"}),
+                           "guide/l:1 private-phrase")
+        m = run_gate({"guide/ok.md": "ok\n"}, message=f"Sync from private main\n\nSynced-From: {SYNC_SHA}\n{PHRASE}\n")
         self.assertIn("commit:4 private-phrase", m[1].splitlines(), m[1])
 
     def test_G32_sentence_split_across_lines(self):
-        r = run_gate({"docs/s.md": "intro\n河馬喜歡在月亮上\n烤 marshmallow\n"})
-        self.assertFinding(r, "docs/s.md:2 private-sentence")
+        r = run_gate({"guide/s.md": "intro\n河馬喜歡在月亮上\n烤 marshmallow\n"})
+        self.assertFinding(r, "guide/s.md:2 private-sentence")
         self.assertNotPrinted(r, "河馬", "marshmallow")
 
+    def test_G9_fragment_split_across_lines(self):
+        for text, line in (("// 企鵝在 Z\norbletonia\n", 1), ("note\n\n在月亮上烤\n\n  marsh\nx\n", 3), ("企鵝在zorble\r\nt\r\n", 1)):
+            with self.subTest(text=text):
+                r = run_gate({"Sources/a.swift": text})
+                self.assertFinding(r, f"Sources/a.swift:{line} private-fragment")
+                self.assertNotPrinted(r, "企鵝", "月亮")
+        self.assertClean(run_gate({"Sources/a.swift": "企鵝在zor\nble, t\n在月亮上烤\n// marsh\n"}))  # something stands between
+
     def test_G32_unrelated_text_passes(self):
-        self.assertClean(run_gate({"docs/a.md": "Quorvex alone\nLattice alone\n"}))
+        self.assertClean(run_gate({"guide/a.md": "Quorvex alone\nLattice alone\n"}))
 
     def test_G32_list_missing_empty_or_only_comments_fails_closed(self):
         for name, phrases in (("missing", None), ("empty", "\n\n"), ("comments", "# a\n  # b\n")):
             with self.subTest(name=name):
-                status, _, err = run_gate({"docs/ok.md": "ok\n"}, phrases=phrases)
+                status, _, err = run_gate({"guide/ok.md": "ok\n"}, phrases=phrases)
                 self.assertEqual(status, 2, err)
                 self.assertIn("fail closed", err)
 
@@ -495,22 +529,22 @@ class CommitMessageTests(GateCase):
     ok = f"Sync from private main\n\nSynced-From: {SYNC_SHA}\n"
 
     def test_G33_fixed_message_passes(self):
-        self.assertClean(run_gate({"docs/ok.md": "ok\n"}, message=self.ok))
+        self.assertClean(run_gate({"guide/ok.md": "ok\n"}, message=self.ok))
         coauthor = "Co-authored-by: Ada <123+ada-dev@users.noreply.github.com>\n"
-        self.assertClean(run_gate({"docs/ok.md": "ok\n"}, message=self.ok + coauthor))
+        self.assertClean(run_gate({"guide/ok.md": "ok\n"}, message=self.ok + coauthor))
 
     def test_G33_private_title_line_fails(self):
-        r = run_gate({"docs/ok.md": "ok\n"}, message=self.ok + "- Tune zentrapod weights\n")
+        r = run_gate({"guide/ok.md": "ok\n"}, message=self.ok + "- Tune zentrapod weights\n")
         self.assertIn("commit:4 message-format", r[1].splitlines(), r[1])
         self.assertNotPrinted(r, "zentrapod")
 
     def test_G33_coauthor_needs_noreply(self):
-        r = run_gate({"docs/ok.md": "ok\n"}, message=self.ok + "Co-authored-by: Ada <ada@corp.example>\n")
+        r = run_gate({"guide/ok.md": "ok\n"}, message=self.ok + "Co-authored-by: Ada <ada@corp.example>\n")
         self.assertIn("commit:4 message-format", r[1].splitlines(), r[1])
         self.assertNotPrinted(r, "corp.example")
 
     def test_G33_missing_synced_from_fails(self):
-        r = run_gate({"docs/ok.md": "ok\n"}, message="Sync from private main\n")
+        r = run_gate({"guide/ok.md": "ok\n"}, message="Sync from private main\n")
         self.assertIn("commit:0 message-format", r[1].splitlines(), r[1])
 
     def test_G33_cross_platform_home_paths(self):
@@ -518,11 +552,11 @@ class CommitMessageTests(GateCase):
         windows = "C:" + "\\Us" + "ers\\alice\\notes"
         for text in (home() + "x", linux, windows):
             with self.subTest(text=text[:4]):
-                r = run_gate({"docs/p.md": f"see {text}\n"})
-                self.assertFinding(r, "docs/p.md:1 home-path")
+                r = run_gate({"guide/p.md": f"see {text}\n"})
+                self.assertFinding(r, "guide/p.md:1 home-path")
                 self.assertNotPrinted(r, "alice")
         # Positive controls: a path that only contains /home/ deeper inside, and ~ paths.
-        self.assertClean(run_gate({"docs/p.md": "use /tmp/home/Library/Application Support/Taipo\n"
+        self.assertClean(run_gate({"guide/p.md": "use /tmp/home/Library/Application Support/Taipo\n"
                                                 "or ~/Library/Application Support/Taipo\n"}))
 
 
@@ -553,16 +587,17 @@ def git(repo, *args, data=None):
     return r.stdout.decode().strip()
 
 
-def inputs_dir(phrases=PHRASES):
+def inputs_dir(phrases, exclude):
     d = tempfile.mkdtemp(prefix="taipo-gate-in-")
-    for name, text in {"exclude": EXCLUDE, "corpus.tsv": CORPUS, "patterns.txt": PATTERNS, "phrases.txt": phrases}.items():
+    for name, text in {"exclude": exclude, "corpus.tsv": CORPUS, "patterns.txt": PATTERNS, "phrases.txt": phrases}.items():
         with open(os.path.join(d, name), "w", encoding="utf-8") as f:
             f.write(text)
     return d
 
 
-def run_git_gate(git_dir, target, phrases=PHRASES, commit=False, extra=()):
-    d = inputs_dir(phrases)
+def run_git_gate(git_dir, target, phrases=PHRASES, commit=False, extra=(), links=None, exclude=None):
+    """The list names every file of `target` as public and allows only `links`."""
+    d = inputs_dir(phrases, exclude or listing(git(git_dir, "ls-tree", "-rz", "--name-only", target).strip("\0").split("\0"), links))
     args = [sys.executable, "-I", GATE, "--git-dir", git_dir, "--commit" if commit else "--git-tree", target,
             "--exclude", os.path.join(d, "exclude"), "--corpus", os.path.join(d, "corpus.tsv"),
             "--patterns", os.path.join(d, "patterns.txt"), "--phrases", os.path.join(d, "phrases.txt"),
@@ -604,20 +639,21 @@ class GitObjectTests(GateCase):
 
     def test_G28_verified_ids_match_git(self):
         repo = new_repo()
-        os.makedirs(os.path.join(repo, "docs/sub"))
-        for rel, text in {"README.md": "hi\n", "docs/a.md": "a\n", "docs/sub/b.md": "b\n", "docs-x.md": "x\n",
+        os.makedirs(os.path.join(repo, "guide/sub"))
+        for rel, text in {"README.md": "hi\n", "guide/a.md": "a\n", "guide/sub/b.md": "b\n", "guide-x.md": "x\n",
                           "run.sh": "#!/bin/sh\n"}.items():
             with open(os.path.join(repo, rel), "w") as f:
                 f.write(text)
         os.chmod(os.path.join(repo, "run.sh"), 0o755)
-        os.symlink("../README.md", os.path.join(repo, "docs/readme"))
+        os.symlink("../README.md", os.path.join(repo, "guide/readme"))
         git(repo, "add", "-A")
         git(repo, "commit", "-q", "-m", "files")
         tree = git(repo, "rev-parse", "HEAD^{tree}")
-        r, verified, _ = run_git_gate(os.path.join(repo, ".git"), "HEAD")
+        links = {"guide/readme": "../README.md"}
+        r, verified, _ = run_git_gate(os.path.join(repo, ".git"), "HEAD", links=links)
         self.assertClean(r)
         self.assertEqual(verified, f"tree {tree}\n")
-        r, verified, _ = run_git_gate(os.path.join(repo, ".git"), "HEAD", commit=True)
+        r, verified, _ = run_git_gate(os.path.join(repo, ".git"), "HEAD", commit=True, links=links)
         self.assertNotEqual(r[0], 0)  # a fixture commit has the wrong author and message
         self.assertIn("commit:0 author", r[1].splitlines())
         self.assertEqual(verified, "")
@@ -650,31 +686,33 @@ class GitObjectTests(GateCase):
             git(repo, "update-index", "--add", "--cacheinfo", f"120000,{blob},{rel}")
         tree = git(repo, "write-tree")
         out = os.path.join(tempfile.mkdtemp(prefix="taipo-gate-out-"), "t")
-        run_git_gate(os.path.join(repo, ".git"), tree, extra=("--extract", out))
+        run_git_gate(os.path.join(repo, ".git"), tree, extra=("--extract", out),
+                     exclude=listing(["README.md", "B"], {"B": "README.md"}))
         self.assertEqual(os.listdir(outside), [])
-        self.assertFalse(os.path.islink(os.path.join(out, "A")))  # an escaping symlink is not written
+        self.assertFalse(os.path.islink(os.path.join(out, "A")))  # a symlink that the list does not allow is not written
         self.assertTrue(os.path.islink(os.path.join(out, "B")))
 
-    def test_G28_gitlink_and_escaping_symlinks_fail(self):
+    def test_G28_gitlinks_and_unlisted_symlinks_fail(self):
         repo = new_repo()
         with open(os.path.join(repo, "README.md"), "w") as f:
             f.write("hi\n")
         git(repo, "add", "-A")
         sha = git(repo, "hash-object", "-w", "README.md")
         git(repo, "update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},vendor/sub")
-        links = {"docs/up": "../README.md", "docs/out": "../..", "docs/sneaky": "x/../../README.md",
-                 "root-up": "../x", "abs": "/etc/passwd"}
+        links = {"guide/up": "../README.md", "guide/out": "../..", "guide/sneaky": "x/../../README.md",
+                 "root-up": "../x", "abs": "/etc/passwd", "guide/other": "README.md"}
         for rel, target in links.items():
             blob = git(repo, "hash-object", "-w", "--stdin", data=target.encode())
             git(repo, "update-index", "--add", "--cacheinfo", f"120000,{blob},{rel}")
         tree = git(repo, "write-tree")
         self.assertTrue(sha)
-        r, _, _ = run_git_gate(os.path.join(repo, ".git"), tree)
+        allowed = {"guide/up": "../README.md", "guide/other": "../README.md"}
+        r, _, _ = run_git_gate(os.path.join(repo, ".git"), tree, links=allowed)
         lines = r[1].splitlines()
         self.assertIn(f"{code('vendor/sub')}:0 gitlink", lines, r[1])
-        for rel in ("docs/out", "docs/sneaky", "root-up", "abs"):
+        for rel in ("guide/out", "guide/sneaky", "root-up", "abs", "guide/other"):  # the last: listed with another target
             self.assertIn(f"{code(rel)}:0 symlink", lines, rel)
-        self.assertNotIn(f"{code('docs/up')}:0 symlink", lines)
+        self.assertNotIn(f"{code('guide/up')}:0 symlink", lines)
 
 
 class RedactionTests(GateCase):
@@ -696,12 +734,12 @@ class RedactionTests(GateCase):
         self.assertIn(code("CustomerName.md"), summary)
 
     def test_G35_code_of_and_key(self):
-        d = inputs_dir()
-        out = subprocess.run([sys.executable, "-I", GATE, "--code-of", "docs/a.md", "--phrases",
+        d = inputs_dir(PHRASES, EXCLUDE)
+        out = subprocess.run([sys.executable, "-I", GATE, "--code-of", "guide/a.md", "--phrases",
                               os.path.join(d, "phrases.txt")], capture_output=True, text=True).stdout.strip()
-        self.assertEqual(out, code("docs/a.md"))
+        self.assertEqual(out, code("guide/a.md"))
         self.assertRegex(out, r"^redacted-[0-9a-f]{12}$")
-        self.assertNotEqual(code("docs/a.md"), code("docs/a.md", PHRASES + "another\n"))  # keyed by the list
+        self.assertNotEqual(code("guide/a.md"), code("guide/a.md", PHRASES + "another\n"))  # keyed by the list
 
 
 if __name__ == "__main__":

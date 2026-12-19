@@ -58,3 +58,43 @@ func traceabilityMatchesWholeID() throws {
     #expect(r.status == 1)
     #expect(r.out.contains("acceptance ID: 900-fixture ZZ1"))
 }
+
+// Spec 019 G53: docs/ is private, so the public repository has no specs.
+
+private let rootFiles = ["Package.swift": "\n", "Sources/taipo-dev/main.swift": "\n"]
+
+/// Runs both spec checks in a folder that holds only `files`; `repository` = TAIPO_REPOSITORY ("" counts as not set).
+private func specChecks(_ files: [String: String], repository: String) throws -> [Run] {
+    let dir = try tempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    try write(dir, files)
+    return try [["check-traceability"], ["render-test-plan", "--check"]].map { try run(taipoDev.path, $0, cwd: dir, env: ["TAIPO_REPOSITORY": repository]) }
+}
+
+@Test("G53: without docs/specs the spec checks pass in a public checkout and print why they are skipped")
+func specChecksSkipInPublicCheckout() throws {
+    for r in try specChecks(rootFiles, repository: "public") {
+        #expect(r.status == 0, "\(r.all)")
+        #expect(r.out.contains("skipped: docs/specs is not in the public repository"), "\(r.all)")
+    }
+}
+
+@Test("G53: without docs/specs the spec checks fail unless the caller says that this root is the public repository")
+func specChecksFailInPrivateCheckout() throws {
+    let cases: [(String, [String: String])] = [
+        ("", [:]),                                          // nobody said which repository this is
+        ("private", [:]),
+        ("", ["private/x": "x\n"]),
+        ("public", ["private/x": "x\n"]),
+        ("public", [".public-exclude": "docs/\n"]),
+        ("public", ["docs/specs/README.md": "no spec here\n"]),
+    ]
+    for (repository, extra) in cases {
+        for r in try specChecks(rootFiles.merging(extra) { $1 }, repository: repository) {
+            #expect(r.status == 1, "\(repository) \(extra.keys): \(r.all)")
+            #expect(!r.out.contains("skipped"), "\(repository) \(extra.keys): \(r.all)")
+        }
+    }
+    // The root of a package in Packages/ has Package.swift, but it is not the root of the repository.
+    for r in try specChecks(["Package.swift": "\n"], repository: "public") { #expect(r.status == 1 && !r.out.contains("skipped"), "\(r.all)") }
+}

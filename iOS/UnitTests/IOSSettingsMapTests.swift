@@ -25,22 +25,69 @@ final class IOSSettingsMapTests: XCTestCase {
         "model.debugLines", "model.footprint", "TestSupportSection",
     ]
 
-    /// HP1: the table of Spec 066 names every old item, and the file it names really has it.
+    /// Where each item is now: the identifiers, bindings or words that each file must have. Same as the table of Spec 066.
+    private static let pages: [String: Set<String>] = [
+        "iOS/App/Settings/VoiceNoticeSection.swift": ["voiceBackToSession", "voiceNeedsModel", "openVoicePageButton",
+            "openMicSettingsButton", "voiceStatus"],
+        "iOS/App/Settings/KeyboardSetupPage.swift": ["openSystemSettingsButton", "新增 Taipo 鍵盤", "開啟「允許完整取用」",
+            "本地 AI 在 iPhone 上執行，不上傳"],
+        "iOS/App/Settings/TryOutPage.swift": ["tryField", "清除", "字數：", "全部範例"],
+        "iOS/App/Settings/LookAndFeelPage.swift": ["keycapLegendModePicker", "$model.keycapLegendMode",
+            "$model.hapticsEnabled", "homingHapticsToggle", "$model.homingHapticsEnabled"],
+        "iOS/App/Settings/SlipCorrectionPage.swift": ["tryoutSoftKeyMixToggle", "$model.softKeyMixEnabled",
+            "gripCalibrationToggle", "$model.gripCalibrationEnabled", "spatialCalibrationVariantPicker",
+            "$model.spatialCalibrationVariant", "openTouchProfilingSandboxButton", "resetGripCalibrationButton"],
+        "iOS/App/Settings/VoiceInputPage.swift": ["qwen3DownloadButton", "qwen3CancelDownloadButton",
+            "qwen3ModelReadyLabel", "qwen3DeleteButton", "s2Toggle", "$model.s2Enabled"],
+        "iOS/App/Settings/TrialFeaturesPage.swift": ["trial-"],
+        "iOS/App/Settings/PrivacyPage.swift": ["privacyPolicyLink", "thirdPartyNoticesButton", "thirdPartyNoticesContent",
+            "App 原始碼採用 Apache-2.0"],
+        "iOS/App/Settings/SettingsHomePage.swift": ["versionFooter", "developerModeToggle", "$model.developerModeEnabled"],
+        "iOS/App/Settings/DeveloperPage.swift": ["englishLegendStylePicker", "$model.englishLegendStyle",
+            "zhuyinLayoutAlignmentPicker", "$model.zhuyinLayoutAlignment", "key2TextToggle", "$model.key2TextEnabled",
+            "enKey2TextToggle", "$model.enKey2TextEnabled", "$model.key2TextBeamSize", "modelVariantPicker",
+            "$model.modelVariant", "TestSupportSection"],
+        "iOS/App/SpacebarFeelSection.swift": ["glideSpeedModePicker", "glideHapticStylePicker", "glideHapticNote",
+            "glideHapticCooldownToggle", "composingGlideBehaviorPicker", "hapticTryOutStrip", "hapticTryOutReset"],
+        "iOS/App/Settings/EngineStatusPage.swift": ["activeModelVariantLabel", "softKeyMixStatus", "內建模型", "鍵盤引擎狀態",
+            "softKeyCountLabel", "最近推論延遲", "鍵盤記憶體", "model.debugLines", "model.footprint"],
+        "iOS/App/Settings/CalibrationStatsPage.swift": ["spatialTelemetryRow-"],
+        "iOS/App/Settings/MemoryFlightRecorderPage.swift": ["flightRecorderPeakLabel", "flightRecorderPidChangesLabel",
+            "flightRecorderPreviousEndLabel", "copyFlightRecorderReportButton", "reloadFlightRecorderButton",
+            "clearFlightRecorderButton"],
+    ]
+
+    /// HP1: every old item has a page, and the file of that page really has it.
     func testHP1EverySettingHasAPage() throws {
-        let spec = try text("docs/specs/066-ios-settings-categories/spec.md")
-        var mapped = Set<String>()
+        for (file, names) in Self.pages {
+            let source = (try? text(file)) ?? ""
+            for name in names { XCTAssertTrue(source.contains(name), "\(file) has no \(name)") }
+        }
+        XCTAssertEqual(Set(Self.before).subtracting(Self.pages.values.joined()), [], "not in the table")
+        try checkSpecTable()
+    }
+
+    /// The table of Spec 066 says the same. docs/ is private (Spec 019 G54): the public repository skips only this part
+    /// and says so. scripts/ci-ios-sim.sh passes TAIPO_REPOSITORY; without `public` there, a missing spec fails.
+    private func checkSpecTable() throws {
+        let path = "docs/specs/066-ios-settings-categories/spec.md"
+        let isPublic = ProcessInfo.processInfo.environment["TAIPO_REPOSITORY"] == "public"
+        func has(_ file: String) -> Bool { (try? text(file)) != nil }
+        if !has(path), isPublic, has("Package.swift"), has("Sources/taipo-dev/main.swift"), !has(".public-exclude"),
+           !FileManager.default.fileExists(atPath: Self.root.appendingPathComponent("private").path) {
+            print("HP1: comparison with the table of Spec 066 skipped: \(path) is not in the public repository")
+            return
+        }
+        let spec = try text(path)
+        var table: [String: Set<String>] = [:]
         for line in spec.components(separatedBy: "\n") where line.hasPrefix("| ") && line.hasSuffix(".swift` |") {
             let cells = line.components(separatedBy: " | ")
             XCTAssertEqual(cells.count, 5, line)
             guard cells.count == 5 else { continue }
             let file = cells[4].replacingOccurrences(of: "`", with: "").replacingOccurrences(of: " |", with: "")
-            let source = (try? text(file)) ?? ""
-            for name in Self.codeSpans(cells[1]) {
-                mapped.insert(name)
-                XCTAssertTrue(source.contains(name), "\(file) has no \(name)")
-            }
+            table[file, default: []].formUnion(Self.codeSpans(cells[1]))
         }
-        XCTAssertEqual(Set(Self.before).subtracting(mapped), [], "not in the table")
+        XCTAssertEqual(table, Self.pages, "Spec 066 and this test name different items")
     }
 
     /// HP6: quotes, wording, spacing between Chinese and Latin text, colours and truncation.
@@ -149,9 +196,10 @@ final class IOSSettingsMapTests: XCTestCase {
 
     // MARK: - Helpers
 
+    private static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+
     private func text(_ path: String) throws -> String {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        return try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+        try String(contentsOf: Self.root.appendingPathComponent(path), encoding: .utf8)
     }
 
     /// The settings pages by file name.

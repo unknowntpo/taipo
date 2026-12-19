@@ -3,7 +3,8 @@
 #
 #   scripts/public-sync.sh [--dry-run] [--public PATH_OR_URL] [--source REV|worktree] [--repo DIR] [--branch main]
 #
-# The public tree = the private tree minus the paths in .public-exclude, which must keep REQUIRED_EXCLUDES.
+# The public tree = the files that .public-exclude names as public. The list must classify every path of the private
+# tree; there is no mode that skips this check. Only scripts/public_list.py reads the list (Behavior 19).
 # The leak gate (scripts/public_leak_gate.py) must pass on the exact Git tree and commit that would be pushed,
 # or nothing is pushed. --dry-run builds the tree and the commit, runs the gate, lists the changed files and
 # keeps the temporary directory; it pushes nothing and changes no repo. Without --public a dry run only builds
@@ -25,7 +26,6 @@ NOREPLY_NAME="Eric Chang"
 NOREPLY_EMAIL="10594519+unknowntpo@users.noreply.github.com"
 PUBLIC_SLUG="unknowntpo/taipo"
 PUBLIC_URLS=("git@github.com:unknowntpo/taipo.git" "https://github.com/unknowntpo/taipo.git")
-REQUIRED_EXCLUDES=("private/" ".public-exclude" ".github/workflows/public-sync.yml")
 
 dry_run=0 public="" source_rev="HEAD" repo="." branch="main" main_ref=""
 exclude_file="" corpus="" patterns="" phrases=""
@@ -66,7 +66,8 @@ if [ "$dry_run" -eq 0 ]; then
 fi
 main_ref="${main_ref:-refs/remotes/origin/main}"
 
-gate_py="$(cd "$(dirname "$0")" && pwd)/public_leak_gate.py"
+scripts="$(cd "$(dirname "$0")" && pwd)"
+gate_py="$scripts/public_leak_gate.py"
 python="${TAIPO_PYTHON:-python3}"
 work="$(mktemp -d "${TMPDIR:-/tmp}/public-sync.XXXXXX")"
 # Behavior 16: git diagnostics can quote file names, attribute lines or content, so they never reach the log.
@@ -106,21 +107,22 @@ if [ "$dry_run" -eq 0 ]; then
   pgit merge-base --is-ancestor "$private_sha" "$main_sha" 2>>"$diag" || fail "the source commit is not on private main"
 fi
 
-# 2. Inputs read from the private tree (fail closed when missing, empty or only comments).
+# 2. Inputs read from the private tree. The gate stops when one is empty or only comments; PB1 below stops when one is
+# not a regular file.
 from_tree() { # <path-in-tree> <override> <dest>
   if [ -n "$2" ]; then cp "$2" "$3" 2>/dev/null || fail "$1 override not found"
-  elif pgit cat-file -e "$tree:$1" 2>/dev/null; then pgit cat-file blob "$tree:$1" > "$3" 2>>"$diag"
-  else fail "$1 not found"; fi
-  awk '/^[[:space:]]*#/ { next } /[^[:space:]]/ { found = 1 } END { exit !found }' "$3" || fail "$1 is empty"
+  else step "read $1" pgit cat-file blob "$tree:$1" > "$3"; fi
 }
 from_tree .public-exclude "$exclude_file" "$work/exclude"
 from_tree private/asr-eval/sentences.tsv "$corpus" "$work/corpus.tsv"
 from_tree private/leak-patterns.txt "$patterns" "$work/patterns.txt"
 from_tree private/leak-phrases.txt "$phrases" "$work/phrases.txt"
-for req in "${REQUIRED_EXCLUDES[@]}"; do
-  awk -v r="$req" '{ sub(/^[ \t]+/, ""); sub(/[ \t\r]+$/, ""); sub(/^\//, "") } $0 == r { f = 1 } END { exit !f }' \
-    "$work/exclude" || fail ".public-exclude lacks the required entry $req"
-done
+rules() { "$python" -I "$scripts/public_rules.py" "$@"; }
+
+# 2b. Every path of the private tree is private or public, never neither or both (Behavior 19: PB1, PB2, PB3).
+# Only the rule results reach the log (Behavior 16).
+rules check --repo "$repo" --tree "$tree" --rules "$work/exclude" --redact 2>>"$diag" \
+  || fail "public boundary (paths: python3 -I scripts/public_rules.py check)"
 
 # 3. The object store: a bare clone of the public repo (or an empty one without --public) that borrows the
 # private objects through alternates. The given repos are never changed.
@@ -132,27 +134,13 @@ else
 fi
 qgit() { git -C "$pub" "$@"; }
 step "find the private objects" pgit rev-parse --path-format=absolute --git-path objects > "$pub/objects/info/alternates"
-mkdir -p "$work/empty"
 
-# The public tree of a private tree: its raw entries minus the exclude list (anchored at the root; dir/ = whole
-# directory), written with read-tree, ls-files and update-index only. No checkout, archive or add runs, so no
-# filter, eol or working-tree-encoding attribute touches a blob: the public blobs are the private blobs.
-public_tree_of() { # <private tree> <exclude file>; prints the tree id
-  local line specs=()
-  while IFS= read -r line || [ -n "$line" ]; do
-    line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"
-    case "$line" in ''|'#'*) continue ;; esac
-    line="${line#/}"
-    case "$line" in */) specs+=(":(exclude,glob)${line}**") ;; *) specs+=(":(exclude,glob)$line") ;; esac
-  done < "$2"
-  rm -f "$work/full-index" "$work/public-index"
-  GIT_INDEX_FILE="$work/full-index" step "read the private tree" qgit read-tree "$1"
-  GIT_INDEX_FILE="$work/full-index" step "list the public entries" \
-    git -C "$work/empty" --git-dir="$pub" --work-tree="$work/empty" ls-files -z -s -- . ${specs[@]+"${specs[@]}"} > "$work/kept"
-  GIT_INDEX_FILE="$work/public-index" step "write the public index" qgit update-index -z --index-info < "$work/kept"
-  GIT_INDEX_FILE="$work/public-index" step "write the public tree" qgit write-tree
-}
-new_tree="$(public_tree_of "$tree" "$work/exclude")"
+# The public tree: the raw entries of the private tree that the list names as public, written with update-index only.
+# No checkout, archive or add runs, so no filter, eol or working-tree-encoding attribute touches a blob: the public
+# blobs are the private blobs. The gate below checks every path of the result against the list again.
+step "list the public files" rules public-files --repo "$pub" --tree "$tree" --rules "$work/exclude" > "$work/kept"
+GIT_INDEX_FILE="$work/public-index" step "write the public index" qgit update-index -z --index-info < "$work/kept"
+new_tree="$(GIT_INDEX_FILE="$work/public-index" step "write the public tree" qgit write-tree)"
 [ "$dry_run" -eq 1 ] && echo "tree: $work/tree"
 
 # The gate scans the raw objects of the tree (and commit) to push, straight from the object store. It writes
@@ -184,44 +172,17 @@ scanned() { sed -n "s/^$1 //p" "$verified" 2>/dev/null; }
 public_head="$(step "read the public head" qgit rev-parse --verify "refs/heads/$branch")"
 echo "public: $public_head"
 
-# 5. Every public commit since the last sync is a sync commit or was ported into private main.
-# A sync commit (Behavior 9) is by noreply (author and committer), has one parent, is titled exactly
-# "Sync from private main", its Synced-From is a full SHA in private history that is an ancestor of the source,
-# and its tree is exactly the public tree of that private commit (rebuilt here with that commit's
-# .public-exclude). The tree check is what a forged Synced-From cannot pass: a commit whose tree equals the
-# public tree of an older private commit drops every earlier public change, so nothing unported is skipped.
-# Who may push such a commit at all is the job of the public branch protection (Spec 019, Behavior 9).
-synced_from() { qgit log -1 --format=%B "$1" 2>>"$diag" | sed -n 's/^Synced-From: \([0-9a-f]\{40\}\)$/\1/p' | tail -1; }
-is_sync() {
-  local c="$1" s body expected
-  [ "$(qgit log -1 --format='%ae %ce' "$c" 2>>"$diag")" = "$NOREPLY_EMAIL $NOREPLY_EMAIL" ] || return 1
-  [ "$(qgit rev-list --parents -n1 "$c" 2>>"$diag" | wc -w | tr -d ' ')" -eq 2 ] || return 1
-  body="$(qgit log -1 --format=%B "$c" 2>>"$diag")"
-  [ "$(printf '%s\n' "$body" | sed -n 1p)" = "Sync from private main" ] || return 1
-  [ -z "$(printf '%s\n' "$body" | sed -n 2p)" ] || return 1
-  s="$(synced_from "$c")"
-  [ -n "$s" ] && pgit cat-file -e "$s^{commit}" 2>/dev/null && pgit merge-base --is-ancestor "$s" "$private_sha" 2>>"$diag" \
-    || return 1
-  pgit cat-file blob "$s:.public-exclude" > "$work/sync-exclude" 2>>"$diag" || return 1
-  expected="$(public_tree_of "$(pgit rev-parse "$s^{tree}" 2>>"$diag")" "$work/sync-exclude")" || return 1
-  [ "$(qgit rev-parse "$c^{tree}" 2>>"$diag")" = "$expected" ]
-}
-last_sync=""
-for c in $(qgit log --format=%H -E --grep '^Synced-From: [0-9a-f]{40}$' "$public_head" 2>>"$diag"); do
-  if is_sync "$c"; then last_sync="$c"; break; fi
-done
-range="$public_head"; [ -n "$last_sync" ] && range="$last_sync..$public_head"
-ported="$(pgit log --format=%B "$private_sha" 2>>"$diag" | sed -n "s|^Ported-From: $PUBLIC_SLUG@\([0-9a-f]\{40\}\)\$|\1|p")"
-foreign=""
-# Assigned first: a failure inside $(...) in a for list would only end the subshell and leave the list empty.
-public_commits="$(step "list the public commits" qgit rev-list "$range")"
-for c in $public_commits; do
-  printf '%s\n' "$ported" | grep -qxF "$c" || foreign="$foreign $c"
-done
-[ -z "$foreign" ] || fail "public commits not ported into private main (git am them with Ported-From: $PUBLIC_SLUG@<full sha>):$foreign"
+# 5. Every public commit since the last sync is a sync commit or was ported into private main. What counts as a sync
+# commit is decided in scripts/public_rules.py (PublicHistory), also for the audit. `base` = the private commit of the
+# last sync. Who may push such a commit at all is the job of the public branch protection (Spec 019, Behavior 9).
+rc=0; base="$(rules reconcile --repo "$pub" --source "$private_sha" --head "$public_head" 2>>"$diag")" || rc=$?
+[ "$rc" -ne 3 ] || fail "public commits not ported into private main (git am them with Ported-From: $PUBLIC_SLUG@<full sha>): $base"
+[ "$rc" -eq 0 ] || fail "read the public history failed (exit $rc)"
 
 # 6. Already in sync: gate the public tree as it is.
-if [ "$new_tree" = "$(step "read the public tree" qgit rev-parse "$public_head^{tree}")" ]; then
+# Assigned first: a failure of $(...) inside a test would only make the test false.
+public_tree="$(step "read the public tree" qgit rev-parse "$public_head^{tree}")"
+if [ "$new_tree" = "$public_tree" ]; then
   run_gate --git-tree "$new_tree" || gate_failed
   [ "$(scanned tree)" = "$new_tree" ] || fail "the scanned tree does not match the public tree"
   echo "gate: ok"
@@ -231,13 +192,21 @@ if [ "$new_tree" = "$(step "read the public tree" qgit rev-parse "$public_head^{
   exit 0
 fi
 
+# 6b. No new public file is the exact content of a private file, also one of an old private commit (PB4).
+# The paths never reach the log; a local dry run keeps them in $work/copies.
+step "compare with the private files" rules copies --repo "$pub" --source "$private_sha" --tree "$new_tree" \
+  --head "$public_head" --rules "$work/exclude" > "$work/copies"
+ncopies="$(wc -l < "$work/copies" | tr -d ' ')"
+[ "$ncopies" -eq 0 ] || fail "$ncopies new public file(s) have the exact content of a private file (paths: copies in the directory above tree: of a local dry run; to publish one on purpose: .public-exclude)"
+
 # 7. The commit message (Behavior 7): a fixed title and the Synced-From trailer; private commit titles never
 # reach it. External contributors keep credit as Co-authored-by, only with a GitHub noreply email.
-base=""; [ -n "$last_sync" ] && base="$(synced_from "$last_sync")"
 coauthors="" omitted=0
 log_range="$private_sha"; [ -n "$base" ] && log_range="$base..$private_sha"
-while IFS=$'\t' read -r name email; do
-  [ -n "$email" ] || continue
+# Assigned first: a git failure inside <(...) would be lost.
+ported_authors="$(step "list the ported authors" pgit log --format='%an%x09%ae%x09%(trailers:key=Ported-From,valueonly,separator=%x2C)' "$log_range")"
+while IFS=$'\t' read -r name email ported; do
+  [ -n "$ported" ] || continue
   [ "$email" = "$NOREPLY_EMAIL" ] && continue
   grep -qixF "$email" "$work/patterns.txt" && continue
   if ! printf '%s\n' "$email" | grep -Eqx '([0-9]+\+)?[A-Za-z0-9-]+@users\.noreply\.github\.com'; then
@@ -246,7 +215,7 @@ while IFS=$'\t' read -r name email; do
   case "$name" in *'<'*|*'>'*|'') omitted=$((omitted + 1)); continue ;; esac
   line="Co-authored-by: $name <$email>"
   case "$coauthors" in *"$line"*) ;; *) coauthors="$coauthors$line"$'\n' ;; esac
-done < <(pgit log --format='%an%x09%ae' -E --grep "^Ported-From: $PUBLIC_SLUG@" "$log_range" 2>>"$diag")
+done <<< "$ported_authors"
 [ "$omitted" -eq 0 ] || echo "public-sync: $omitted external author(s) without a GitHub noreply email left out of Co-authored-by"
 
 msg="$work/message"

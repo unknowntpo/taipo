@@ -22,13 +22,13 @@ SHA-256 of the private phrase list, so only a holder of that list can map a code
 (`--code-of PATH`). File paths go through the text rules too. Files that are not valid UTF-8 are also decoded
 as UTF-16 (LE and BE), Big5 (cp950) and Latin-1, and every decoding is scanned. Identities (--patterns) are
 also found when they are written as character codes (hexadecimal or decimal lists, string escapes, lists of
-one-character strings) or as joined strings, in file contents, file paths and the commit message. A symlink fails when its target is absolute or leaves the tree (in --git-dir mode: `..` only at the start and never above the tree root);
-otherwise its target text is scanned like file text. A gitlink (submodule) fails. The exclude list must keep
-the three REQUIRED_EXCLUDES entries. Private phrases (--phrases) and private sentences are also matched across
-line breaks. Model, model-config, tokenizer, key and certificate files and model directories fail by name, path
-segment, header or content whatever their size (private-asset). A file whose extension is in FORMAT_CHECKS must
-be a structurally valid file of that format, under a FORMAT_PATHS directory, with no TPK1 marker; any other
-file that is not text fails unless its exact path and header are in BINARY_ALLOW_PATHS (binary). The commit
+one-character strings) or as joined strings, in file contents, file paths and the commit message. A path that the
+exclude list (scripts/public_list.py) does not name as public fails (excluded-path). A symlink fails unless the list
+has its path with exactly its target; the target text is scanned like file text. A gitlink (submodule) fails.
+Private phrases (--phrases), private sentences and their fragments are matched over line breaks. Model, model-config, tokenizer, key and certificate files and model directories fail by name, path
+segment, header or content whatever their size (private-asset). A .png must be a structurally valid PNG under
+PNG_PATHS, with no TPK1 marker; archives and the image and font formats in REFUSED_EXT fail; any other file that is
+not text fails unless its exact path and header are in BINARY_ALLOW_PATHS (binary). The commit
 message must have the fixed shape of Spec 019 Behavior 7 (message-format). .github/workflows/ goes through
 scripts/workflow_policy.py in public mode.
 Exit 0 = clean, 1 = findings, 2 = missing or unreadable input.
@@ -38,9 +38,9 @@ import argparse
 import bisect
 import hashlib
 import hmac
+import itertools
 import json
 import os
-import posixpath
 import re
 import struct
 import subprocess
@@ -49,6 +49,7 @@ import unicodedata
 import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I drops the script directory
+import public_list  # noqa: E402
 import workflow_policy  # noqa: E402
 
 NOREPLY = "10594519+unknowntpo@users.noreply.github.com"
@@ -63,7 +64,6 @@ MEDIA_EXT = set(
 # Built by concatenation so this source line does not match itself (G19).
 HOME_PATH = re.compile(r"/Users/[A-Za-z0-9._-]+/|(?<![\w./~-])/home/[A-Za-z0-9._-]+/|(?<![\w./~-])/ro" + r"ot/"
                        r"|\b[A-Za-z]:\\Us" + r"ers\\[^\\\s]+\\", re.I)
-REQUIRED_EXCLUDES = ["private/", ".public-exclude", ".github/workflows/public-sync.yml"]
 # private-asset: weights, compiled models and model directories, model configs, Linux TPK1 packs, tokenizers,
 # keys, certificates, the personal dictionary. Any path segment with one of these extensions or a model-directory
 # name, a matching file name, a TPK1 header, or a *config*.json that holds model-configuration keys.
@@ -77,14 +77,14 @@ MODEL_CONFIG_KEYS = {"model_type", "architectures", "hidden_size", "num_hidden_l
                      "vocab_size", "torch_dtype", "d_model", "n_layer", "n_head", "max_position_embeddings",
                      "compute_units", "seq_len", "input_names", "output_names"}
 ASSET_MAGIC = (b"TPK1",)
-# binary: archives by extension or header, and any file that is not text, except these listed formats
-# (extension -> structural check, only under FORMAT_PATHS) and paths (exact path -> header).
-ARCHIVE_EXT = set("zip gz tgz tar xz bz2 7z rar zst lz4 dmg pkg ipa xip jar aar whl apk deb rpm".split())
+# binary: archives by extension or header, image and font formats that no public file uses, and any file that is not
+# text, except a valid PNG under PNG_PATHS and the listed paths (exact path -> header). To allow another format, add a
+# check of its whole structure as valid_png does.
+REFUSED_EXT = set("zip gz tgz tar xz bz2 7z rar zst lz4 dmg pkg ipa xip jar aar whl apk deb rpm "
+                  "jpg jpeg gif ico icns woff woff2".split())
 ARCHIVE_MAGIC = (b"PK\x03\x04", b"PK\x05\x06", b"\x1f\x8b", b"BZh", b"\xfd7zXZ\x00", b"7z\xbc\xaf\x27\x1c",
                  b"Rar!", b"\x28\xb5\x2f\xfd")
-# Where each listed binary format may live (the public tree has one PNG, under iOS/App/Assets.xcassets/).
-FORMAT_PATHS = {"png": ("site/", "iOS/App/Assets.xcassets/")}
-FORMAT_PATHS_DEFAULT = ("site/",)
+PNG_PATHS = ("site/", "iOS/App/Assets.xcassets/")  # the public tree has one PNG, the app icon
 BINARY_ALLOW_PATHS = {
     "Sources/TaipoCore/Resources/zh.tlex": b"TLEX",
     "Sources/TaipoCore/Resources/en.tlex": b"TLEX",
@@ -161,11 +161,17 @@ def load_phrases(path):
     return phrases
 
 
-def check_required_excludes(lines):
-    have = {l.lstrip("/") for l in lines}
-    for entry in REQUIRED_EXCLUDES:
-        if entry not in have:
-            raise MissingInput(f"exclude list lacks the required entry {entry}")
+def load_list(path):
+    """The path list (scripts/public_list.py). Any problem in it stops the gate; the lines are never printed."""
+    try:
+        with open(path, encoding="utf-8", newline="") as f:  # a carriage return is not hidden
+            paths = public_list.parse(f.read())
+    except OSError:
+        raise MissingInput("exclude list not found") from None
+    problems = len(paths.findings) + len(paths.overlaps())
+    if problems:
+        raise MissingInput(f"the exclude list has {problems} problem(s)")
+    return paths
 
 
 def load_corpus(path):
@@ -180,9 +186,6 @@ def load_corpus(path):
         raise MissingInput("corpus is empty")
     windows = set()
     for s in sentences:
-        if len(s) < FRAGMENT_LEN:
-            windows.add(s)
-            continue
         for i in range(len(s) - FRAGMENT_LEN + 1):
             w = s[i:i + FRAGMENT_LEN]
             if sum(1 for c in w if ord(c) > 127) >= FRAGMENT_MIN_NON_ASCII:
@@ -190,27 +193,17 @@ def load_corpus(path):
     return sentences, windows
 
 
-def exclude_regex(pattern):
-    """Patterns are anchored at the repo root. `dir/` = everything under dir; `*` and `?` never cross `/`."""
-    pattern = pattern.lstrip("/")
-    if pattern.endswith("/"):
-        return re.compile(re.escape(pattern) + ".*")
-    out = ""
-    i = 0
-    while i < len(pattern):
-        if pattern.startswith("**", i):
-            out += ".*"
-            i += 2
-        elif pattern[i] == "*":
-            out += "[^/]*"
-            i += 1
-        elif pattern[i] == "?":
-            out += "[^/]"
-            i += 1
-        else:
-            out += re.escape(pattern[i])
-            i += 1
-    return re.compile(out)
+def flatten(lines, norm):
+    """The normalized text without line breaks, and the position in it where each line starts."""
+    parts = [norm(line) for line in lines]
+    return "".join(parts), list(itertools.accumulate(map(len, parts[:-1]), initial=0))
+
+
+def find_all(text, needle):
+    i = text.find(needle)
+    while i >= 0:
+        yield i
+        i = text.find(needle, i + 1)
 
 
 class GitError(Exception):
@@ -265,7 +258,6 @@ class Gate:
         self.phrases = list(phrases)
         self.sentences = sentences
         self.windows = windows
-        self.short = [w for w in windows if len(w) < FRAGMENT_LEN]
         self.identities = [i.lower() for i in identities]
         self.key = redaction_key(self.phrases)
         self.findings = []
@@ -278,37 +270,37 @@ class Gate:
         self.findings.append(finding)
         self.counts[rule] += 1
 
-    def text_rules(self, where, text, rules=("sentence", "home", "identity", "secret", "phrase")):
+    def text_rules(self, where, text):
+        for n, rule in self.matches(text):
+            self.hit(where, n, rule)
+
+    def path_rules(self, where, rel):
+        for _, rule in self.matches(rel):
+            self.hit(where, 0, rule)
+
+    def matches(self, text):
+        """(line, rule) of everything private in the text; what runs over several lines counts where it starts."""
         lines = text.splitlines()
         for n, line in enumerate(lines, 1):
-            rule = self.line_rule(line, rules)
+            rule = self.line_rule(line)
             if rule:
-                self.hit(where, n, rule)
-        self.cross_line(where, lines)
-        if "identity" in rules:
-            for n in sorted(self.encoded_identity(text)):
-                self.hit(where, n, "private-identity")
-
-    def cross_line(self, where, lines):
-        """Private phrases and full sentences split over several lines; reported at the line where they start."""
-        if len(lines) < 2:
-            return
-        for norm, needles, rule in ((alnum, self.phrases, "private-phrase"),
-                                    (normalize, self.sentences, "private-sentence")):
-            joined, starts = [], []
-            pos = 0
-            for line in lines:
-                starts.append(pos)
-                part = norm(line)
-                joined.append(part)
-                pos += len(part)
-            flat = "".join(joined)
-            for needle in needles:
-                i = flat.find(needle)
-                while i >= 0:
-                    n = next(k for k in range(len(starts) - 1, -1, -1) if starts[k] <= i)
-                    self.hit(where, n + 1, rule)
-                    i = flat.find(needle, i + 1)
+                yield n, rule
+        for n in sorted(self.encoded_identity(text)):
+            yield n, "private-identity"
+        flat, starts = flatten(lines, alnum)
+        for phrase in self.phrases:
+            for i in find_all(flat, phrase):
+                yield bisect.bisect_right(starts, i), "private-phrase"
+        flat, starts = flatten(lines, normalize)
+        sentences = [(i, i + len(s)) for s in self.sentences for i in find_all(flat, s)]
+        for i, _ in sentences:
+            yield bisect.bisect_right(starts, i), "private-sentence"
+        before = False
+        for i in range(len(flat) - FRAGMENT_LEN + 1):  # one finding where a run starts, none inside a full sentence
+            found = flat[i:i + FRAGMENT_LEN] in self.windows
+            if found and not before and not any(a <= i and i + FRAGMENT_LEN <= b for a, b in sentences):
+                yield bisect.bisect_right(starts, i), "private-fragment"
+            before = found
 
     def encoded_identity(self, text):
         """The lines where an identity written as character codes or as joined strings starts."""
@@ -351,37 +343,31 @@ class Gate:
     def path_name(self, rel):
         """The code printed for a file (never the path); the path itself goes through the text rules."""
         where = path_code(self.key, rel)
-        rule = self.line_rule(rel, ("sentence", "home", "identity", "secret", "phrase"))
-        if rule or self.encoded_identity(rel):
-            self.hit(where, 0, rule or "private-identity")
+        self.path_rules(where, rel)
         return where
 
-    def line_rule(self, line, rules):
-        if "sentence" in rules:
-            norm = normalize(line)
-            if any(s in norm for s in self.sentences):
-                return "private-sentence"
-            if any(norm[i:i + FRAGMENT_LEN] in self.windows for i in range(len(norm) - FRAGMENT_LEN + 1)) or any(
-                w in norm for w in self.short
-            ):
-                return "private-fragment"
-        if "home" in rules and HOME_PATH.search(line):
+    def line_rule(self, line):
+        if HOME_PATH.search(line):
             return "home-path"
-        if "identity" in rules:
-            low = line.lower()
-            if any(i in low for i in self.identities):
-                return "private-identity"
-        if "secret" in rules and any(p.search(line) for p in SECRETS):
+        if self.names_in(line):
+            return "private-identity"
+        if any(p.search(line) for p in SECRETS):
             return "secret"
-        if "phrase" in rules and self.phrases:
-            flat = alnum(line)
-            if any(p in flat for p in self.phrases):
-                return "private-phrase"
         return None
+
+    def file_rules(self, where, rel, data):
+        """Private assets, media and private text in one file. False when its name or kind already fails."""
+        for rule, fails in (("private-asset", is_private_asset), ("media", is_media)):
+            if fails(rel, data):
+                self.hit(where, 0, rule)
+                return False
+        for text in decodings(data):
+            self.text_rules(where, text)
+        return True
 
 
 # ---------------------------------------------------------------------------------------------------------
-# Format checks. A file named with a listed binary extension must really be a file of that format.
+# The one allowed binary format: a file named .png must really be a PNG.
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 # Image data and colour chunks only: text (tEXt, zTXt, iTXt), EXIF and private chunks fail.
@@ -408,8 +394,8 @@ def _png_data_size(width, height, depth, colour, interlace):
 
 
 def valid_png(d):
-    """Signature; a 13-byte IHDR first with valid fields; only listed chunks with good CRCs; one run of IDAT
-    chunks that inflates to exactly the image size; an empty IEND last with nothing after it."""
+    """Signature; a 13-byte IHDR first with valid fields; only listed chunks with good CRCs; for a palette image one
+    PLTE of whole colours before the image data; one run of IDAT chunks that inflates to exactly the image size; an empty IEND last with nothing after it."""
     if not d.startswith(PNG_SIGNATURE):
         return False
     i, chunks = len(PNG_SIGNATURE), []
@@ -440,6 +426,11 @@ def valid_png(d):
     count = kinds.count(b"IDAT")
     if first < 0 or kinds[first:first + count] != [b"IDAT"] * count:
         return False
+    palettes = [len(body) for k, body in chunks[:first] if k == b"PLTE"]
+    if kinds.count(b"PLTE") != len(palettes) or len(palettes) > 1 or any(n == 0 or n % 3 or n > 768 for n in palettes):
+        return False
+    if colour == 3 and not palettes:
+        return False
     expected = _png_data_size(width, height, depth, colour, lace)
     inflater = zlib.decompressobj()
     try:
@@ -447,30 +438,6 @@ def valid_png(d):
     except zlib.error:
         return False
     return len(raw) == expected and inflater.eof and not inflater.unused_data and not inflater.unconsumed_tail
-
-
-def _length_at(d, offset, fmt):
-    size = struct.calcsize(fmt)
-    return len(d) >= offset + size and struct.unpack(fmt, d[offset:offset + size])[0] == len(d)
-
-
-def valid_ico(d):
-    if len(d) < 6 or d[:4] != b"\x00\x00\x01\x00":
-        return False
-    count = struct.unpack("<H", d[4:6])[0]
-    return count > 0 and len(d) >= 6 + 16 * count
-
-
-FORMAT_CHECKS = {
-    "png": valid_png,
-    "jpg": lambda d: d.startswith(b"\xff\xd8\xff") and d.endswith(b"\xff\xd9"),
-    "jpeg": lambda d: d.startswith(b"\xff\xd8\xff") and d.endswith(b"\xff\xd9"),
-    "gif": lambda d: d[:6] in (b"GIF87a", b"GIF89a") and d.endswith(b";"),
-    "ico": valid_ico,
-    "icns": lambda d: d[:4] == b"icns" and _length_at(d, 4, ">I"),
-    "woff": lambda d: d[:4] == b"wOFF" and _length_at(d, 8, ">I"),
-    "woff2": lambda d: d[:4] == b"wOF2" and _length_at(d, 8, ">I"),
-}
 
 
 def is_media(rel, data):
@@ -552,12 +519,9 @@ def is_private_asset(rel, data):
 
 
 def text_decodings(data):
-    """Strict decodings, in order, that is_text tries: UTF-8, UTF-16 (when it looks like UTF-16), Big5."""
-    candidates = ["utf-8"]
-    if data[:2] in (b"\xff\xfe", b"\xfe\xff") or (len(data) % 2 == 0 and b"\x00" in data):
-        candidates += ["utf-16"] if data[:2] in (b"\xff\xfe", b"\xfe\xff") else ["utf-16-le", "utf-16-be"]
-    candidates.append("cp950")
-    for enc in candidates:
+    """Strict decodings, in order, that is_text tries: UTF-8, Big5. Not UTF-16: most 16-bit values are a letter in
+    it, so model weights can pass for text (Spec 019 PB10). A real UTF-16 file is converted to UTF-8 first."""
+    for enc in ("utf-8", "cp950"):
         try:
             yield data.decode(enc)
         except UnicodeDecodeError:
@@ -565,21 +529,18 @@ def text_decodings(data):
 
 
 def is_text(data):
-    """True when the bytes decode strictly (UTF-8, UTF-16 or Big5) to characters a text file holds."""
+    """True when the bytes decode strictly (UTF-8 or Big5) to characters a text file holds (a NUL is none)."""
     return any(all(c in TEXT_CONTROL_OK or unicodedata.category(c) not in ("Cc", "Cn", "Co", "Cs") for c in text)
                for text in text_decodings(data))
 
 
 def is_unlisted_binary(rel, data):
-    """The extension is checked first: a listed binary format must be valid (and allowed at that path) whatever
-    its bytes look like; then text passes; then only an exact listed path with its header passes."""
-    if segment_ext(rel) & ARCHIVE_EXT or data.startswith(ARCHIVE_MAGIC) or data[257:262] == b"ustar":
+    """The extension is checked first: a .png must be a valid PNG at an allowed path whatever its bytes look like;
+    then text passes; then only an exact listed path with its header passes."""
+    if segment_ext(rel) & REFUSED_EXT or data.startswith(ARCHIVE_MAGIC) or data[257:262] == b"ustar":
         return True
-    name = rel.rsplit("/", 1)[-1]
-    ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
-    if ext in FORMAT_CHECKS:
-        return not (rel.startswith(FORMAT_PATHS.get(ext, FORMAT_PATHS_DEFAULT)) and FORMAT_CHECKS[ext](data)
-                    and not any(m in data for m in ASSET_MAGIC))
+    if rel.lower().endswith(".png"):
+        return not (rel.startswith(PNG_PATHS) and valid_png(data) and not any(m in data for m in ASSET_MAGIC))
     if is_text(data):
         return False
     if rel in BINARY_ALLOW_PATHS:
@@ -699,34 +660,19 @@ def git_entries(git_dir, tree, fmt):
     return entries, tree_id(hashed, fmt)
 
 
-def lexical_link_escapes(rel, target):
-    """Strict check without the filesystem: absolute, `..` after a name, or more `..` than the link's depth."""
-    if target.startswith("/") or "\\" in target:
-        return True
-    up = 0
-    for i, p in enumerate(p for p in target.split("/") if p not in ("", ".")):
-        if p == "..":
-            if i != up:
-                return True
-            up += 1
-    return up > rel.count("/")
+def is_listed_link(rel, target, paths):
+    """Only a symlink whose path and target are in the list may be published; targets are not resolved."""
+    return rel in paths.links and os.fsencode(paths.links[rel]) == target
 
 
-def fs_link_escapes(tree, entry, target):
-    if os.path.isabs(target):
-        return True
-    root = os.path.realpath(tree)
-    resolved = os.path.realpath(os.path.join(os.path.dirname(entry.fs_path), target))
-    return os.path.commonpath([root, resolved]) != root
-
-
-def scan_entries(gate, entries, excludes, link_escapes):
+def scan_entries(gate, entries, paths):
+    """Every path must be named as public in the list: the last check of the tree that is pushed."""
     entries = list(entries)
     for e in entries:
         rel = e.rel
         where = gate.path_name(rel)
         parts = rel.split("/")
-        if (any(r.fullmatch(rel) for r in excludes) or any(p in ("", ".", "..") for p in parts)
+        if (not paths.rule(rel, public=True) or any(p in ("", ".", "..") for p in parts)
                 or any(p.lower() == ".git" for p in parts)):
             gate.hit(where, 0, "excluded-path")
             continue
@@ -734,23 +680,15 @@ def scan_entries(gate, entries, excludes, link_escapes):
             gate.hit(where, 0, "gitlink")
             continue
         if e.mode == "120000":
-            if link_escapes(e, e.data.decode("utf-8", "surrogateescape")):
+            if not is_listed_link(rel, e.data, paths):
                 gate.hit(where, 0, "symlink")
             gate.text_rules(where, e.data.decode("utf-8", "replace"))
             continue
         if e.mode not in ("100644", "100755"):
             gate.hit(where, 0, "binary")
             continue
-        if is_private_asset(rel, e.data):
-            gate.hit(where, 0, "private-asset")
-            continue
-        if is_media(rel, e.data):
-            gate.hit(where, 0, "media")
-            continue
-        if is_unlisted_binary(rel, e.data):
+        if gate.file_rules(where, rel, e.data) and is_unlisted_binary(rel, e.data):
             gate.hit(where, 0, "binary")
-        for text in decodings(e.data):
-            gate.text_rules(where, text)
     prefix = workflow_policy.WORKFLOW_DIR + "/"
     for e in entries:
         if not e.rel.startswith(prefix):
@@ -765,8 +703,8 @@ def scan_entries(gate, entries, excludes, link_escapes):
             gate.hit(gate.path_name(path), int(line), rule)
 
 
-def extract(entries, out):
-    """Raw bytes to a directory, for a dry-run reader. Invalid paths, gitlinks and escaping symlinks are
+def extract(entries, out, paths):
+    """Raw bytes to a directory, for a dry-run reader. Invalid paths, gitlinks and unlisted symlinks are
     skipped; regular files are written before any symlink, and nothing is written through a parent directory
     that resolves outside `out` (a case-insensitive filesystem can merge `A` and `a`)."""
     os.makedirs(out, exist_ok=True)
@@ -786,9 +724,8 @@ def extract(entries, out):
         if not inside(path) or os.path.lexists(path):
             continue
         if e.mode == "120000":
-            target = os.fsdecode(e.data)
-            if not lexical_link_escapes(e.rel, target):
-                os.symlink(target, path)
+            if is_listed_link(e.rel, e.data, paths):
+                os.symlink(e.data, path)
             continue
         with open(path, "xb") as f:
             f.write(e.data)
@@ -857,6 +794,11 @@ def main():
     return 2
 
 
+def new_gate(corpus, patterns, phrases):
+    sentences, windows = load_corpus(corpus)
+    return Gate(sentences, windows, read_nonempty_lines(patterns, "leak patterns"), phrases)
+
+
 def run(args):
     phrases = load_phrases(args.phrases)
     if args.code_of is not None:
@@ -869,18 +811,14 @@ def run(args):
     for value, what in ((args.exclude, "exclude list"), (args.corpus, "corpus"), (args.patterns, "leak patterns")):
         if not value:
             raise MissingInput(f"{what} not given")
-    exclude_lines = read_nonempty_lines(args.exclude, "exclude list")
-    check_required_excludes(exclude_lines)
-    excludes = [exclude_regex(p) for p in exclude_lines]
-    sentences, windows = load_corpus(args.corpus)
-    identities = read_nonempty_lines(args.patterns, "leak patterns")
-    gate = Gate(sentences, windows, identities, phrases)
+    paths = load_list(args.exclude)
+    gate = new_gate(args.corpus, args.patterns, phrases)
     verified = []
     if args.tree:
         if not os.path.isdir(args.tree):
             raise MissingInput("tree not found")
         entries = list(dir_entries(args.tree))
-        scan_entries(gate, entries, excludes, lambda e, t: fs_link_escapes(args.tree, e, t))
+        scan_entries(gate, entries, paths)
         if args.meta:
             with open(args.meta, encoding="utf-8", errors="replace") as f:
                 scan_meta(gate, f.read())
@@ -904,9 +842,9 @@ def run(args):
             print("leak gate: the scanned bytes do not hash to the tree; fail closed", file=sys.stderr)
             return 2
         verified.insert(0, f"tree {tree}")
-        scan_entries(gate, entries, excludes, lambda e, t: lexical_link_escapes(e.rel, t))
+        scan_entries(gate, entries, paths)
         if args.extract:
-            extract(entries, args.extract)
+            extract(entries, args.extract, paths)
     for f in gate.findings:
         print(f)
     counts = " ".join(f"{r}={n}" for r, n in gate.counts.items())

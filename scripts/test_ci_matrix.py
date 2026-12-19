@@ -4,6 +4,7 @@
 
 Run: python3 -I scripts/test_ci_matrix.py   (or python3 -m pytest scripts/test_ci_matrix.py)
 """
+import contextlib
 import hashlib
 import io
 import importlib.util
@@ -30,6 +31,7 @@ def load(name):
 
 M = load("ci_matrix")
 WP = load("workflow_policy")
+PL = load("public_list")
 
 
 def run(*args, env=None):
@@ -45,6 +47,16 @@ def tree(files):
         with open(path, "wb") as f:
             f.write(data)
     return d
+
+
+def spec_019(root, kind=None):
+    """Spec 019, or None in the public repository, which has no docs/ (it prints why). A private checkout must have it."""
+    rel = "docs/specs/019-public-sync/spec.md"
+    if not os.path.exists(os.path.join(root, rel)) and PL.is_public_copy(root, kind):
+        print(f"skipped: {rel} is not in the public repository; the private repository runs this check", file=sys.stderr)
+        return None
+    with open(os.path.join(root, rel), encoding="utf-8") as f:
+        return f.read()
 
 
 def fake_tools(tools):
@@ -919,12 +931,6 @@ class IosResultsTests(unittest.TestCase):
             with self.subTest(form=name):
                 self.assertNotEqual(tests_that_may_skip([self.SHARED, source])[1], [])
 
-    def test_G42_the_spec_gives_the_size_of_both_lists(self):
-        with open(os.path.join(ROOT, "docs", "specs", "019-public-sync", "spec.md"), encoding="utf-8") as f:
-            spec = f.read()
-        self.assertIn(f"`IOS_MODEL_TESTS` 共 {len(M.IOS_MODEL_TESTS)} 項", spec)
-        self.assertIn(f"`IOS_ON_DEMAND_TESTS` 共 {len(M.IOS_ON_DEMAND_TESTS)} 項", spec)
-
     def test_G42_on_demand_tests_exist_and_skip_for_their_own_reason(self):
         self.assertFalse(M.IOS_ON_DEMAND_TESTS & M.IOS_MODEL_TESTS)
         self.assertEqual(M.ios_results(*xcresult(skipped=sorted(M.IOS_ON_DEMAND_TESTS)), 0)[0], [])
@@ -935,6 +941,29 @@ class IosResultsTests(unittest.TestCase):
                     source = f.read()
                 self.assertIn(f"    func {func} throws {{", source)
                 self.assertTrue('environment["TAIPO_MEASURE"]' in source or "canSendMail()" in source)
+
+
+class SpecListSizeTests(unittest.TestCase):
+    """G42: Spec 019 gives the size of both skip lists. G54: docs/ is private, so a public checkout skips this and says why."""
+
+    def test_G42_the_spec_gives_the_size_of_both_lists(self):
+        spec = spec_019(ROOT)
+        if spec is None:
+            self.skipTest("Spec 019 is not in the public repository")
+        self.assertIn(f"`IOS_MODEL_TESTS` 共 {len(M.IOS_MODEL_TESTS)} 項", spec)
+        self.assertIn(f"`IOS_ON_DEMAND_TESTS` 共 {len(M.IOS_ON_DEMAND_TESTS)} 項", spec)
+
+    def test_G54_a_missing_spec_is_skipped_only_in_a_public_checkout(self):
+        root = {"Package.swift": b"", "Sources/taipo-dev/main.swift": b""}
+        printed = io.StringIO()
+        with contextlib.redirect_stderr(printed):
+            self.assertIsNone(spec_019(tree(root), "public"))
+        self.assertIn("skipped: docs/specs/019-public-sync/spec.md is not in the public repository", printed.getvalue())
+        with self.assertRaises(FileNotFoundError):
+            spec_019(tree({**root, "private/x": b"", ".public-exclude": b""}), "private")
+        for files, kind in ((root, ""), (root, "private"), ({**root, "private/x": b""}, "public"), ({"README.md": b""}, "public")):
+            with self.subTest(files=sorted(files), kind=kind), self.assertRaises(PL.NotACheckout):
+                spec_019(tree(files), kind)
 
 
 class IosOverlayTests(unittest.TestCase):
@@ -1045,6 +1074,7 @@ class WorkflowAlignmentTests(unittest.TestCase):
         run_text = "".join(s.get("run", "") for s in self.jobs["site-checks"]["steps"])
         self.assertIn("scripts/test_ci_matrix.py", run_text)
         self.assertIn("scripts/test_workflow_policy.py", run_text)
+        self.assertIn("scripts/test_public_docs.py", run_text)
 
     def test_G37_core_packs_only_the_cli_and_its_bundle(self):
         pack = [s for s in self.jobs["core"]["steps"] if "ci_matrix.py pack" in s.get("run", "")]

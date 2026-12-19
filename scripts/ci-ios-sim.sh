@@ -33,7 +33,7 @@ xcrun simctl bootstatus "$udid" -b > /dev/null
 # TEST_RUNNER_ variables reach the test host without the prefix: the Qwen3-ASR smoke test then looks in a folder
 # that does not exist and skips, instead of loading a host copy of the model (SIMULATOR_HOST_HOME) on a dev Mac.
 set +e
-TEST_RUNNER_TAIPO_QWEN3_ASR_MODEL_DIR="$work/no-model" xcodebuild test -quiet -project scripts/ci-ios-sim/TaipoiOS.xcodeproj -scheme Taipo -destination "id=$udid" \
+TEST_RUNNER_TAIPO_REPOSITORY="${TAIPO_REPOSITORY:-}" TEST_RUNNER_TAIPO_QWEN3_ASR_MODEL_DIR="$work/no-model" xcodebuild test -quiet -project scripts/ci-ios-sim/TaipoiOS.xcodeproj -scheme Taipo -destination "id=$udid" \
   -derivedDataPath "$work/DerivedData" -resultBundlePath "$work/ios-sim.xcresult" \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
 code=$?

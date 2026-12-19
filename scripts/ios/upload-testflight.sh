@@ -98,8 +98,6 @@ App Store Connect API Key setup required for --upload (3 steps):
      (Optional: also store base64-encoded .p8 in Keychain as service 'taipo.asc.p8_b64'.)
   4. Then run the one-liner anytime:
        ./scripts/ios/upload-testflight.sh --upload
-
-See docs/ios-testflight-setup.md for the full 5-minute checklist.
 EOF
 }
 

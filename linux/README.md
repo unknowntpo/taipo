@@ -11,7 +11,7 @@ settings app, and optional offline voice input (off by default). The offline typ
 inside the taipo-ibus package: install it and type.*
 
 狀態：v0.2.1，原型階段。已在 Ubuntu 24.04（GNOME 46 Wayland、IBus 1.5.29、Fcitx5 5.1.7、Intel N150）驗證。
-IBus 引擎的常駐記憶體約 48 MB（v0.1 的 Python 引擎約 192 MB）。設計與量測見 [ARCHITECTURE.md](ARCHITECTURE.md)。
+IBus 引擎的常駐記憶體約 48 MB（v0.1 的 Python 引擎約 192 MB）。
 
 ## 按鍵
 
@@ -64,7 +64,7 @@ Python 備用引擎（`TAIPO_ENGINE=python`）沒有改字模式，← / → 仍
 
 ## 安裝（一個指令）
 
-Ubuntu 24.04，x86_64（Debian 尚未測試）。完整設計見 [INSTALL-UX.md](INSTALL-UX.md)。
+Ubuntu 24.04，x86_64（Debian 尚未測試）。安裝流程與簽章檢查的細節見 [INSTALL-UX.md](INSTALL-UX.md)。
 
 `https://taipo.dev/install.sh` 尚未上線，第一個 Linux 版本正式發佈時才會上線。在那之前，請改用下方的 `--local-dir` 或 `--base-url`。
 
