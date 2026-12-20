@@ -46,7 +46,8 @@ final class IOSTouchProfilingTests: XCTestCase {
         key: String = "j",
         dx: Double = 0,
         dy: Double = 0,
-        width: Double = 402
+        width: Double = 402,
+        calibrationMode: TouchProfilingCalibrationMode = .twoZone
     ) throws -> Bool {
         let profilingMode = try XCTUnwrap(TouchProfilingKeyboardMode(rawValue: mode))
         let keys = TouchProfilingKeyboardGeometry.keys(for: profilingMode, keyboardWidth: CGFloat(width))
@@ -61,7 +62,8 @@ final class IOSTouchProfilingTests: XCTestCase {
             y: frame.midY + dy,
             keyCenterX: frame.midX,
             keyCenterY: frame.midY,
-            keyboardWidth: width
+            keyboardWidth: width,
+            calibrationMode: calibrationMode
         )
     }
 
@@ -258,7 +260,7 @@ final class IOSTouchProfilingTests: XCTestCase {
         let fileName = TouchProfilingFileExporter.fileName(for: session)
         XCTAssertEqual(fileName, "taipo-touch-profile-20261215T044500.json")
         let report = TouchProfilingReport(session: session, stats: analysis.stats(), attachmentFileName: fileName)
-        XCTAssertEqual(report.subject, "[Taipo Touch Profile] 402pt / one_hand_right / 3 taps")
+        XCTAssertEqual(report.subject, "[Taipo Touch Profile] 402pt / one_hand_right / 未記錄 / 3 taps")
         XCTAssertEqual(TouchProfilingReport.recipient, "support@taipo.dev")
         XCTAssertEqual(TouchProfilingReport.attachmentMimeType, "application/json")
         let lines = report.body.components(separatedBy: "\n")
@@ -266,11 +268,12 @@ final class IOSTouchProfilingTests: XCTestCase {
         XCTAssertEqual(lines[2], "裝置：iPhone17,1 · 螢幕 402×874 pt @3x · 鍵盤寬 402 pt")
         XCTAssertEqual(lines[3], "版本：App 1.0.1 (202612151245) · 模型 v4.2")
         XCTAssertEqual(lines[4], "握法：右手單手 (one_hand_right)")
-        XCTAssertEqual(lines[5], "打字習慣：（未填）")
-        XCTAssertEqual(lines[6], "原意：我愛你")
-        XCTAssertEqual(lines[7], "點擊：3 次 · 時長 1.0 秒 · 速度 36.0 WPM · dt 中位數 500 ms")
-        XCTAssertEqual(lines[8], "偏移距離（pt）：平均 2.2 · 中位數 2.2 · p90 2.2 · 最大 2.2")
-        XCTAssertEqual(lines[9], "平均偏移方向：dx +2.0, dy -1.0 pt")
+        XCTAssertEqual(lines[5], "校準方式：未記錄（舊版）")
+        XCTAssertEqual(lines[6], "打字習慣：（未填）")
+        XCTAssertEqual(lines[7], "原意：我愛你")
+        XCTAssertEqual(lines[8], "點擊：3 次 · 時長 1.0 秒 · 速度 36.0 WPM · dt 中位數 500 ms")
+        XCTAssertEqual(lines[9], "偏移距離（pt）：平均 2.2 · 中位數 2.2 · p90 2.2 · 最大 2.2")
+        XCTAssertEqual(lines[10], "平均偏移方向：dx +2.0, dy -1.0 pt")
         XCTAssertTrue(lines.contains("- 注音第3列：3 次 · dx +2.0, dy -1.0"))
         XCTAssertTrue(lines.contains("1. ㄨ：3 次 · 距離 2.2 · dx +2.0, dy -1.0"))
         XCTAssertTrue(lines.contains("使用者備註：走路中"))
@@ -281,6 +284,110 @@ final class IOSTouchProfilingTests: XCTestCase {
         XCTAssertTrue(noNoteBody.contains("使用者備註：（無）"))
         XCTAssertTrue(noNoteBody.contains("原意：（未填）"))
         XCTAssertEqual(TouchProfilingGripMode.allCases.map(\.rawValue), ["two_thumb", "one_hand_right", "one_hand_left"])
+    }
+
+    // MARK: - TP12 Calibration mode
+
+    @MainActor
+    func testTP12CalibrationModeOffOverridesHierarchicalSetting() throws {
+        try assertCalibrationReport(
+            appliedVariants: [nil], expectedEventModes: ["off"],
+            subjectMode: "off", label: "關閉（未啟用握姿校準）"
+        )
+    }
+
+    @MainActor
+    func testTP12CalibrationModeTwoZoneSurvivesSettingsChangeAfterRecording() throws {
+        try assertCalibrationReport(
+            appliedVariants: [.twoZone, .twoZone], expectedEventModes: ["two_zone", "two_zone"],
+            subjectMode: "two_zone", label: "標準（2 區）"
+        )
+    }
+
+    @MainActor
+    func testTP12CalibrationModeHierarchical() throws {
+        try assertCalibrationReport(
+            appliedVariants: [.hierarchical], expectedEventModes: ["hierarchical"],
+            subjectMode: "hierarchical", label: "進階分層（3 層，試用）"
+        )
+    }
+
+    @MainActor
+    func testTP12CalibrationModeMixed() throws {
+        try assertCalibrationReport(
+            appliedVariants: [.twoZone, .hierarchical], expectedEventModes: ["two_zone", "hierarchical"],
+            subjectMode: "mixed", label: "混用（錄製途中曾切換）"
+        )
+    }
+
+    @MainActor
+    private func assertCalibrationReport(
+        appliedVariants: [SpatialCalibrationVariant?],
+        expectedEventModes: [String],
+        subjectMode: String,
+        label: String
+    ) throws {
+        let suite = "tp-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = IOSKey2TextSettings(defaults: defaults)
+        settings.zhuyinLayoutAlignment = .grid
+        let model = calibrationReportModel(settings: settings)
+        model.startRecording()
+        defer { model.teardown() }
+        for (index, variant) in appliedVariants.enumerated() {
+            settings.gripCalibrationEnabled = variant != nil
+            settings.spatialCalibrationVariant = variant ?? .hierarchical
+            let appliedVariant = settings.gripCalibrationEnabled ? settings.spatialCalibrationVariant : nil
+            XCTAssertTrue(try keyboardTap(
+                bridge, now: 101 + Double(index) * 0.1, width: 420,
+                calibrationMode: TouchProfilingCalibrationMode(appliedVariant: appliedVariant)
+            ))
+        }
+        model.stopRecording()
+        settings.gripCalibrationEnabled = true
+        settings.spatialCalibrationVariant = .hierarchical
+        let export = try model.makeExport()
+        defer { try? FileManager.default.removeItem(at: export.fileURL) }
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: export.jsonData) as? [String: Any])
+        XCTAssertEqual(json["calibration_mode"] as? String, subjectMode)
+        let events = try XCTUnwrap(json["events"] as? [[String: Any]])
+        XCTAssertEqual(events.compactMap { $0["calibration_mode"] as? String }, expectedEventModes)
+        XCTAssertEqual(try TouchProfilingSession.decode(from: export.jsonData), export.session)
+        XCTAssertEqual(export.report.subject, "[Taipo Touch Profile] 420pt / two_thumb / \(subjectMode) / \(appliedVariants.count) taps")
+        XCTAssertTrue(export.report.body.contains("\n校準方式：\(label)\n排列：對齊 (grid)\n"))
+    }
+
+    @MainActor
+    func testTP12LegacyTapAndReportDecodeWithoutCalibrationMode() throws {
+        let suite = "tp-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = calibrationReportModel(settings: IOSKey2TextSettings(defaults: defaults))
+        model.startRecording()
+        defer { model.teardown() }
+        let lock = try XCTUnwrap(model.lock)
+        let legacyLine = #"{"sid":"\#(lock.sessionID)","t":101,"mode":"zh","key":"j","x":1,"y":1,"cx":1,"cy":1,"kw":420}"#
+        try Data((legacyLine + "\n").utf8).write(to: bridge.directory.appendingPathComponent("events.jsonl"))
+        model.stopRecording()
+        let export = try model.makeExport()
+        defer { try? FileManager.default.removeItem(at: export.fileURL) }
+        XCTAssertFalse(String(decoding: export.jsonData, as: UTF8.self).contains("calibration_mode"))
+        let decoded = try TouchProfilingSession.decode(from: export.jsonData)
+        XCTAssertNil(decoded.calibrationMode)
+        XCTAssertEqual(decoded.events.count, 1)
+        XCTAssertNil(decoded.events.first?.calibrationMode)
+        let report = TouchProfilingReport(session: decoded, stats: model.stats, attachmentFileName: export.fileName)
+        XCTAssertEqual(report.subject, "[Taipo Touch Profile] 420pt / two_thumb / 未記錄 / 1 taps")
+        XCTAssertTrue(report.body.contains("\n校準方式：未記錄（舊版）\n排列：標準 (standard)\n"))
+    }
+
+    @MainActor
+    private func calibrationReportModel(settings: IOSKey2TextSettings) -> TouchProfilingSessionModel {
+        TouchProfilingSessionModel(
+            bridge: bridge, settings: settings, now: { Date(timeIntervalSince1970: 100) },
+            makeMetadata: { _, _ in self.sampleMetadata() }
+        )
     }
 
     // MARK: - TP9 Typing habit

@@ -116,6 +116,7 @@ struct TouchProfilingEvent: Codable, Equatable, Sendable, Identifiable {
     let distancePt: Double?
     /// Full keyboard width the tap was measured on.
     let keyboardWidthPt: Double?
+    var calibrationMode: TouchProfilingCalibrationMode? = nil
 
     var id: Int { seq }
 
@@ -132,6 +133,7 @@ struct TouchProfilingEvent: Codable, Equatable, Sendable, Identifiable {
         case offsetPt = "offset_pt"
         case distancePt = "distance_pt"
         case keyboardWidthPt = "keyboard_width_pt"
+        case calibrationMode = "calibration_mode"
     }
 }
 
@@ -158,6 +160,7 @@ struct TouchProfilingSession: Codable, Equatable, Sendable {
     var typingHabitCustom: String? = nil
     /// `standard` or `grid` (temporary Zhuyin alignment experiment); absent in older files.
     var layoutAlignment: String? = nil
+    var calibrationMode: TouchProfilingCalibrationMode? = nil
     let intendedText: String?
     let userNote: String?
     let events: [TouchProfilingEvent]
@@ -178,6 +181,7 @@ struct TouchProfilingSession: Codable, Equatable, Sendable {
         case typingHabit = "typing_habit"
         case typingHabitCustom = "typing_habit_custom"
         case layoutAlignment = "layout_alignment"
+        case calibrationMode = "calibration_mode"
         case intendedText = "intended_text"
         case userNote = "user_note"
         case events
@@ -448,7 +452,8 @@ struct TouchProfilingAnalysis: Equatable, Sendable {
                                                  y: TouchProfilingMath.round2(tap.keyCenterY)),
                 offsetPt: TouchProfilingOffset(dx: TouchProfilingMath.round2(dx), dy: TouchProfilingMath.round2(dy)),
                 distancePt: TouchProfilingMath.round2(hypot(dx, dy)),
-                keyboardWidthPt: TouchProfilingMath.round2(tap.keyboardWidth)
+                keyboardWidthPt: TouchProfilingMath.round2(tap.keyboardWidth),
+                calibrationMode: tap.calibrationMode
             ))
             previous = tap.time
         }
@@ -623,10 +628,18 @@ struct TouchProfilingAnalysis: Equatable, Sendable {
             typingHabit: typingHabit,
             typingHabitCustom: typingHabit == .custom ? Self.trimmedOrNil(typingHabitCustom) : nil,
             layoutAlignment: layoutAlignment?.rawValue,
+            calibrationMode: calibrationMode,
             intendedText: Self.trimmedOrNil(intendedText),
             userNote: Self.trimmedOrNil(userNote),
             events: events
         )
+    }
+
+    private var calibrationMode: TouchProfilingCalibrationMode? {
+        // A legacy tap leaves part of the session unknown.
+        let modes = events.compactMap(\.calibrationMode)
+        guard modes.count == events.count, let first = modes.first else { return nil }
+        return modes.allSatisfy { $0 == first } ? first : .mixed
     }
 
     static func trimmedOrNil(_ text: String?) -> String? {
@@ -646,16 +659,20 @@ struct TouchProfilingReport: Equatable, Sendable {
     let body: String
 
     init(session: TouchProfilingSession, stats: TouchProfilingStats, attachmentFileName: String) {
-        subject = Self.subject(
-            keyboardWidthPt: session.keyboardSizePt.width,
-            gripMode: session.gripMode,
-            tapCount: stats.tapCount
-        )
+        let width = Int(session.keyboardSizePt.width.rounded())
+        let mode = session.calibrationMode?.rawValue ?? "未記錄"
+        subject = "[Taipo Touch Profile] \(width)pt / \(session.gripMode.rawValue) / \(mode) / \(stats.tapCount) taps"
         body = Self.body(session: session, stats: stats, attachmentFileName: attachmentFileName)
     }
 
-    static func subject(keyboardWidthPt: Double, gripMode: TouchProfilingGripMode, tapCount: Int) -> String {
-        "[Taipo Touch Profile] \(Int(keyboardWidthPt.rounded()))pt / \(gripMode.rawValue) / \(tapCount) taps"
+    private static func calibrationModeText(_ mode: TouchProfilingCalibrationMode?) -> String {
+        switch mode {
+        case .off: return "關閉（未啟用握姿校準）"
+        case .twoZone: return "標準（2 區）"
+        case .hierarchical: return "進階分層（3 層，試用）"
+        case .mixed: return "混用（錄製途中曾切換）"
+        case nil: return "未記錄（舊版）"
+        }
     }
 
     static func body(session: TouchProfilingSession, stats: TouchProfilingStats, attachmentFileName: String) -> String {
@@ -666,6 +683,12 @@ struct TouchProfilingReport: Equatable, Sendable {
         lines.append("裝置：\(session.deviceModel) · 螢幕 \(Int(session.screenSizePt.width))×\(Int(session.screenSizePt.height)) pt @\(Int(session.screenScale))x · 鍵盤寬 \(Int(session.keyboardSizePt.width.rounded())) pt")
         lines.append("版本：App \(session.appVersion) (\(session.buildNumber)) · 模型 \(session.activeModel)")
         lines.append("握法：\(session.gripMode.displayName) (\(session.gripMode.rawValue))")
+        lines.append("校準方式：\(Self.calibrationModeText(session.calibrationMode))")
+        switch session.layoutAlignment.flatMap(IOSZhuyinLayoutAlignment.init(rawValue:)) {
+        case .grid: lines.append("排列：對齊 (grid)")
+        case .standard: lines.append("排列：標準 (standard)")
+        case nil: break
+        }
         lines.append("打字習慣：\(Self.typingHabitText(session))")
         lines.append("原意：\(session.intendedText ?? "（未填）")")
         lines.append(String(

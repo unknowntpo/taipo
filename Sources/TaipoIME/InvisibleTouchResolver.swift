@@ -55,19 +55,23 @@ public struct TouchResolution: Equatable, Sendable {
     public let tapObservation: TouchOffsetCalibrator.PendingTap?
     /// Optional layout-agnostic Top-3 soft key probability distribution around the calibrated touch point.
     public let softKey: Key2TextSoftKey?
+    /// Grip calibration variant used to resolve this touch, if enabled.
+    public let appliedCalibrationVariant: SpatialCalibrationVariant?
 
     public init(
         key: Character,
         geometricKey: Character,
         wasAdapted: Bool,
         tapObservation: TouchOffsetCalibrator.PendingTap? = nil,
-        softKey: Key2TextSoftKey? = nil
+        softKey: Key2TextSoftKey? = nil,
+        appliedCalibrationVariant: SpatialCalibrationVariant? = nil
     ) {
         self.key = key
         self.geometricKey = geometricKey
         self.wasAdapted = wasAdapted
         self.tapObservation = tapObservation
         self.softKey = softKey
+        self.appliedCalibrationVariant = appliedCalibrationVariant
     }
 
     public static func == (lhs: TouchResolution, rhs: TouchResolution) -> Bool {

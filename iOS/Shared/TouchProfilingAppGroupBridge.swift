@@ -1,4 +1,5 @@
 import Foundation
+import TaipoIME
 
 // Spec 055: the Touch Profiling recording session shared by the Taipo app (writer of the lock)
 // and the Taipo keyboard (appender of tap lines). This file is the only reader and writer of
@@ -26,7 +27,22 @@ public struct TouchProfilingRecordingLock: Codable, Equatable, Sendable {
     }
 }
 
-/// One tap line appended by the keyboard: key position and timing only, never typed text.
+public enum TouchProfilingCalibrationMode: String, Codable, Sendable {
+    case off
+    case twoZone = "two_zone"
+    case hierarchical
+    case mixed
+
+    public init(appliedVariant: SpatialCalibrationVariant?) {
+        switch appliedVariant {
+        case nil: self = .off
+        case .twoZone: self = .twoZone
+        case .hierarchical: self = .hierarchical
+        }
+    }
+}
+
+/// One tap line appended by the keyboard: key position, timing and calibration mode, never typed text.
 public struct TouchProfilingKeyboardTap: Codable, Equatable, Sendable {
     public let sessionID: String
     /// Wall-clock seconds since 1970.
@@ -41,9 +57,12 @@ public struct TouchProfilingKeyboardTap: Codable, Equatable, Sendable {
     public let keyCenterY: Double
     /// Full keyboard width, the input of `GboardKeyboardMetrics.*KeyGeometries(forKeyboardWidth:)`.
     public let keyboardWidth: Double
+    /// Absent in taps written by older keyboards.
+    public let calibrationMode: TouchProfilingCalibrationMode?
 
     public init(sessionID: String, time: TimeInterval, mode: String, key: String, x: Double, y: Double,
-                keyCenterX: Double, keyCenterY: Double, keyboardWidth: Double) {
+                keyCenterX: Double, keyCenterY: Double, keyboardWidth: Double,
+                calibrationMode: TouchProfilingCalibrationMode? = nil) {
         self.sessionID = sessionID
         self.time = time
         self.mode = mode
@@ -53,6 +72,7 @@ public struct TouchProfilingKeyboardTap: Codable, Equatable, Sendable {
         self.keyCenterX = keyCenterX
         self.keyCenterY = keyCenterY
         self.keyboardWidth = keyboardWidth
+        self.calibrationMode = calibrationMode
     }
 
     enum CodingKeys: String, CodingKey {
@@ -65,6 +85,7 @@ public struct TouchProfilingKeyboardTap: Codable, Equatable, Sendable {
         case keyCenterX = "cx"
         case keyCenterY = "cy"
         case keyboardWidth = "kw"
+        case calibrationMode = "calibration_mode"
     }
 }
 
@@ -190,7 +211,8 @@ public struct TouchProfilingAppGroupBridge: Sendable {
         y: Double,
         keyCenterX: Double,
         keyCenterY: Double,
-        keyboardWidth: Double
+        keyboardWidth: Double,
+        calibrationMode: TouchProfilingCalibrationMode
     ) -> Bool {
         guard hasFullAccess, !isSecureInput else { return false }
         let lock = readLock()
@@ -209,7 +231,8 @@ public struct TouchProfilingAppGroupBridge: Sendable {
             y: Self.round2(y),
             keyCenterX: Self.round2(keyCenterX),
             keyCenterY: Self.round2(keyCenterY),
-            keyboardWidth: Self.round2(keyboardWidth)
+            keyboardWidth: Self.round2(keyboardWidth),
+            calibrationMode: calibrationMode
         )
         return append(tap)
     }

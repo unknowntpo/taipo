@@ -376,6 +376,33 @@ final class IOSKeyboardSpatialCalibrationTests: XCTestCase {
         XCTAssertGreaterThan(writes, baseline)
     }
 
+    func testTP12KeyboardCapturesTheAppliedVariantOnBothGrids() throws {
+        let model = try show()
+        let zhFrame = try XCTUnwrap(zhKeys.first { $0.char == "w" }).frame
+        let englishKeys = GboardEnglishGeometry.makeKeys(keyboardWidth: 402)
+        let englishWidth = GboardEnglishGeometry.usableWidth(forKeyboardWidth: 402)
+        let enFrame = try XCTUnwrap(englishKeys.first { $0.char == "e" }).frame
+
+        let zh = try XCTUnwrap(model.resolveZhuyinTouch(
+            x: zhFrame.midX, y: zhFrame.midY, keys: zhKeys, keyboardWidth: zhWidth
+        ))
+        settings.spatialCalibrationVariant = .hierarchical
+        model.refreshStatus()
+        let en = try XCTUnwrap(model.resolveEnglishTouch(
+            x: enFrame.midX, y: enFrame.midY, keys: englishKeys, keyboardWidth: englishWidth
+        ))
+        XCTAssertEqual(zh.appliedCalibrationVariant, .twoZone)
+        XCTAssertEqual(en.appliedCalibrationVariant, .hierarchical)
+
+        settings.gripCalibrationEnabled = false
+        model.refreshStatus()
+        let off = try XCTUnwrap(model.resolveZhuyinTouch(
+            x: zhFrame.midX, y: zhFrame.midY, keys: zhKeys, keyboardWidth: zhWidth
+        ))
+        XCTAssertNil(off.appliedCalibrationVariant)
+        XCTAssertNotNil(off.tapObservation)
+    }
+
     func testSB30_SB31_hierarchicalMigratesOnFirstTouch_writesEvery20Confirmations_keepsSparseCellsAcrossRebuild() throws {
         let legacy = TouchOffsetCalibrator.Snapshot(leftDx: 0.05, leftDy: 0.2, rightDx: -0.1, rightDy: 0.1,
                                                     leftCount: 30, rightCount: 30)

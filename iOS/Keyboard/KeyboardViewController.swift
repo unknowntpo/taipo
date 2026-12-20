@@ -810,7 +810,8 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
             rawX: x,
             rawY: y,
             keys: keys,
-            keyboardWidth: keyboardWidth
+            keyboardWidth: keyboardWidth,
+            appliedCalibrationVariant: point.variant
         )
     }
 
@@ -856,7 +857,8 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
             rawX: x,
             rawY: y,
             keys: keys,
-            keyboardWidth: keyboardWidth
+            keyboardWidth: keyboardWidth,
+            appliedCalibrationVariant: point.variant
         )
     }
 
@@ -2065,7 +2067,8 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
         rawX: Double,
         rawY: Double,
         keys: [KeyGeometry],
-        keyboardWidth: Double
+        keyboardWidth: Double,
+        appliedCalibrationVariant: SpatialCalibrationVariant?
     ) -> TouchResolution {
         // Spec 055: the observation is attached even with grip calibration off, so Touch Profiling
         // gets the raw point; `recordCalibrationTap` still ignores it when calibration is off.
@@ -2087,7 +2090,8 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
             geometricKey: resolution.geometricKey,
             wasAdapted: resolution.wasAdapted,
             tapObservation: observation,
-            softKey: resolution.softKey
+            softKey: resolution.softKey,
+            appliedCalibrationVariant: appliedCalibrationVariant
         )
     }
 
@@ -2106,7 +2110,8 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
             y: tap.rawY,
             keyCenterX: tap.keyCenterX,
             keyCenterY: tap.keyCenterY,
-            keyboardWidth: tap.keyboardWidth + horizontalPadding * 2
+            keyboardWidth: tap.keyboardWidth + horizontalPadding * 2,
+            calibrationMode: TouchProfilingCalibrationMode(appliedVariant: resolution.appliedCalibrationVariant)
         )
     }
 
@@ -2115,18 +2120,22 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
     /// Spec 058 SB27: the raw touch shifted by the selected calibrator (raw when grip calibration is off or in
     /// Secure Input), and whether the background calibrator would pick another key. The two-zone midline is
     /// `keyboardWidth`, exactly as the normalizer used before.
-    private func calibratedPoint(x: Double, y: Double, keys: [KeyGeometry], keyboardWidth: Double) -> (x: Double, y: Double) {
-        guard gripCalibrationEnabled, !isSecureInput, let first = keys.first else { return (x: x, y: y) }
+    private func calibratedPoint(
+        x: Double, y: Double, keys: [KeyGeometry], keyboardWidth: Double
+    ) -> (x: Double, y: Double, variant: SpatialCalibrationVariant?) {
+        guard gripCalibrationEnabled, !isSecureInput, let first = keys.first else { return (x, y, nil) }
+        let variant = spatialCalibrator.variant
         let layout = spatialLayout(keys: keys, width: keyboardWidth)
         // Spec 058 SB30: the first `.hierarchical` touch on a grid with no HSB table seeds it from the
         // two-zone offsets (memory only; existing tables and in-memory learning are kept).
-        if spatialCalibrator.variant == .hierarchical,
+        if variant == .hierarchical,
            spatialCalibrator.seedHierarchicalFromTwoZoneIfMissing(layout: layout) {
             Self.hsbSessionCache.record(spatialCalibrator.hierarchical, generation: knownCalibrationResetGeneration,
                                         newConfirmations: 0)
         }
-        return spatialCalibrator.resolvePoint(x: x, y: y, keys: keys, layout: layout,
-                                              unitKeyWidth: first.frame.width, keyHeight: first.frame.height).point
+        let point = spatialCalibrator.resolvePoint(x: x, y: y, keys: keys, layout: layout,
+                                                   unitKeyWidth: first.frame.width, keyHeight: first.frame.height).point
+        return (point.x, point.y, variant)
     }
 
     private func spatialLayout(keys: [KeyGeometry], width: Double) -> HSBKeyLayout {
