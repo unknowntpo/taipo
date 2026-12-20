@@ -22,6 +22,8 @@ use std::time::Instant;
 
 pub const PAUSE_MS: u64 = 150;
 pub const COMMIT_WAIT_MS: u64 = 200;
+const LONG_DRAFT_SOFT_LIMIT: usize = 142;
+const MODEL_KEY_LIMIT: usize = crate::k2t::ENC_LEN - 3; // BOS, domain, EOS
 
 pub const MOD_SHIFT: u32 = 1;
 pub const MOD_CTRL: u32 = 4;
@@ -97,6 +99,7 @@ pub struct Composer {
     pub gen: u64,
     pub cands: Vec<String>,
     cands_for: Option<String>,
+    model_ready: bool,
     pub cursor: usize,
     pub list_open: bool,
     pub recording: bool,
@@ -135,6 +138,10 @@ pub struct Composer {
     head: Vec<Slot>,
     /// Backspace cut into the number that ends `head`: digits typed next go on with that number.
     number_open: bool,
+    /// The remaining chunk of a long draft still needs the rule fallback if inference fails.
+    rolled_over: bool,
+    /// The first run of digits and separators continued across the hard wall.
+    carried_number: bool,
 }
 
 /// One piece of the shown sentence: a Chinese character with its Zhuyin syllable keys
@@ -188,6 +195,7 @@ impl Composer {
             gen: 0,
             cands: Vec::new(),
             cands_for: None,
+            model_ready: false,
             cursor: 0,
             list_open: false,
             recording: false,
@@ -209,6 +217,8 @@ impl Composer {
             personal: false,
             head: Vec::new(),
             number_open: false,
+            rolled_over: false,
+            carried_number: false,
         }
     }
 
@@ -370,6 +380,7 @@ impl Composer {
                 if c == ' ' && self.keys.is_empty() {
                     return false;
                 }
+                self.roll_over(be, c);
                 let mut k = self.keys.clone();
                 k.push(c);
                 self.edit(be, k);
@@ -443,7 +454,12 @@ impl Composer {
         if self.focus.is_some() || self.retype.is_some() {
             return; // a second reply for these keys: the review already started on the shown list
         }
-        let model: Vec<String> = cands.into_iter().filter(|c| !c.is_empty()).collect();
+        let mut model: Vec<String> = cands.into_iter().filter(|c| !c.is_empty()).collect();
+        self.model_ready = !model.is_empty();
+        if self.needs_long_draft_fallback() && model.is_empty() {
+            let slots = self.long_draft_slots(keys, 0);
+            model = vec![text_of(&slots)];
+        }
         self.cands = self.build(keys, &model).iter().map(|t| self.with_head(t)).collect();
         self.cands_for = Some(self.keys.clone());
         if self.dict_has(keys) {
@@ -1246,6 +1262,9 @@ impl Composer {
         if keys.is_empty() {
             return Vec::new();
         }
+        if keys.len() > MODEL_KEY_LIMIT {
+            return self.long_draft_slots(keys, at);
+        }
         let text = self.convert_piece(be, keys);
         match self.align(keys, &text) {
             Some(s) => moved(&s, 0, at).collect(),
@@ -1288,6 +1307,7 @@ impl Composer {
         self.keys = keys.clone();
         self.cands = vec![sentence];
         self.cands_for = Some(keys);
+        self.model_ready = false;
         self.sel = 0;
         self.cursor = 0;
         self.locks = locks;
@@ -1300,12 +1320,201 @@ impl Composer {
     }
 
     // ------------------------------------------------------------ internals
+    fn needs_long_draft_fallback(&self) -> bool {
+        self.rolled_over || self.tail().len() >= LONG_DRAFT_SOFT_LIMIT
+    }
+
+    /// Two ordinary words indicate prose unless the draft contains consecutive exact
+    /// syllables. First-tone spaces are part of their syllables, as in `rup wu0 `.
+    fn looks_like_english_prose(&self, keys: &str, offset: usize, slots: &[Slot]) -> bool {
+        // "up ai ui mp3" can match several syllables in succession. Look for stronger
+        // evidence: a non-letter inside a syllable, or two digit tones with no spaces.
+        let typed = |slot: &Slot| &keys[slot.k0 - offset..slot.k1 - offset];
+        if slots.windows(2).any(|pair| {
+            if !pair[0].zh || !pair[1].zh {
+                return false;
+            }
+            let (a, b) = (typed(&pair[0]), typed(&pair[1]));
+            !a.ends_with(' ') && !b.ends_with(' ')
+                || [a, b].iter().any(|s| s[..s.len() - 1].bytes().any(|c| !c.is_ascii_alphabetic()))
+        }) {
+            return false;
+        }
+        let mut words = 0;
+        for token in keys.split_ascii_whitespace() {
+            let word = token.trim_matches(|c: char| c.is_ascii_punctuation());
+            if word.len() >= 2 && word.bytes().all(|c| c.is_ascii_alphabetic())
+                && word.bytes().any(|c| b"aeiou".contains(&c.to_ascii_lowercase()))
+                && self.homophones.lookup(&format!("{} ", word.to_ascii_lowercase())).is_empty()
+            {
+                words += 1;
+            }
+        }
+        words >= 2
+    }
+
+    fn draft_address(token: &str) -> bool {
+        token.contains("://") || token.contains('@')
+            || token.get(..4).is_some_and(|prefix| prefix.eq_ignore_ascii_case("www."))
+    }
+
+    /// Reserve literal tokens before looking for tones or protected phone numbers inside them.
+    fn draft_literal(token: &str) -> bool {
+        Self::draft_address(token)
+            || token.starts_with(|c: char| c.is_ascii_digit()) && token.ends_with(|c: char| c.is_ascii_digit())
+                && token.bytes().all(Self::numeric_key) && token.bytes().any(|c| matches!(c, b':' | b'-'))
+    }
+
+    fn numeric_key(key: u8) -> bool {
+        key.is_ascii_digit() || matches!(key, b'-' | b':')
+    }
+
+    /// Find a number already being typed. A digit closing an exact Zhuyin syllable
+    /// belongs to the preceding text even when the number is glued to it.
+    fn numeric_carry_start(&self, keys: &str, next: char) -> Option<usize> {
+        if !next.is_ascii() || !Self::numeric_key(next as u8) {
+            return None;
+        }
+        let start = keys.bytes().rposition(|c| !Self::numeric_key(c)).map_or(0, |i| i + 1);
+        let run = &keys[start..];
+        if start == 0 || !run.bytes().any(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        let from = keys[..start].bytes().rposition(|c| TONES.contains(&c)).map_or(0, |i| i + 1);
+        let tone = b"3467".contains(&run.as_bytes()[0]) && start - from < 4
+            && !self.homophones.lookup(&keys[from..=start]).is_empty();
+        let start = start + usize::from(tone);
+        (start < keys.len()).then_some(start)
+    }
+
+    /// Decode exact toned syllables. An unknown span stops at its next tone, so a typo
+    /// cannot prevent conversion of the syllables after it.
+    fn long_draft_slots(&self, keys: &str, offset: usize) -> Vec<Slot> {
+        let numeric_prefix = if self.carried_number { keys.bytes().take_while(|&c| Self::numeric_key(c)).count() } else { 0 };
+        let protected = guards::is_only_numbers(keys);
+        let literal = || Slot { k0: offset, k1: offset + keys.len(), text: keys.to_string(), zh: false, protected };
+        if protected || guards::is_verbatim_first(keys.trim_end_matches(' ')) {
+            return vec![literal()];
+        }
+        let mut reserved = Vec::new();
+        if numeric_prefix > 0 {
+            reserved.push((0, numeric_prefix, true));
+        }
+        let (mut at, mut gap) = (numeric_prefix, numeric_prefix);
+        for token in keys[numeric_prefix..].split(' ') {
+            let end = at + token.len();
+            if Self::draft_literal(token) {
+                reserved.extend(guards::number_spans(&keys[gap..at]).into_iter()
+                    .map(|(a, b)| (gap + a, gap + b, true)));
+                reserved.push((at, end, false));
+                gap = end;
+            }
+            at = end + 1;
+        }
+        reserved.extend(guards::number_spans(&keys[gap..]).into_iter()
+            .map(|(a, b)| (gap + a, gap + b, true)));
+        let mut slots = Vec::new();
+        let mut start = 0;
+        for (a, b, protected) in reserved.into_iter().chain(std::iter::once((keys.len(), keys.len(), false))) {
+            while start < a {
+                let rest = &keys[start..a];
+                let tone = rest.bytes().position(|c| TONES.contains(&c));
+                let len = tone.map_or(rest.len(), |i| i + 1);
+                let syllable = tone.filter(|_| len <= 4)
+                    .and_then(|_| self.homophones.lookup(&rest[..len]).first().filter(|t| t.starts_with(is_cjk)));
+                let text = syllable.cloned().unwrap_or_else(|| rest[..len].to_string());
+                slots.push(Slot { k0: offset + start, k1: offset + start + len, text, zh: syllable.is_some(), protected: false });
+                start += len;
+            }
+            if a < b {
+                slots.push(Slot { k0: offset + a, k1: offset + b, text: keys[a..b].to_string(), zh: false, protected });
+            }
+            start = b;
+        }
+        if self.looks_like_english_prose(keys, offset, &slots) { vec![literal()] } else { slots }
+    }
+
+    fn draft_slots(&self, tail: &str) -> Vec<Slot> {
+        let at = self.keys.len() - self.tail().len();
+        let slots = self.head.iter().cloned().chain(self.long_draft_slots(tail, at)).collect();
+        self.apply_locks(slots)
+    }
+
+    fn roll_over(&mut self, be: &mut dyn Backend, next: char) {
+        let keys = self.tail();
+        if keys.len() < LONG_DRAFT_SOFT_LIMIT {
+            return;
+        }
+        let hard = keys.len() >= MODEL_KEY_LIMIT;
+        let last_token = keys.rsplit(' ').next().unwrap_or("");
+        let address_continues = next != ' ' && Self::draft_address(last_token);
+        if (!hard && (!self.model_ready || !self.ready() || address_continues))
+            || (!hard && (next == ' ' || !keys.ends_with(|c| matches!(c, ' ' | '3' | '4' | '6' | '7'))))
+            || (!hard && keys.ends_with(|c: char| c.is_ascii_digit()) && next.is_ascii() && Self::numeric_key(next as u8))
+            || guards::is_verbatim_first(keys)
+            || (address_continues && last_token == keys)
+            || (guards::is_only_numbers(keys) && (next.is_ascii_digit() || matches!(next, ' ' | '-')))
+        {
+            return;
+        }
+        let numeric_start = if hard && !address_continues { self.numeric_carry_start(keys, next) } else { None };
+        let mut slots = self.draft_slots(&keys[..numeric_start.unwrap_or(keys.len())]);
+        let fallback = text_of(&slots);
+        let shown = (self.ready() && self.model_ready).then(|| self.locked(&self.cands[0])).filter(|text| {
+            // The model can correct typos and read toneless input. Only reject obvious
+            // truncation, measured against the syllables the rules can actually identify.
+            text == &self.with_head(keys)
+                || text.chars().filter(|c| !c.is_whitespace()).count() * 2 >= slots.iter().filter(|s| s.zh).count()
+        });
+        if !hard && !shown.as_ref().is_some_and(|text| keys.ends_with(' ') || text.ends_with(is_cjk)) {
+            return;
+        }
+        // Keep the rest of an address or a space-delimited word out of a fresh Zhuyin draft.
+        // An unfinished syllable can also carry if the incoming key continues it.
+        let word_continues = next != ' ' && last_token != keys
+            && (address_continues || last_token.bytes().any(|c| c.is_ascii_alphabetic()));
+        let carry = numeric_start.map(|at| keys[at..].to_string()).or_else(|| slots.last().filter(|s| {
+            hard && !s.zh && !s.protected
+                && (word_continues && s.text == last_token
+                    || shown.as_ref().is_none_or(|text| text == &fallback)
+                        && self.homophones.starts_toned_syllable(&format!("{}{next}", s.text)))
+        }).map(|s| s.text.clone()));
+        if carry.is_some() && numeric_start.is_none() {
+            slots.pop();
+        }
+        let text = match (shown, carry.as_deref()) {
+            (Some(mut text), None) => {
+                if fallback.ends_with(' ') && text.ends_with(|c: char| c.is_ascii_graphic()) {
+                    text.push(' ');
+                }
+                text
+            }
+            (Some(mut text), Some(keys)) if text.ends_with(keys) => {
+                text.truncate(text.len() - keys.len());
+                text
+            }
+            _ => text_of(&slots),
+        };
+        if let Some(start) = numeric_start {
+            // The commit log belongs to the outgoing prefix, not the partial number.
+            let prefix_len = self.keys.len() - keys.len() + start;
+            self.keys.truncate(prefix_len);
+        }
+        self.commit(be, &text, "long-draft", None, 0, false);
+        self.rolled_over = true;
+        if let Some(keys) = carry {
+            self.carried_number = numeric_start.is_some();
+            self.keys = keys;
+        }
+    }
+
     fn edit(&mut self, be: &mut dyn Backend, new: String) {
         // Typing extends the keys and Backspace shortens them: a lock whose keys are all still
         // there stays, so the next sentence keeps the user's edit where it aligns.
         self.locks.retain(|l| l.k1 <= new.len());
         self.edit_head(&new);
         self.keys = new;
+        self.model_ready = false;
         self.settle_typed_number();
         self.gen += 1;
         self.list_open = false;
@@ -1325,7 +1534,8 @@ impl Composer {
         }
         self.t_last_key = Some(Instant::now());
         // Nothing for the model: only numbers, or a sentence that ends with a retyped number.
-        let settled = self.tail().is_empty() || guards::is_only_numbers(self.tail());
+        let settled = self.tail().is_empty() || guards::is_only_numbers(self.tail())
+            || self.carried_number && self.tail().trim_end_matches(' ').bytes().all(Self::numeric_key);
         if settled {
             self.cands = vec![self.with_head(self.tail())];
             self.cands_for = Some(self.keys.clone());
@@ -1357,6 +1567,10 @@ impl Composer {
             return;
         }
         let (gen, keys) = (self.gen, self.tail().to_string());
+        if keys.len() > MODEL_KEY_LIMIT || self.needs_long_draft_fallback() && guards::has_phone_number(&keys) {
+            self.on_result(gen, &keys, Vec::new());
+            return;
+        }
         if let Some(c) = be.request(gen, &keys, 4) {
             self.on_result(gen, &keys, c);
         }
@@ -1446,14 +1660,22 @@ impl Composer {
         if guards::is_verbatim_first(&keys) || self.typed_token_first(&keys) {
             return self.commit(be, &raw, "verbatim", Some(t0), 0, false);
         }
-        match be.convert_sync(gen, &keys, COMMIT_WAIT_MS) {
+        let generated = if keys.len() > MODEL_KEY_LIMIT || self.needs_long_draft_fallback() && guards::has_phone_number(&keys) {
+            None
+        } else {
+            be.convert_sync(gen, &keys, COMMIT_WAIT_MS)
+        };
+        match generated {
             Some(g) if !g.is_empty() => {
                 let g = self.with_head(&g);
                 let t = self.locked(&g);
                 let (source, index) = if t != g { ("review", learn) } else { ("greedy", 0) };
                 self.commit(be, &t, source, Some(t0), index, false)
             }
-            _ => self.commit(be, &raw, "fail-open", Some(t0), 0, false),
+            _ => {
+                let fallback = if self.needs_long_draft_fallback() { text_of(&self.draft_slots(&keys)) } else { raw };
+                self.commit(be, &fallback, "fail-open", Some(t0), 0, false)
+            }
         }
     }
 
@@ -1495,6 +1717,7 @@ impl Composer {
         self.gen += 1;
         self.cands.clear();
         self.cands_for = None;
+        self.model_ready = false;
         self.cursor = 0;
         self.list_open = false;
         self.sel = 0;
@@ -1508,6 +1731,8 @@ impl Composer {
         self.personal = false;
         self.head.clear();
         self.number_open = false;
+        self.rolled_over = false;
+        self.carried_number = false;
         self.ui_preedit("");
         self.ui_candidates(Vec::new(), 0, false);
     }
@@ -1538,7 +1763,9 @@ impl Composer {
                 // Any dictionary entry for these keys, not only the top one (a lower-ranked entry or
                 // a model candidate equal to one is just as personal).
                 || self.userdict.as_ref().is_some_and(|d| d.lock().unwrap_or_else(|e| e.into_inner()).has(keys));
-            if personal {
+            if !self.head.is_empty() || guards::has_phone_number(keys) || guards::has_phone_number(text) {
+                rec["text_omitted"] = "protected number".into();
+            } else if personal {
                 rec["text_omitted"] = "personal dictionary".into();
             } else {
                 rec["keys"] = keys.into();
@@ -1580,6 +1807,7 @@ impl Composer {
             gen: self.gen,
             cands: self.cands.clone(),
             cands_for: self.cands_for.clone(),
+            model_ready: self.model_ready,
             cursor: self.cursor,
             list_open: self.list_open,
             recording: self.recording,
@@ -1601,6 +1829,8 @@ impl Composer {
             personal: self.personal,
             head: self.head.clone(),
             number_open: self.number_open,
+            rolled_over: self.rolled_over,
+            carried_number: self.carried_number,
         }
     }
 }
@@ -1616,6 +1846,107 @@ mod tests {
         Composer::new(Config::default(), None, Arc::new(Homophones::parse(LEX)), None)
     }
 
+    fn real_lexicon_composer() -> Composer {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../Sources/TaipoCore/Resources/zh.tsv");
+        assert!(path.is_file(), "missing public zh.tsv");
+        Composer::new(Config::default(), None, Arc::new(Homophones::load(&path)), None)
+    }
+
+    #[test]
+    fn spec043_round3_carries_numeric_tokens_at_the_hard_wall() {
+        for (prefix, rendered, token) in [
+            (format!("{} ", "su3".repeat(50)), format!("{} ", "你".repeat(50)), "0912345684"),
+            (format!("rup {}", "su3".repeat(50)), format!("今{}", "你".repeat(50)), "03-4184184"),
+            (format!("rup {}", "su3".repeat(50)), format!("今{}", "你".repeat(50)), "14:30"),
+            (format!("rup {}", "su3".repeat(50)), format!("今{}", "你".repeat(50)), "2026-12-20"),
+        ] {
+            let mut c = real_lexicon_composer();
+            let mut be = FakeBackend::default();
+            for ch in prefix.chars().chain(token.chars()) {
+                c.key(&mut be, if ch == ' ' { "space" } else { "x" }, Some(ch), 0, false);
+            }
+            assert_eq!(c.ui.commits, [rendered.clone()], "{token}");
+            assert_eq!(c.keys, token);
+            c.key(&mut be, "Return", None, 0, false);
+            assert_eq!(c.ui.commits, [rendered, token.into()]);
+        }
+    }
+
+    #[test]
+    fn spec043_round3_converts_toned_syllables_in_mixed_drafts() {
+        for (keys, expected) in [
+            (format!("{}rup wu0 fm4", "rup wu0 wu0 fu4cp3cl3".repeat(8)), format!("{}今天去", "今天天氣很好".repeat(8))),
+            (format!("{}0912345678 rup wu0 fm4", "su3".repeat(43)), format!("{}0912345678 今天去", "你".repeat(43))),
+            (format!("{}rup wu0 ji3 0912345678", "su3".repeat(42)), format!("{}今天我 0912345678", "你".repeat(42))),
+        ] {
+            let mut c = real_lexicon_composer();
+            let mut be = FakeBackend::default();
+            for ch in keys.chars() {
+                c.key(&mut be, if ch == ' ' { "space" } else { "x" }, Some(ch), 0, false);
+            }
+            c.key(&mut be, "Return", None, 0, false);
+            assert_eq!(c.ui.commits.iter().map(String::as_str).collect::<String>(), expected, "{keys}");
+        }
+    }
+
+    #[test]
+    fn spec043_round2_real_lexicon_preserves_literals() {
+        let c = real_lexicon_composer();
+        let literals = "meeting push install slack test email utf8 covid19 14:30 https://github.com/apache/kafka/pull/18374 https://example.com/v3/su3cl3/ji3 eric.w3@example3.com";
+        let keys = format!("su3cl3 {literals} rup wu0 ");
+        assert_eq!(text_of(&c.long_draft_slots(&keys, 0)), format!("你好 {literals} 今天"));
+        assert_eq!(text_of(&c.long_draft_slots("https://example.com/v3/su3cl3/ji3 rup wu0 ", 0)),
+                   "https://example.com/v3/su3cl3/ji3 今天");
+        assert_eq!(text_of(&c.long_draft_slots("meeting today rup wu0 ", 0)), "meeting today 今天");
+        let prose = "please review up ai ui mp3 x86 before publishing";
+        assert_eq!(text_of(&c.long_draft_slots(prose, 0)), prose);
+    }
+
+    #[test]
+    fn spec043_round2_soft_rollover_requires_model_with_real_lexicon() {
+        let mut c = real_lexicon_composer();
+        let mut be = FakeBackend::default();
+        for ch in "su3".repeat(48).chars() {
+            c.key(&mut be, "x", Some(ch), 0, false);
+        }
+        c.request_now(&mut be); // even a displayed rule fallback must not trigger soft rollover.
+        for ch in "cl3".chars() {
+            c.key(&mut be, "x", Some(ch), 0, false);
+        }
+        assert!(c.ui.commits.is_empty());
+        let keys = c.keys.clone();
+        let model = format!("{}好", "妳".repeat(48));
+        c.on_result(c.gen, &keys, vec![model.clone()]);
+        c.key(&mut be, "x", Some('s'), 0, false);
+        assert_eq!(c.ui.commits, [model]);
+        assert_eq!(c.keys, "s");
+    }
+
+    #[test]
+    fn spec043_round2_real_lexicon_mixed_rollover_with_and_without_model() {
+        for ready in [false, true] {
+            let words = if ready { "meeting push install slack test email x86 mp3 utf8 covid19 14:30" }
+                else { "meeting push install slack test email ssd usb utf8 covid19 14:30" };
+            let prefix = format!("{} {words} ", "su3cl3".repeat(14));
+            let rendered = format!("{} {words} ", "你好".repeat(14));
+            let mut c = real_lexicon_composer();
+            let mut be = FakeBackend::default();
+            for ch in prefix.chars() {
+                c.key(&mut be, if ch == ' ' { "space" } else { "x" }, Some(ch), 0, false);
+            }
+            if ready {
+                c.on_result(c.gen, &prefix, vec![rendered.clone()]);
+            }
+            for ch in "rup wu0 ".chars() {
+                c.key(&mut be, if ch == ' ' { "space" } else { "x" }, Some(ch), 0, false);
+            }
+            c.key(&mut be, "Return", None, 0, false);
+            let chunks = if ready { [rendered.clone(), "今天".into()] } else { [format!("{rendered}今"), "天".into()] };
+            assert_eq!(c.ui.commits, chunks);
+        }
+    }
+
     fn typed(keys: &str, cands: &[&str]) -> (Composer, FakeBackend) {
         let mut c = composer();
         let mut be = FakeBackend::default();
@@ -1625,6 +1956,45 @@ mod tests {
         }
         c.request_now(&mut be);
         (c, be)
+    }
+
+    #[test]
+    fn spec043_audit_preserves_english_echo_in_both_model_paths() {
+        let tail = "up and running";
+        for paused in [false, true] {
+            let mut c = Composer::new(
+                Config::default(), None, Arc::new(Homophones::parse(&format!("{LEX}up \t因\t9\n"))), None,
+            );
+            let mut be = FakeBackend::default();
+            be.sync.insert(tail.into(), tail.into());
+            be.table.insert(tail.into(), vec![tail.into()]);
+            let prefix = "su3".repeat(48);
+            for ch in prefix.chars() {
+                c.key(&mut be, "x", Some(ch), 0, false);
+            }
+            c.on_result(c.gen, &prefix, vec!["你".repeat(48)]);
+            for ch in tail.chars() {
+                c.key(&mut be, if ch == ' ' { "space" } else { "x" }, Some(ch), 0, false);
+            }
+            if paused {
+                c.request_now(&mut be);
+            }
+            c.key(&mut be, "Return", None, 0, false);
+            assert_eq!(c.ui.commits, ["你".repeat(48), tail.into()]);
+        }
+    }
+
+    #[test]
+    fn spec043_audit_keeps_a_long_url_before_a_space() {
+        let url = format!("https://example.com/{}su3cl3/ji3", "a".repeat(144));
+        let mut c = composer();
+        let mut be = FakeBackend::default();
+        for ch in url.chars().chain([' ', 'x']) {
+            c.key(&mut be, if ch == ' ' { "space" } else { "x" }, Some(ch), 0, false);
+        }
+        assert_eq!(c.ui.commits, [format!("{url} ")]);
+        assert_eq!(c.keys, "x");
+        assert!(be.calls.is_empty());
     }
 
     #[test]

@@ -52,6 +52,12 @@ def is_protected_digits(keys: str) -> bool:
     return not _can_partition(keys, _DIGIT_OR_ER)
 
 
+def has_phone_number(text: str) -> bool:
+    """Detect a regional or mobile number inside a digit-and-hyphen run."""
+    return any(sum(c.isascii() and c.isdigit() for c in run) >= 9
+               for run in re.findall(r"0[1-9][0-9-]*", text))
+
+
 def is_verbatim_first(keys: str) -> bool:
     """URL / e-mail / slash command: the exact keys rank #1; model rows follow."""
     return bool(_URL.match(keys) or _SLASH.match(keys))

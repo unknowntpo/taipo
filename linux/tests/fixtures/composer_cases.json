@@ -104,6 +104,9 @@
    ],
    "03-4184184184184": [
     "錯"
+   ],
+   "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3": [
+    "你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你"
    ]
   },
   "sync": {
@@ -132,9 +135,10 @@
    "04-4184184": "錯",
    "84184": "錯",
    "0912345678184184 ": "錯",
-   "03-4184184184184": "錯"
+   "03-4184184184184": "錯",
+   "up and running": "up and running"
   },
-  "lexicon": "ji3\t我\t900\nji3\t握\t50\nji3\t婐\t0\nji3\t捰\t1\nji3cl3\t我好\t3\nji \t窩\t72\nsu3\t你\t900\nsu3\t妳\t300\nsu3\t擬\t100\nsu3\t尼\t10\ncl3\t好\t900\ncl3\t郝\t10\nm/4\t用\t500\n5j; \t裝\t500\nwl4\t套\t500\nru04\t件\t500\n"
+  "lexicon": "ji3\t我\t900\nji3\t握\t50\nji3\t婐\t0\nji3\t捰\t1\nji3cl3\t我好\t3\nji \t窩\t72\nsu3\t你\t900\nsu3\t妳\t300\nsu3\t擬\t100\nsu3\t尼\t10\ncl3\t好\t900\ncl3\t郝\t10\nm/4\t用\t500\n5j; \t裝\t500\nwl4\t套\t500\nru04\t件\t500\nrup \t今\t900\nwu0 \t天\t900\nfu4\t氣\t900\ncp3\t很\t900\nup \t因\t100\nmp3\t允\t100\nai \t愛\t100\nmp4\t運\t100\n03\t俺\t100\n04\t案\t100\n06\t摁\t100\nfm4\t去\t900\n"
  },
  "cases": [
   {
@@ -5414,6 +5418,1419 @@
       "handled": false,
       "commits": [],
       "dict_exists": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "spec043_long_draft_weather_168",
+   "doc": "Eight weather phrases commit at the hard wall when no model result is ready. The stale reply cannot change the new draft.",
+   "steps": [
+    [
+     "type",
+     "rup wu0 wu0 fu4cp3cl3rup wu0 wu0 fu4cp3cl3rup wu0 wu0 fu4cp3cl3rup wu0 wu0 fu4cp3cl3rup wu0 wu0 fu4cp3cl3rup wu0 wu0 fu4cp3cl3rup wu0 wu0 fu4cp3cl3rup wu0 wu"
+    ],
+    [
+     "expect",
+     {
+      "commits": []
+     }
+    ],
+    [
+     "mark"
+    ],
+    [
+     "type",
+     "0 fu4cp3cl3"
+    ],
+    [
+     "inject",
+     "marked",
+     "rup wu0 wu0 fu4cp3cl3rup wu0 wu0 fu4cp3cl3rup wu0 wu0 fu4cp3cl3rup wu0 wu0 fu4cp3cl3rup wu0 wu0 fu4cp3cl3rup wu0 wu0 fu4cp3cl3rup wu0 wu0 fu4cp3cl3rup wu0 wu",
+     [
+      "過時"
+     ]
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "今天天氣很好今天天氣很好今天天氣很好今天天氣很好今天天氣很好今天天氣很好今天天氣很好今天"
+      ],
+      "keys": "wu0 fu4cp3cl3",
+      "model_calls": [],
+      "dict_exists": false
+     }
+    ],
+    [
+     "key",
+     "Return"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "今天天氣很好今天天氣很好今天天氣很好今天天氣很好今天天氣很好今天天氣很好今天天氣很好今天",
+       "天氣很好"
+      ],
+      "keys": "",
+      "dict_exists": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "spec043_long_draft_soft_141",
+   "doc": "A completed syllable at 141 keys does not roll over on key 142.",
+   "steps": [
+    [
+     "type",
+     "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3"
+    ],
+    [
+     "type",
+     "c"
+    ],
+    [
+     "expect",
+     {
+      "commits": [],
+      "keys": "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3c"
+     }
+    ]
+   ]
+  },
+  {
+   "name": "spec043_long_draft_soft_142",
+   "doc": "A completed syllable at 142 keys rolls over on key 143. The ready model text is used without waiting or learning.",
+   "steps": [
+    [
+     "type",
+     "rup su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3"
+    ],
+    [
+     "inject",
+     "current",
+     "rup su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3",
+     [
+      "金你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你"
+     ]
+    ],
+    [
+     "expect",
+     {
+      "commits": []
+     }
+    ],
+    [
+     "type",
+     "cl3"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "金你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你"
+      ],
+      "keys": "cl3",
+      "model_calls": [],
+      "dict_exists": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "spec043_long_draft_hard_158",
+   "doc": "An open literal run crosses the soft threshold. The hard wall converts Chinese before key 158 and preserves the literal text.",
+   "steps": [
+    [
+     "type",
+     "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3feature-releasez"
+    ],
+    [
+     "expect",
+     {
+      "commits": [],
+      "keys": "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3feature-releasez"
+     }
+    ],
+    [
+     "flush"
+    ],
+    [
+     "type",
+     "x"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你feature-releasez"
+      ],
+      "keys": "x",
+      "model_calls": [
+       "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3feature-releasez"
+      ],
+      "dict_exists": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "spec043_long_draft_space_143",
+   "doc": "Space stays in the draft after the soft threshold.",
+   "steps": [
+    [
+     "type",
+     "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3rup  "
+    ],
+    [
+     "expect",
+     {
+      "commits": [],
+      "keys": "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3rup  ",
+      "model_calls": []
+     }
+    ]
+   ]
+  },
+  {
+   "name": "spec043_long_draft_literal_spaces",
+   "doc": "A digit inside a version does not cut the draft. A separating space survives rollover even if the model trims it.",
+   "steps": [
+    [
+     "type",
+     "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3v4.2-feature "
+    ],
+    [
+     "expect",
+     {
+      "commits": []
+     }
+    ],
+    [
+     "inject",
+     "current",
+     "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3v4.2-feature ",
+     [
+      "你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你v4.2-feature"
+     ]
+    ],
+    [
+     "type",
+     "cl3"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你v4.2-feature "
+      ],
+      "keys": "cl3",
+      "dict_exists": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "spec043_long_draft_protected_head",
+   "doc": "A retyped phone number in the settled head stays verbatim. Only the tail counts toward the soft threshold and reaches the model.",
+   "steps": [
+    [
+     "env",
+     "TAIPO_LOG_TEXT",
+     "1"
+    ],
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left"
+    ],
+    [
+     "key",
+     "BackSpace"
+    ],
+    [
+     "type",
+     "0912345678"
+    ],
+    [
+     "key",
+     "Right"
+    ],
+    [
+     "type",
+     "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3"
+    ],
+    [
+     "expect",
+     {
+      "commits": [],
+      "keys": "su30912345678su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3",
+      "model_calls": [
+       "su3cl3"
+      ]
+     }
+    ],
+    [
+     "type",
+     "su3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "type",
+     "c"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你0912345678你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你"
+      ],
+      "keys": "c",
+      "model_calls": [
+       "su3cl3",
+       "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3"
+      ],
+      "dict_exists": false,
+      "log_absent": [
+       "0912345678"
+      ],
+      "log_last_has_text": false
+     }
+    ],
+    [
+     "env",
+     "TAIPO_LOG_TEXT",
+     null
+    ]
+   ],
+   "impls": [
+    "rust"
+   ]
+  },
+  {
+   "name": "spec043_long_draft_review_lock",
+   "doc": "A confirmed character edit survives rollover without a dictionary write.",
+   "steps": [
+    [
+     "type",
+     "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3"
+    ],
+    [
+     "inject",
+     "current",
+     "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3",
+     [
+      "你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你"
+     ]
+    ],
+    [
+     "key",
+     "Left"
+    ],
+    [
+     "key",
+     "Down"
+    ],
+    [
+     "key",
+     "Down"
+    ],
+    [
+     "key",
+     "space",
+     " "
+    ],
+    [
+     "type",
+     "cl3"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你妳"
+      ],
+      "keys": "cl3",
+      "model_calls": [],
+      "dict_exists": false
+     }
+    ]
+   ],
+   "impls": [
+    "rust"
+   ]
+  },
+  {
+   "name": "spec043_long_draft_truncated_model",
+   "doc": "An incomplete model reply cannot trigger soft rollover or drop characters at the hard wall.",
+   "steps": [
+    [
+     "type",
+     "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3"
+    ],
+    [
+     "inject",
+     "current",
+     "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3",
+     [
+      "你你你你你你你你你你你你你你你你你你你你"
+     ]
+    ],
+    [
+     "type",
+     "su3su3su3su3s"
+    ],
+    [
+     "expect",
+     {
+      "commits": [],
+      "keys": "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3s"
+     }
+    ],
+    [
+     "inject",
+     "current",
+     "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3s",
+     [
+      "你你你你你你你你你你你你你你你你你你你你"
+     ]
+    ],
+    [
+     "type",
+     "u3"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你"
+      ],
+      "keys": "su3",
+      "model_calls": [],
+      "dict_exists": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "spec043_long_draft_hard_carries_syllable",
+   "doc": "At the hard wall, keep the unfinished syllable for its tone. The phone number stays verbatim and is kept out of inference and the debug log.",
+   "steps": [
+    [
+     "env",
+     "TAIPO_LOG_TEXT",
+     "1"
+    ],
+    [
+     "type",
+     "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su309123456780000su"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "expect",
+     {
+      "commits": [],
+      "keys": "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su309123456780000su",
+      "model_calls": []
+     }
+    ],
+    [
+     "type",
+     "3"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你09123456780000"
+      ],
+      "keys": "su3",
+      "model_calls": [],
+      "log_absent": [
+       "09123456780000"
+      ]
+     }
+    ],
+    [
+     "key",
+     "Return"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你09123456780000",
+       "你"
+      ],
+      "dict_exists": false,
+      "log_absent": [
+       "09123456780000"
+      ]
+     }
+    ],
+    [
+     "env",
+     "TAIPO_LOG_TEXT",
+     null
+    ]
+   ]
+  },
+  {
+   "name": "spec043_audit_preserve_english_without_model",
+   "doc": "",
+   "steps": [
+    [
+     "type",
+     "please wake up and go to pick up the mp3 files and save the mp4 copies for the x86 computer before leaving the studio and then pick up the mp3 files and send the report home now pl"
+    ],
+    [
+     "key",
+     "Return"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "please wake up and go to pick up the mp3 files and save the mp4 copies for the x86 computer before leaving the studio and then pick up the mp3 files and send",
+       " the report home now pl"
+      ]
+     }
+    ]
+   ]
+  },
+  {
+   "name": "spec043_audit_english_echo_sync",
+   "doc": "",
+   "steps": [
+    [
+     "type",
+     "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3"
+    ],
+    [
+     "inject",
+     "current",
+     "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3",
+     [
+      "你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你"
+     ]
+    ],
+    [
+     "type",
+     "up and running"
+    ],
+    [
+     "key",
+     "Return"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你",
+       "up and running"
+      ]
+     }
+    ]
+   ]
+  },
+  {
+   "name": "spec043_audit_english_echo_async",
+   "doc": "",
+   "steps": [
+    [
+     "type",
+     "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3"
+    ],
+    [
+     "inject",
+     "current",
+     "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3",
+     [
+      "你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你"
+     ]
+    ],
+    [
+     "type",
+     "up and running"
+    ],
+    [
+     "inject",
+     "current",
+     "up and running",
+     [
+      "up and running"
+     ]
+    ],
+    [
+     "expect",
+     {
+      "pre": "up and running"
+     }
+    ],
+    [
+     "key",
+     "Return"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你",
+       "up and running"
+      ]
+     }
+    ]
+   ]
+  },
+  {
+   "name": "spec043_audit_hard_ready_toneless",
+   "doc": "",
+   "steps": [
+    [
+     "type",
+     "suclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsucls"
+    ],
+    [
+     "inject",
+     "current",
+     "suclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsuclsucls",
+     [
+      "你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好"
+     ]
+    ],
+    [
+     "expect",
+     {
+      "pre": "你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好",
+      "commits": []
+     }
+    ],
+    [
+     "type",
+     "z"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好"
+      ],
+      "keys": "z"
+     }
+    ]
+   ]
+  },
+  {
+   "name": "spec043_audit_hard_ready_typo",
+   "doc": "",
+   "steps": [
+    [
+     "type",
+     "su3cl3su3cl3su3cl3du3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3suclsuclsuclsuclsuc"
+    ],
+    [
+     "inject",
+     "current",
+     "su3cl3su3cl3su3cl3du3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3suclsuclsuclsuclsuc",
+     [
+      "你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好"
+     ]
+    ],
+    [
+     "expect",
+     {
+      "pre": "你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好",
+      "commits": []
+     }
+    ],
+    [
+     "type",
+     "z"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好"
+      ],
+      "keys": "z"
+     }
+    ]
+   ]
+  },
+  {
+   "name": "spec043_audit_hard_ready_glued",
+   "doc": "",
+   "steps": [
+    [
+     "type",
+     "ji3m/4 npmsu3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3suclsuclsuclsuclsuclu"
+    ],
+    [
+     "inject",
+     "current",
+     "ji3m/4 npmsu3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3suclsuclsuclsuclsuclu",
+     [
+      "我用 npm你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好"
+     ]
+    ],
+    [
+     "expect",
+     {
+      "pre": "我用 npm你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好",
+      "commits": []
+     }
+    ],
+    [
+     "type",
+     "z"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "我用 npm你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好"
+      ],
+      "keys": "z"
+     }
+    ]
+   ]
+  },
+  {
+   "name": "spec043_audit_area_03",
+   "doc": "",
+   "steps": [
+    [
+     "type",
+     "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su303-1234567"
+    ],
+    [
+     "expect",
+     {
+      "commits": [],
+      "keys": "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su303-1234567"
+     }
+    ],
+    [
+     "key",
+     "Return"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你03-1234567"
+      ],
+      "model_calls": []
+     }
+    ]
+   ]
+  },
+  {
+   "name": "spec043_audit_area_04",
+   "doc": "",
+   "steps": [
+    [
+     "type",
+     "rup su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su304-23456789"
+    ],
+    [
+     "expect",
+     {
+      "commits": [],
+      "keys": "rup su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su304-23456789"
+     }
+    ],
+    [
+     "key",
+     "Return"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "今你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你04-23456789"
+      ],
+      "model_calls": []
+     }
+    ]
+   ]
+  },
+  {
+   "name": "spec043_audit_area_06",
+   "doc": "",
+   "steps": [
+    [
+     "type",
+     "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su306-2345678"
+    ],
+    [
+     "expect",
+     {
+      "commits": [],
+      "keys": "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su306-2345678"
+     }
+    ],
+    [
+     "key",
+     "Return"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你06-2345678"
+      ],
+      "model_calls": []
+     }
+    ]
+   ]
+  },
+  {
+   "name": "spec043_audit_long_url",
+   "doc": "",
+   "steps": [
+    [
+     "type",
+     "https://example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaasu3cl3/ji3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "expect",
+     {
+      "commits": [],
+      "pre": "https://example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaasu3cl3/ji3",
+      "model_calls": []
+     }
+    ],
+    [
+     "key",
+     "Return"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "https://example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaasu3cl3/ji3"
+      ],
+      "model_calls": []
+     }
+    ]
+   ]
+  },
+  {
+   "name": "spec043_audit_resync_after_typo",
+   "doc": "",
+   "steps": [
+    [
+     "type",
+     "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3du3cl3su3"
+    ],
+    [
+     "key",
+     "Return"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你du3好你"
+      ]
+     }
+    ]
+   ]
+  },
+  {
+   "name": "spec043_audit_long_url_before_space",
+   "doc": "A separator after a long URL survives rollover and does not expose its path to inference.",
+   "steps": [
+    [
+     "type",
+     "https://example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaasu3cl3/ji3 "
+    ],
+    [
+     "flush"
+    ],
+    [
+     "expect",
+     {
+      "pre": "https://example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaasu3cl3/ji3 ",
+      "commits": [],
+      "model_calls": []
+     }
+    ],
+    [
+     "type",
+     "x"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "https://example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaasu3cl3/ji3 "
+      ],
+      "keys": "x",
+      "model_calls": []
+     }
+    ]
+   ]
+  },
+  {
+   "name": "spec043_round2_model_pending_at_soft_limit",
+   "doc": "A rule preview and an old model reply cannot trigger soft rollover. A current model reply can.",
+   "steps": [
+    [
+     "type",
+     "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3"
+    ],
+    [
+     "inject",
+     "current",
+     "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3",
+     []
+    ],
+    [
+     "mark"
+    ],
+    [
+     "type",
+     "cl3"
+    ],
+    [
+     "inject",
+     "marked",
+     "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3",
+     [
+      "錯"
+     ]
+    ],
+    [
+     "expect",
+     {
+      "commits": [],
+      "keys": "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3cl3"
+     }
+    ],
+    [
+     "inject",
+     "current",
+     "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3cl3",
+     [
+      "妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳好"
+     ]
+    ],
+    [
+     "type",
+     "s"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳妳好"
+      ],
+      "keys": "s",
+      "model_calls": []
+     }
+    ]
+   ]
+  },
+  {
+   "name": "spec043_round2_hard_cap_without_model",
+   "doc": "The pause can request 157 keys. Key 158 triggers rollover without further inference on that draft.",
+   "steps": [
+    [
+     "type",
+     "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3s"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "expect",
+     {
+      "commits": [],
+      "keys": "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3s",
+      "model_calls": [
+       "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3s"
+      ]
+     }
+    ],
+    [
+     "type",
+     "u3"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你"
+      ],
+      "keys": "su3",
+      "model_calls": [
+       "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3s"
+      ]
+     }
+    ],
+    [
+     "key",
+     "Return"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你",
+       "你"
+      ],
+      "model_calls": [
+       "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3s",
+       "su3"
+      ]
+     }
+    ]
+   ]
+  },
+  {
+   "name": "spec043_round2_mixed_hard_and_soft",
+   "doc": "Keep mixed prose without a candidate at the hard wall and prefer a current candidate at the soft boundary.",
+   "steps": [
+    [
+     "type",
+     "su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3 meeting push install slack test email ssd usb utf8 covid19 14:30 rup wu0 "
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你好你好你好你好你好你好你好你好你好你好你好你好你好你好 meeting push install slack test email ssd usb utf8 covid19 14:30 今"
+      ]
+     }
+    ],
+    [
+     "type",
+     "s"
+    ],
+    [
+     "key",
+     "Return"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你好你好你好你好你好你好你好你好你好你好你好你好你好你好 meeting push install slack test email ssd usb utf8 covid19 14:30 今",
+       "天s"
+      ]
+     }
+    ],
+    [
+     "type",
+     "su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3 meeting push install slack test email x86 mp3 utf8 covid19 14:30 "
+    ],
+    [
+     "inject",
+     "current",
+     "su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3 meeting push install slack test email x86 mp3 utf8 covid19 14:30 ",
+     [
+      "你好你好你好你好你好你好你好你好你好你好你好你好你好你好 meeting push install slack test email x86 mp3 utf8 covid19 14:30 "
+     ]
+    ],
+    [
+     "type",
+     "su3"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你好你好你好你好你好你好你好你好你好你好你好你好你好你好 meeting push install slack test email ssd usb utf8 covid19 14:30 今",
+       "天s",
+       "你好你好你好你好你好你好你好你好你好你好你好你好你好你好 meeting push install slack test email x86 mp3 utf8 covid19 14:30 "
+      ],
+      "keys": "su3"
+     }
+    ]
+   ]
+  },
+  {
+   "name": "spec043_round2_carry_url",
+   "doc": "A literal address crosses the hard limit while the converted prefix rolls over.",
+   "steps": [
+    [
+     "type",
+     "su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3 https://example.com/v3/su3cl3/ji3"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好 "
+      ],
+      "keys": "https://example.com/v3/su3cl3/ji3"
+     }
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Return"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好 ",
+       "https://example.com/v3/su3cl3/ji3"
+      ]
+     }
+    ]
+   ]
+  },
+  {
+   "name": "spec043_round2_carry_email",
+   "doc": "A literal address crosses the hard limit while the converted prefix rolls over.",
+   "steps": [
+    [
+     "type",
+     "su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3 eric.w3@example3.com"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好 "
+      ],
+      "keys": "eric.w3@example3.com"
+     }
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Return"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好 ",
+       "eric.w3@example3.com"
+      ]
+     }
+    ]
+   ]
+  },
+  {
+   "name": "spec043_round2_mixed_tail",
+   "doc": "After rollover, preserve English and recognize consecutive first-tone syllables.",
+   "steps": [
+    [
+     "type",
+     "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3"
+    ],
+    [
+     "inject",
+     "current",
+     "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3",
+     [
+      "你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你"
+     ]
+    ],
+    [
+     "type",
+     "meeting today rup wu0 "
+    ],
+    [
+     "key",
+     "Return"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你",
+       "meeting today 今天"
+      ]
+     }
+    ]
+   ]
+  },
+  {
+   "name": "spec043_round2_carry_identifier",
+   "doc": "A space-delimited identifier keeps that context after crossing the hard wall.",
+   "steps": [
+    [
+     "type",
+     "su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3su3cl3 test mp3"
+    ],
+    [
+     "expect",
+     {
+      "keys": "mp3",
+      "commits": [
+       "你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好 test "
+      ]
+     }
+    ],
+    [
+     "inject",
+     "current",
+     "mp3",
+     [
+      "mp3"
+     ]
+    ],
+    [
+     "key",
+     "Return"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好你好 test ",
+       "mp3"
+      ]
+     }
+    ]
+   ]
+  },
+  {
+   "name": "spec043_round3_hard_mobile",
+   "doc": "Keep the numeric run whole at the hard wall.",
+   "steps": [
+    [
+     "type",
+     "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3 0912345684"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你 "
+      ],
+      "keys": "0912345684"
+     }
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Return"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你 ",
+       "0912345684"
+      ],
+      "model_calls": []
+     }
+    ]
+   ]
+  },
+  {
+   "name": "spec043_round3_hard_area",
+   "doc": "Keep the numeric run whole at the hard wall.",
+   "steps": [
+    [
+     "type",
+     "rup su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su303-4184184"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "今你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你"
+      ],
+      "keys": "03-4184184"
+     }
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Return"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "今你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你",
+       "03-4184184"
+      ],
+      "model_calls": []
+     }
+    ]
+   ]
+  },
+  {
+   "name": "spec043_round3_hard_time",
+   "doc": "Keep the numeric run whole at the hard wall.",
+   "steps": [
+    [
+     "type",
+     "rup su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su314:30"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "今你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你"
+      ],
+      "keys": "14:30"
+     }
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Return"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "今你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你",
+       "14:30"
+      ],
+      "model_calls": []
+     }
+    ]
+   ]
+  },
+  {
+   "name": "spec043_round3_hard_date",
+   "doc": "Keep the numeric run whole at the hard wall.",
+   "steps": [
+    [
+     "type",
+     "rup su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su32026-12-20"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "今你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你"
+      ],
+      "keys": "2026-12-20"
+     }
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Return"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "今你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你",
+       "2026-12-20"
+      ],
+      "model_calls": []
+     }
+    ]
+   ]
+  },
+  {
+   "name": "spec043_round3_phone_then_chinese",
+   "doc": "Keep the phone number and convert the valid toned syllable.",
+   "steps": [
+    [
+     "type",
+     "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su30912345678 rup wu0 fm4"
+    ],
+    [
+     "key",
+     "Return"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你0912345678 今天去"
+      ],
+      "model_calls": []
+     }
+    ]
+   ]
+  },
+  {
+   "name": "spec043_round3_chinese_then_phone",
+   "doc": "Keep the phone number and convert the valid toned syllable.",
+   "steps": [
+    [
+     "type",
+     "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3rup wu0 ji3 0912345678"
+    ],
+    [
+     "key",
+     "Return"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你今天我 0912345678"
+      ],
+      "model_calls": []
+     }
+    ]
+   ]
+  },
+  {
+   "name": "spec043_round3_address_has_priority_over_numeric_suffix",
+   "doc": "Carry the whole address when key 158 falls between digits in its path.",
+   "steps": [
+    [
+     "type",
+     "su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3su3 https://example.com/pull/18374"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你 "
+      ],
+      "keys": "https://example.com/pull/18374"
+     }
+    ],
+    [
+     "key",
+     "Return"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你 ",
+       "https://example.com/pull/18374"
+      ],
+      "model_calls": []
      }
     ]
    ]

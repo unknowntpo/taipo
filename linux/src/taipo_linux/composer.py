@@ -23,6 +23,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import string
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -30,10 +32,27 @@ from typing import Callable, Protocol
 
 from . import guards
 from .config import Config
+from .lexicon import TONE_KEYS
 
 PAUSE_MS = 150
 COMMIT_WAIT_MS = 200
+LONG_DRAFT_SOFT_LIMIT = 142
+MODEL_KEY_LIMIT = 157  # 160 encoder slots minus BOS, domain and EOS
 SHIFTS = ("Shift_L", "Shift_R")
+
+
+def _is_cjk(char: str) -> bool:
+    cp = ord(char)
+    return (0x3400 <= cp <= 0x4DBF or 0x4E00 <= cp <= 0x9FFF
+            or 0xF900 <= cp <= 0xFAFF or 0x20000 <= cp <= 0x2FFFF)
+
+
+def _protected_draft(keys: str) -> bool:
+    if len(keys) >= LONG_DRAFT_SOFT_LIMIT:
+        keys = keys.rstrip(" ").strip("-")
+        if re.fullmatch(r"[0-9-]+", keys) and guards.has_phone_number(keys):
+            return True
+    return guards.is_protected_digits(keys)
 
 
 class UI(Protocol):
@@ -73,6 +92,7 @@ class Composer:
     gen: int = 0
     cands: list[str] = field(default_factory=list)
     cands_for: str | None = None  # buffer the candidates belong to
+    _model_ready: bool = False
     cursor: int = 0
     list_open: bool = False
     recording: bool = False
@@ -82,6 +102,8 @@ class Composer:
     _voice_token: int = 0
     _shift_alone: bool = False
     _t_last_key: float = 0.0
+    _rolled_over: bool = False
+    _carried_number: bool = False
 
     # ------------------------------------------------------------ public entry
     def key(self, name: str, ch: str | None, mods: set[str], release: bool = False) -> bool:
@@ -155,6 +177,7 @@ class Composer:
         if ch and len(ch) == 1 and 0x20 <= ord(ch) <= 0x7E:
             if ch == " " and not self.keys:
                 return False
+            self._roll_over(ch)
             self._edit(self.keys + ch)
             return True
         # Arrows/Home/etc. while composing are swallowed so the app cursor does not move.
@@ -264,8 +287,136 @@ class Composer:
             self.ui.status("")
 
     # ------------------------------------------------------------ internals
+    def _needs_long_draft_fallback(self) -> bool:
+        return self._rolled_over or len(self.keys) >= LONG_DRAFT_SOFT_LIMIT
+
+    def _looks_like_english_prose(self, keys: str, pieces: list[tuple[str, bool, str]]) -> bool:
+        """Two ordinary words indicate prose unless the draft includes consecutive Zhuyin syllables."""
+        for left, right in zip(pieces, pieces[1:]):
+            if left[1] and right[1]:
+                a, b = left[2], right[2]
+                if ((not a.endswith(" ") and not b.endswith(" "))
+                        or any(not ch.isalpha() for ch in a[:-1] + b[:-1])):
+                    return False
+        words = 0
+        for token in keys.split():
+            word = token.strip(string.punctuation).lower()
+            if (len(word) >= 2 and word.isascii() and word.isalpha()
+                    and any(ch in "aeiou" for ch in word)
+                    and not (self.homophones and self.homophones.lookup(word + " "))):
+                words += 1
+        return words >= 2
+
+    @staticmethod
+    def _draft_address(token: str) -> bool:
+        return "://" in token or "@" in token or token.lower().startswith("www.")
+
+    def _draft_literal(self, token: str) -> bool:
+        return self._draft_address(token) or bool(re.fullmatch(r"[0-9]+(?:[:-][0-9]+)+", token))
+
+    def _numeric_carry_start(self, next_key: str) -> int | None:
+        """Keep the number whole, leaving a preceding Zhuyin tone with its syllable."""
+        if next_key not in "0123456789-:":
+            return None
+        match = re.search(r"[0-9:-]+$", self.keys)
+        if not match or not match.start() or not any(ch.isdigit() for ch in match[0]):
+            return None
+        start = match.start()
+        from_ = next((i + 1 for i in range(start - 1, -1, -1) if self.keys[i] in TONE_KEYS), 0)
+        if (match[0][0] in "3467" and start - from_ < 4 and self.homophones
+                and self.homophones.lookup(self.keys[from_:start + 1])):
+            start += 1
+        return start if start < len(self.keys) else None
+
+    def _long_draft_pieces(self, keys: str) -> list[tuple[str, bool]]:
+        """Convert exact toned syllables, resuming at the next tone after unknown text."""
+        if guards.is_verbatim_first(keys.rstrip(" ")) or _protected_draft(keys):
+            return [(keys, False)]
+        pieces = []
+        at = 0
+        number = re.match(r"[0-9:-]+", keys) if self._carried_number else None
+        if number:
+            pieces.append((number[0], False, number[0]))
+            at = number.end()
+        for match in re.compile(r"[^ ]+").finditer(keys, at):
+            token = match[0]
+            if self._draft_literal(token):
+                pieces.extend(self._decode_draft_run(keys[at:match.start()]))
+                pieces.append((token, False, token))
+                at = match.end()
+        pieces.extend(self._decode_draft_run(keys[at:]))
+        if self._looks_like_english_prose(keys, pieces):
+            return [(keys, False)]
+        return [(text, zh) for text, zh, _ in pieces]
+
+    def _decode_draft_run(self, keys: str) -> list[tuple[str, bool, str]]:
+        pieces = []
+        while keys:
+            number = re.match(r"[0-9-]+", keys)
+            if number and (guards.is_protected_digits(number[0]) or guards.has_phone_number(number[0])):
+                pieces.append((number[0], False, number[0]))
+                keys = keys[number.end():]
+                continue
+            tone = next((i for i, ch in enumerate(keys) if ch in TONE_KEYS), None)
+            end = len(keys) if tone is None else tone + 1
+            rows = self.homophones.lookup(keys[:end]) if tone is not None and end <= 4 and self.homophones else []
+            if rows and _is_cjk(rows[0][0]):
+                pieces.append((rows[0], True, keys[:end]))
+            else:
+                pieces.append((keys[:end], False, keys[:end]))
+            keys = keys[end:]
+        return pieces
+
+    def _roll_over(self, next_key: str) -> None:
+        if len(self.keys) < LONG_DRAFT_SOFT_LIMIT:
+            return
+        hard = len(self.keys) >= MODEL_KEY_LIMIT
+        last_token = self.keys.rsplit(" ", 1)[-1]
+        address_continues = next_key != " " and self._draft_address(last_token)
+        model_ready = self._model_ready and self.cands_for == self.keys and bool(self.cands)
+        if ((not hard and (not model_ready or address_continues))
+                or (not hard and (next_key == " " or self.keys[-1] not in TONE_KEYS))
+                or (not hard and self.keys[-1].isdigit() and next_key in "0123456789-:")
+                or guards.is_verbatim_first(self.keys)
+                or (address_continues and last_token == self.keys)
+                or (_protected_draft(self.keys) and _protected_draft(self.keys + next_key))):
+            return
+        numeric_start = self._numeric_carry_start(next_key) if hard and not address_continues else None
+        pieces = self._long_draft_pieces(self.keys[:numeric_start])
+        fallback = "".join(piece for piece, _ in pieces)
+        shown = self.cands[0] if model_ready else None
+        # Judge obvious truncation using the syllables the rules can identify. A legitimate
+        # model result need not align with the fallback or differ from the typed keys.
+        if (shown is not None and shown != self.keys
+                and sum(not ch.isspace() for ch in shown) * 2 < sum(zh for _, zh in pieces)):
+            shown = None
+        if not hard and not (shown and (self.keys.endswith(" ") or _is_cjk(shown[-1]))):
+            return
+        carry = self.keys[numeric_start:] if numeric_start is not None else ""
+        if hard and not carry:
+            literal, is_zh = pieces[-1]
+            word_continues = (next_key != " " and literal == last_token and last_token != self.keys
+                              and (address_continues or any(ch.isalpha() for ch in last_token)))
+            if (not is_zh and (word_continues
+                              or (shown in (None, fallback) and self.homophones
+                                  and not guards.is_protected_digits(literal)
+                                  and self.homophones.starts_toned_syllable(literal + next_key)))):
+                carry, _ = pieces.pop()
+        text = shown if shown and not carry else "".join(piece for piece, _ in pieces)
+        if shown and carry and shown.endswith(carry):
+            text = shown[:-len(carry)]
+        if shown and not carry and fallback.endswith(" ") and "!" <= text[-1] <= "~":
+            text += " "
+        if numeric_start is not None:
+            self.keys = self.keys[:numeric_start]
+        self._commit(text, "long-draft")
+        self._rolled_over = True
+        self._carried_number = numeric_start is not None
+        self.keys = carry
+
     def _edit(self, new: str) -> None:
         self.keys = new
+        self._model_ready = False
         self.gen += 1
         self.list_open = False
         self.cursor = 0
@@ -276,7 +427,8 @@ class Composer:
             self.backend.cancel_schedule(self._timer)
             self._timer = None
         self._t_last_key = time.perf_counter()
-        if guards.is_protected_digits(new):  # 0 ms, never reaches the model
+        if (_protected_draft(new)
+                or (self._carried_number and re.fullmatch(r"[0-9:-]+ *", new))):
             self.cands, self.cands_for = [new], new
             self.ui.preedit(new)
             self.ui.candidates([], 0, False)
@@ -294,6 +446,10 @@ class Composer:
             return
         if self.cands_for == self.keys and self.cands:  # protected digits: already final
             self._show()
+            return
+        if (len(self.keys) > MODEL_KEY_LIMIT
+                or (self._needs_long_draft_fallback() and guards.has_phone_number(self.keys))):
+            self._on_result(self.gen, self.keys, [])
             return
         self.backend.request(self.gen, self.keys, 4, self._on_result)
 
@@ -327,7 +483,11 @@ class Composer:
     def _on_result(self, gen: int, keys: str, cands: list[str]) -> None:
         if gen != self.gen or keys != self.keys or self.secure:
             return  # stale
-        self.cands, self.cands_for = self.build(keys, [c for c in cands if c]), keys
+        model = [c for c in cands if c]
+        self._model_ready = bool(model)
+        if self._needs_long_draft_fallback() and not model:
+            model = ["".join(piece for piece, _ in self._long_draft_pieces(keys))]
+        self.cands, self.cands_for = self.build(keys, model), keys
         self.ui.preedit(self.cands[0])
         self._show()
 
@@ -344,12 +504,15 @@ class Composer:
         learned = self._learned(self.keys)
         if learned:
             return self._commit(learned, "learned", t0, index=0)
-        if guards.is_verbatim_first(self.keys):
+        if guards.is_verbatim_first(self.keys) or _protected_draft(self.keys):
             return self._commit(self.keys, "verbatim", t0, index=0)
-        text = self.backend.convert_sync(self.gen, self.keys, COMMIT_WAIT_MS)
+        fallback = self._needs_long_draft_fallback()
+        text = (None if len(self.keys) > MODEL_KEY_LIMIT or (fallback and guards.has_phone_number(self.keys))
+                else self.backend.convert_sync(self.gen, self.keys, COMMIT_WAIT_MS))
         if text:
             return self._commit(text, "greedy", t0, index=0)
-        return self._commit(self.keys, "fail-open", t0, index=0)
+        text = "".join(piece for piece, _ in self._long_draft_pieces(self.keys)) if fallback else self.keys
+        return self._commit(text, "fail-open", t0, index=0)
 
     def _commit(self, text: str, source: str, t0: float | None = None, index: int = 0, pick: bool = False) -> None:
         keys = self.keys
@@ -382,7 +545,10 @@ class Composer:
             self._timer = None
         self.keys = ""
         self.gen += 1
+        self._rolled_over = False
+        self._carried_number = False
         self.cands, self.cands_for = [], None
+        self._model_ready = False
         self.cursor = 0
         self.list_open = False
         self.ui.preedit("")
@@ -400,7 +566,9 @@ class Composer:
             # Any dictionary entry for these keys, not only the top one.
             personal = learned or source == "learned" or (
                 self.userdict is not None and self.userdict.has(keys))
-            if personal:
+            if guards.has_phone_number(keys) or guards.has_phone_number(text):
+                rec["text_omitted"] = "protected number"
+            elif personal:
                 rec["text_omitted"] = "personal dictionary"
             else:
                 rec.update(keys=keys, text=text)

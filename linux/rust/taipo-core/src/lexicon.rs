@@ -69,4 +69,10 @@ impl Homophones {
         }
         self.table.get(keys).map(|v| v.as_slice()).unwrap_or(&[])
     }
+
+    pub fn starts_toned_syllable(&self, keys: &str) -> bool {
+        keys.len() <= 4 && self.table.keys().any(|k| {
+            k.starts_with(keys) && k.as_bytes().last().is_some_and(|c| TONE_KEYS.contains(c))
+        })
+    }
 }

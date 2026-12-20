@@ -39,6 +39,95 @@ def pause(c, be, keys):
     be.flush()
 
 
+def test_spec043_audit_resyncs_after_an_unknown_syllable(tmp_path):
+    lex = tmp_path / "zh.tsv"
+    lex.write_text("su3\t你\t9\ncl3\t好\t9\n", encoding="utf-8")
+    ui, be = FakeUI(), FakeBackend()
+    c = Composer(ui, be, homophones=Homophones(lex))
+    typ(c, "su3" * 48 + "du3cl3su3")
+    c.key("Return", None, set())
+    assert ui.commits == ["你" * 48 + "du3好你"]
+
+
+@pytest.mark.parametrize(("keys", "expected"), [
+    ("su3cl3 meeting push install slack test email utf8 covid19 14:30 rup wu0 ",
+     "你好 meeting push install slack test email utf8 covid19 14:30 今天"),
+    ("su3cl3 https://github.com/apache/kafka/pull/18374 https://example.com/v3/su3cl3/ji3 eric.w3@example3.com rup wu0 ",
+     "你好 https://github.com/apache/kafka/pull/18374 https://example.com/v3/su3cl3/ji3 eric.w3@example3.com 今天"),
+    ("https://example.com/v3/su3cl3/ji3 rup wu0 ", "https://example.com/v3/su3cl3/ji3 今天"),
+    ("meeting today rup wu0 ", "meeting today 今天"),
+    ("please review up ai ui mp3 x86 before publishing", "please review up ai ui mp3 x86 before publishing"),
+])
+def test_spec043_round2_real_lexicon_preserves_literals(homophones, keys, expected):
+    c = Composer(FakeUI(), FakeBackend(), homophones=homophones)
+    assert "".join(piece for piece, _ in c._long_draft_pieces(keys)) == expected
+
+
+def test_spec043_round2_soft_rollover_requires_model_with_real_lexicon(homophones):
+    ui, be = FakeUI(), FakeBackend()
+    c = Composer(ui, be, homophones=homophones)
+    typ(c, "su3" * 48)
+    be.flush()
+    typ(c, "cl3")
+    assert ui.commits == []
+    model = "妳" * 48 + "好"
+    c._on_result(c.gen, c.keys, [model])
+    typ(c, "s")
+    assert ui.commits == [model] and c.keys == "s"
+
+
+@pytest.mark.parametrize(("prefix", "rendered", "token"), [
+    ("su3" * 50 + " ", "你" * 50 + " ", "0912345684"),
+    ("rup " + "su3" * 50, "今" + "你" * 50, "03-4184184"),
+    ("rup " + "su3" * 50, "今" + "你" * 50, "14:30"),
+    ("rup " + "su3" * 50, "今" + "你" * 50, "2026-12-20"),
+])
+def test_spec043_round3_carries_numeric_tokens_at_the_hard_wall(homophones, prefix, rendered, token):
+    ui, be = FakeUI(), FakeBackend()
+    c = Composer(ui, be, homophones=homophones)
+    typ(c, prefix + token)
+    assert ui.commits == [rendered]
+    assert c.keys == token
+    c.key("Return", None, set())
+    assert ui.commits == [rendered, token]
+
+
+@pytest.mark.parametrize(("keys", "expected"), [
+    ("rup wu0 wu0 fu4cp3cl3" * 8 + "rup wu0 fm4", "今天天氣很好" * 8 + "今天去"),
+    ("su3" * 43 + "0912345678 rup wu0 fm4", "你" * 43 + "0912345678 今天去"),
+    ("su3" * 42 + "rup wu0 ji3 0912345678", "你" * 42 + "今天我 0912345678"),
+])
+def test_spec043_round3_converts_toned_syllables_in_mixed_drafts(homophones, keys, expected):
+    ui, be = FakeUI(), FakeBackend()
+    c = Composer(ui, be, homophones=homophones)
+    typ(c, keys)
+    c.key("Return", None, set())
+    assert "".join(ui.commits) == expected
+
+
+def test_spec043_round3_enter_does_not_send_oversized_draft():
+    ui, be = FakeUI(), FakeBackend()
+    c = Composer(ui, be, keys="a" * 158)
+    c.key("Return", None, set())
+    assert be.calls == [] and ui.commits == ["a" * 158]
+
+
+@pytest.mark.parametrize("ready", [False, True])
+def test_spec043_round2_real_lexicon_mixed_rollover_with_and_without_model(homophones, ready):
+    tokens = "x86 mp3" if ready else "ssd usb"
+    words = f"meeting push install slack test email {tokens} utf8 covid19 14:30"
+    prefix = "su3cl3" * 14 + f" {words} "
+    rendered = "你好" * 14 + f" {words} "
+    ui, be = FakeUI(), FakeBackend()
+    c = Composer(ui, be, homophones=homophones)
+    typ(c, prefix)
+    if ready:
+        c._on_result(c.gen, c.keys, [rendered])
+    typ(c, "rup wu0 ")
+    c.key("Return", None, set())
+    assert ui.commits == ([rendered, "今天"] if ready else [rendered + "今", "天"])
+
+
 # ------------------------------------------------------------------ personal learning
 def test_digit_pick_of_second_row_learns_and_ranks_first_next_time(env):
     c, ui, be, ud = env

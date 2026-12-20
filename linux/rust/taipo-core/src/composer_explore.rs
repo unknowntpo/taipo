@@ -280,7 +280,7 @@ fn dict(c: &Composer) -> Vec<(String, String, i64, usize)> {
 /// Everything that can change later behavior (not `gen`, timestamps or the commit history).
 fn abstract_state(c: &Composer) -> String {
     format!(
-        "{:?}|{}|{}|{:?}|{:?}|{}|{}|{}|{:?}|{:?}|{:?}|{}|{:?}|{}|{:?}|{}|{}|{:?}|{:?}|{}|{}|{}|{:?}|{}",
+        "{:?}|{}|{}|{:?}|{:?}|{}|{}|{}|{:?}|{:?}|{:?}|{}|{:?}|{}|{:?}|{}|{}|{:?}|{:?}|{}|{}|{}|{:?}|{}|{}|{}|{}",
         c.keys,
         c.english,
         c.secure,
@@ -305,6 +305,9 @@ fn abstract_state(c: &Composer) -> String {
         c.ui.visible,
         c.head,
         c.number_open,
+        c.rolled_over,
+        c.model_ready,
+        c.carried_number,
     ) + &format!("|{:?}", dict(c))
 }
 

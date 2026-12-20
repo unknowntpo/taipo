@@ -50,3 +50,6 @@ class Homophones:
 
     def lookup(self, keys: str) -> list[str]:
         return list(self.table.get(keys, ())) if self.shape_ok(keys) else []
+
+    def starts_toned_syllable(self, keys: str) -> bool:
+        return len(keys) <= 4 and any(k.startswith(keys) and k[-1] in TONE_KEYS for k in self.table if k)
