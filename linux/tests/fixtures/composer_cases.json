@@ -3,6 +3,8 @@
  "doc": "Composer contract shared by the Python composer, the Rust core (C ABI), the IBus and Fcitx5 adapters. Steps run against a fake model: `table` answers Beam=4 requests, `sync` answers the 200 ms Greedy fallback; ['flush'] fires pending timers (150 ms pause, voice hold). A case with \"impls\" runs only on those implementations: the review / selection mode (focus, retype, Vim keys, -/= paging) is native only (\"rust\"), and the Python fallback engine keeps Left/Right paging (\"python\").",
  "env": {
   "table": {
+   "ji3ao6204z83": ["我沒辦法"],
+   "ji3ao6204z83ji3": ["我沒辦法我"],
    "su3cl3": [
     "你好",
     "妳好",
@@ -110,6 +112,7 @@
    ]
   },
   "sync": {
+   "ji3ao6204z83ji3": "我沒辦法我",
    "su3cl3": "你好",
    "su3cl3ji3": "你好我",
    "0912345678": "錯",
@@ -138,9 +141,101 @@
    "03-4184184184184": "錯",
    "up and running": "up and running"
   },
-  "lexicon": "ji3\t我\t900\nji3\t握\t50\nji3\t婐\t0\nji3\t捰\t1\nji3cl3\t我好\t3\nji \t窩\t72\nsu3\t你\t900\nsu3\t妳\t300\nsu3\t擬\t100\nsu3\t尼\t10\ncl3\t好\t900\ncl3\t郝\t10\nm/4\t用\t500\n5j; \t裝\t500\nwl4\t套\t500\nru04\t件\t500\nrup \t今\t900\nwu0 \t天\t900\nfu4\t氣\t900\ncp3\t很\t900\nup \t因\t100\nmp3\t允\t100\nai \t愛\t100\nmp4\t運\t100\n03\t俺\t100\n04\t案\t100\n06\t摁\t100\nfm4\t去\t900\n"
+  "lexicon": "ao6\t沒\t900\nao6\t梅\t50\n204\t辦\t900\nz83\t法\t900\nji3\t我\t900\nji3\t握\t50\nji3\t婐\t0\nji3\t捰\t1\nji3cl3\t我好\t3\nji \t窩\t72\nsu3\t你\t900\nsu3\t妳\t300\nsu3\t擬\t100\nsu3\t尼\t10\ncl3\t好\t900\ncl3\t郝\t10\nm/4\t用\t500\n5j; \t裝\t500\nwl4\t套\t500\nru04\t件\t500\nrup \t今\t900\nwu0 \t天\t900\nfu4\t氣\t900\ncp3\t很\t900\nup \t因\t100\nmp3\t允\t100\nai \t愛\t100\nmp4\t運\t100\n03\t俺\t100\n04\t案\t100\n06\t摁\t100\nfm4\t去\t900\n"
  },
  "cases": [
+  {
+   "name": "pd35_review_pick_after_typing",
+   "impls": ["rust"],
+   "steps": [
+    ["type", "ji3ao6204z83"],
+    ["flush"],
+    ["key", "Left", null],
+    ["key", "Left", null],
+    ["key", "Left", null],
+    ["key", "Left", null],
+    ["key", "Down", null],
+    ["key", "2", "2"],
+    ["expect", {"pre": "握沒辦法", "dict_entries": []}],
+    ["type", "ji3"],
+    ["flush"],
+    ["key", "Return", null],
+    ["expect", {"commits": ["握沒辦法我"], "dict_entries": [["ji3", "握"]]}]
+   ]
+  },
+  {
+   "name": "pd35_review_pick_fast_enter",
+   "impls": ["rust"],
+   "steps": [
+    ["type", "ji3ao6204z83"],
+    ["flush"],
+    ["key", "Left", null],
+    ["key", "Left", null],
+    ["key", "Left", null],
+    ["key", "Left", null],
+    ["key", "Down", null],
+    ["key", "2", "2"],
+    ["expect", {"pre": "握沒辦法", "dict_entries": []}],
+    ["type", "ji3"],
+    ["key", "Return", null],
+    ["expect", {"commits": ["握沒辦法我"], "dict_entries": [["ji3", "握"]]}]
+   ]
+  },
+  {
+   "name": "pd35_review_pick_immediate",
+   "impls": ["rust"],
+   "steps": [
+    ["type", "ji3ao6204z83"],
+    ["flush"],
+    ["key", "Left", null],
+    ["key", "Left", null],
+    ["key", "Left", null],
+    ["key", "Left", null],
+    ["key", "Down", null],
+    ["key", "2", "2"],
+    ["expect", {"pre": "握沒辦法", "dict_entries": []}],
+    ["key", "Return", null],
+    ["expect", {"commits": ["握沒辦法"], "dict_entries": [["ji3", "握"]]}]
+   ]
+  },
+  {
+   "name": "pd35_review_pick_multiple",
+   "impls": ["rust"],
+   "steps": [
+    ["type", "ji3ao6204z83"],
+    ["flush"],
+    ["key", "Left", null],
+    ["key", "Left", null],
+    ["key", "Left", null],
+    ["key", "Left", null],
+    ["key", "Down", null],
+    ["key", "2", "2"],
+    ["expect", {"pre": "握沒辦法", "dict_entries": []}],
+    ["key", "Right", null],
+    ["key", "Down", null],
+    ["key", "2", "2"],
+    ["key", "Return", null],
+    ["expect", {"commits": ["握梅辦法"], "dict_entries": [["ao6", "梅"], ["ji3", "握"]]}]
+   ]
+  },
+  {
+   "name": "pd35_secure_input_discards_review_pick",
+   "impls": ["rust"],
+   "steps": [
+    ["type", "ji3ao6204z83"],
+    ["flush"],
+    ["key", "Left", null],
+    ["key", "Left", null],
+    ["key", "Left", null],
+    ["key", "Left", null],
+    ["key", "Down", null],
+    ["key", "2", "2"],
+    ["expect", {"pre": "握沒辦法", "dict_entries": []}],
+    ["secure", true],
+    ["key", "Return", null],
+    ["expect", {"commits": [], "dict_exists": false}]
+   ]
+  },
   {
    "name": "learn_digit_pick_ranks_first",
    "doc": "",
@@ -1190,7 +1285,7 @@
    "impls": [
     "rust"
    ],
-   "doc": "Left focuses the last segment; Down opens it with every exact single-syllable homophone; Left with the list open walks to the previous character (keeping the highlighted 郝); = and - page; a digit replaces only the focused character; Enter commits the edited sentence and learns it.",
+   "doc": "Left focuses the last segment; Down opens it with every exact single-syllable homophone; Left with the list open walks to the previous character (keeping the highlighted 郝); = and - page; a digit replaces only the focused character; Enter commits the edited sentence and learns each picked character.",
    "steps": [
     [
      "set",
@@ -1336,9 +1431,10 @@
       ],
       "keys": "",
       "focus": null,
-      "learned": {
-       "su3cl3": "妳郝"
-      }
+      "dict_entries": [
+       ["cl3", "郝"],
+       ["su3", "妳"]
+      ]
      }
     ]
    ]

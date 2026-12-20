@@ -236,6 +236,11 @@ def check(impl, exp: dict, last, name: str) -> None:
         elif k == "learned":
             for kk, vv in v.items():
                 assert impl.learned(kk) == vv, f"{where} -> learned[{kk}]={impl.learned(kk)!r}"
+        elif k == "dict_entries":
+            p = user_dict_path()
+            entries = json.loads(p.read_text(encoding="utf-8"))["entries"] if p.exists() else []
+            pairs = sorted([e["keys"], e["text"]] for e in entries)
+            assert pairs == v, f"{where} -> dict_entries={pairs!r}"
         elif k == "dict_len":
             p = user_dict_path()
             n = len(json.loads(p.read_text(encoding="utf-8"))["entries"]) if p.exists() else 0

@@ -11,6 +11,7 @@
 use crate::config::Config;
 use crate::guards;
 use crate::lexicon::Homophones;
+use crate::text::is_han;
 use crate::userdict::UserDict;
 use std::sync::{Arc, Mutex};
 
@@ -170,13 +171,19 @@ struct Lock {
     k0: usize,
     k1: usize,
     text: String,
+    /// The original text per slot before a review pick. Retype locks have no original.
+    original: Option<Vec<String>>,
+}
+
+#[derive(Clone, Copy)]
+enum Learning {
+    Disabled,
+    Enter { changed_row: bool },
+    Pick { changed_row: bool },
 }
 
 const TONES: &[u8] = b"3467 ";
 
-fn is_cjk(c: char) -> bool {
-    matches!(c as u32, 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x2FFFF)
-}
 
 const SHIFTS: [&str; 2] = ["Shift_L", "Shift_R"];
 
@@ -310,7 +317,7 @@ impl Composer {
                 }
                 "space" => {
                     let i = self.cursor;
-                    self.commit_row(be, i, "list", true);
+                    self.commit_row(be, i, "list");
                     return true;
                 }
                 _ => {}
@@ -320,7 +327,7 @@ impl Composer {
                     let d = c as usize - '0' as usize;
                     let i = (self.cursor / ps) * ps + d - 1;
                     if d <= ps && i < n {
-                        self.commit_row(be, i, "digit", true);
+                        self.commit_row(be, i, "digit");
                         return true;
                     }
                 }
@@ -407,14 +414,14 @@ impl Composer {
         if !self.list_shown() || i >= self.rows().len() {
             return false;
         }
-        self.commit_row(be, i, "click", true);
+        self.commit_row(be, i, "click");
         true
     }
 
     pub fn toggle_english(&mut self, be: &mut dyn Backend) {
         if !self.keys.is_empty() {
             let k = self.keys.clone();
-            self.commit(be, &k, "toggle-raw", None, 0, false);
+            self.commit(be, &k, "toggle-raw", None, Learning::Disabled);
         }
         self.english = !self.english;
     }
@@ -526,10 +533,15 @@ impl Composer {
     }
 
     pub fn learned(&self, keys: &str) -> Option<String> {
+        self.dictionary_candidate(keys, UserDict::best)
+    }
+
+    fn dictionary_candidate(&self, keys: &str, lookup: for<'a> fn(&'a UserDict, &str) -> Option<&'a str>) -> Option<String> {
         if !self.cfg.learning {
             return None;
         }
-        self.userdict.as_ref().and_then(|u| u.lock().unwrap_or_else(|e| e.into_inner()).best(keys).map(String::from))
+        let dict = self.userdict.as_ref()?.lock().unwrap_or_else(|e| e.into_inner());
+        lookup(&dict, keys).map(String::from)
     }
 
     // ------------------------------------------------------------ voice hotkey
@@ -672,14 +684,14 @@ impl Composer {
         let chars: Vec<char> = text.chars().collect();
         let (mut p, mut i, mut out) = (0, 0, Vec::new());
         while i < chars.len() {
-            if is_cjk(chars[i]) {
+            if is_han(chars[i]) {
                 let l = self.syllable(kb, p, chars[i], true).or_else(|| self.syllable(kb, p, chars[i], false))?;
                 out.push(Slot { k0: p, k1: p + l, text: chars[i].to_string(), zh: true, protected: false });
                 p += l;
                 i += 1;
                 continue;
             }
-            let j = (i..chars.len()).find(|&j| is_cjk(chars[j])).unwrap_or(chars.len());
+            let j = (i..chars.len()).find(|&j| is_han(chars[j])).unwrap_or(chars.len());
             let q = if j == chars.len() {
                 kb.len()
             } else {
@@ -821,11 +833,10 @@ impl Composer {
         r.swap_remove(i)
     }
 
-    /// Commits shown row `i`. It learns only when the text differs from the plain top sentence.
-    fn commit_row(&mut self, be: &mut dyn Backend, i: usize, source: &str, pick: bool) {
-        let (t, _) = self.row(i);
-        let index = (t != self.cands[0]) as usize;
-        self.commit(be, &t, source, None, index, pick);
+    /// Explicitly picks shown sentence row `i`.
+    fn commit_row(&mut self, be: &mut dyn Backend, i: usize, source: &str) {
+        let (t, row) = self.row(i);
+        self.commit(be, &t, source, None, Learning::Pick { changed_row: row != 0 });
     }
 
     /// Every sentence row that aligns to the same syllables as `base` (Beam alternatives).
@@ -888,7 +899,7 @@ impl Composer {
         };
         add(slots[a..b].iter().map(|s| s.text.as_str()).collect());
         let keys = &self.keys[slots[a].k0..slots[b - 1].k1];
-        if let Some(l) = self.learned(keys) {
+        if let Some(l) = self.dictionary_candidate(keys, UserDict::best_for_review) {
             add(l);
         }
         if let Some(base) = self.base_slots() {
@@ -921,7 +932,9 @@ impl Composer {
     /// Locks `text` over slots [a, b). An older lock it overlaps is split, so the rest of that
     /// word keeps its text.
     fn lock_range(&mut self, a: usize, b: usize, text: String) {
-        let Some(slots) = self.slots() else { return };
+        let Some(base) = self.base_slots() else { return };
+        let mut original: Vec<_> = base[a..b].iter().map(|slot| slot.text.clone()).collect();
+        let slots = self.apply_locks(base);
         let (k0, k1) = (slots[a].k0, slots[b - 1].k1);
         if self.dict_has(&self.keys[k0..k1]) {
             self.personal = true; // the range's list may hold a learned row
@@ -932,13 +945,27 @@ impl Composer {
                 keep.push(l);
                 continue;
             }
-            for (i, s) in slots.iter().enumerate() {
-                if s.zh && s.k0 >= l.k0 && s.k1 <= l.k1 && !(a..b).contains(&i) {
-                    keep.push(Lock { k0: s.k0, k1: s.k1, text: s.text.clone() });
+            let Some(start) = slots.iter().position(|slot| slot.k0 == l.k0) else { continue };
+            for (i, slot) in slots.iter().enumerate().skip(start).take_while(|(_, slot)| slot.k1 <= l.k1) {
+                if !slot.zh {
+                    continue;
+                }
+                let before = l.original.as_ref().and_then(|pieces| pieces.get(i - start));
+                if (a..b).contains(&i) {
+                    if let Some(before) = before {
+                        original[i - a] = before.clone();
+                    }
+                } else {
+                    keep.push(Lock {
+                        k0: slot.k0,
+                        k1: slot.k1,
+                        text: slot.text.clone(),
+                        original: before.map(|text| vec![text.clone()]),
+                    });
                 }
             }
         }
-        keep.push(Lock { k0, k1, text });
+        keep.push(Lock { k0, k1, text, original: Some(original) });
         self.locks = keep;
     }
 
@@ -1220,7 +1247,7 @@ impl Composer {
     /// Text for retyped keys without a number: a learned row, the top exact homophone, the model
     /// (bounded wait), else the keys as typed.
     fn convert_piece(&mut self, be: &mut dyn Backend, keys: &str) -> String {
-        if let Some(l) = self.learned(keys) {
+        if let Some(l) = self.dictionary_candidate(keys, UserDict::best_for_review) {
             self.personal = true;
             return l;
         }
@@ -1290,12 +1317,12 @@ impl Composer {
             if l.k1 <= k0 {
                 locks.push(l);
             } else if l.k0 >= k1 {
-                locks.push(Lock { k0: l.k0 - k1 + end, k1: l.k1 - k1 + end, text: l.text });
+                locks.push(Lock { k0: l.k0 - k1 + end, k1: l.k1 - k1 + end, ..l });
             }
         }
         // One lock per run between numbers, so the Chinese after a number keeps its text as well.
         for run in piece.chunk_by(|x, y| x.protected == y.protected) {
-            locks.push(Lock { k0: k0 + run[0].k0, k1: k0 + run[run.len() - 1].k1, text: text_of(run) });
+            locks.push(Lock { k0: k0 + run[0].k0, k1: k0 + run[run.len() - 1].k1, text: text_of(run), original: None });
         }
         self.head = slots[..a].iter().cloned().chain(moved(&piece, 0, k0)).chain(moved(&slots[b..], k1, end)).collect();
         self.settle_numbers();
@@ -1421,7 +1448,7 @@ impl Composer {
                 let tone = rest.bytes().position(|c| TONES.contains(&c));
                 let len = tone.map_or(rest.len(), |i| i + 1);
                 let syllable = tone.filter(|_| len <= 4)
-                    .and_then(|_| self.homophones.lookup(&rest[..len]).first().filter(|t| t.starts_with(is_cjk)));
+                    .and_then(|_| self.homophones.lookup(&rest[..len]).first().filter(|t| t.starts_with(is_han)));
                 let text = syllable.cloned().unwrap_or_else(|| rest[..len].to_string());
                 slots.push(Slot { k0: offset + start, k1: offset + start + len, text, zh: syllable.is_some(), protected: false });
                 start += len;
@@ -1466,7 +1493,7 @@ impl Composer {
             text == &self.with_head(keys)
                 || text.chars().filter(|c| !c.is_whitespace()).count() * 2 >= slots.iter().filter(|s| s.zh).count()
         });
-        if !hard && !shown.as_ref().is_some_and(|text| keys.ends_with(' ') || text.ends_with(is_cjk)) {
+        if !hard && !shown.as_ref().is_some_and(|text| keys.ends_with(' ') || text.ends_with(is_han)) {
             return;
         }
         // Keep the rest of an address or a space-delimited word out of a fresh Zhuyin draft.
@@ -1500,7 +1527,7 @@ impl Composer {
             let prefix_len = self.keys.len() - keys.len() + start;
             self.keys.truncate(prefix_len);
         }
-        self.commit(be, &text, "long-draft", None, 0, false);
+        self.commit(be, &text, "long-draft", None, Learning::Disabled);
         self.rolled_over = true;
         if let Some(keys) = carry {
             self.carried_number = numeric_start.is_some();
@@ -1629,23 +1656,21 @@ impl Composer {
     /// (`=` passing through) never learns.
     fn enter_with(&mut self, be: &mut dyn Backend, learn: bool) {
         let t0 = Instant::now();
-        let learn = learn as usize;
+        let learning = |changed_row| if learn { Learning::Enter { changed_row } } else { Learning::Disabled };
         self.finish_retype(be);
         if self.ready() {
             if self.list_open && self.focus.is_none() {
-                let (t, _) = self.row(self.cursor);
-                let index = (t != self.cands[0]) as usize * learn;
-                return self.commit(be, &t, "ready", Some(t0), index, false);
+                let (t, row) = self.row(self.cursor);
+                return self.commit(be, &t, "ready", Some(t0), learning(row != 0));
             }
-            // The shown sentence, with every review edit in it. Learning only when it differs from
-            // the top row (an explicit change), and Enter still blocks a bare ASCII token (Red Line B).
+            // The shown sentence, with any review pick applied before committing.
             self.apply_choice();
             self.focus = None;
             self.list_open = false;
             let (t, _) = self.render();
             let changed = t != self.cands[0];
             let source = if self.locks.is_empty() { "ready" } else { "review" };
-            return self.commit(be, &t, source, Some(t0), changed as usize * learn, false);
+            return self.commit(be, &t, source, Some(t0), learning(changed));
         }
         // Not ready (fast Enter): a confirmed edit still applies wherever the keys align, so the
         // commit matches what waiting for the sentence would have shown.
@@ -1653,12 +1678,11 @@ impl Composer {
         if let Some(l) = self.learned(&keys) {
             let l = self.with_head(&l);
             let t = self.locked(&l);
-            let index = (t != l) as usize * learn;
-            return self.commit(be, &t, "learned", Some(t0), index, false);
+            return self.commit(be, &t, "learned", Some(t0), learning(false));
         }
         let raw = self.locked(&self.with_head(&keys));
         if guards::is_verbatim_first(&keys) || self.typed_token_first(&keys) {
-            return self.commit(be, &raw, "verbatim", Some(t0), 0, false);
+            return self.commit(be, &raw, "verbatim", Some(t0), learning(false));
         }
         let generated = if keys.len() > MODEL_KEY_LIMIT || self.needs_long_draft_fallback() && guards::has_phone_number(&keys) {
             None
@@ -1669,44 +1693,67 @@ impl Composer {
             Some(g) if !g.is_empty() => {
                 let g = self.with_head(&g);
                 let t = self.locked(&g);
-                let (source, index) = if t != g { ("review", learn) } else { ("greedy", 0) };
-                self.commit(be, &t, source, Some(t0), index, false)
+                let source = if t != g { "review" } else { "greedy" };
+                self.commit(be, &t, source, Some(t0), learning(false))
             }
             _ => {
                 let fallback = if self.needs_long_draft_fallback() { text_of(&self.draft_slots(&keys)) } else { raw };
-                self.commit(be, &fallback, "fail-open", Some(t0), 0, false)
+                self.commit(be, &fallback, "fail-open", Some(t0), learning(false))
             }
         }
     }
 
-    fn commit(&mut self, be: &mut dyn Backend, text: &str, source: &str, t0: Option<Instant>, index: usize, pick: bool) {
+    fn commit(&mut self, be: &mut dyn Backend, text: &str, source: &str, t0: Option<Instant>, learning: Learning) {
         let keys = self.keys.clone();
         self.ui_commit(text);
-        let learned = self.maybe_learn(&keys, text, index, pick);
+        let learned = self.maybe_learn(&keys, text, learning);
         self.log(&keys, text, source, t0, learned);
         self.reset_state(be);
     }
 
-    /// macOS `commitShown` parity: only an explicit non-#1 choice learns.
-    fn maybe_learn(&mut self, keys: &str, text: &str, index: usize, pick: bool) -> bool {
-        if self.userdict.is_none() || !self.cfg.learning || self.secure {
+    fn maybe_learn(&self, keys: &str, text: &str, learning: Learning) -> bool {
+        let (changed_row, explicit) = match learning {
+            Learning::Disabled => return false,
+            Learning::Enter { changed_row } => (changed_row, false),
+            Learning::Pick { changed_row } => (changed_row, true),
+        };
+        let Some(dict) = &self.userdict else { return false };
+        if !self.cfg.learning || self.secure || self.carried_number || keys.is_empty() || text.is_empty() {
             return false;
         }
-        if index == 0 || keys.is_empty() || text.is_empty() {
-            return false;
-        }
-        if !pick && guards::is_bare_single_token_ascii(text) {
+        if !explicit && guards::is_bare_single_token_ascii(text) {
             return false; // Red Line B
         }
-        // A phone number never enters user.json, alone or inside a sentence, as keys or as text.
+        // Check the whole commit before recording any part of it.
         let number = !guards::number_spans(keys).is_empty() || guards::has_phone_number(keys);
         if !self.head.is_empty() || number || guards::has_protected_digits(text) {
             return false;
         }
-        if !guards::is_short_auto_learnable(keys, text) {
-            return false;
+        let mut dict = dict.lock().unwrap_or_else(|e| e.into_inner());
+        if self.locks.is_empty() {
+            return changed_row && guards::is_short_auto_learnable(keys, text) && dict.record(keys, text).is_ok();
         }
-        self.userdict.as_ref().unwrap().lock().unwrap_or_else(|e| e.into_inner()).record(keys, text).is_ok()
+        // Review learns only picks that survived into the committed text. Retyping can also
+        // create locks to keep the displayed text, but it does not explicitly pick a candidate.
+        let Some(slots) = self.sentence_slots(text) else { return false };
+        let mut learned = false;
+        for lock in &self.locks {
+            let Some(original) = &lock.original else { continue };
+            if lock.text == original.concat() {
+                continue;
+            }
+            let Some(start) = slots.iter().position(|slot| slot.k0 == lock.k0) else { continue };
+            let Some(end) = slots.iter().position(|slot| slot.k1 == lock.k1) else { continue };
+            let Some(piece) = slots.get(start..=end) else { continue };
+            let piece_keys = &keys[lock.k0..lock.k1];
+            if piece.iter().all(|slot| slot.zh)
+                && text_of(piece) == lock.text
+                && guards::is_short_auto_learnable(piece_keys, &lock.text)
+            {
+                learned |= dict.record(piece_keys, &lock.text).is_ok();
+            }
+        }
+        learned
     }
 
     fn reset_state(&mut self, be: &mut dyn Backend) {
@@ -2038,7 +2085,7 @@ mod tests {
         c.retype = Some("ji3".into());
         c.finish_retype(&mut be);
         assert_eq!((c.keys.as_str(), c.render().0.as_str()), ("ji3cl3", "我郝"));
-        assert!(c.locks.contains(&Lock { k0: 3, k1: 6, text: "郝".into() }));
+        assert!(c.locks.contains(&Lock { k0: 3, k1: 6, text: "郝".into(), original: Some(vec!["好".into()]) }));
         assert_eq!(c.focus, Some((0, 1)));
     }
 
@@ -2220,6 +2267,104 @@ mod tests {
     }
 
     #[test]
+    fn pd35_single_character_requires_three_picks_to_promote() {
+        let (mut c, mut be, dir) = guarded();
+        c.homophones = Arc::new(Homophones::parse("ji3\t我\t9\nji3\t握\t5\nao6\t沒\t9\n204\t辦\t9\nz83\t法\t9\n"));
+        be.sync.insert("ji3".into(), "我".into());
+        for count in 1..=3 {
+            type_async(&mut c, &mut be, "ji3ao6204z83");
+            reply(&mut c, &["我沒辦法"]);
+            for _ in 0..4 {
+                assert!(press(&mut c, &mut be, "Left", None));
+            }
+            for (key, ch) in [("Down", None), ("2", Some('2')), ("Return", None)] {
+                assert!(press(&mut c, &mut be, key, ch));
+            }
+            assert_eq!(c.ui.commits.back().unwrap(), "握沒辦法");
+            let data: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("user.json")).unwrap()).unwrap();
+            let entries = data["entries"].as_array().unwrap();
+            assert_eq!(entries.len(), 1);
+            assert_eq!(entries[0]["keys"], "ji3");
+            assert_eq!(entries[0]["text"], "握");
+            assert_eq!(entries[0]["count"], count);
+
+            type_async(&mut c, &mut be, "ji3");
+            assert!(press(&mut c, &mut be, "Return", None));
+            assert_eq!(c.ui.commits.back().unwrap(), if count < 3 { "我" } else { "握" }, "after {count} picks");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pd35_reverting_a_character_pick_keeps_the_dictionary_empty() {
+        let (mut c, mut be, dir) = guarded();
+        c.homophones = Arc::new(Homophones::parse("ji3\t我\t9\nji3\t握\t5\n"));
+        type_async(&mut c, &mut be, "ji3");
+        reply(&mut c, &["我"]);
+        assert!(press(&mut c, &mut be, "Left", None));
+        for _ in 0..2 {
+            assert!(press(&mut c, &mut be, "Down", None));
+            assert!(press(&mut c, &mut be, "2", Some('2')));
+        }
+        assert!(press(&mut c, &mut be, "Return", None));
+        assert_eq!(c.ui.commits, ["我"]);
+        assert_nothing_learned(&c, &dir);
+    }
+
+    #[test]
+    fn pd35_reverting_part_of_a_phrase_does_not_learn_unchanged_characters() {
+        let (mut c, mut be, dir) = guarded();
+        type_async(&mut c, &mut be, "su3cl3ji3");
+        reply(&mut c, &["你好我", "你郝我"]);
+        c.open_focus(0, 2);
+        let row = c.choices.iter().position(|text| text == "你郝").unwrap();
+        assert!(c.select(&mut be, row));
+        assert_eq!(c.render().0, "你郝我");
+        c.open_focus(1, 2);
+        let row = c.choices.iter().position(|text| text == "好").unwrap();
+        assert!(c.select(&mut be, row));
+        assert!(press(&mut c, &mut be, "Return", None));
+        assert_eq!(c.ui.commits, ["你好我"]);
+        assert_nothing_learned(&c, &dir);
+    }
+
+    #[test]
+    fn pd35_phone_free_rollover_keeps_learning_available() {
+        let (mut c, mut be, dir) = guarded();
+        let prefix = "su3".repeat(48);
+        let shown = "你".repeat(48);
+        type_async(&mut c, &mut be, &prefix);
+        reply(&mut c, &[&shown]);
+        type_async(&mut c, &mut be, "su3cl3");
+        assert!(c.rolled_over && !c.carried_number);
+        assert_eq!(c.keys, "su3cl3");
+        reply(&mut c, &["你好"]);
+        for (key, ch) in [("Left", None), ("Down", None), ("2", Some('2')), ("Return", None)] {
+            assert!(press(&mut c, &mut be, key, ch));
+        }
+        assert_eq!(c.ui.commits, [shown, "你郝".into()]);
+        assert_eq!(c.userdict.as_ref().unwrap().lock().unwrap().snapshot(), [("cl3".into(), "郝".into(), 1, 0)]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pd35_phone_carry_after_rollover_still_blocks_learning() {
+        let (mut c, mut be, dir) = guarded();
+        c.homophones = real_lexicon_composer().homophones;
+        let phone = "0912345684";
+        let prefix = format!("{} ", "su3".repeat(50));
+        type_async(&mut c, &mut be, &format!("{prefix}{phone}su3cl3"));
+        assert!(c.rolled_over && c.carried_number);
+        assert_eq!(c.keys, format!("{phone}su3cl3"));
+        reply(&mut c, &[&format!("{phone}你好")]);
+        for (key, ch) in [("Left", None), ("Down", None), ("2", Some('2')), ("Return", None)] {
+            assert!(press(&mut c, &mut be, key, ch));
+        }
+        assert_eq!(c.ui.commits.back().unwrap(), &format!("{phone}你郝"));
+        assert_nothing_learned(&c, &dir);
+    }
+
+    #[test]
     fn phone_numbers_stay_verbatim_in_typing_and_in_retype() {
         for phone in ["0912345678", "02-2345-6789"] {
             // Normal input.
@@ -2389,13 +2534,13 @@ mod tests {
     }
 
     #[test]
-    fn edited_sentence_without_a_number_still_learns() {
+    fn edited_sentence_without_a_number_learns_only_the_pick() {
         let (mut c, mut be, dir) = retyping("ji3");
         for (k, ch) in [("Left", None), ("Left", None), ("Down", None), ("2", Some('2')), ("Return", None)] {
             press(&mut c, &mut be, k, ch);
         }
         assert_eq!(c.ui.commits, ["妳我"]);
-        assert_eq!(c.learned("su3ji3").as_deref(), Some("妳我"));
+        assert_eq!(c.userdict.as_ref().unwrap().lock().unwrap().snapshot(), [("su3".into(), "妳".into(), 1, 0)]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

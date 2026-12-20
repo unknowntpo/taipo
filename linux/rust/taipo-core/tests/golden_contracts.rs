@@ -120,6 +120,14 @@ impl Driver {
         take(taipo_core_learned(self.core, c(keys).as_ptr()))
     }
 
+    fn dict_entries(&self) -> Vec<Value> {
+        let dict = self.data.join("taipo/user.json");
+        std::fs::read_to_string(&dict)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).unwrap()["entries"].as_array().cloned())
+            .unwrap_or_default()
+    }
+
     /// Language-neutral observable state (same field names as the Swift runner's `observe`).
     fn observe(&self) -> Value {
         let st: Value = serde_json::from_str(&take(taipo_core_test_state(self.core)).unwrap()).unwrap();
@@ -132,11 +140,7 @@ impl Driver {
             }
             _ => Value::Null,
         };
-        let dict = self.data.join("taipo/user.json");
-        let entries = std::fs::read_to_string(&dict)
-            .ok()
-            .and_then(|t| serde_json::from_str::<Value>(&t).unwrap()["entries"].as_array().cloned())
-            .unwrap_or_default();
+        let entries = self.dict_entries();
         // Trace only: a repeated write to an existing entry raises its count, not the entry number.
         let uses: i64 = entries.iter().map(|e| e["count"].as_i64().unwrap_or(1)).sum();
         let commits: Vec<Value> = st["commits"].as_array().unwrap().iter().filter(|x| x != &&Value::from("")).cloned().collect();
@@ -195,6 +199,14 @@ fn check(exp: &Value, d: &Driver) -> Vec<String> {
                     fails.push(format!("candidates_first {v}, got {cands:?}"));
                 }
             }
+            "recorded_entries" => {
+                let entries: Vec<_> = d.dict_entries().iter()
+                    .map(|entry| json!([entry["keys"], entry["text"], entry["count"]]))
+                    .collect();
+                if json!(entries) != *v {
+                    fails.push(format!("recorded entries: expected {v}, got {entries:?}"));
+                }
+            }
             "learned" => {
                 for (keys, text) in v.as_object().unwrap() {
                     let got = d.learned(keys).map(Value::from).unwrap_or(Value::Null);
@@ -226,7 +238,15 @@ fn run_case(case: &Value, base: &Path, mut trace: impl FnMut(usize, Value)) -> V
     let m = mock(case["mock_model"].as_str().unwrap_or("default"));
     let mut d = Driver::new(&base.join(id), &m, &case["config"]);
     let mut steps = case["steps"].as_array().unwrap().clone();
-    steps.push(json!({"expect": case.get("expect").cloned().unwrap_or(json!({}))}));
+    let mut expected = case.get("expect").cloned().unwrap_or(json!({}));
+    // PD-35: Linux learns the picked character. The shared rows still describe
+    // the shipped Swift behavior on this base branch.
+    if matches!(id, "HOM-07" | "VIM-07") {
+        assert_eq!(expected["learned"], json!({"su3cl3": "妳好"}), "{id}: review the Linux expectation");
+        expected["learned"] = json!({"su3": null, "su3cl3": null});
+        expected["recorded_entries"] = json!([["su3", "妳", 1]]);
+    }
+    steps.push(json!({"expect": expected}));
     let mut fails = Vec::new();
     for (i, step) in steps.iter().enumerate() {
         if let Some(exp) = d.run(step) {

@@ -555,6 +555,28 @@ fn abstract_state_tells_dictionary_histories_apart() {
 }
 
 #[test]
+fn pd35_review_pick_and_sentence_pick_learn_different_ranges() {
+    use Ev::*;
+    let dict_memory = UserDict::open(PathBuf::from("/dev/null/taipo-explore/user.json")).fork_in_memory();
+    let mut c = Composer::new(Config::default(), Some(Arc::new(Mutex::new(dict_memory))), Arc::new(Homophones::parse(LEX)), None);
+    for event in [Type("su3cl3"), Pause] {
+        apply(&mut c, &event);
+    }
+
+    let mut sentence = c.fork();
+    for event in [Key("Down", None), Click(1)] {
+        apply(&mut sentence, &event);
+    }
+    assert_eq!(dict(&sentence), [("su3cl3".into(), "你郝".into(), 1, 0)]);
+
+    for event in [Key("Left", None), Key("Down", None), Click(1), Type("ji3"), Key("Return", None)] {
+        apply(&mut c, &event);
+    }
+    assert_eq!(c.ui.commits.back().map(String::as_str), Some("你郝我"));
+    assert_eq!(dict(&c), [("cl3".into(), "郝".into(), 1, 0)]);
+}
+
+#[test]
 fn stub_model_is_deterministic_and_syllable_wise() {
     assert_eq!(beam("su3cl3"), ["你好", "你郝", "妳郝"]);
     assert_eq!(beam("rex"), ["re", "rex"]);

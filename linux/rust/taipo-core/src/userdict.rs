@@ -1,5 +1,5 @@
 //! Personal dictionary (`~/.local/share/taipo/user.json`, mode 0600, atomic writes, never logged).
-//! Same schema as `linux/src/taipo_linux/userdict.py`; exact-key match, count >= 1 ranks #1.
+//! Same schema as `linux/src/taipo_linux/userdict.py`; matches use exact keys.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_ENTRIES: usize = 20000;
+const SINGLE_HAN_MIN_COUNT: i64 = 3;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Entry {
@@ -82,12 +83,25 @@ impl UserDict {
     }
 
     pub fn best(&self, keys: &str) -> Option<&str> {
+        self.best_matching(keys, |entry| {
+            let mut chars = entry.text.chars();
+            let single_han = chars.next().is_some_and(crate::text::is_han) && chars.next().is_none();
+            !single_han || entry.count >= SINGLE_HAN_MIN_COUNT
+        })
+    }
+
+    /// Review offers recorded candidates before they qualify for automatic promotion.
+    pub(crate) fn best_for_review(&self, keys: &str) -> Option<&str> {
+        self.best_matching(keys, |_| true)
+    }
+
+    fn best_matching(&self, keys: &str, eligible: impl Fn(&Entry) -> bool) -> Option<&str> {
         let mut best: Option<&Entry> = None;
         for ((k, _), e) in self.entries.range((keys.to_string(), String::new())..) {
             if k != keys {
                 break;
             }
-            if e.count >= 1 && best.map_or(true, |b| (e.count, e.last) > (b.count, b.last)) {
+            if eligible(e) && best.map_or(true, |b| (e.count, e.last) > (b.count, b.last)) {
                 best = Some(e);
             }
         }

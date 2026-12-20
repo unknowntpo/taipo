@@ -168,18 +168,19 @@ static void learningAndCommit() {
     snap = s.take();
     CHECK(snap.commits.size() == 1 && snap.commits[0] == "abk");
     CHECK(learned(s, "abk").empty());
-    // Positive control: the same keys with Enter on a Chinese row below #1 do learn, so the empty
-    // result above comes from Red Line B, not from a path that never writes the dictionary.
-    type(s, "abk");
-    taipo_core_flush_timers(s.core());
-    key(s, "Down");
-    key(s, "Down");
-    snap = s.take();
-    CHECK(snap.cursor == 1 && snap.candidates[1] == "二");
-    key(s, "Return");
-    snap = s.take();
-    CHECK(snap.commits.size() == 1 && snap.commits[0] == "二");
-    CHECK(learned(s, "abk") == "二");
+    // Positive control: the Chinese row is recorded on Enter and promotes after three picks.
+    for (int count = 1; count <= 3; ++count) {
+        type(s, "abk");
+        taipo_core_flush_timers(s.core());
+        key(s, "Down");
+        key(s, "Down");
+        snap = s.take();
+        CHECK(snap.cursor == 1 && snap.candidates[1] == "二");
+        key(s, "Return");
+        snap = s.take();
+        CHECK(snap.commits.size() == 1 && snap.commits[0] == "二");
+        CHECK(learned(s, "abk") == (count < 3 ? "" : "二"));
+    }
     std::string dict = std::string(std::getenv("XDG_DATA_HOME")) + "/taipo/user.json";
     struct stat st {};
     CHECK(stat(dict.c_str(), &st) == 0 && (st.st_mode & 0777) == 0600);

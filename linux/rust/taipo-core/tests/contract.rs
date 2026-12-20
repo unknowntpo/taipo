@@ -78,6 +78,16 @@ fn check(case: &Case, exp: &Value, last: Option<bool>, name: &str, data: &Path, 
                     assert_eq!(case.learned(kk).map(Value::from).unwrap_or(Value::Null), *vv, "{at} [{kk}]");
                 }
             }
+            "dict_entries" => {
+                let mut entries: Vec<Value> = if dict.exists() {
+                    let payload: Value = serde_json::from_str(&std::fs::read_to_string(&dict).unwrap()).unwrap();
+                    payload["entries"].as_array().unwrap().iter().map(|entry| json!([entry["keys"], entry["text"]])).collect()
+                } else {
+                    Vec::new()
+                };
+                entries.sort_by_cached_key(Value::to_string);
+                assert_eq!(entries, *v.as_array().unwrap(), "{at}");
+            }
             "dict_len" => {
                 let n = std::fs::read_to_string(&dict).ok().map(|t| serde_json::from_str::<Value>(&t).unwrap()["entries"].as_array().unwrap().len()).unwrap_or(0);
                 assert_eq!(n as u64, v.as_u64().unwrap(), "{at}")
