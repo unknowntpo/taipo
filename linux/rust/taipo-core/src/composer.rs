@@ -322,15 +322,14 @@ impl Composer {
                 }
                 _ => {}
             }
-            if let Some(c) = ch {
-                if ('1'..='9').contains(&c) {
-                    let d = c as usize - '0' as usize;
-                    let i = (self.cursor / ps) * ps + d - 1;
-                    if d <= ps && i < n {
-                        self.commit_row(be, i, "digit");
-                        return true;
-                    }
+            if let Some(c @ '1'..='9') = ch {
+                let d = c as usize - '0' as usize;
+                let i = (self.cursor / ps) * ps + d - 1;
+                if d <= ps && i < n {
+                    self.commit_row(be, i, "digit");
                 }
+                // Spec 014: a missing row leaves the list and composition intact.
+                return true;
             }
         }
 
@@ -480,10 +479,10 @@ impl Composer {
         self.choices.clear();
         self.sel = 0;
         self.cursor = 0;
-        self.show();
         if let Some(left) = self.pending_nav.take() {
             self.arrow_ready(left);
         }
+        self.show();
     }
 
     /// Transcript for request `id`. Applied only when `id` is this composer's pending stop and nothing
@@ -1030,6 +1029,7 @@ impl Composer {
             return true;
         }
         self.arrow_ready(left);
+        self.show();
         true
     }
 
@@ -1066,7 +1066,6 @@ impl Composer {
             self.focus = next.map(|t| (t, t + 1));
             self.close_list();
         }
-        self.show();
     }
 
     /// The segment after the focused one (wrapping); `ambiguous` prefers Beam-diff segments.
@@ -1244,12 +1243,15 @@ impl Composer {
         true
     }
 
-    /// Text for retyped keys without a number: a learned row, the top exact homophone, the model
-    /// (bounded wait), else the keys as typed.
+    /// Try a learned row first, then keep a short English token verbatim. For other keys, try the
+    /// top exact homophone, the model (bounded wait), then the keys as typed.
     fn convert_piece(&mut self, be: &mut dyn Backend, keys: &str) -> String {
         if let Some(l) = self.dictionary_candidate(keys, UserDict::best_for_review) {
             self.personal = true;
             return l;
+        }
+        if self.typed_token_first(keys) {
+            return keys.to_string();
         }
         if let Some(h) = self.homophones.lookup(keys).first() {
             return h.clone();
@@ -2385,6 +2387,96 @@ mod tests {
             assert!(!dir.join("user.json").exists());
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    #[test]
+    fn item272_short_english_retype_keeps_literal_without_learning() {
+        let (mut c, mut be, dir) = guarded();
+        be.sync.insert("rex".into(), "re".into());
+        type_async(&mut c, &mut be, "cl3");
+        reply(&mut c, &["好"]);
+        press(&mut c, &mut be, "Left", None);
+        press(&mut c, &mut be, "BackSpace", None);
+        type_async(&mut c, &mut be, "rex");
+        press(&mut c, &mut be, "Return", None);
+        assert_eq!(c.ui.commits, ["rex"]);
+        assert!(be.requests.is_empty());
+        assert_nothing_learned(&c, &dir);
+    }
+
+    #[test]
+    fn item272_arrow_after_number_retype_refreshes_focus() {
+        for arrow in ["Left", "Right"] {
+            let (mut c, mut be, dir) = guarded();
+            type_async(&mut c, &mut be, "cl3");
+            reply(&mut c, &["好"]);
+            press(&mut c, &mut be, "Left", None);
+            press(&mut c, &mut be, "BackSpace", None);
+            type_async(&mut c, &mut be, "2026");
+            assert!(c.ui.focus.is_some());
+            assert!(press(&mut c, &mut be, arrow, None));
+            assert_eq!(c.ui.focus, None, "{arrow}");
+            assert_eq!(c.ui.preedit, "2026");
+            assert_nothing_learned(&c, &dir);
+        }
+    }
+
+    #[test]
+    fn item272_prop13_ignores_digits_without_candidate_rows() {
+        let (mut c, mut be, dir) = guarded();
+        type_async(&mut c, &mut be, "2026");
+        press(&mut c, &mut be, "Down", None);
+        assert!(c.list_shown());
+        assert_eq!(c.rows(), vec![("2026".into(), 0)]);
+        assert!(press(&mut c, &mut be, "2", Some('2')));
+        assert_eq!(c.keys, "2026");
+        assert!(c.list_shown());
+        type_async(&mut c, &mut be, "026");
+        press(&mut c, &mut be, "Return", None);
+        assert_eq!(c.ui.commits, ["2026026"]);
+        assert_nothing_learned(&c, &dir);
+    }
+
+    #[test]
+    fn item272_zero_composes_after_opening_candidate_list() {
+        for focused in [false, true] {
+            let mut c = composer();
+            let mut be = AsyncBe::default();
+            type_async(&mut c, &mut be, "ji3");
+            reply(&mut c, &["我"]);
+            if focused {
+                assert!(press(&mut c, &mut be, "Left", None));
+                assert!(c.focus.is_some());
+            }
+            assert!(press(&mut c, &mut be, "Down", None));
+            assert!(c.list_shown());
+            assert!(press(&mut c, &mut be, "0", Some('0')));
+            assert_eq!(c.keys, "ji30", "focused: {focused}");
+            assert!(!c.list_shown());
+            assert!(press(&mut c, &mut be, "4", Some('4')));
+            assert_eq!(c.keys, "ji304");
+        }
+    }
+
+    #[test]
+    fn item272_retype_prefers_learned_short_ascii() {
+        let (mut c, mut be, dir) = guarded();
+        let dict = c.userdict.as_ref().unwrap();
+        dict.lock().unwrap().record("sc", "shortcut").unwrap();
+        assert_eq!(c.learned("sc").as_deref(), Some("shortcut"));
+        assert!(c.typed_token_first("sc"));
+        let before = std::fs::read(dir.join("user.json")).unwrap();
+
+        type_async(&mut c, &mut be, "cl3");
+        reply(&mut c, &["好"]);
+        press(&mut c, &mut be, "Left", None);
+        press(&mut c, &mut be, "BackSpace", None);
+        type_async(&mut c, &mut be, "sc");
+        press(&mut c, &mut be, "Return", None);
+        assert_eq!(c.ui.commits, ["shortcut"]);
+        assert!(be.requests.is_empty());
+        assert_eq!(std::fs::read(dir.join("user.json")).unwrap(), before);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

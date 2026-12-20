@@ -145,6 +145,212 @@
  },
  "cases": [
   {
+   "name": "item272_short_english_retype",
+   "impls": [
+    "rust"
+   ],
+   "steps": [
+    [
+     "type",
+     "cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "BackSpace",
+     null
+    ],
+    [
+     "type",
+     "rex"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "rex"
+      ],
+      "model_calls": [
+       "cl3"
+      ],
+      "dict_len": 0
+     }
+    ]
+   ]
+  },
+  {
+   "name": "item272_arrow_after_retype",
+   "impls": [
+    "rust"
+   ],
+   "steps": [
+    [
+     "type",
+     "cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "BackSpace",
+     null
+    ],
+    [
+     "type",
+     "2026"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "expect",
+     {
+      "pre": "2026",
+      "focus": null,
+      "visible": false,
+      "handled": true
+     }
+    ]
+   ]
+  },
+  {
+   "name": "item272_prop13_out_of_range_digits",
+   "impls": [
+    "rust"
+   ],
+   "steps": [
+    [
+     "type",
+     "2026"
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "expect",
+     {
+      "visible": true,
+      "items": [
+       "2026"
+      ]
+     }
+    ],
+    [
+     "key",
+     "2",
+     "2"
+    ],
+    [
+     "expect",
+     {
+      "handled": true,
+      "keys": "2026",
+      "visible": true,
+      "cursor": 0
+     }
+    ],
+    [
+     "type",
+     "026"
+    ],
+    [
+     "expect",
+     {
+      "keys": "2026026",
+      "visible": false
+     }
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "2026026"
+      ],
+      "dict_len": 0
+     }
+    ]
+   ]
+  },
+  {
+   "name": "item272_zero_composes_after_opening_candidate_list",
+   "impls": [
+    "rust"
+   ],
+   "steps": [
+    [
+     "type",
+     "ji3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "expect",
+     {
+      "visible": true
+     }
+    ],
+    [
+     "key",
+     "0",
+     "0"
+    ],
+    [
+     "expect",
+     {
+      "keys": "ji30",
+      "visible": false,
+      "handled": true
+     }
+    ],
+    [
+     "key",
+     "4",
+     "4"
+    ],
+    [
+     "expect",
+     {
+      "keys": "ji304",
+      "visible": false,
+      "handled": true
+     }
+    ]
+   ]
+  },
+  {
    "name": "pd35_review_pick_after_typing",
    "impls": ["rust"],
    "steps": [
