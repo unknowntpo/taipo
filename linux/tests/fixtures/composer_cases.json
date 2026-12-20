@@ -59,11 +59,80 @@
    "ji3m/4 npm 5j; wl4ru04": [
     "我用 npm 裝套件",
     "我用npm裝套件啦啦"
+   ],
+   "su30912345678ji3": [
+    "你錯我"
+   ],
+   "su30912345678184184": [
+    "你錯爸爸"
+   ],
+   "su30912345678": [
+    "你0912345678"
+   ],
+   "su302-2345-6789ji3": [
+    "你錯我"
+   ],
+   "su302-2345-6789184184": [
+    "你錯爸爸"
+   ],
+   "su302-2345-6789": [
+    "你02-2345-6789"
+   ],
+   "tel0912345678": [
+    "你好",
+    "妳好"
+   ],
+   "tel02-2345-6789": [
+    "你好",
+    "妳好"
+   ],
+   "03-4184841cl3": [
+    "你好",
+    "妳好"
+   ],
+   "02-2345-6789-1": [
+    "錯"
+   ],
+   "04-4184184": [
+    "錯"
+   ],
+   "84184": [
+    "錯"
+   ],
+   "0912345678184184 ": [
+    "錯"
+   ],
+   "03-4184184184184": [
+    "錯"
    ]
   },
   "sync": {
    "su3cl3": "你好",
-   "su3cl3ji3": "你好我"
+   "su3cl3ji3": "你好我",
+   "0912345678": "錯",
+   "02-2345-6789": "錯",
+   "184184": "爸爸",
+   "su30912345678ji3": "你錯我",
+   "su30912345678184184": "你錯爸爸",
+   "su302-2345-6789ji3": "你錯我",
+   "su302-2345-6789184184": "你錯爸爸",
+   "tel0912345678": "錯",
+   "0912345678184184": "錯",
+   "0912345678 184184": "錯",
+   "tel02-2345-6789": "錯",
+   "02-2345-6789184184": "錯",
+   "02-2345-6789 184184": "錯",
+   "02-2345-6789ji3": "錯我",
+   "ji3091234567802-2345-6789ji3": "錯",
+   "0912345678ji3": "錯我",
+   "ji302-2345-67890912345678ji3": "錯",
+   "03-4184841cl3": "錯",
+   "03-4184841": "錯",
+   "02-2345-6789-1": "錯",
+   "04-4184184": "錯",
+   "84184": "錯",
+   "0912345678184184 ": "錯",
+   "03-4184184184184": "錯"
   },
   "lexicon": "ji3\t我\t900\nji3\t握\t50\nji3\t婐\t0\nji3\t捰\t1\nji3cl3\t我好\t3\nji \t窩\t72\nsu3\t你\t900\nsu3\t妳\t300\nsu3\t擬\t100\nsu3\t尼\t10\ncl3\t好\t900\ncl3\t郝\t10\nm/4\t用\t500\n5j; \t裝\t500\nwl4\t套\t500\nru04\t件\t500\n"
  },
@@ -2327,6 +2396,1749 @@
      {
       "commits": [
        "你郝"
+      ]
+     }
+    ]
+   ]
+  },
+  {
+   "name": "review_retype_mobile_number_stays_verbatim",
+   "impls": [
+    "rust"
+   ],
+   "doc": "A phone number retyped in place of a character stays as typed: no model call (the fake model would answer 錯) and nothing learned, as for normal input.",
+   "steps": [
+    [
+     "type",
+     "0912345678"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "0912345678"
+      ],
+      "model_calls": []
+     }
+    ],
+    [
+     "type",
+     "su3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "BackSpace",
+     null
+    ],
+    [
+     "type",
+     "0912345678"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "0912345678",
+       "0912345678"
+      ],
+      "model_calls": [
+       "su3"
+      ],
+      "dict_exists": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "review_retype_landline_number_stays_verbatim",
+   "impls": [
+    "rust"
+   ],
+   "doc": "A phone number retyped in place of a character stays as typed: no model call (the fake model would answer 錯) and nothing learned, as for normal input.",
+   "steps": [
+    [
+     "type",
+     "02-2345-6789"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "02-2345-6789"
+      ],
+      "model_calls": []
+     }
+    ],
+    [
+     "type",
+     "su3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "BackSpace",
+     null
+    ],
+    [
+     "type",
+     "02-2345-6789"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "02-2345-6789",
+       "02-2345-6789"
+      ],
+      "model_calls": [
+       "su3"
+      ],
+      "dict_exists": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "review_retype_digit_zhuyin_still_converts",
+   "impls": [
+    "rust"
+   ],
+   "doc": "Digit keys that spell Zhuyin (184184) are not a phone number: retyped in place they still convert.",
+   "steps": [
+    [
+     "type",
+     "su3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "BackSpace",
+     null
+    ],
+    [
+     "type",
+     "184184"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "爸爸"
+      ],
+      "model_calls": [
+       "su3",
+       "184184"
+      ]
+     }
+    ]
+   ]
+  },
+  {
+   "name": "review_retype_mobile_number_then_edit_is_never_learned",
+   "impls": [
+    "rust"
+   ],
+   "doc": "Another character edited in a sentence with a retyped phone number: the sentence commits, and user.json never gets the number.",
+   "steps": [
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "BackSpace",
+     null
+    ],
+    [
+     "type",
+     "0912345678"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "key",
+     "2",
+     "2"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "妳0912345678"
+      ],
+      "model_calls": [
+       "su3cl3"
+      ],
+      "dict_len": 0,
+      "dict_exists": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "review_retype_mobile_number_then_typing_keeps_it_from_the_model",
+   "impls": [
+    "rust"
+   ],
+   "doc": "Typing after a retyped phone number sends only the new keys to the model; the number stays as typed (the fake model answers 錯 for it).",
+   "steps": [
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "BackSpace",
+     null
+    ],
+    [
+     "type",
+     "0912345678"
+    ],
+    [
+     "key",
+     "Right",
+     null
+    ],
+    [
+     "type",
+     "ji3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "expect",
+     {
+      "pre": "你0912345678我",
+      "model_calls": [
+       "su3cl3",
+       "ji3"
+      ]
+     }
+    ],
+    [
+     "type",
+     "184184"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "expect",
+     {
+      "model_calls": [
+       "su3cl3",
+       "ji3",
+       "ji3184184"
+      ]
+     }
+    ],
+    [
+     "key",
+     "Escape",
+     null
+    ],
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "BackSpace",
+     null
+    ],
+    [
+     "type",
+     "0912345678"
+    ],
+    [
+     "key",
+     "Right",
+     null
+    ],
+    [
+     "type",
+     "184184"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你0912345678爸爸"
+      ],
+      "model_calls": [
+       "su3cl3",
+       "ji3",
+       "ji3184184",
+       "su3cl3",
+       "184184"
+      ],
+      "dict_exists": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "review_retype_mobile_number_then_pick_keeps_every_choice",
+   "impls": [
+    "rust"
+   ],
+   "doc": "Picks before and after a retyped phone number both hold, also after more typing; nothing is learned.",
+   "steps": [
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "BackSpace",
+     null
+    ],
+    [
+     "type",
+     "0912345678"
+    ],
+    [
+     "key",
+     "Right",
+     null
+    ],
+    [
+     "type",
+     "ji3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "key",
+     "2",
+     "2"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "key",
+     "2",
+     "2"
+    ],
+    [
+     "expect",
+     {
+      "pre": "妳0912345678握"
+     }
+    ],
+    [
+     "type",
+     "cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "expect",
+     {
+      "pre": "妳0912345678握好"
+     }
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "妳0912345678握好"
+      ],
+      "model_calls": [
+       "su3cl3",
+       "ji3",
+       "ji3cl3"
+      ],
+      "dict_exists": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "typed_mobile_number_in_an_edited_sentence_is_never_learned",
+   "impls": [
+    "rust"
+   ],
+   "doc": "A phone number typed inside a sentence: editing another character never writes the number to user.json.",
+   "steps": [
+    [
+     "type",
+     "su30912345678"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "key",
+     "2",
+     "2"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "妳0912345678"
+      ],
+      "dict_len": 0,
+      "dict_exists": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "review_retype_landline_number_then_edit_is_never_learned",
+   "impls": [
+    "rust"
+   ],
+   "doc": "Another character edited in a sentence with a retyped phone number: the sentence commits, and user.json never gets the number.",
+   "steps": [
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "BackSpace",
+     null
+    ],
+    [
+     "type",
+     "02-2345-6789"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "key",
+     "2",
+     "2"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "妳02-2345-6789"
+      ],
+      "model_calls": [
+       "su3cl3"
+      ],
+      "dict_len": 0,
+      "dict_exists": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "review_retype_landline_number_then_typing_keeps_it_from_the_model",
+   "impls": [
+    "rust"
+   ],
+   "doc": "Typing after a retyped phone number sends only the new keys to the model; the number stays as typed (the fake model answers 錯 for it).",
+   "steps": [
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "BackSpace",
+     null
+    ],
+    [
+     "type",
+     "02-2345-6789"
+    ],
+    [
+     "key",
+     "Right",
+     null
+    ],
+    [
+     "type",
+     "ji3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "expect",
+     {
+      "pre": "你02-2345-6789我",
+      "model_calls": [
+       "su3cl3",
+       "ji3"
+      ]
+     }
+    ],
+    [
+     "type",
+     "184184"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "expect",
+     {
+      "model_calls": [
+       "su3cl3",
+       "ji3",
+       "ji3184184"
+      ]
+     }
+    ],
+    [
+     "key",
+     "Escape",
+     null
+    ],
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "BackSpace",
+     null
+    ],
+    [
+     "type",
+     "02-2345-6789"
+    ],
+    [
+     "key",
+     "Right",
+     null
+    ],
+    [
+     "type",
+     "184184"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你02-2345-6789爸爸"
+      ],
+      "model_calls": [
+       "su3cl3",
+       "ji3",
+       "ji3184184",
+       "su3cl3",
+       "184184"
+      ],
+      "dict_exists": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "review_retype_landline_number_then_pick_keeps_every_choice",
+   "impls": [
+    "rust"
+   ],
+   "doc": "Picks before and after a retyped phone number both hold, also after more typing; nothing is learned.",
+   "steps": [
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "BackSpace",
+     null
+    ],
+    [
+     "type",
+     "02-2345-6789"
+    ],
+    [
+     "key",
+     "Right",
+     null
+    ],
+    [
+     "type",
+     "ji3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "key",
+     "2",
+     "2"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "key",
+     "2",
+     "2"
+    ],
+    [
+     "expect",
+     {
+      "pre": "妳02-2345-6789握"
+     }
+    ],
+    [
+     "type",
+     "cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "expect",
+     {
+      "pre": "妳02-2345-6789握好"
+     }
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "妳02-2345-6789握好"
+      ],
+      "model_calls": [
+       "su3cl3",
+       "ji3",
+       "ji3cl3"
+      ],
+      "dict_exists": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "typed_landline_number_in_an_edited_sentence_is_never_learned",
+   "impls": [
+    "rust"
+   ],
+   "doc": "A phone number typed inside a sentence: editing another character never writes the number to user.json.",
+   "steps": [
+    [
+     "type",
+     "su302-2345-6789"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "key",
+     "2",
+     "2"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "妳02-2345-6789"
+      ],
+      "dict_len": 0,
+      "dict_exists": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "typed_word_with_mobile_number_is_never_learned",
+   "impls": [
+    "rust"
+   ],
+   "doc": "Keys with a phone number glued to a word: an explicit pick commits but never writes the number to user.json, even when the model row has no digits.",
+   "steps": [
+    [
+     "type",
+     "tel0912345678"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "key",
+     "2",
+     "2"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "妳好"
+      ],
+      "dict_len": 0,
+      "dict_exists": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "review_retype_word_with_mobile_number_sends_only_the_word",
+   "impls": [
+    "rust"
+   ],
+   "doc": "A word and a phone number retyped together: the model gets the word, never the number.",
+   "steps": [
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "BackSpace",
+     null
+    ],
+    [
+     "type",
+     "tel0912345678"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你tel0912345678"
+      ],
+      "model_calls": [
+       "su3cl3",
+       "tel"
+      ],
+      "dict_exists": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "review_retype_mobile_number_next_to_digit_zhuyin",
+   "impls": [
+    "rust"
+   ],
+   "doc": "184184 (爸爸) retyped with a phone number converts, glued to it or after a Space, which ends the retype; the number stays as typed.",
+   "steps": [
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "BackSpace",
+     null
+    ],
+    [
+     "type",
+     "0912345678184184"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你0912345678爸爸"
+      ],
+      "model_calls": [
+       "su3cl3",
+       "184184"
+      ],
+      "dict_exists": false
+     }
+    ],
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "BackSpace",
+     null
+    ],
+    [
+     "type",
+     "0912345678 184184"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你0912345678爸爸",
+       "你0912345678爸爸"
+      ],
+      "model_calls": [
+       "su3cl3",
+       "184184",
+       "su3cl3",
+       "184184"
+      ],
+      "dict_exists": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "typed_word_with_landline_number_is_never_learned",
+   "impls": [
+    "rust"
+   ],
+   "doc": "Keys with a phone number glued to a word: an explicit pick commits but never writes the number to user.json, even when the model row has no digits.",
+   "steps": [
+    [
+     "type",
+     "tel02-2345-6789"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "key",
+     "2",
+     "2"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "妳好"
+      ],
+      "dict_len": 0,
+      "dict_exists": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "review_retype_word_with_landline_number_sends_only_the_word",
+   "impls": [
+    "rust"
+   ],
+   "doc": "A word and a phone number retyped together: the model gets the word, never the number.",
+   "steps": [
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "BackSpace",
+     null
+    ],
+    [
+     "type",
+     "tel02-2345-6789"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你tel02-2345-6789"
+      ],
+      "model_calls": [
+       "su3cl3",
+       "tel"
+      ],
+      "dict_exists": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "review_retype_landline_number_next_to_digit_zhuyin",
+   "impls": [
+    "rust"
+   ],
+   "doc": "184184 (爸爸) retyped with a phone number converts, glued to it or after a Space, which ends the retype; the number stays as typed.",
+   "steps": [
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "BackSpace",
+     null
+    ],
+    [
+     "type",
+     "02-2345-6789184184"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你02-2345-6789爸爸"
+      ],
+      "model_calls": [
+       "su3cl3",
+       "184184"
+      ],
+      "dict_exists": false
+     }
+    ],
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "BackSpace",
+     null
+    ],
+    [
+     "type",
+     "02-2345-6789 184184"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你02-2345-6789爸爸",
+       "你02-2345-6789爸爸"
+      ],
+      "model_calls": [
+       "su3cl3",
+       "184184",
+       "su3cl3",
+       "184184"
+      ],
+      "dict_exists": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "review_retype_mobile_then_landline_back_to_back",
+   "impls": [
+    "rust"
+   ],
+   "doc": "Two phone numbers retyped without a space: neither reaches the model.",
+   "steps": [
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "BackSpace",
+     null
+    ],
+    [
+     "type",
+     "ji3091234567802-2345-6789ji3"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你我091234567802-2345-6789我"
+      ],
+      "model_calls": [
+       "su3cl3"
+      ],
+      "dict_exists": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "review_retype_landline_then_mobile_back_to_back",
+   "impls": [
+    "rust"
+   ],
+   "doc": "Two phone numbers retyped without a space: neither reaches the model.",
+   "steps": [
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "BackSpace",
+     null
+    ],
+    [
+     "type",
+     "ji302-2345-67890912345678ji3"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你我02-2345-67890912345678我"
+      ],
+      "model_calls": [
+       "su3cl3"
+      ],
+      "dict_exists": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "review_retype_regional_landline_before_zhuyin",
+   "impls": [
+    "rust"
+   ],
+   "doc": "A 9-digit landline whose digits also read as Zhuyin, retyped with 好 after it: the number stays as typed and never reaches the model.",
+   "steps": [
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "BackSpace",
+     null
+    ],
+    [
+     "type",
+     "03-4184841cl3"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你03-4184841好"
+      ],
+      "model_calls": [
+       "su3cl3"
+      ],
+      "dict_exists": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "typed_regional_landline_before_zhuyin_is_never_learned",
+   "impls": [
+    "rust"
+   ],
+   "doc": "A 9-digit landline typed before other keys: an explicit pick commits but never writes the number to user.json.",
+   "steps": [
+    [
+     "type",
+     "03-4184841cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "key",
+     "2",
+     "2"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "妳好"
+      ],
+      "dict_len": 0,
+      "dict_exists": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "number_with_an_extension_stays_verbatim",
+   "impls": [
+    "rust"
+   ],
+   "doc": "A phone number with an extension, typed alone, retyped, and typed after a retyped number: no model call, nothing learned.",
+   "steps": [
+    [
+     "type",
+     "02-2345-6789-1"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "02-2345-6789-1"
+      ],
+      "model_calls": []
+     }
+    ],
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "BackSpace",
+     null
+    ],
+    [
+     "type",
+     "02-2345-6789-1"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "02-2345-6789-1",
+       "你02-2345-6789-1"
+      ],
+      "model_calls": [
+       "su3cl3"
+      ]
+     }
+    ],
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "BackSpace",
+     null
+    ],
+    [
+     "type",
+     "0912345678"
+    ],
+    [
+     "key",
+     "Right",
+     null
+    ],
+    [
+     "type",
+     "02-2345-6789-1"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "02-2345-6789-1",
+       "你02-2345-6789-1",
+       "你091234567802-2345-6789-1"
+      ],
+      "model_calls": [
+       "su3cl3",
+       "su3cl3"
+      ],
+      "dict_exists": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "typed_word_with_landline_after_a_retyped_number_is_never_learned",
+   "impls": [
+    "rust"
+   ],
+   "doc": "Right ends the retype, so tel02-2345-6789 is normal typing: the model gets these keys without the retyped number, and nothing is learned.",
+   "steps": [
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "BackSpace",
+     null
+    ],
+    [
+     "type",
+     "0912345678"
+    ],
+    [
+     "key",
+     "Right",
+     null
+    ],
+    [
+     "type",
+     "tel02-2345-6789"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Down",
+     null
+    ],
+    [
+     "key",
+     "2",
+     "2"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你0912345678妳好"
+      ],
+      "model_calls": [
+       "su3cl3",
+       "tel02-2345-6789"
+      ],
+      "dict_len": 0,
+      "dict_exists": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "review_retype_9_digit_04_landline_then_mobile",
+   "impls": [
+    "rust"
+   ],
+   "doc": "04 numbers have 9 or 10 digits. A 9-digit one right before a mobile number: neither reaches the model.",
+   "steps": [
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "BackSpace",
+     null
+    ],
+    [
+     "type",
+     "04-41841840912345678"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你04-41841840912345678"
+      ],
+      "model_calls": [
+       "su3cl3"
+      ],
+      "dict_exists": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "review_retype_9_digit_04_landline_then_digit_zhuyin",
+   "impls": [
+    "rust"
+   ],
+   "doc": "A 9-digit 04 number right before 184184 (爸爸): the number does not take the 1 of 184184.",
+   "steps": [
+    [
+     "type",
+     "su3cl3"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Left",
+     null
+    ],
+    [
+     "key",
+     "BackSpace",
+     null
+    ],
+    [
+     "type",
+     "04-7234567184184"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "你04-7234567爸爸"
+      ],
+      "model_calls": [
+       "su3cl3",
+       "184184"
+      ],
+      "dict_exists": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "digits_with_a_phone_number_typed_alone_stay_verbatim",
+   "impls": [
+    "rust"
+   ],
+   "doc": "Only digits, with a phone number, digit Zhuyin and a trailing space: no model call, nothing learned. 184184 alone still converts.",
+   "steps": [
+    [
+     "type",
+     "0912345678184184 "
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "type",
+     "03-4184184184184"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "0912345678184184 ",
+       "03-4184184184184"
+      ],
+      "model_calls": [],
+      "dict_exists": false
+     }
+    ],
+    [
+     "type",
+     "184184"
+    ],
+    [
+     "flush"
+    ],
+    [
+     "key",
+     "Return",
+     null
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "0912345678184184 ",
+       "03-4184184184184",
+       "爸爸"
+      ],
+      "model_calls": [
+       "184184"
       ]
      }
     ]

@@ -22,6 +22,9 @@
 //!    the same dictionary as Esc-ing the unconfirmed highlight (before Backspace), then Enter.
 //! 7. Totality: every event returns, and the shown state is self-consistent.
 //! 8. PD-05: `=` passing through never changes the dictionary contents.
+//! 9. Retyped phone numbers (the runs that start from `retyped`): no model request and no dictionary
+//!    entry holds four digits in a row of one, and while its keys are all there every commit holds it
+//!    verbatim.
 //!
 //! The dedup key (`abstract_state`) holds the full dictionary contents (entries, counts and
 //! recency order), so two paths that learned different entries are never merged.
@@ -36,8 +39,21 @@ fn depth_bound() -> usize {
 }
 
 const DEPTH: usize = 4;
-/// Bound of the compact-alphabet run (TAIPO_BFS_DEEP overrides it).
+/// Bound of the compact-alphabet run (TAIPO_BFS_DEEP overrides it); the number runs go one event less.
 const DEEP: usize = 6;
+
+/// Bounds of the compact and the number runs for a TAIPO_BFS_DEEP value, each at least 1.
+fn deep_bounds(v: Option<&str>) -> (usize, usize) {
+    let deep = v.and_then(|v| v.parse().ok()).unwrap_or(DEEP).max(1);
+    (deep, (deep - 1).max(1))
+}
+
+#[test]
+fn deep_bounds_accept_every_value() {
+    for (v, want) in [(None, (6, 5)), (Some("x"), (6, 5)), (Some("0"), (1, 1)), (Some("1"), (1, 1)), (Some("2"), (2, 1)), (Some("7"), (7, 6))] {
+        assert_eq!(deep_bounds(v), want, "{v:?}");
+    }
+}
 
 /// Synthetic single-syllable table (keys, characters by rank). Two characters per syllable give
 /// every focused character a homophone list.
@@ -92,11 +108,15 @@ fn beam(keys: &str) -> Vec<String> {
     out
 }
 
+thread_local!(static ASKED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) });
+
 impl Backend for Stub {
     fn request(&mut self, _gen: u64, keys: &str, _beam: usize) -> Option<Vec<String>> {
+        ASKED.with(|a| a.borrow_mut().push(keys.to_string()));
         Some(beam(keys))
     }
     fn convert_sync(&mut self, _gen: u64, keys: &str, _timeout_ms: u64) -> Option<String> {
+        ASKED.with(|a| a.borrow_mut().push(keys.to_string()));
         beam(keys).into_iter().next()
     }
     fn schedule(&mut self, _ms: u64, _kind: TimerKind) -> u64 {
@@ -164,6 +184,58 @@ fn compact() -> Vec<Ev> {
     ]
 }
 
+const MOBILE: &str = "0912345678";
+const LANDLINE: &str = "02-2345-6789";
+
+/// 你好 with 好 retyped as `keys`: the start state of the number runs.
+fn retyped(keys: &'static str) -> Vec<Ev> {
+    vec![Ev::Type("su3cl3"), Ev::Pause, Ev::Key("Left", None), Ev::Key("BackSpace", None), Ev::Type(keys)]
+}
+
+fn after_number() -> Vec<Ev> {
+    use Ev::*;
+    vec![
+        Type("ji3"),
+        Type("184"),
+        Pause,
+        Key("Left", None),
+        Key("Right", None),
+        Key("Down", None),
+        Key("space", Some(' ')),
+        Key("Return", None),
+        Key("BackSpace", None),
+        Key("Escape", None),
+        Key("equal", Some('=')),
+        Key("2", Some('2')),
+        Key("j", Some('j')),
+        Click(1),
+    ]
+}
+
+/// `t` holds four digits in a row of `number`, hyphens aside. The alphabet types no such digits itself.
+fn holds_part(t: &str, number: &str) -> bool {
+    let digits = |s: &str| s.chars().filter(|&c| c != '-').collect::<String>();
+    let (t, n) = (digits(t), digits(number));
+    (0..=n.len() - 4).any(|i| t.contains(&n[i..i + 4]))
+}
+
+/// Invariant 9 on one transition from `p` to `q` (`asked`: its model requests).
+fn check_number(p: &Composer, q: &Composer, asked: &[String]) -> Result<(), String> {
+    for number in [MOBILE, LANDLINE] {
+        if let Some(k) = asked.iter().find(|k| holds_part(k, number)) {
+            return Err(format!("I9 the model was asked for {k:?}"));
+        }
+        if let Some(e) = dict(q).iter().find(|e| holds_part(&e.0, number) || holds_part(&e.1, number)) {
+            return Err(format!("I9 the dictionary holds {e:?}"));
+        }
+        let typed = p.keys.contains(number) || p.retype.as_deref().is_some_and(|r| r.contains(number));
+        if let Some(t) = q.ui.commits.iter().skip(p.ui.commits.len()).find(|t| typed && !t.contains(number)) {
+            return Err(format!("I9 the commit {t:?} lost {number}"));
+        }
+    }
+    Ok(())
+}
+
 fn label(e: &Ev) -> String {
     match e {
         Ev::Type(s) => s.to_string(),
@@ -208,7 +280,7 @@ fn dict(c: &Composer) -> Vec<(String, String, i64, usize)> {
 /// Everything that can change later behavior (not `gen`, timestamps or the commit history).
 fn abstract_state(c: &Composer) -> String {
     format!(
-        "{:?}|{}|{}|{:?}|{:?}|{}|{}|{}|{:?}|{:?}|{:?}|{}|{:?}|{}|{:?}|{}|{}|{:?}|{:?}|{}|{}|{}",
+        "{:?}|{}|{}|{:?}|{:?}|{}|{}|{}|{:?}|{:?}|{:?}|{}|{:?}|{}|{:?}|{}|{}|{:?}|{:?}|{}|{}|{}|{:?}|{}",
         c.keys,
         c.english,
         c.secure,
@@ -231,6 +303,8 @@ fn abstract_state(c: &Composer) -> String {
         c.ui.items.join("\u{1f}"),
         c.ui.cursor,
         c.ui.visible,
+        c.head,
+        c.number_open,
     ) + &format!("|{:?}", dict(c))
 }
 
@@ -345,11 +419,14 @@ struct Stats {
     violations: Vec<String>,
 }
 
-fn explore(vim: bool, events: Vec<Ev>, bound: usize) -> Stats {
+fn explore(vim: bool, start: &[Ev], events: Vec<Ev>, bound: usize) -> Stats {
     let mut cfg = Config::default();
     cfg.vim_mode = vim;
     let dict = UserDict::open(PathBuf::from("/dev/null/taipo-explore/user.json")).fork_in_memory();
-    let root = Composer::new(cfg, Some(Arc::new(Mutex::new(dict))), Arc::new(Homophones::parse(LEX)), None);
+    let mut root = Composer::new(cfg, Some(Arc::new(Mutex::new(dict))), Arc::new(Homophones::parse(LEX)), None);
+    for e in start {
+        apply(&mut root, e);
+    }
     let mut seen: HashMap<String, usize> = HashMap::new();
     // Node: (composer, depth, parent index, event index).
     let mut nodes: Vec<(usize, Option<(usize, usize)>)> = Vec::new();
@@ -375,10 +452,14 @@ fn explore(vim: bool, events: Vec<Ev>, bound: usize) -> Stats {
         for (k, e) in events.iter().enumerate() {
             st.transitions += 1;
             let mut q = c.fork();
+            ASKED.with(|a| a.borrow_mut().clear());
             let r = catch_unwind(AssertUnwindSafe(|| apply(&mut q, e)));
+            let asked = ASKED.with(|a| a.take());
             let verdict = match r {
                 Err(_) => Err("I1 panic".to_string()),
-                Ok(handled) => check_transition(&c, e, &q, handled).and_then(|_| check_state(&q, &mut st.trade_offs)),
+                Ok(handled) => check_transition(&c, e, &q, handled)
+                    .and_then(|_| check_state(&q, &mut st.trade_offs))
+                    .and_then(|_| if start.is_empty() { Ok(()) } else { check_number(&c, &q, &asked) }),
             };
             if let Err(v) = verdict {
                 if st.violations.len() < 20 {
@@ -404,10 +485,28 @@ fn explore(vim: bool, events: Vec<Ev>, bound: usize) -> Stats {
 #[test]
 fn bfs_explorer_holds_every_invariant() {
     let t0 = Instant::now();
-    let deep = std::env::var("TAIPO_BFS_DEEP").ok().and_then(|v| v.parse().ok()).unwrap_or(DEEP);
-    let runs = [("full", false, alphabet(), depth_bound()), ("full", true, alphabet(), depth_bound()), ("compact", false, compact(), deep), ("compact", true, compact(), deep)];
-    for (name, vim, events, bound) in runs {
-        let st = explore(vim, events, bound);
+    let full = depth_bound();
+    let (deep, number) = deep_bounds(std::env::var("TAIPO_BFS_DEEP").ok().as_deref());
+    // A run asked to stay shallower than usual has fewer states.
+    let shallow = full < DEPTH || deep < DEEP;
+    let mut runs = vec![
+        ("full", false, vec![], alphabet(), full),
+        ("full", true, vec![], alphabet(), full),
+        ("compact", false, vec![], compact(), deep),
+        ("compact", true, vec![], compact(), deep),
+    ];
+    for (name, vim, keys) in [
+        ("mobile", false, MOBILE),
+        ("mobile", true, MOBILE),
+        ("landline", false, LANDLINE),
+        ("landline", true, LANDLINE),
+        ("word+landline", false, "tel02-2345-6789"),
+        ("mobile+landline", false, "091234567802-2345-6789"),
+    ] {
+        runs.push((name, vim, retyped(keys), after_number(), number));
+    }
+    for (name, vim, start, events, bound) in runs {
+        let st = explore(vim, &start, events, bound);
         eprintln!(
             "bfs {name} vim={vim}: {} states, {} transitions, depth {}, {} empty-retype-slot states (trade-off), {:.2} s",
             st.states,
@@ -417,7 +516,7 @@ fn bfs_explorer_holds_every_invariant() {
             t0.elapsed().as_secs_f64()
         );
         assert!(st.violations.is_empty(), "{name} vim={vim}: {} violations, first ones:\n{}", st.violations.len(), st.violations.join("\n"));
-        assert!(st.states >= 2000, "{name} vim={vim}: the explorer shrank to {} states", st.states);
+        assert!(shallow || st.states >= 2000, "{name} vim={vim}: the explorer shrank to {} states", st.states);
         assert_eq!(st.max_depth, bound);
     }
 }

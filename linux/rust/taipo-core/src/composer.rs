@@ -129,6 +129,12 @@ pub struct Composer {
     /// The personal dictionary supplied part of this composition (a retyped piece or a locked
     /// range with a dictionary entry): the debug log then omits keys and text.
     personal: bool,
+    /// The settled start of the sentence: every slot up to the last protected number (always the last
+    /// slot here), empty without one. Only the keys after it, the tail, ever go to the model, so a
+    /// number is never sent again and the text before it stays as shown.
+    head: Vec<Slot>,
+    /// Backspace cut into the number that ends `head`: digits typed next go on with that number.
+    number_open: bool,
 }
 
 /// One piece of the shown sentence: a Chinese character with its Zhuyin syllable keys
@@ -139,6 +145,17 @@ pub struct Slot {
     pub k1: usize,
     pub text: String,
     pub zh: bool,
+    /// A number the user retyped (`guards::is_protected_digits`): always its own keys, verbatim.
+    pub protected: bool,
+}
+
+/// `slots` moved from key offset `from` to `to`.
+fn moved(slots: &[Slot], from: usize, to: usize) -> impl Iterator<Item = Slot> + '_ {
+    slots.iter().map(move |s| Slot { k0: s.k0 - from + to, k1: s.k1 - from + to, ..s.clone() })
+}
+
+fn text_of(slots: &[Slot]) -> String {
+    slots.iter().map(|s| s.text.as_str()).collect()
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -190,6 +207,8 @@ impl Composer {
             want_list: false,
             pending_nav: None,
             personal: false,
+            head: Vec::new(),
+            number_open: false,
         }
     }
 
@@ -418,15 +437,15 @@ impl Composer {
     }
 
     pub fn on_result(&mut self, gen: u64, keys: &str, cands: Vec<String>) {
-        if gen != self.gen || keys != self.keys || self.secure {
+        if gen != self.gen || keys != self.tail() || self.secure {
             return; // stale
         }
         if self.focus.is_some() || self.retype.is_some() {
             return; // a second reply for these keys: the review already started on the shown list
         }
         let model: Vec<String> = cands.into_iter().filter(|c| !c.is_empty()).collect();
-        self.cands = self.build(keys, &model);
-        self.cands_for = Some(keys.to_string());
+        self.cands = self.build(keys, &model).iter().map(|t| self.with_head(t)).collect();
+        self.cands_for = Some(self.keys.clone());
         if self.dict_has(keys) {
             // A learned row may now be shown; later edits (a retype) replace these keys, so remember
             // it until reset.
@@ -639,7 +658,7 @@ impl Composer {
         while i < chars.len() {
             if is_cjk(chars[i]) {
                 let l = self.syllable(kb, p, chars[i], true).or_else(|| self.syllable(kb, p, chars[i], false))?;
-                out.push(Slot { k0: p, k1: p + l, text: chars[i].to_string(), zh: true });
+                out.push(Slot { k0: p, k1: p + l, text: chars[i].to_string(), zh: true, protected: false });
                 p += l;
                 i += 1;
                 continue;
@@ -651,7 +670,7 @@ impl Composer {
                 let find = |member| (p..kb.len()).find(|&q| self.syllable(kb, q, chars[j], member).is_some());
                 find(true).or_else(|| find(false))?
             };
-            out.push(Slot { k0: p, k1: q, text: chars[i..j].iter().collect(), zh: false });
+            out.push(Slot { k0: p, k1: q, text: chars[i..j].iter().collect(), zh: false, protected: false });
             p = q;
             i = j;
         }
@@ -659,16 +678,78 @@ impl Composer {
             if !kb[p..].iter().all(|&c| c == b' ') {
                 return None;
             }
-            out.push(Slot { k0: p, k1: kb.len(), text: String::new(), zh: false });
+            out.push(Slot { k0: p, k1: kb.len(), text: String::new(), zh: false, protected: false });
         }
         Some(out)
+    }
+
+    /// The keys after `head`: the only ones the model, the dictionary and the homophones see.
+    fn tail(&self) -> &str {
+        &self.keys[self.head.last().map_or(0, |s| s.k1)..]
+    }
+
+    /// The whole sentence for `tail_text`, a text for `tail()`.
+    fn with_head(&self, tail_text: &str) -> String {
+        text_of(&self.head) + tail_text
+    }
+
+    /// Slots of `text`, a whole sentence for the current keys: the settled head as it is, the rest
+    /// aligned to the tail keys.
+    fn sentence_slots(&self, text: &str) -> Option<Vec<Slot>> {
+        let tail = self.align(self.tail(), text.strip_prefix(text_of(&self.head).as_str())?)?;
+        let at = self.keys.len() - self.tail().len();
+        Some(self.head.iter().cloned().chain(moved(&tail, 0, at)).collect())
+    }
+
+    /// Keeps `head` in step with an edit at the end of the keys (`new` replaces `self.keys`).
+    /// Backspace into the number shortens it and, once it is gone, frees the text before it. Digits
+    /// typed right after such a cut go on with the number; a space right after a number belongs to it.
+    fn edit_head(&mut self, new: &str) {
+        let at_end = self.tail().is_empty();
+        let Some(last) = self.head.last_mut() else { return };
+        let typed = new.strip_prefix(self.keys.as_str()).and_then(|t| t.chars().next());
+        match typed {
+            None if at_end => self.number_open = !self.keys.ends_with(' '),
+            Some(c) if at_end && (c == ' ' || self.number_open && (c.is_ascii_digit() || c == '-')) => self.number_open = c != ' ',
+            _ => {
+                self.number_open = false;
+                return;
+            }
+        }
+        last.k1 = new.len();
+        last.text = new[last.k0..].to_string();
+        if last.k0 == last.k1 {
+            self.head.pop();
+            self.number_open = false;
+            self.settle_numbers();
+        }
+    }
+
+    /// Moves a number typed right after the settled head into it once more keys follow, so a second
+    /// number does not go to the model with them either. A number typed after other keys (`tel0912345678`)
+    /// is normal typing: the model gets it with them, and nothing is learned.
+    fn settle_typed_number(&mut self) {
+        let (tail, at) = (self.tail(), self.keys.len() - self.tail().len());
+        let Some(&(0, end)) = guards::number_spans(tail).first() else { return };
+        if self.head.is_empty() || end == tail.len() {
+            return;
+        }
+        let end = end + tail[end..].bytes().take_while(|&c| c == b' ').count();
+        let number = Slot { k0: at, k1: at + end, text: tail[..end].to_string(), zh: false, protected: true };
+        self.head.push(number);
+    }
+
+    /// Ends `head` at its last protected number.
+    fn settle_numbers(&mut self) {
+        let n = self.head.iter().rposition(|s| s.protected).map_or(0, |i| i + 1);
+        self.head.truncate(n);
     }
 
     fn base_slots(&self) -> Option<Vec<Slot>> {
         if !self.ready() {
             return None;
         }
-        self.align(&self.keys, &self.cands[self.sel.min(self.cands.len() - 1)])
+        self.sentence_slots(&self.cands[self.sel.min(self.cands.len() - 1)])
     }
 
     /// The reviewed sentence's slots with the user's locks applied.
@@ -695,8 +776,8 @@ impl Composer {
         if self.locks.is_empty() {
             return text.to_string();
         }
-        match self.align(&self.keys, text) {
-            Some(s) => self.apply_locks(s).iter().map(|x| x.text.as_str()).collect(),
+        match self.sentence_slots(text) {
+            Some(s) => text_of(&self.apply_locks(s)),
             None => text.to_string(),
         }
     }
@@ -734,7 +815,7 @@ impl Composer {
     /// Every sentence row that aligns to the same syllables as `base` (Beam alternatives).
     fn alts(&self, base: &[Slot]) -> Vec<Vec<Slot>> {
         let same = |al: &Vec<Slot>| al.len() == base.len() && al.iter().zip(base).all(|(x, y)| x.k0 == y.k0 && x.k1 == y.k1 && x.zh == y.zh);
-        self.cands.iter().filter_map(|c| self.align(&self.keys, c)).filter(same).collect()
+        self.cands.iter().filter_map(|c| self.sentence_slots(c)).filter(same).collect()
     }
 
     /// Editable segments in order, (start, end, ambiguous): runs where a Beam alternative differs
@@ -870,7 +951,7 @@ impl Composer {
             return (self.row(self.cursor).0, None);
         }
         if !self.ready() {
-            return (self.keys.clone(), None);
+            return (self.display(), None);
         }
         let Some(slots) = self.slots() else { return (self.cands[self.sel.min(self.cands.len() - 1)].clone(), None) };
         let (mut out, mut focus, mut n, mut i) = (String::new(), None, 0, 0);
@@ -1106,6 +1187,8 @@ impl Composer {
                 self.finish_retype(be);
                 return self.arrow(be, name == "Left");
             }
+            // A number has no tone key: Space ends it like a toned syllable.
+            "space" if guards::number_spans(&format!("{r} ")).last().is_some_and(|n| n.1 == r.len()) => self.finish_retype(be),
             "space" if !r.is_empty() && !TONES.contains(&r.as_bytes()[r.len() - 1]) => r.push(' '),
             "space" => self.finish_retype(be),
             _ => {
@@ -1118,8 +1201,8 @@ impl Composer {
         true
     }
 
-    /// Text for retyped keys: a learned row, the top exact homophone, the model (bounded wait),
-    /// else the keys as typed.
+    /// Text for retyped keys without a number: a learned row, the top exact homophone, the model
+    /// (bounded wait), else the keys as typed.
     fn convert_piece(&mut self, be: &mut dyn Backend, keys: &str) -> String {
         if let Some(l) = self.learned(keys) {
             self.personal = true;
@@ -1134,6 +1217,42 @@ impl Composer {
         }
     }
 
+    /// Slots of the retyped keys. The numbers in them (`guards::number_spans`) stay as typed and never
+    /// reach the model; the keys around them convert on their own. Spaces and punctuation between
+    /// numbers are text.
+    fn retyped_slots(&mut self, be: &mut dyn Backend, rk: &str) -> Vec<Slot> {
+        let numbers = guards::number_spans(rk);
+        if numbers.is_empty() {
+            return self.piece_slots(be, rk, 0);
+        }
+        let mut out: Vec<Slot> = Vec::new();
+        let mut at = 0;
+        for (k0, k1) in numbers {
+            let between = &rk[at..k0];
+            let keys = if between.bytes().any(|c| c.is_ascii_alphanumeric()) { guards::without_separator(between) } else { "" };
+            out.extend(self.piece_slots(be, keys, at));
+            if at + keys.len() < k0 {
+                out.push(Slot { k0: at + keys.len(), k1: k0, text: rk[at + keys.len()..k0].to_string(), zh: false, protected: false });
+            }
+            at = k1 + rk[k1..].bytes().take_while(|&c| c == b' ').count();
+            out.push(Slot { k0, k1: at, text: rk[k0..at].to_string(), zh: false, protected: true });
+        }
+        out.extend(self.piece_slots(be, &rk[at..], at));
+        out
+    }
+
+    /// Slots of `keys`, a part of the retyped keys that starts at `at` and holds no number.
+    fn piece_slots(&mut self, be: &mut dyn Backend, keys: &str, at: usize) -> Vec<Slot> {
+        if keys.is_empty() {
+            return Vec::new();
+        }
+        let text = self.convert_piece(be, keys);
+        match self.align(keys, &text) {
+            Some(s) => moved(&s, 0, at).collect(),
+            None => vec![Slot { k0: at, k1: at + keys.len(), text, zh: false, protected: false }],
+        }
+    }
+
     /// Puts the retyped keys and their text in place of the focused range. The rest of the shown
     /// sentence stays as it was (no new model call), and the new text is locked.
     fn finish_retype(&mut self, be: &mut dyn Backend) {
@@ -1143,9 +1262,8 @@ impl Composer {
             return;
         }
         let (k0, k1) = (slots[a].k0, slots[b - 1].k1);
-        let text = self.convert_piece(be, &rk);
-        let join = |r: &[Slot]| r.iter().map(|s| s.text.as_str()).collect::<String>();
-        let sentence = format!("{}{text}{}", join(&slots[..a]), join(&slots[b..]));
+        let piece = self.retyped_slots(be, &rk);
+        let sentence = text_of(&slots[..a]) + &text_of(&piece) + &text_of(&slots[b..]);
         let keys = format!("{}{rk}{}", &self.keys[..k0], &self.keys[k1..]);
         let end = k0 + rk.len();
         let mut locks: Vec<Lock> = Vec::new();
@@ -1156,7 +1274,13 @@ impl Composer {
                 locks.push(Lock { k0: l.k0 - k1 + end, k1: l.k1 - k1 + end, text: l.text });
             }
         }
-        locks.push(Lock { k0, k1: end, text });
+        // One lock per run between numbers, so the Chinese after a number keeps its text as well.
+        for run in piece.chunk_by(|x, y| x.protected == y.protected) {
+            locks.push(Lock { k0: k0 + run[0].k0, k1: k0 + run[run.len() - 1].k1, text: text_of(run) });
+        }
+        self.head = slots[..a].iter().cloned().chain(moved(&piece, 0, k0)).chain(moved(&slots[b..], k1, end)).collect();
+        self.settle_numbers();
+        self.number_open = false;
         if let Some(t) = self.timer.take() {
             be.cancel(t);
         }
@@ -1180,7 +1304,9 @@ impl Composer {
         // Typing extends the keys and Backspace shortens them: a lock whose keys are all still
         // there stays, so the next sentence keeps the user's edit where it aligns.
         self.locks.retain(|l| l.k1 <= new.len());
+        self.edit_head(&new);
         self.keys = new;
+        self.settle_typed_number();
         self.gen += 1;
         self.list_open = false;
         self.cursor = 0;
@@ -1198,17 +1324,18 @@ impl Composer {
             be.cancel(t);
         }
         self.t_last_key = Some(Instant::now());
-        if guards::is_protected_digits(&self.keys) {
-            self.cands = vec![self.keys.clone()];
+        // Nothing for the model: only numbers, or a sentence that ends with a retyped number.
+        let settled = self.tail().is_empty() || guards::is_only_numbers(self.tail());
+        if settled {
+            self.cands = vec![self.with_head(self.tail())];
             self.cands_for = Some(self.keys.clone());
-            let k = self.keys.clone();
-            self.ui_preedit(&k);
-            self.ui_candidates(Vec::new(), 0, false);
-            return;
         }
         let d = self.display();
         self.ui_preedit(&d);
         self.ui_candidates(Vec::new(), 0, false);
+        if settled {
+            return;
+        }
         self.timer = Some(be.schedule(PAUSE_MS, TimerKind::Pause));
     }
 
@@ -1216,7 +1343,7 @@ impl Composer {
         if self.cands_for.as_deref() == Some(self.keys.as_str()) && !self.cands.is_empty() {
             self.locked(&self.cands[0]) // the cached sentence as review showed it
         } else {
-            self.keys.clone()
+            self.locked(&self.with_head(self.tail())) // the keys as typed, after the settled head
         }
     }
 
@@ -1229,7 +1356,7 @@ impl Composer {
             self.show();
             return;
         }
-        let (gen, keys) = (self.gen, self.keys.clone());
+        let (gen, keys) = (self.gen, self.tail().to_string());
         if let Some(c) = be.request(gen, &keys, 4) {
             self.on_result(gen, &keys, c);
         }
@@ -1308,23 +1435,25 @@ impl Composer {
         }
         // Not ready (fast Enter): a confirmed edit still applies wherever the keys align, so the
         // commit matches what waiting for the sentence would have shown.
-        if let Some(l) = self.learned(&self.keys) {
+        let (gen, keys) = (self.gen, self.tail().to_string());
+        if let Some(l) = self.learned(&keys) {
+            let l = self.with_head(&l);
             let t = self.locked(&l);
             let index = (t != l) as usize * learn;
             return self.commit(be, &t, "learned", Some(t0), index, false);
         }
-        if guards::is_verbatim_first(&self.keys) || self.typed_token_first(&self.keys) {
-            let k = self.keys.clone();
-            return self.commit(be, &k, "verbatim", Some(t0), 0, false);
+        let raw = self.locked(&self.with_head(&keys));
+        if guards::is_verbatim_first(&keys) || self.typed_token_first(&keys) {
+            return self.commit(be, &raw, "verbatim", Some(t0), 0, false);
         }
-        let (gen, keys) = (self.gen, self.keys.clone());
         match be.convert_sync(gen, &keys, COMMIT_WAIT_MS) {
             Some(g) if !g.is_empty() => {
+                let g = self.with_head(&g);
                 let t = self.locked(&g);
                 let (source, index) = if t != g { ("review", learn) } else { ("greedy", 0) };
                 self.commit(be, &t, source, Some(t0), index, false)
             }
-            _ => self.commit(be, &keys, "fail-open", Some(t0), 0, false),
+            _ => self.commit(be, &raw, "fail-open", Some(t0), 0, false),
         }
     }
 
@@ -1347,7 +1476,9 @@ impl Composer {
         if !pick && guards::is_bare_single_token_ascii(text) {
             return false; // Red Line B
         }
-        if guards::is_protected_digits(keys) || guards::is_protected_digits(text) {
+        // A phone number never enters user.json, alone or inside a sentence, as keys or as text.
+        let number = !guards::number_spans(keys).is_empty() || guards::has_phone_number(keys);
+        if !self.head.is_empty() || number || guards::has_protected_digits(text) {
             return false;
         }
         if !guards::is_short_auto_learnable(keys, text) {
@@ -1375,6 +1506,8 @@ impl Composer {
         self.want_list = false;
         self.pending_nav = None;
         self.personal = false;
+        self.head.clear();
+        self.number_open = false;
         self.ui_preedit("");
         self.ui_candidates(Vec::new(), 0, false);
     }
@@ -1400,6 +1533,7 @@ impl Composer {
             let personal = learned
                 || source == "learned"
                 || self.personal
+                || self.dict_has(self.tail())
                 || self.locks.iter().any(|l| keys.get(l.k0..l.k1).is_some_and(|k| self.dict_has(k)))
                 // Any dictionary entry for these keys, not only the top one (a lower-ranked entry or
                 // a model candidate equal to one is just as personal).
@@ -1465,6 +1599,8 @@ impl Composer {
             want_list: self.want_list,
             pending_nav: self.pending_nav,
             personal: self.personal,
+            head: self.head.clone(),
+            number_open: self.number_open,
         }
     }
 }
@@ -1547,7 +1683,8 @@ mod tests {
         assert_eq!(c.focus, Some((1, 3)));
     }
 
-    /// The live core: Beam replies arrive later through `on_result`, never at once.
+    /// The live core: Beam replies arrive later through `on_result`, never at once. `requests`
+    /// counts every model call (Beam and the bounded Greedy wait).
     #[derive(Default)]
     struct AsyncBe {
         sync: std::collections::HashMap<String, String>,
@@ -1561,6 +1698,7 @@ mod tests {
             None
         }
         fn convert_sync(&mut self, _gen: u64, keys: &str, _timeout_ms: u64) -> Option<String> {
+            self.requests.push(keys.to_string());
             self.sync.get(keys).cloned()
         }
         fn schedule(&mut self, _ms: u64, _kind: TimerKind) -> u64 {
@@ -1695,5 +1833,614 @@ mod tests {
             press(c, be, "x", Some(ch));
         }
         c.request_now(be);
+    }
+
+    /// A composer with a real (temporary) personal dictionary and a model that answers 錯 for digits.
+    fn guarded() -> (Composer, AsyncBe, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("taipo-digits-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let dict = Arc::new(Mutex::new(UserDict::open(dir.join("user.json"))));
+        let c = Composer::new(Config::default(), Some(dict), Arc::new(Homophones::parse(LEX)), None);
+        let mut be = AsyncBe::default();
+        for k in ["0912345678", "02-2345-6789"] {
+            be.sync.insert(k.into(), "錯".into());
+        }
+        be.sync.insert("184184".into(), "爸爸".into());
+        (c, be, dir)
+    }
+
+    #[test]
+    fn phone_numbers_stay_verbatim_in_typing_and_in_retype() {
+        for phone in ["0912345678", "02-2345-6789"] {
+            // Normal input.
+            let (mut c, mut be, dir) = guarded();
+            type_async(&mut c, &mut be, phone);
+            press(&mut c, &mut be, "Return", None);
+            assert_eq!(c.ui.commits, [phone]);
+            // Mid-sentence retype: su3 -> 你, Left, Backspace, the number, Enter.
+            type_async(&mut c, &mut be, "su3");
+            reply(&mut c, &["你"]);
+            press(&mut c, &mut be, "Left", None);
+            press(&mut c, &mut be, "BackSpace", None);
+            type_async(&mut c, &mut be, phone);
+            press(&mut c, &mut be, "Return", None);
+            assert_eq!(c.ui.commits, [phone, phone]);
+            assert!(be.requests.is_empty(), "model called for {phone}: {:?}", be.requests);
+            assert!(c.userdict.as_ref().unwrap().lock().unwrap().len() == 0, "learned {phone}");
+            assert!(!dir.join("user.json").exists());
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn digit_zhuyin_still_converts_in_retype() {
+        let (mut c, mut be, dir) = guarded();
+        type_async(&mut c, &mut be, "su3");
+        reply(&mut c, &["你"]);
+        press(&mut c, &mut be, "Left", None);
+        press(&mut c, &mut be, "BackSpace", None);
+        type_async(&mut c, &mut be, "184184");
+        press(&mut c, &mut be, "Return", None);
+        assert_eq!(c.ui.commits, ["爸爸"]);
+        assert_eq!(be.requests, ["184184"]); // the bounded Greedy wait, as before
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    const PHONES: [&str; 2] = ["0912345678", "02-2345-6789"];
+
+    /// Answers the last model request, as the service does (it echoes the keys it was asked for).
+    fn answer(c: &mut Composer, be: &mut AsyncBe, cands: &[&str]) {
+        if let Some(t) = c.timer {
+            c.on_timer(be, TimerKind::Pause, t);
+        }
+        let keys = be.requests.last().unwrap().clone();
+        c.on_result(c.gen, &keys, cands.iter().map(|s| s.to_string()).collect());
+    }
+
+    /// 你好 with 好 retyped as `rk`, still in the retype slot.
+    fn retyping(rk: &str) -> (Composer, AsyncBe, std::path::PathBuf) {
+        let (mut c, mut be, dir) = guarded();
+        type_async(&mut c, &mut be, "su3cl3");
+        answer(&mut c, &mut be, &["你好"]);
+        press(&mut c, &mut be, "Left", None);
+        press(&mut c, &mut be, "BackSpace", None);
+        type_async(&mut c, &mut be, rk);
+        be.requests.clear();
+        (c, be, dir)
+    }
+
+    fn assert_nothing_learned(c: &Composer, dir: &std::path::Path) {
+        assert_eq!(c.userdict.as_ref().unwrap().lock().unwrap().len(), 0);
+        assert!(!dir.join("user.json").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn sentence_with_a_retyped_phone_number_is_never_learned() {
+        for phone in PHONES {
+            let (mut c, mut be, dir) = retyping(phone);
+            for (k, ch) in [("Left", None), ("Down", None), ("2", Some('2')), ("Return", None)] {
+                press(&mut c, &mut be, k, ch);
+            }
+            assert_eq!(c.ui.commits, [format!("妳{phone}")]);
+            assert!(be.requests.is_empty(), "{:?}", be.requests);
+            assert_nothing_learned(&c, &dir);
+        }
+    }
+
+    #[test]
+    fn typed_phone_number_inside_an_edited_sentence_is_never_learned() {
+        for phone in PHONES {
+            let (mut c, mut be, dir) = guarded();
+            type_async(&mut c, &mut be, &format!("su3{phone}"));
+            answer(&mut c, &mut be, &[&format!("你{phone}")]);
+            for (k, ch) in [("Left", None), ("Down", None), ("2", Some('2')), ("Return", None)] {
+                press(&mut c, &mut be, k, ch);
+            }
+            assert_eq!(c.ui.commits, [format!("妳{phone}")]);
+            assert_nothing_learned(&c, &dir);
+            // The model rewrote the number: the picked text has none, but the keys still do.
+            let (mut c, mut be, dir) = guarded();
+            type_async(&mut c, &mut be, &format!("su3{phone}"));
+            answer(&mut c, &mut be, &["你錯", "妳錯"]);
+            press(&mut c, &mut be, "Down", None);
+            press(&mut c, &mut be, "2", Some('2'));
+            assert_eq!(c.ui.commits, ["妳錯"]);
+            assert_nothing_learned(&c, &dir);
+        }
+    }
+
+    #[test]
+    fn picked_row_for_a_word_with_a_phone_number_is_never_learned() {
+        for phone in PHONES {
+            for keys in [format!("tel{phone}"), format!("tel {phone}"), format!("su3tel{phone}ji3")] {
+                let (mut c, mut be, dir) = guarded();
+                type_async(&mut c, &mut be, &keys);
+                answer(&mut c, &mut be, &["你好", "妳好"]);
+                press(&mut c, &mut be, "Down", None);
+                press(&mut c, &mut be, "2", Some('2'));
+                assert_eq!(c.ui.commits, ["妳好"]);
+                assert_nothing_learned(&c, &dir);
+            }
+        }
+        // Digits inside a word are no phone number.
+        let (mut c, mut be, dir) = guarded();
+        type_async(&mut c, &mut be, "h264ji3");
+        answer(&mut c, &mut be, &["h264我", "h264握"]);
+        press(&mut c, &mut be, "Down", None);
+        press(&mut c, &mut be, "2", Some('2'));
+        assert_eq!(c.learned("h264ji3"), None, "264 in the text is protected digits");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Retypes 好 of 你好 as `rk`, commits, and checks the sentence and the exact model requests.
+    fn assert_retype(rk: &str, want: &str, asked: &[&str]) {
+        let (mut c, mut be, dir) = retyping(rk);
+        press(&mut c, &mut be, "Return", None);
+        assert_eq!(c.ui.commits, [format!("你{want}")], "{rk}");
+        assert_eq!(be.requests, asked, "{rk}");
+        assert_nothing_learned(&c, &dir);
+    }
+
+    #[test]
+    fn word_before_a_retyped_phone_number_converts_alone() {
+        for phone in PHONES {
+            assert_retype(&format!("tel{phone}"), &format!("tel{phone}"), &["tel"]);
+            assert_retype(&format!("tel {phone}ji3"), &format!("tel {phone}我"), &["tel"]);
+        }
+    }
+
+    #[test]
+    fn back_to_back_retyped_phone_numbers_never_reach_the_model() {
+        for (a, b) in [(PHONES[0], PHONES[1]), (PHONES[1], PHONES[0]), (PHONES[0], PHONES[0]), (PHONES[1], PHONES[1])] {
+            for sep in ["", "-", "/"] {
+                assert_retype(&format!("ji3{a}{sep}{b}ji3"), &format!("我{a}{sep}{b}我"), &[]);
+                assert_retype(&format!("{a}{sep}{b}"), &format!("{a}{sep}{b}"), &[]);
+            }
+            // Space ends the retype; the second number is then typed right after the first one.
+            assert_retype(&format!("{a} {b}ji3"), &format!("{a}{b}ji3"), &["ji3"]);
+            assert_retype(&format!("{a}  {b} 184184"), &format!("{a} {b} 爸爸"), &["184184"]);
+        }
+    }
+
+    #[test]
+    fn digit_zhuyin_retyped_next_to_a_phone_number_converts() {
+        for phone in PHONES {
+            assert_retype(&format!("{phone}184184"), &format!("{phone}爸爸"), &["184184"]);
+            assert_retype(&format!("184184{phone}"), &format!("爸爸{phone}"), &["184184"]);
+            // Space ends the retype (no space in the text), a second one is text.
+            assert_retype(&format!("{phone} 184184"), &format!("{phone}爸爸"), &["184184"]);
+            assert_retype(&format!("{phone}  184184"), &format!("{phone} 爸爸"), &["184184"]);
+            // Digits that are no whole Zhuyin stay with the number.
+            for rest in ["1", "184184184182", "-184184"] {
+                assert_retype(&format!("{phone}{rest}"), &format!("{phone}{rest}"), &[]);
+            }
+        }
+    }
+
+    #[test]
+    fn edited_sentence_without_a_number_still_learns() {
+        let (mut c, mut be, dir) = retyping("ji3");
+        for (k, ch) in [("Left", None), ("Left", None), ("Down", None), ("2", Some('2')), ("Return", None)] {
+            press(&mut c, &mut be, k, ch);
+        }
+        assert_eq!(c.ui.commits, ["妳我"]);
+        assert_eq!(c.learned("su3ji3").as_deref(), Some("妳我"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn typing_after_a_retyped_phone_number_sends_only_the_new_keys() {
+        for phone in PHONES {
+            // Beam reply, then Enter.
+            let (mut c, mut be, dir) = retyping(phone);
+            press(&mut c, &mut be, "Right", None);
+            type_async(&mut c, &mut be, "ji3");
+            assert_eq!(c.ui.preedit, format!("你{phone}ji3"));
+            answer(&mut c, &mut be, &["我", "握"]);
+            assert_eq!(c.ui.preedit, format!("你{phone}我"));
+            assert_eq!(be.requests, ["ji3"]);
+            // An explicit pick after the number and one before it: both stay, the number too.
+            for (k, ch) in [("Left", None), ("Down", None), ("2", Some('2')), ("Left", None), ("Down", None), ("2", Some('2'))] {
+                press(&mut c, &mut be, k, ch);
+            }
+            assert_eq!(c.ui.preedit, format!("妳{phone}握"));
+            type_async(&mut c, &mut be, "cl3");
+            answer(&mut c, &mut be, &["我好"]);
+            press(&mut c, &mut be, "Return", None);
+            assert_eq!(c.ui.commits, [format!("妳{phone}握好")]);
+            assert_eq!(be.requests, ["ji3", "ji3cl3"]);
+            assert_nothing_learned(&c, &dir);
+            // Enter before the reply: the bounded wait gets the same keys.
+            let (mut c, mut be, dir) = retyping(phone);
+            be.sync.insert("ji3".into(), "我".into());
+            press(&mut c, &mut be, "Right", None);
+            type_async(&mut c, &mut be, "ji3");
+            press(&mut c, &mut be, "Return", None);
+            assert_eq!((c.ui.commits[0].as_str(), &be.requests[..]), (format!("你{phone}我").as_str(), &["ji3".to_string()][..]));
+            assert_nothing_learned(&c, &dir);
+        }
+    }
+
+    #[test]
+    fn digit_zhuyin_after_a_retyped_phone_number_converts() {
+        for phone in PHONES {
+            let (mut c, mut be, dir) = retyping(phone);
+            press(&mut c, &mut be, "Right", None);
+            type_async(&mut c, &mut be, "184184");
+            press(&mut c, &mut be, "Return", None);
+            assert_eq!(c.ui.commits, [format!("你{phone}爸爸")]);
+            assert_eq!(be.requests, ["184184"]);
+            assert_nothing_learned(&c, &dir);
+        }
+    }
+
+    #[test]
+    fn a_number_between_other_retyped_keys_never_reaches_the_model() {
+        for phone in PHONES {
+            let (mut c, mut be, dir) = retyping(&format!("ji3{phone}cl3"));
+            press(&mut c, &mut be, "Return", None);
+            assert_eq!(c.ui.commits, [format!("你我{phone}好")]);
+            assert!(be.requests.is_empty(), "{:?}", be.requests);
+            assert_nothing_learned(&c, &dir);
+        }
+    }
+
+    #[test]
+    fn space_re_embeds_a_retyped_phone_number() {
+        for phone in PHONES {
+            let (mut c, mut be, dir) = retyping(phone);
+            press(&mut c, &mut be, "space", Some(' '));
+            assert_eq!((c.retype.as_deref(), c.ui.preedit.as_str()), (None, format!("你{phone}").as_str()));
+            // The next space is text after the number; it goes with the number, not to the model.
+            press(&mut c, &mut be, "space", Some(' '));
+            type_async(&mut c, &mut be, "ji3");
+            answer(&mut c, &mut be, &["我"]);
+            press(&mut c, &mut be, "Return", None);
+            assert_eq!(c.ui.commits, [format!("你{phone} 我")]);
+            assert_eq!(be.requests, ["ji3"]);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        // 2845 may still become 大 + ㄓ: Space is the first tone there.
+        let (mut c, mut be, dir) = retyping("2845");
+        press(&mut c, &mut be, "space", Some(' '));
+        assert_eq!(c.retype.as_deref(), Some("2845 "));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn several_retyped_phone_numbers_stay_in_place() {
+        // 你好我: 好 becomes the mobile number, then 你 the landline; 我 and later keys still convert.
+        let (mut c, mut be, dir) = guarded();
+        type_async(&mut c, &mut be, "su3cl3ji3");
+        answer(&mut c, &mut be, &["你好我"]);
+        press(&mut c, &mut be, "Left", None);
+        press(&mut c, &mut be, "Left", None);
+        press(&mut c, &mut be, "BackSpace", None);
+        type_async(&mut c, &mut be, PHONES[0]);
+        press(&mut c, &mut be, "space", Some(' '));
+        assert_eq!(c.ui.preedit, format!("你{}我", PHONES[0]));
+        press(&mut c, &mut be, "Left", None);
+        press(&mut c, &mut be, "Left", None);
+        press(&mut c, &mut be, "BackSpace", None);
+        type_async(&mut c, &mut be, PHONES[1]);
+        press(&mut c, &mut be, "Right", None);
+        be.requests.clear();
+        type_async(&mut c, &mut be, "cl3");
+        answer(&mut c, &mut be, &["我好"]);
+        assert_eq!(be.requests, ["ji3cl3"]);
+        // Esc cancels a retype between the numbers' neighbours and changes nothing.
+        press(&mut c, &mut be, "Left", None);
+        press(&mut c, &mut be, "BackSpace", None);
+        type_async(&mut c, &mut be, "184");
+        press(&mut c, &mut be, "Escape", None);
+        press(&mut c, &mut be, "Return", None);
+        assert_eq!(c.ui.commits, [format!("{}{}我好", PHONES[1], PHONES[0])]);
+        assert_nothing_learned(&c, &dir);
+    }
+
+    #[test]
+    fn backspace_into_a_retyped_phone_number_keeps_it_from_the_model() {
+        let (mut c, mut be, dir) = retyping("0912345678");
+        press(&mut c, &mut be, "Right", None);
+        for _ in 0..8 {
+            press(&mut c, &mut be, "BackSpace", None);
+        }
+        assert_eq!((c.ui.preedit.as_str(), c.timer), ("你09", None));
+        type_async(&mut c, &mut be, "87654321"); // the corrected number
+        assert_eq!((c.ui.preedit.as_str(), c.timer), ("你0987654321", None));
+        type_async(&mut c, &mut be, "ji3");
+        answer(&mut c, &mut be, &["我"]);
+        assert_eq!((c.ui.preedit.as_str(), &be.requests[..]), ("你0987654321我", &["ji3".to_string()][..]));
+        // Delete everything after 你: an ordinary composition again, learning included.
+        for _ in 0..13 {
+            press(&mut c, &mut be, "BackSpace", None);
+        }
+        assert_eq!(c.keys, "su3");
+        type_async(&mut c, &mut be, "cl3");
+        answer(&mut c, &mut be, &["你好", "妳好"]);
+        assert_eq!(be.requests.last().unwrap(), "su3cl3");
+        press(&mut c, &mut be, "Down", None);
+        press(&mut c, &mut be, "2", Some('2'));
+        assert_eq!(c.ui.commits, ["妳好"]);
+        assert_eq!(c.learned("su3cl3").as_deref(), Some("妳好"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn number_spans_leave_zhuyin_and_words_alone() {
+        let got = |k: &'static str| guards::number_spans(k).iter().map(|&(a, b)| &k[a..b]).collect::<Vec<_>>();
+        for (keys, want) in [
+            ("s830912345678", "0912345678"), // ㄋㄚˇ ends in final + tone digits
+            ("09123456782k7", "0912345678"), // 的 starts with a digit key
+            ("09123456784", "09123456784"),  // one digit too many: no part of it may go out
+            ("0912345678-3", "0912345678-3"),
+            ("02-2345-67894-3", "02-2345-67894-3"),
+            ("0-9-1-2-3-4-5-6-7-8", "0-9-1-2-3-4-5-6-7-8"),
+            ("00886912345678ji3", "00886912345678"),
+            ("+886912345678", "886912345678"),
+            ("tel03-4567890", "03-4567890"),
+            ("tel0422345678", "0422345678"),
+            ("tel3456-7890", "3456-7890"),
+            ("tel02-2345-", "02-2345-"),
+            ("s030912-345-678", "0912-345-678"), // ㄋㄢˇ, not 030-912…
+            ("tel0800-123-456", "0800-123-456"),
+            ("su323456789", "23456789"),
+            ("ji3112", "112"),
+            ("2845", "2845"), // nothing follows ㄓ: not Zhuyin
+        ] {
+            assert_eq!(got(keys), [want], "{keys}");
+        }
+        assert_eq!(got("0912.345.678"), ["0912", "345", "678"]);
+        for keys in ["184184", "2845 ", "2845j3", "su3184", "28604", "h264", "covid19", "iphone16 ", "su3cl3", "-3", "", "２０２４"] {
+            assert!(got(keys).is_empty(), "{keys}");
+        }
+    }
+
+    /// Every digit of every phone number is inside a span, whatever stands around it, and Zhuyin and
+    /// words next to it are not.
+    #[test]
+    fn number_spans_cover_phone_numbers_in_any_context() {
+        let phones = ["0912345678", "02-2345-6789", "0912-345-678", "0223456789", "04-2345-6789", "03-4567890", "037-123456", "0800-123-456"];
+        let before = ["", "tel", "tel ", "TEL", "t", "ji3", "su3cl3", "s83", "s03", "su3184", "184", "184 ", "ji ", "no", "telsu3", "(", "h264 "];
+        let after = ["", " ", "ji3", "184184", " 184184", "2k7", "tel", " ok", "su3cl3", ")", ".", "18 "];
+        let mut n = 0;
+        for a in phones {
+            for b in [""].iter().chain(&phones) {
+                for sep in ["", " ", "-", "/", ",", "ji3", "tel", "184"] {
+                    for pre in before {
+                        for post in after {
+                            if b.is_empty() && !sep.is_empty() {
+                                continue;
+                            }
+                            let keys = format!("{pre}{a}{sep}{b}{post}");
+                            let spans = guards::number_spans(&keys);
+                            let inside = |from: usize, len: usize| (from..from + len).all(|i| spans.iter().any(|s| s.0 <= i && i < s.1));
+                            let at = pre.len() + a.len() + sep.len();
+                            assert!(inside(pre.len(), a.len()) && inside(at, b.len()), "{keys}: {spans:?}");
+                            assert!(spans.windows(2).all(|w| w[0].1 <= w[1].0), "{keys}: {spans:?}");
+                            // One number of the usual length: nothing around it is taken for digits.
+                            if b.is_empty() {
+                                assert_eq!(spans, [(pre.len(), pre.len() + a.len())], "{keys}");
+                            }
+                            n += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(n > 100_000, "{n}");
+    }
+
+    /// Round 3 audit: the digits of `03-4184841` read as ㄢˇㄦˋㄅㄚˋㄚˋㄅ, so it was no number before `cl3`.
+    const REGIONAL: [&str; 6] = ["03-4184841", "034184841", "03-4184184", "04-2345678", "07-1234567", "04-1841-8494"];
+    const EXTENSIONS: [&str; 6] = ["02-2345-6789-1", "0912345678-1", "03-4184841-123", "03-6086546-123", "04-4079420-123", "02-2345-6789-"];
+
+    #[test]
+    fn regional_landline_and_extension_retyped_never_reach_the_model() {
+        for phone in REGIONAL.iter().chain(&EXTENSIONS) {
+            assert_retype(phone, phone, &[]);
+            assert_retype(&format!("{phone}cl3"), &format!("{phone}好"), &[]);
+            assert_retype(&format!("{phone}ji3"), &format!("{phone}我"), &[]);
+            assert_retype(&format!("{phone}tel"), &format!("{phone}tel"), &["tel"]);
+            assert_retype(&format!("tel{phone}cl3"), &format!("tel{phone}好"), &["tel"]);
+        }
+    }
+
+    #[test]
+    fn regional_landline_and_extension_picked_rows_are_never_learned() {
+        for phone in REGIONAL.iter().chain(&EXTENSIONS) {
+            for keys in [format!("{phone}cl3"), format!("{phone}ji3"), format!("{phone}tel"), format!("tel{phone}"), format!("s{phone}")] {
+                let (mut c, mut be, dir) = guarded();
+                type_async(&mut c, &mut be, &keys);
+                answer(&mut c, &mut be, &["你好", "妳好"]);
+                press(&mut c, &mut be, "Down", None);
+                press(&mut c, &mut be, "2", Some('2'));
+                assert_eq!(c.ui.commits, ["妳好"], "{keys}");
+                assert_nothing_learned(&c, &dir);
+            }
+        }
+    }
+
+    /// A number on its own asks the model for nothing, at every key from the one that completes it on:
+    /// at the start, and after a retyped number.
+    #[test]
+    fn standalone_number_with_an_extension_never_reaches_the_model() {
+        for phone in REGIONAL.iter().chain(&EXTENSIONS) {
+            for after_number in [false, true] {
+                let (mut c, mut be, dir) = if after_number { retyping("0912345678") } else { guarded() };
+                let head = if after_number { "你0912345678" } else { "" };
+                if after_number {
+                    press(&mut c, &mut be, "Right", None);
+                }
+                for tail in ["", " "] {
+                    for (i, ch) in format!("{phone}{tail}").chars().enumerate() {
+                        press(&mut c, &mut be, if ch == ' ' { "space" } else { "x" }, Some(ch));
+                        let whole = i + 1 == phone.len() + tail.len() || phone[..phone.len().min(i + 1)].bytes().filter(u8::is_ascii_digit).count() >= 10;
+                        assert!(!whole || c.timer.is_none(), "{phone}: a model request is due after key {i}");
+                    }
+                    assert_eq!(c.ui.preedit, format!("{head}{phone}{tail}"));
+                    for _ in 0..phone.len() + tail.len() {
+                        press(&mut c, &mut be, "BackSpace", None);
+                    }
+                }
+                type_async(&mut c, &mut be, phone);
+                press(&mut c, &mut be, "Return", None);
+                assert_eq!(c.ui.commits, [format!("{head}{phone}")]);
+                assert!(be.requests.is_empty(), "{phone}: {:?}", be.requests);
+                assert_nothing_learned(&c, &dir);
+            }
+        }
+    }
+
+    /// Spec 056 scope: a word with a number typed after `Right` is normal typing. The model gets those
+    /// keys, never the number retyped before them, and nothing is learned.
+    #[test]
+    fn word_with_a_number_typed_after_a_retyped_number_is_never_learned() {
+        for phone in PHONES.iter().chain(&REGIONAL) {
+            let (mut c, mut be, dir) = retyping("0912345678");
+            press(&mut c, &mut be, "Right", None);
+            let keys = format!("tel{phone}");
+            type_async(&mut c, &mut be, &keys);
+            answer(&mut c, &mut be, &["你好", "妳好"]);
+            press(&mut c, &mut be, "Down", None);
+            press(&mut c, &mut be, "2", Some('2'));
+            assert_eq!(c.ui.commits, ["你0912345678妳好"]);
+            assert_eq!(be.requests, [keys]);
+            assert_nothing_learned(&c, &dir);
+        }
+    }
+
+    /// Round 4 audit: an 04 number has 9 or 10 digits; neither may hide the number or cut the Zhuyin
+    /// after it.
+    #[test]
+    fn landline_04_of_9_or_10_digits_next_to_numbers_and_zhuyin() {
+        for (rk, want, asked) in [
+            ("04-41841840912345678", "04-41841840912345678", &[][..]),
+            ("04-418418404-2345-6789", "04-418418404-2345-6789", &[]),
+            ("04-23456781" /* 10 digits */, "04-23456781", &[]),
+            ("04-2345678103-4184184", "04-2345678103-4184184", &[]),
+            ("04-23456781ji3", "04-23456781我", &[]),
+            ("04-7234567184184", "04-7234567爸爸", &["184184"]),
+            ("04-4184184184184", "04-4184184爸爸", &["184184"]),
+            ("04-2345678184184", "04-2345678爸爸", &["184184"]),
+            ("04-2345-6789184184", "04-2345-6789爸爸", &["184184"]),
+            ("049-2345678184184", "049-2345678爸爸", &["184184"]),
+            ("184184047234567184184", "爸爸047234567爸爸", &["184184", "184184"]),
+        ] {
+            assert_retype(rk, want, asked);
+        }
+    }
+
+    /// Round 4 audit: digits with a whole phone number typed alone stay as typed, also with Zhuyin
+    /// digits or a space behind the number. `184184` alone converts.
+    #[test]
+    fn only_digits_with_a_phone_number_typed_alone_never_reach_the_model() {
+        for phone in PHONES.iter().chain(&REGIONAL).chain(&EXTENSIONS) {
+            for tail in ["184184", "184184 ", " 184184", " 184184 ", "184184  "] {
+                let (mut c, mut be, dir) = guarded();
+                let keys = format!("{phone}{tail}");
+                for ch in keys.chars() {
+                    press(&mut c, &mut be, if ch == ' ' { "space" } else { "x" }, Some(ch));
+                }
+                assert!(c.timer.is_none(), "{keys:?}: a model request is due");
+                press(&mut c, &mut be, "Return", None);
+                assert_eq!(c.ui.commits, [keys.as_str()]);
+                assert!(be.requests.is_empty(), "{keys:?}: {:?}", be.requests);
+                assert_nothing_learned(&c, &dir);
+            }
+        }
+        let (mut c, mut be, dir) = guarded();
+        type_async(&mut c, &mut be, "184184");
+        press(&mut c, &mut be, "Return", None);
+        assert_eq!(c.ui.commits, ["爸爸"]);
+        assert_eq!(be.requests, ["184184"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Every area code with subscriber digits that spell Zhuyin as often as possible, with and without
+    /// hyphens and an extension: every digit of the number is inside a span. A landline has no 0 after its
+    /// area code (`03095…` could be ㄢˇ and a mobile number).
+    #[test]
+    fn number_spans_cover_every_area_code() {
+        let mut seed = 1u32;
+        let mut pick = |n: usize| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 16) as usize % n
+        };
+        let mut zhuyin = 0;
+        for (code, len) in [("02", 8), ("03", 7), ("037", 6), ("04", 8), ("04", 7), ("049", 7), ("05", 7), ("06", 7), ("07", 7), ("08", 7), ("089", 6), ("09", 8)] {
+            for n in 0..400 {
+                // Every other number is made of digit syllables.
+                let mut number = String::new();
+                while number.len() < len {
+                    if n % 2 == 0 {
+                        number += ["184", "284", "193", "503", "84", "94", "53", "56"][pick(8)];
+                    } else {
+                        number.push(b"1234567890"[pick(if number.is_empty() && code != "09" { 9 } else { 10 })] as char);
+                    }
+                }
+                number.truncate(len);
+                if (code, len) == ("04", 8) && number.starts_with(['7', '8']) {
+                    number.replace_range(..1, "2"); // 04-7 and 04-8 numbers have 9 digits
+                }
+                for phone in [format!("{code}{number}"), format!("{code}-{number}"), format!("{code}-{}-{}", &number[..3], &number[3..])] {
+                    zhuyin += (!guards::is_protected_digits(&phone)) as usize;
+                    for pre in ["", "tel", "ji3", "184 ", "0912345678", "02-2345-6789-"] {
+                        for post in ["", " ", "cl3", "ji3", "u3", "tel", "-1", "-123cl3", " 184184"] {
+                            let keys = format!("{pre}{phone}{post}");
+                            let spans = guards::number_spans(&keys);
+                            let inside = |i: usize| spans.iter().any(|s| s.0 <= i && i < s.1);
+                            assert!((pre.len()..pre.len() + phone.len()).all(inside), "{keys}: {spans:?}");
+                        }
+                    }
+                }
+            }
+        }
+        assert!(zhuyin > 100, "{zhuyin} numbers read as Zhuyin");
+    }
+
+    #[test]
+    fn only_numbers_have_nothing_for_the_model() {
+        for k in ["0912345678", "0912345678 ", "02-2345-6789-1", "02-2345-6789-", "02-2345-6", "03-4184184", "0912345678 02-2345-6789", "0912345678184184", "0912345678184184 ", "03-4184184184184", "0912345678 184184"] {
+            assert!(guards::is_only_numbers(k), "{k}");
+        }
+        for k in ["", " ", "184184", "2845 ", "10 ", "03-4184", "ji3", "tel0912345678", "0912345678ji3", "184184 ", "184184 2024"] {
+            assert!(!guards::is_only_numbers(k), "{k}");
+        }
+    }
+
+    #[test]
+    fn phone_numbers_are_found_whatever_else_the_keys_spell() {
+        for k in ["0912345678", "0912-345-678", "03-4184841cl3", "031841841u3", "tel02-2345-6789-1", "s0418418494", "18403-4184184"] {
+            assert!(guards::has_phone_number(k), "{k}");
+        }
+        for k in ["", "184184", "03-4184", "su3cl3", "2024", "0912 34567"] {
+            assert!(!guards::has_phone_number(k), "{k}");
+        }
+    }
+
+    /// No word of the shipped Zhuyin table is taken for a number.
+    #[test]
+    fn no_zhuyin_table_entry_is_a_number() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../Sources/TaipoCore/Resources/zh.tsv");
+        let table = std::fs::read_to_string(path).unwrap();
+        let number = |l: &&str| {
+            let keys = l.split('\t').next().unwrap();
+            guards::has_phone_number(keys) || !guards::number_spans(keys).is_empty() || guards::is_only_numbers(keys)
+        };
+        let wrong: Vec<&str> = table.lines().filter(number).collect();
+        assert!(wrong.is_empty(), "{} entries: {:?}", wrong.len(), &wrong[..wrong.len().min(20)]);
+        assert!(table.lines().count() > 100_000);
+    }
+
+    #[test]
+    fn has_protected_digits_finds_a_number_in_a_sentence() {
+        for t in ["0912345678", "妳0912345678", "打02-2345-6789給我", "-0912345678-", "0912 345 678", "tel0912345678", "0-9-1-2-3-4-5-6-7-8"] {
+            assert!(guards::has_protected_digits(t), "{t}");
+        }
+        for t in ["", "妳好", "第18課", "covid-19", "-", "候選11"] {
+            assert!(!guards::has_protected_digits(t), "{t}");
+        }
     }
 }
