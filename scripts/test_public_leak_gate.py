@@ -79,7 +79,11 @@ def bad_pngs():
         b"IHDR", struct.pack(">IIBBBBB", w, h, depth, colour, comp, filt, lace))
     idat = png_chunk(b"IDAT", zlib.compress(b"\x00\x00"))
     iend = png_chunk(b"IEND", b"")
+    wrong_crc = lambda chunk: chunk[:-1] + bytes([chunk[-1] ^ 1])
     return {
+        "ihdr-crc": sig + wrong_crc(ihdr()) + idat + iend,
+        "idat-crc": sig + ihdr() + wrong_crc(idat) + iend,
+        "iend-crc": sig + ihdr() + idat + wrong_crc(iend),
         # Astra reproduction: 32 bytes, empty IHDR, no IDAT.
         "astra": bytes.fromhex("89504e470d0a1a0a0000000049484452a8a1ae0a0000000049454e44ae426082"),
         "no-idat": sig + ihdr() + iend,

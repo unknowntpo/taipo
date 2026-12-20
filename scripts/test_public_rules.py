@@ -9,6 +9,7 @@ import concurrent.futures
 import contextlib
 import importlib.util
 import io
+import json
 import os
 import re
 import shutil
@@ -100,6 +101,19 @@ class Case(unittest.TestCase):
         commit(priv, {**FILES, R.TABLE: table(), R.TESTS: test_file()},
                f"Port the public release\n\nPorted-From: unknowntpo/taipo@{first}")
         cls.publish(priv, pub)
+        git(priv, "switch", "-q", "--orphan", "public-approvals")
+        commit(priv, {}, "Approval records")
+        git(priv, "switch", "-q", "main")
+
+    @staticmethod
+    def record(priv, source, text=None, **fields):
+        """Adds (or changes) the approval record of a source commit; text=False deletes it."""
+        sha, back = git(priv, "rev-parse", source), git(priv, "branch", "--show-current")
+        record = {"commit": sha, "item": "7", "approved_by": "somebody", "approved_on": "2026-12-19", "reason": "x", **fields}
+        git(priv, "switch", "-q", "public-approvals")
+        commit(priv, {f"test-branch/{sha}.json": None if text is False else text or json.dumps(record)})
+        git(priv, "switch", "-q", back)
+        return sha
 
     @staticmethod
     def publish(priv, pub, source="HEAD", extra=None):
@@ -404,15 +418,19 @@ class RuleTests(Case):
         self.assertIn("PB4 FAIL (1)\n  PRV-02: docs/plan.md (public branches: main)", out)
 
     def test_PB4_a_private_path_on_another_public_branch_fails(self):
-        git(self.pub, "switch", "-q", "-c", "ci/ios-test")
+        git(self.pub, "switch", "-q", "-c", "old-work")
         commit(self.pub, {"docs/plan.md": "plan\n"})
         git(self.pub, "switch", "-q", "main")
-        self.fails(self.audit(), "PB4", "PRV-02: docs/plan.md (public branches: ci/ios-test)")
+        self.fails(self.audit(), "PB4", "PRV-02: docs/plan.md (public branches: old-work)")
+        git(self.pub, "branch", "-q", "-m", "old-work", "ci/ios-test")
+        code, out = self.audit()
+        self.assertEqual((code, re.findall(r"^(PB\d+) FAIL", out, re.M)), (1, ["PB4", "PB11"]), out)  # PB11: no record
+        self.assertIn("PRV-02: docs/plan.md (public branches: ci/ios-test)", out)
 
     def test_PB4_an_unreadable_public_repository_fails(self):
         code, out = self.audit(public=os.path.join(self.dir, "missing"))
         self.assertEqual(code, 1)
-        self.assertEqual(re.findall(r"^(PB\d+) FAIL \(1\)\n  cannot read: git ls-remote", out, re.M), ["PB4", "PB5", "PB6", "PB7", "PB9", "PB10"], out)
+        self.assertEqual(re.findall(r"^(PB\d+) FAIL \(1\)\n  cannot read: git ls-remote", out, re.M), ["PB4", "PB5", "PB6", "PB7", "PB9", "PB10", "PB11"], out)
 
     def test_PB4_a_public_repository_without_main_fails(self):
         git(self.pub, "switch", "-q", "--detach")
@@ -499,7 +517,7 @@ class RuleTests(Case):
         self.assertNotEqual(self.sync("--public", self.pub).returncode, 0)
 
     def on_branch(self, files, links=()):
-        git(self.pub, "switch", "-q", "-C", "ci/ios-test", "main")
+        git(self.pub, "switch", "-q", "-C", "old-work", "main")
         for path, target in links:
             os.symlink(target, os.path.join(self.pub, path))
         commit(self.pub, files)
@@ -510,7 +528,7 @@ class RuleTests(Case):
         self.on_branch({"Sources/new.md": self.PLAN + "changed\n"})
         self.assertEqual(self.audit()[0], 0)
         self.on_branch({"Sources/new.md": self.PLAN})
-        self.fails(self.audit(), "PB4", "Sources/new.md (public branches: ci/ios-test): the exact content of a private file")
+        self.fails(self.audit(), "PB4", "Sources/new.md (public branches: old-work): the exact content of a private file")
 
     def test_PB4_private_text_on_another_public_branch_fails(self):
         sentence = FILES["private/asr-eval/sentences.tsv"].split("\t")[1].strip()
@@ -524,7 +542,7 @@ class RuleTests(Case):
                 ("private-asset", 0, "Sources/cert.p12", "x\n")):
             with self.subTest(rule=rule, text=text):
                 self.on_branch({path: text})
-                self.fails(self.audit(), "PB4", f"{path} (public branches: ci/ios-test):{line} {rule}")
+                self.fails(self.audit(), "PB4", f"{path} (public branches: old-work):{line} {rule}")
 
     def test_PB4_the_audit_needs_the_private_comparison_lists(self):
         for path in self.INPUTS[1:]:
@@ -744,6 +762,218 @@ class RuleTests(Case):
         r = self.sync()
         self.assertNotEqual(r.returncode, 0, r.stdout)
         self.assertRegex(r.stdout, r"redacted-\w+:0 binary")
+
+    # PB11: the test branch holds only approved commits
+    def push_test_branch(self, source="feature", extra=None, start="main"):
+        """What scripts/public-test-branch.sh leaves: one commit on public main that names its source."""
+        git(self.pub, "switch", "-q", "-C", "ci/ios-test", start)
+        public = self.publish(self.priv, self.pub, source, extra)
+        git(self.pub, "switch", "-q", "main")
+        return public
+
+    def feature(self, text="let b = 2\n"):
+        git(self.priv, "switch", "-q", "-C", "feature")
+        source = commit(self.priv, {"Sources/b.swift": text})
+        git(self.priv, "switch", "-q", "main")
+        return source
+
+    def test_PB11_an_approved_push_passes(self):
+        self.feature()
+        self.record(self.priv, "feature")
+        self.push_test_branch()
+        code, out = self.audit()
+        self.assertEqual(code, 0, out)
+
+    def test_PB11_a_push_without_a_record_fails(self):
+        self.feature()
+        for source in ("feature", "main"):  # a source on private main needs a record too
+            public = self.push_test_branch(source)
+            sha = git(self.priv, "rev-parse", source)
+            self.fails(self.audit(), "PB11", f"{public} on ci/ios-test: {sha}: no approval record")
+
+    def test_PB11_the_commit_of_public_main_needs_a_record_too(self):
+        git(self.pub, "branch", "ci/ios-test", "main")
+        self.fails(self.audit(), "PB11", "no approval record")
+        self.record(self.priv, "main")
+        self.assertEqual(self.audit()[0], 0)
+
+    def test_PB11_a_deleted_test_branch_passes_and_its_record_stays(self):
+        self.feature()
+        source = self.record(self.priv, "feature")
+        self.push_test_branch()
+        git(self.pub, "branch", "-q", "-D", "ci/ios-test")
+        self.assertEqual(self.audit()[0], 0)
+        self.record(self.priv, "feature", False)  # without the branch, the record must still stay
+        self.fails(self.audit(), "PB11", f"test-branch/{source}.json: this record was changed or deleted later")
+
+    def test_PB11_a_second_commit_on_the_branch_fails(self):
+        """Both are approved and the head is clean; the commit below it still shows a private sentence."""
+        self.feature(FILES["private/asr-eval/sentences.tsv"].split("\t")[1])
+        self.record(self.priv, "feature")
+        self.push_test_branch()
+        self.feature()
+        self.record(self.priv, "feature")
+        public = self.push_test_branch(start="ci/ios-test")
+        self.fails(self.audit(), "PB11", f"{public} on ci/ios-test: its parent is not on public main")
+
+    def test_PB11_the_branch_stays_good_when_public_main_moves_on(self):
+        text = "let b = 2  // long enough to compare\n"
+        commit(self.priv, {"docs/old.md": text})
+        commit(self.priv, {"docs/old.md": None, "Sources/b.swift": text})  # public main gets a former private file
+        self.relist("!scripts/\n", f"!scripts/\n!Sources/b.swift = {git(self.priv, 'rev-parse', 'HEAD:Sources/b.swift')} made up\n")
+        commit(self.priv, {})
+        self.publish(self.priv, self.pub)
+        self.relist("!scripts/\n", "!scripts/\n")  # once it is there, the line may go
+        commit(self.priv, {})
+        self.feature("let b = 3\n")
+        git(self.priv, "switch", "-q", "feature")
+        commit(self.priv, {"Sources/b.swift": text})
+        git(self.priv, "switch", "-q", "main")
+        self.record(self.priv, "feature")
+        self.push_test_branch()
+        self.assertEqual(self.audit()[0], 0)
+        commit(self.priv, {"Sources/b.swift": "let b = 4\n"})
+        self.publish(self.priv, self.pub)
+        code, out = self.audit()
+        self.assertEqual(code, 0, out)
+
+    def pushed_from(self, files):
+        """The test branch with an approved source that changes `files`; returns the sync dry run of that source."""
+        git(self.priv, "switch", "-q", "-C", "feature")
+        commit(self.priv, files)
+        git(self.priv, "switch", "-q", "main")
+        self.record(self.priv, "feature")
+        self.push_test_branch()
+        return self.sync("--public", self.pub, source="feature")
+
+    def refused_source(self, files, finding):
+        r = self.pushed_from(files)
+        self.assertNotEqual(r.returncode, 0, r.stdout)  # the push refuses it
+        self.fails(self.audit(), "PB11", finding)
+
+    def test_PB11_a_source_without_a_required_private_entry_fails(self):
+        self.refused_source({".public-exclude": LIST.replace("AGENTS.md\n", "")}, "its source fails PB1")
+
+    def test_PB11_a_source_with_overlapping_entries_fails(self):
+        self.refused_source({".public-exclude": LIST + "!Sources/a.swift\n"}, "its source fails PB3")
+
+    def test_PB11_a_source_with_an_empty_comparison_list_fails(self):
+        for path in self.INPUTS[1:]:
+            with self.subTest(path=path):
+                self.refused_source({path: "# nothing\n"}, "cannot read: the comparison lists")
+
+    def test_PB11_a_source_older_than_private_main_passes(self):
+        r = self.pushed_from({"Sources/b.swift": "let b = 2\n"})
+        self.assertEqual(r.returncode, 0, r.stdout)
+        commit(self.priv, {".public-exclude": LIST + "# PUB-02 made up\n!new/\n", "new/c.swift": "let c = 3\n",
+                           "private/leak-phrases.txt": "Quorvex Lattice Set\nAnother Made Up Phrase\n"})
+        code, out = self.audit()
+        self.assertEqual(code, 0, out)
+
+    def test_PB11_content_that_the_push_refuses_fails(self):
+        sentence = FILES["private/asr-eval/sentences.tsv"].split("\t")[1]
+        plan = "a plan that is long enough to compare\n"
+        commit(self.priv, {"docs/idea.md": plan})
+        idea = LIST + "# PUB-02 made up\n!ideas/\n"
+        for files, rules, finding in (
+                ({"Sources/b.swift": sentence}, ["PB4", "PB11"], "text"),
+                ({"Sources/b.swift": plan}, ["PB11"], "1 new public file(s) have the exact content of a private file"),
+                ({".public-exclude": idea, "ideas/a.md": "idea\n"}, ["PB5", "PB11"], "excluded-path")):
+            with self.subTest(finding=finding):
+                git(self.priv, "switch", "-q", "-C", "feature", "main~1")  # the source does not have docs/idea.md
+                commit(self.priv, files)
+                git(self.priv, "switch", "-q", "main")
+                self.record(self.priv, "feature")
+                self.push_test_branch()
+                code, out = self.audit()
+                self.assertEqual((code, re.findall(r"^(PB\d+) FAIL", out, re.M)), (1, rules), out)
+                self.assertRegex(out, r"on ci/ios-test: .*" + re.escape(finding) if finding != "text" else r"on ci/ios-test: redacted-\w+:1 ")
+
+    def test_PB11_an_invalid_record_fails(self):
+        for number, (fields, finding) in enumerate((
+                ({"text": "{"}, "not valid JSON"), ({"text": "[]"}, "not a JSON object"),
+                ({"approved_by": " "}, "approved_by of the approval record is missing or blank"),
+                ({"commit": "1" * 40}, "the approval record is for another commit"),
+                ({"approved_on": "2026-02-30"}, "approved_on is not a date"))):
+            with self.subTest(finding=finding):
+                self.feature(f"let b = {number}\n")
+                self.record(self.priv, "feature", **fields)
+                self.push_test_branch()
+                self.fails(self.audit(), "PB11", finding)
+
+    def test_PB11_a_record_that_was_changed_or_deleted_fails(self):
+        old = self.record(self.priv, "main", reason="first")
+        self.assertEqual(self.audit()[0], 0)  # control: records are only added
+        for text in (None, False):
+            self.record(self.priv, "main", text, reason="second")
+            self.fails(self.audit(), "PB11", f"test-branch/{old}.json: this record was changed or deleted later")
+
+    def test_PB11_a_deleted_record_fails(self):
+        old = self.record(self.priv, "main")
+        self.record(self.priv, "main", False)
+        self.fails(self.audit(), "PB11", f"test-branch/{old}.json: this record was changed or deleted later")
+
+    def test_PB11_a_commit_that_names_no_source_fails(self):
+        git(self.pub, "switch", "-q", "-c", "ci/ios-test")
+        public = commit(self.pub, {"README.md": "changed\n"}, "Change")
+        git(self.pub, "switch", "-q", "main")
+        self.fails(self.audit(), "PB11", f"{public} on ci/ios-test: it does not name one source commit")
+
+    def test_PB11_other_files_than_the_approved_ones_fail(self):
+        source = self.feature()
+        self.record(self.priv, "feature")
+        for extra in ({"Sources/b.swift": "let b = 9\n"}, {"Sources/c.swift": "let c = 1\n"}, {"Sources/b.swift": None}):
+            public = self.push_test_branch(extra=extra)
+            self.fails(self.audit(), "PB11", f"{public} on ci/ios-test: its files are not the public files of private {source}")
+
+    def test_PB11_other_text_in_the_commit_fails(self):
+        source = self.feature()
+        self.record(self.priv, "feature")
+        message = f"Sync from private main\n\nSynced-From: {source}"
+        person, text = "its author, committer or another header", "its message has other text"
+        for finding, args, said in (
+                (person, ["--author", f"Secret Name <{NOREPLY}>"], message), (person, ["--author", "Eric Chang <a@example.com>"], message),
+                (text, [], message + "\nCo-authored-by: A B <1+a@users.noreply.github.com>"),
+                (text, [], message.replace("\n\n", "\n\nsecret plan\n\n"))):
+            with self.subTest(args=args, said=said):
+                self.push_test_branch()
+                git(self.pub, "switch", "-q", "ci/ios-test")
+                git(self.pub, "commit", "-q", "--amend", "-m", said, *args)
+                git(self.pub, "switch", "-q", "main")
+                code, out = self.audit()
+                self.assertEqual((code, re.findall(r"^(PB\d+) FAIL", out, re.M)), (1, ["PB11"]), out)
+                self.assertIn(finding, out)
+                self.assertNotIn("ecret", out)
+        self.push_test_branch()
+        git(self.pub, "switch", "-q", "ci/ios-test")
+        for setting in ("user.name=Secret Name", "i18n.commitEncoding=ISO-8859-1"):  # the committer, another header line
+            env = {k: v for k, v in ENV.items() if k != "GIT_COMMITTER_NAME"}
+            env.update(GIT_COMMITTER_NAME="Secret Name" if "name" in setting else "Eric Chang")
+            subprocess.run(["git", "-C", self.pub, "-c", setting, "commit", "-q", "--amend", "-m", message], env=env, check=True)
+            self.fails(self.audit(), "PB11", person)
+
+    def test_PB11_a_gitlink_fails_also_when_the_source_has_it(self):
+        # A gitlink to a commit also stops the rules that read every file; one to the id of a file looks like that file.
+        for target, rules in (("main", ["PB4", "PB9", "PB10", "PB11"]), ("main:README.md", ["PB11"])):
+            with self.subTest(target=target):
+                link = ["update-index", "--add", "--cacheinfo", f"160000,{git(self.priv, 'rev-parse', target)},Sources/sub"]
+                git(self.priv, "switch", "-q", "-C", "feature", "main")
+                git(self.priv, *link)
+                git(self.priv, "commit", "-q", "-m", f"link to {target}")
+                source = git(self.priv, "rev-parse", "HEAD")
+                git(self.priv, "switch", "-q", "main")
+                self.record(self.priv, "feature")
+                git(self.pub, "switch", "-q", "-C", "ci/ios-test", "main")
+                git(self.pub, *link)
+                git(self.pub, "commit", "-q", "-m", f"Sync from private main\n\nSynced-From: {source}")
+                git(self.pub, "switch", "-q", "main")
+                code, out = self.audit()
+                self.assertEqual((code, re.findall(r"^(PB\d+) FAIL", out, re.M)), (1, rules), out)
+                self.assertRegex(out, r"on ci/ios-test: redacted-\w+:0 gitlink\n")
+
+    def test_PB11_an_unreadable_approvals_branch_fails(self):
+        git(self.priv, "branch", "-q", "-D", "public-approvals")
+        self.fails(self.audit(), "PB11", "cannot read: the branch public-approvals of the private repository")
 
     # PB8: the table, the checks and the tests agree
     def test_PB8_table_checks_and_tests_agree(self):

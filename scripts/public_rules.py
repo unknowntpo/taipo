@@ -5,6 +5,7 @@
   python3 -I scripts/public_rules.py check --tree TREE     one Git tree: PB1-PB3 (scripts/public-sync.sh, whose gate checks PB9, PB10)
   python3 -I scripts/public_rules.py audit [--rules FILE]  every rule, against every branch of the public repository
   python3 -I scripts/public_rules.py public-files, reconcile, copies   steps of scripts/public-sync.sh
+  python3 -I scripts/public_rules.py approval, test-commit             steps of scripts/public-test-branch.sh
 
 Every command only reads: the audit fetches into a temporary repository and deletes it. Each rule prints one line,
 `PBn PASS` or `PBn FAIL`, and one line per finding. The exit code is 0 only when every rule passes. Data that cannot
@@ -16,7 +17,9 @@ The rules themselves (what, why, which check, which test) are the table in docs/
 PB8 compares with CHECKS below. scripts/mutate_public_rules.py breaks each check on purpose and expects a test to fail.
 """
 import argparse
+import datetime
 import functools
+import json
 import os
 import re
 import subprocess
@@ -35,10 +38,15 @@ REQUIRED_LINE = "不可移除的私有項目："
 PUBLIC_URL = "https://github.com/unknowntpo/taipo.git"
 PUBLIC_SLUG = "unknowntpo/taipo"
 SYNC_TITLE = "Sync from private main"
+SYNC_NAME = "Eric Chang"
 # The first three public commits. Private main ported them on 2026-10-28 (b58c3374) and names them by 7 digits only.
 PORTED_BY_SHORT_ID = {"9de17d6bf49a12fab344c5765eeb42fd9c07b410", "26cc003f1f1d45686eb37347b612b6cd7a94f86d",
                       "2debe2a3e65180fbd174a88db9b38c9c5b1d43b0"}
 SHA = r"[0-9a-f]{40}"
+TEST_BRANCH = "ci/ios-test"
+APPROVALS = "refs/heads/public-approvals"
+RECORDS = "test-branch/"
+RECORD_FIELDS = ("commit", "item", "approved_by", "approved_on", "reason")
 CORPUS, PATTERNS, PHRASES = "private/asr-eval/sentences.tsv", "private/leak-patterns.txt", "private/leak-phrases.txt"
 # Smaller files (empty, `{}`, one short line) are the same in many places by chance, so they say nothing about where
 # they came from. The smallest private file had 55 bytes on 2026-12-19. The text rules of the gate read them anyway.
@@ -111,14 +119,7 @@ class Data:
     @functools.cached_property
     def gate(self):
         """The text rules of the leak gate with the comparison lists of private main."""
-        files = [os.path.join(self.scratch, f"input-{i}") for i in range(3)]
-        for file, path in zip(files, (CORPUS, PATTERNS, PHRASES)):
-            with open(file, "w", encoding="utf-8", errors="surrogateescape") as f:
-                f.write(git(self.store, "cat-file", "blob", f"{self.private_main}:{path}"))
-        try:
-            return GATE.new_gate(files[0], files[1], GATE.load_phrases(files[2]))
-        except (GATE.MissingInput, UnicodeDecodeError) as e:
-            raise Unreadable(f"the comparison lists ({type(e).__name__})") from e
+        return new_gate(self.store, [self.private_main], self.scratch)
 
     @functools.cached_property
     def store(self):
@@ -133,6 +134,14 @@ class Data:
     def private_main(self):
         git(self.store, "fetch", "-q", "--no-tags", self.private, "+refs/heads/main:refs/private/main")
         return git(self.store, "rev-parse", "--verify", "refs/private/main^{commit}").strip()
+
+    @functools.cached_property
+    def approvals(self):
+        try:
+            git(self.store, "fetch", "-q", "--no-tags", self.private, f"+{APPROVALS}:refs/private/approvals")
+        except Unreadable as e:
+            raise Unreadable(f"the branch {APPROVALS[len('refs/heads/'):]} of the private repository") from e
+        return "refs/private/approvals"
 
     @functools.cached_property
     def public_branches(self):
@@ -317,9 +326,22 @@ def public_files(repo, source, paths=None):
     return {p: meta for p, meta in tree_entries(repo, source).items() if paths.rule(p, public=True)}
 
 
-def private_copies(repo, source, tree, head, paths):
+def new_gate(repo, commits, folder):
+    """The text rules of the leak gate with the comparison lists of all `commits`, joined in files in `folder`."""
+    files = []
+    for path in (CORPUS, PATTERNS, PHRASES):
+        files.append(os.path.join(folder, os.path.basename(path)))
+        with open(files[-1], "w", encoding="utf-8", errors="surrogateescape") as f:
+            f.write("\n".join(git(repo, "cat-file", "blob", f"{commit}:{path}") for commit in commits))
+    try:
+        return GATE.new_gate(files[0], files[1], GATE.load_phrases(files[2]))
+    except (GATE.MissingInput, UnicodeDecodeError) as e:
+        raise Unreadable(f"the comparison lists ({type(e).__name__})") from e
+
+
+def private_copies(repo, sources, tree, head, paths):
     """The files of `tree` that public commit `head` does not have yet and that are, byte for byte, a file which was at a
-    path that is not public in any private commit up to `source`. A changed text is not found (the owner reads the diff).
+    path that is not public in any private commit up to one of `sources`. A changed text is not found (the owner reads the diff).
     The list can release one file with its blob id. `repo` only borrows the private objects and has no list of cut commits,
     so `git log` fails when a shallow private clone lacks one."""
     known = {meta.split()[2] for meta in tree_entries(repo, head).values()}
@@ -327,7 +349,7 @@ def private_copies(repo, source, tree, head, paths):
     new = {p: blob for p, blob in new.items() if blob not in known and paths.released.get(p) != blob}
     wanted, private = set(new.values()), set()
     # -m --root: every file that a commit, also the first one or a merge, has and one of its parents has not.
-    log = iter(git(repo, "log", "--format=", "--raw", "-z", "-m", "--root", "--no-renames", "--no-abbrev", source, "--").split("\0"))
+    log = iter(git(repo, "log", "--format=", "--raw", "-z", "-m", "--root", "--no-renames", "--no-abbrev", *sources, "--").split("\0"))
     for change in log:
         if change.strip():
             blob, path = change.split()[3], next(log)
@@ -335,6 +357,86 @@ def private_copies(repo, source, tree, head, paths):
                 private.add(blob)
     private = {blob for blob in private if int(git(repo, "cat-file", "-s", blob)) >= COPY_MIN_BYTES}
     return sorted(p for p, blob in new.items() if blob in private)
+
+
+# MARK: the test branch
+
+def unique_keys(pairs):
+    if len(dict(pairs)) != len(pairs):
+        raise ValueError("a key is used twice")
+    return dict(pairs)
+
+
+def record_findings(repo, ref, source):
+    """What is wrong with the record of `source`, without any value of the record."""
+    path = f"{RECORDS}{source}.json"
+    if path not in tree_entries(repo, ref):
+        return [f"{source}: no approval record"]
+    try:
+        record = json.loads(git(repo, "cat-file", "blob", f"{ref}:{path}"), object_pairs_hook=unique_keys)
+    except (ValueError, RecursionError):
+        return [f"{source}: the approval record is not valid JSON"]
+    if not isinstance(record, dict):
+        return [f"{source}: the approval record is not a JSON object"]
+    findings = [f"{source}: {field} of the approval record is missing or blank" for field in RECORD_FIELDS
+                if not isinstance(record.get(field), str) or not record[field].strip()]
+    if findings:
+        return findings
+    if record["commit"] != source:
+        findings.append(f"{source}: the approval record is for another commit")
+    try:
+        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", record["approved_on"]):
+            raise ValueError
+        datetime.date.fromisoformat(record["approved_on"])
+    except ValueError:
+        findings.append(f"{source}: approved_on is not a date like 2026-12-19")
+    return findings
+
+
+def changed_records(repo, ref):
+    """Records that a commit of the branch changed or deleted."""
+    log = git(repo, "log", "--format=", "--full-history", "-m", "--no-renames", "--diff-filter=a", "--name-only", ref, "--", RECORDS)
+    return sorted(set(log.split()))
+
+
+def approval_findings(repo, ref, source):
+    changed = f"{RECORDS}{source}.json" in changed_records(repo, ref)
+    return record_findings(repo, ref, source) + ([f"{source}: the approval record was changed or deleted later"] if changed else [])
+
+
+def test_commit_findings(repo, commit, source, private_main, public_main, paths, folder):
+    """What is wrong with a commit for the test branch. scripts/public-test-branch.sh asks before the push, PB11 after it.
+    The lists of `source` pass the checks of a sync. The commit is one commit on a commit of public main, its text is the
+    fixed one, and its files are the public files of `source`. With the list `paths` of private main, it passes the leak gate and has no copy of a file that is private there or in
+    the history of `source`. No finding names a path."""
+    lists = Data(repo, tree=source)
+    findings = [f"its source fails {rule}" for rule in TREE_RULES if CHECKS[rule](lists)]
+    history = PublicHistory(repo, source)  # the source need not be on private main
+    findings += [p for p in [history.sync_problem(commit)] if p]
+    header, message = history.raw(commit)
+    people = [re.sub(r" \d+ [+-]\d{4}$", "", line) for line in header if not line.startswith(("tree ", "parent "))]
+    if people != [f"{field} {SYNC_NAME} <{GATE.NOREPLY}>" for field in ("author", "committer")]:
+        findings.append("its author, committer or another header is not the one of the sync account")
+    if message != [SYNC_TITLE, "", f"Synced-From: {source}", ""]:
+        findings.append("its message has other text than the title and Synced-From")
+    if git(repo, "rev-list", "-1", f"{commit}^@", "--not", public_main):
+        findings.append("its parent is not on public main: the branch may hold one commit only")
+    if findings:
+        return findings
+    new_gate(repo, [source], folder)  # fails when a comparison list of the source is empty or broken
+    gate = new_gate(repo, [private_main, source], folder)
+    try:
+        entries, tree = GATE.git_entries(repo, commit, "sha1")
+    except GATE.GitError as e:
+        raise Unreadable(f"git {e}") from e
+    if f"tree {tree}" != header[0]:
+        findings.append("the scanned files are not the files of the commit")
+    GATE.scan_meta(gate, git(repo, "cat-file", "commit", commit))
+    GATE.scan_entries(gate, entries, paths)
+    copies = private_copies(repo, [private_main, source], commit, f"{commit}^", paths)
+    if copies:
+        findings.append(f"{len(copies)} new public file(s) have the exact content of a private file")
+    return findings + gate.findings
 
 
 # MARK: the rules. Each check returns its findings; an empty list is a PASS.
@@ -358,8 +460,10 @@ def check_no_private_path(data):
                 for path, branches in data.public_paths.items() if data.list.rule(path, public=False)]
     main = data.public_branches["main"]
     for branch, commit in sorted(data.public_branches.items()):
+        if branch == TEST_BRANCH:
+            continue  # PB11 compares it with the public main it was built on, which can be older than this one
         findings += [f"{path} (public branches: {branch}): the exact content of a private file"
-                     for path in private_copies(data.store, data.private_main, commit, main, data.list)]
+                     for path in private_copies(data.store, [data.private_main], commit, main, data.list)]
     gate, before = data.gate, len(data.gate.findings)
     for path, where, link, content in data.published:
         gate.path_rules(where, path)
@@ -426,6 +530,20 @@ def check_binaries(data):
             if not link and GATE.is_unlisted_binary(path, content)]
 
 
+def check_test_branch_approved(data):
+    """The test branch is one approved commit that would pass the checks before a push."""
+    head = data.public_branches.get(TEST_BRANCH)
+    findings = [f"{path}: this record was changed or deleted later" for path in changed_records(data.store, data.approvals)]
+    if head is None:
+        return findings
+    source, problems = PublicHistory(data.store, head).source(head), ["it does not name one source commit"]
+    if source:
+        git(data.store, "fetch", "-q", "--no-tags", data.private, source)
+        problems = record_findings(data.store, data.approvals, source) + test_commit_findings(
+            data.store, head, source, data.private_main, data.public_branches["main"], data.list, data.scratch)
+    return findings + [f"{head} on {TEST_BRANCH}: {problem}" for problem in problems]
+
+
 CHECKS = {
     "PB1": check_list,
     "PB2": check_classified,
@@ -437,6 +555,7 @@ CHECKS = {
     "PB8": check_rule_table,
     "PB9": check_links,
     "PB10": check_binaries,
+    "PB11": check_test_branch_approved,
 }
 TREE_RULES = ["PB1", "PB2", "PB3"]
 CHECKOUT_RULES = TREE_RULES + ["PB8", "PB9", "PB10"]
@@ -467,7 +586,7 @@ def write_public_files(repo, tree, rules):
 
 
 def write_copies(repo, source, tree, head, rules):
-    for path in private_copies(repo, source, tree, head, public_list.parse(read_file(rules))):
+    for path in private_copies(repo, [source], tree, head, public_list.parse(read_file(rules))):
         print(path.encode("utf-8", "backslashreplace").decode("utf-8"))
     return 0
 
@@ -504,8 +623,16 @@ def main(argv=None):
         p.add_argument("--source", required=True, help="the private commit to publish")
         p.add_argument("--head", required=True, help="the head of public main")
     port.add_argument("--repo", required=True)
+    approval, tested = sub.add_parser("approval"), sub.add_parser("test-commit")
+    approval.add_argument("--ref", required=True, help="the commit with the records")
+    tested.add_argument("--commit", required=True, help="the public commit to check")
+    tested.add_argument("--main", required=True, help="the commit of private main, for its lists")
+    tested.add_argument("--head", required=True, help="the head of public main")
+    for p in (approval, tested):
+        p.add_argument("--source", required=True, help="the 40-digit ID of the source commit")
     for p in (check, audit, files, copies):
         p.add_argument("--rules", help=f"a list to use instead of {LIST} of the checkout, tree or private main")
+    for p in (check, audit, files, copies, approval, tested):
         p.add_argument("--repo", default=os.path.dirname(HERE))
     args = ap.parse_args(argv)
     if args.command in ("public-files", "reconcile", "copies"):
@@ -520,6 +647,18 @@ def main(argv=None):
     if args.command == "check":
         return report(TREE_RULES if args.tree else CHECKOUT_RULES, Data(args.repo, tree=args.tree, rules=args.rules),
                       args.redact)
+    if args.command in ("approval", "test-commit"):
+        try:
+            if args.command == "approval":
+                findings = approval_findings(args.repo, args.ref, args.source)
+            else:
+                with tempfile.TemporaryDirectory(prefix="taipo-test-commit-") as folder:
+                    findings = test_commit_findings(args.repo, args.commit, args.source, args.main, args.head,
+                                                    list_of(args.repo, args.main), folder)
+        except Unreadable as e:
+            findings = [f"unreadable: {e}"]
+        print("\n".join([f"{args.command}: {'FAIL' if findings else 'PASS'}"] + ["  " + f for f in findings]))
+        return 1 if findings else 0
     with tempfile.TemporaryDirectory(prefix="taipo-audit-") as scratch:
         try:
             private = args.private or git(args.repo, "remote", "get-url", "origin").strip()
@@ -532,8 +671,9 @@ def main(argv=None):
             print(f"list: {data.rules or 'private main ' + data.private_main}\nrule table and tests: {data.table_from}")
         except Unreadable as e:
             print(f"rule table and tests: cannot read: {e}")
-        print("not checked: tags, pull requests and old commits of the public repository; approval records of the test "
-              f"branch; whether an idea should stay private ({TABLE})")
+        print("not checked: tags, pull requests and old commits of the public repository; earlier pushes to "
+              f"{TEST_BRANCH}; whether the person in an approval record really agreed; whether an idea should stay "
+              f"private ({TABLE})")
         return code
 
 

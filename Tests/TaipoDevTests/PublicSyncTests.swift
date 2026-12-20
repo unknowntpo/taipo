@@ -1012,3 +1012,83 @@ func g42IosSimulator() throws {
         #expect(suite.status == 0, "\(testClass): \(suite.all)")
     }
 }
+
+// MARK: Behavior 18 (scripts/public-test-branch.sh; the cases are in scripts/test_public_test_branch.py)
+
+@Test("G44: the public test branch script pushes only to ci/ios-test and refuses main, other branches and tags")
+func g44TestBranchTarget() throws {
+    let suite = try pythonSuite("test_public_test_branch.py", "TargetTests")
+    #expect(suite.status == 0, "\(suite.all)")
+}
+
+@Test("G45: the test branch gets only content that passes the gate, with the scripts and lists of private main")
+func g45TestBranchContent() throws {
+    let suite = try pythonSuite("test_public_test_branch.py", "ContentTests")
+    #expect(suite.status == 0, "\(suite.all)")
+}
+
+@Test("G46: the test branch holds one verified commit on public main; a dry run or a moved branch pushes nothing")
+func g46TestBranchPush() throws {
+    let suite = try pythonSuite("test_public_test_branch.py", "PushTests")
+    #expect(suite.status == 0, "\(suite.all)")
+}
+
+@Test("G47: the sync ignores the test branch; a test commit on public main stops it unless its source is on private main")
+func g47TestBranchAndSync() throws {
+    let suite = try pythonSuite("test_public_test_branch.py", "SyncTests")
+    #expect(suite.status == 0, "\(suite.all)")
+}
+
+@Test("G49: git variables, config and hooks of the caller change neither the destination nor the refs")
+func g49TestBranchGitSettings() throws {
+    let suite = try pythonSuite("test_public_test_branch.py", "SettingsTests")
+    #expect(suite.status == 0, "\(suite.all)")
+}
+
+@Test("G50: the checked commit is what lands, whatever moves during the run")
+func g50TestBranchRaces() throws {
+    let suite = try pythonSuite("test_public_test_branch.py", "RaceTests")
+    #expect(suite.status == 0, "\(suite.all)")
+}
+
+@Test("G51: the test commit names no outside author")
+func g51TestBranchAuthors() throws {
+    let suite = try pythonSuite("test_public_test_branch.py", "AuthorTests")
+    #expect(suite.status == 0, "\(suite.all)")
+}
+
+@Test("G58: only the copy of the test branch script that is on private main runs")
+func g58TestBranchVersion() throws {
+    let suite = try pythonSuite("test_public_test_branch.py", "VersionTests")
+    #expect(suite.status == 0, "\(suite.all)")
+}
+
+@Test("G59: a scan of other bytes or another tree stops the push")
+func g59TestBranchObject() throws {
+    let suite = try pythonSuite("test_public_test_branch.py", "ObjectTests")
+    #expect(suite.status == 0, "\(suite.all)")
+}
+
+@Test("G60: a ref whose name only ends with the wanted one is ignored")
+func g60TestBranchRefName() throws {
+    let suite = try pythonSuite("test_public_test_branch.py", "RefNameTests")
+    #expect(suite.status == 0, "\(suite.all)")
+}
+
+@Test("G61: --run fails unless the CI run is for the checked commit")
+func g61TestBranchRun() throws {
+    let suite = try pythonSuite("test_public_test_branch.py", "RunTests")
+    #expect(suite.status == 0, "\(suite.all)")
+}
+
+@Test("G62: no push to the test branch without a valid approval record for exactly the source commit")
+func g62TestBranchApproval() throws {
+    let suite = try pythonSuite("test_public_test_branch.py", "ApprovalTests")
+    #expect(suite.status == 0, "\(suite.all)")
+}
+
+@Test("G63: the test branch is deleted after CI, only while it holds the pushed commit and no CI runs on it")
+func g63TestBranchDeletion() throws {
+    let suite = try pythonSuite("test_public_test_branch.py", "DeleteTests")
+    #expect(suite.status == 0, "\(suite.all)")
+}
