@@ -5,8 +5,11 @@ import Foundation
 public struct ByteLevelDecoder: Sendable {
     /// Byte sequence of each id; `nil` for special tokens, which are skipped.
     let bytesByID: [[UInt8]?]
+    /// Spec 070: set when `SharedRustKey2Text.codec` was on at creation; used only while that provider stays installed.
+    private let rust: SharedRustBinding<any SharedRustDecoder>?
 
     public init(tokens: [String?]) {
+        rust = SharedRustKey2Text.codec.bind { $0.makeDecoder(tokens: tokens) }
         let table = Self.unicodeToByte
         bytesByID = tokens.map { token in
             token.map { text in
@@ -51,6 +54,7 @@ public struct ByteLevelDecoder: Sendable {
 
     /// Invalid UTF-8 becomes U+FFFD, as in the Hugging Face decoder (`errors="replace"`).
     public func decode(_ ids: [Int]) -> String {
+        if let rust = SharedRustKey2Text.codec.active(rust), let text = rust.decode(ids) { return text }
         var bytes: [UInt8] = []
         for id in ids where id >= 0 && id < bytesByID.count {
             if let piece = bytesByID[id] { bytes.append(contentsOf: piece) }

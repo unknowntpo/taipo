@@ -136,3 +136,35 @@ pub fn is_short_auto_learnable(keys: &str, text: &str) -> bool {
     let non_ascii = text.chars().filter(|c| !c.is_ascii()).count();
     non_ascii <= MAX_AUTO_LEARN_CHARS && text.chars().count() <= MAX_AUTO_LEARN_KEYS
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn protected_digits() {
+        // 112 and 0912345678 hold no Zhuyin reading: 1 (ㄅ), 2 (ㄉ) and 0 (ㄢ) never end a syllable.
+        for k in ["112", "000", "007", "2024", "0912345678", "02-2345-6789", "0912-345-678", "12-34", "00-00", "284-784"] {
+            assert!(is_protected_digits(k), "{k}");
+        }
+    }
+
+    #[test]
+    fn zhuyin_and_other_keys_are_not_protected() {
+        let zhuyin = ["184184", "28604", "284", "284-4", "193-4", "56-6"]; // 爸爸, 答案, 大, 大二, 百二, 姪兒
+        // Two digits or more on each side of the hyphen: only the toned ㄦ (-3 ˇ, -4 ˋ, -6 ˊ) keeps these Zhuyin.
+        let er = ["284-484", "284-384", "284-684"];
+        let short = ["", "1", "18", "-", "--", "1-2", "12-3", "1-23"];
+        let shape = ["-1234", "1234-", "12--34", "12-", "-3"];
+        let other = ["0912 345 678", "+886912345678", "112a", "a112", "１２３", "112\0", "112\n", "٣٣٣", "12–34", "😀"];
+        for k in zhuyin.iter().chain(&er).chain(&short).chain(&shape).chain(&other) {
+            assert!(!is_protected_digits(k), "{k:?}");
+        }
+    }
+
+    #[test]
+    fn long_numbers_are_linear() {
+        assert!(is_protected_digits(&"1".repeat(100_000)));
+        assert!(!is_protected_digits(&"184".repeat(30_000)));
+    }
+}

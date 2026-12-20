@@ -25,6 +25,7 @@ public enum Key2TextScoring {
     /// Legacy loose normalization (`MER.normalize` full-width to half-width, lowercase, all whitespace
     /// removed). Kept strictly as a parallel reference alongside `strictEqual`, never as a gate.
     public static func looseCompact(_ text: String) -> String {
+        if let compact = SharedRustKey2Text.scoring.active?.looseCompact(text) { return compact }
         var scalars = String.UnicodeScalarView()
         for scalar in text.unicodeScalars {
             let v = scalar.value
@@ -47,6 +48,10 @@ public enum Key2TextScoring {
     /// 3. NFC only (never NFKC), so full-width punctuation never collapses into half-width ASCII.
     /// 4. CJK/non-ASCII boundary spaces ignored (spaces adjacent to any scalar > 0x7F are removed).
     public static func strictNormalize(_ text: String, caseSensitive: Bool = true) -> String {
+        if let rust = SharedRustKey2Text.scoring.active,
+           let normalized = rust.strictNormalize(nfc: text.precomposedStringWithCanonicalMapping, caseSensitive: caseSensitive) {
+            return normalized
+        }
         var normalized = text.precomposedStringWithCanonicalMapping
             .trimmingCharacters(in: .whitespacesAndNewlines)
         if !caseSensitive { normalized = normalized.lowercased() }
@@ -125,6 +130,12 @@ public enum Key2TextScoring {
         got: String,
         caseSensitive: Bool = true
     ) -> (intact: Int, total: Int) {
+        if let rust = SharedRustKey2Text.scoring.active,
+           let counts = rust.countEnglishIntact(
+               english: segments.filter { $0.lang == "en" }.map(\.text.precomposedStringWithCanonicalMapping),
+               gotNFC: got.precomposedStringWithCanonicalMapping, caseSensitive: caseSensitive) {
+            return counts
+        }
         let haystack = caseSensitive
             ? got.precomposedStringWithCanonicalMapping
             : got.precomposedStringWithCanonicalMapping.lowercased()

@@ -526,10 +526,10 @@ public final class CoreMLKey2TextNetwork: Key2TextNetwork {
         switch logits.dataType {
         case .float16:
             let p = logits.dataPointer.assumingMemoryBound(to: Float16.self)
-            return Key2TextArgmax.best(UnsafeBufferPointer(start: p, count: count))
+            return Key2TextLogitScoring.best(UnsafeBufferPointer(start: p, count: count))
         default:
             let p = logits.dataPointer.assumingMemoryBound(to: Float.self)
-            return Key2TextArgmax.best(UnsafeBufferPointer(start: p, count: count))
+            return Key2TextLogitScoring.best(UnsafeBufferPointer(start: p, count: count))
         }
     }
 
@@ -538,10 +538,10 @@ public final class CoreMLKey2TextNetwork: Key2TextNetwork {
         switch logits.dataType {
         case .float16:
             let p = logits.dataPointer.assumingMemoryBound(to: Float16.self)
-            return Key2TextArgmax.topK(UnsafeBufferPointer(start: p, count: count), k: k)
+            return Key2TextLogitScoring.topK(UnsafeBufferPointer(start: p, count: count), k: k)
         default:
             let p = logits.dataPointer.assumingMemoryBound(to: Float.self)
-            return Key2TextArgmax.topK(UnsafeBufferPointer(start: p, count: count), k: k)
+            return Key2TextLogitScoring.topK(UnsafeBufferPointer(start: p, count: count), k: k)
         }
     }
 
@@ -560,7 +560,7 @@ public final class CoreMLKey2TextNetwork: Key2TextNetwork {
             let base = logits.dataPointer.assumingMemoryBound(to: Float16.self)
             if elemStride == 1 {
                 for lane in 0 ..< activeCount {
-                    results.append(Key2TextArgmax.topK(
+                    results.append(Key2TextLogitScoring.topK(
                         UnsafeBufferPointer(start: base.advanced(by: lane * rowStride), count: count),
                         k: k
                     ))
@@ -570,14 +570,14 @@ public final class CoreMLKey2TextNetwork: Key2TextNetwork {
                 for lane in 0 ..< activeCount {
                     let row = base.advanced(by: lane * rowStride)
                     for i in 0 ..< count { scratch[i] = row[i * elemStride] }
-                    results.append(scratch.withUnsafeBufferPointer { Key2TextArgmax.topK($0, k: k) })
+                    results.append(scratch.withUnsafeBufferPointer { Key2TextLogitScoring.topK($0, k: k) })
                 }
             }
         default:
             let base = logits.dataPointer.assumingMemoryBound(to: Float.self)
             if elemStride == 1 {
                 for lane in 0 ..< activeCount {
-                    results.append(Key2TextArgmax.topK(
+                    results.append(Key2TextLogitScoring.topK(
                         UnsafeBufferPointer(start: base.advanced(by: lane * rowStride), count: count),
                         k: k
                     ))
@@ -587,7 +587,7 @@ public final class CoreMLKey2TextNetwork: Key2TextNetwork {
                 for lane in 0 ..< activeCount {
                     let row = base.advanced(by: lane * rowStride)
                     for i in 0 ..< count { scratch[i] = row[i * elemStride] }
-                    results.append(scratch.withUnsafeBufferPointer { Key2TextArgmax.topK($0, k: k) })
+                    results.append(scratch.withUnsafeBufferPointer { Key2TextLogitScoring.topK($0, k: k) })
                 }
             }
         }

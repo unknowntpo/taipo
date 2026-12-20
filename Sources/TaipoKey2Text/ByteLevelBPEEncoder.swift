@@ -14,9 +14,12 @@ public struct ByteLevelBPEEncoder: Sendable {
 
     let vocab: [String: Int]
     let ranks: [Pair: Int]
+    /// Spec 070: set when `SharedRustKey2Text.codec` was on at creation; used only while that provider stays installed.
+    private let rust: SharedRustBinding<any SharedRustBPEEncoder>?
 
     public init(vocab: [String: Int], merges: [(String, String)]) {
         self.vocab = vocab
+        rust = SharedRustKey2Text.codec.bind { $0.makeBPEEncoder(vocab: vocab, merges: merges) }
         var ranks: [Pair: Int] = [:]
         ranks.reserveCapacity(merges.count)
         for (rank, merge) in merges.enumerated() where ranks[Pair(left: merge.0, right: merge.1)] == nil {
@@ -59,6 +62,7 @@ public struct ByteLevelBPEEncoder: Sendable {
 
     /// The token ids of `text`; `nil` when `text` is empty or a piece has no vocabulary entry.
     public func encode(_ text: String) -> [Int]? {
+        if let rust = SharedRustKey2Text.codec.active(rust), let ids = rust.encode(text) { return ids }
         guard !text.isEmpty else { return nil }
         var ids: [Int] = []
         for piece in Self.pretokenize(text) {

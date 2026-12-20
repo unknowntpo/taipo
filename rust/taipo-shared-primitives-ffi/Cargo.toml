@@ -1,0 +1,19 @@
+# Item #232 (Spec 070): C ABI over the shared primitives of taipo-core, for Swift parity tests and as the call
+# shape the Apple wrapper will take over. Its own workspace, so linux/rust and its Cargo.lock stay unchanged.
+[workspace]
+
+[package]
+name = "taipo-shared-primitives-ffi"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "C ABI over the digit guard, key codec and candidate scoring of taipo-core"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# default-features = false: no Linux C ABI once taipo-core puts it behind a default feature.
+taipo-core = { path = "../../linux/rust/taipo-core", default-features = false }
+serde_json = "1"

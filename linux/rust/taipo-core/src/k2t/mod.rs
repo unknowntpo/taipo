@@ -3,11 +3,18 @@
 //! length penalty, top-k log-prob with ties on the lowest id, output filter and keystroke rerank).
 //! No ONNX Runtime, no HF tokenizers.
 
+pub mod beam;
+pub mod bytelevel;
+mod categories;
 pub mod kernels;
+pub mod keytok;
 pub mod pack;
 pub mod pool;
+pub mod scoring;
 
 use crate::text;
+pub use beam::{norm_score, topk_logprob};
+use beam::{argmax_masked, beam_search};
 use kernels::{dot_f32, gelu_tanh, has_avx2, matmul, rms_norm, softmax, Act};
 use pack::{Mat, Pack};
 use pool::Pool;
@@ -267,29 +274,17 @@ impl Model {
     // ------------------------------------------------------------ tokenizers
     pub fn encode_keys(&self, keys: &str) -> Result<Vec<u32>, Error> {
         let norm = text::strip_redundant_tone_spaces(keys);
-        let prefix = if self.domain.is_some() { 2 } else { 1 };
-        let n = norm.chars().count();
-        if n > ENC_LEN - prefix - 1 {
-            return Err(Error::Key(format!("tooManyKeys({n})")));
-        }
-        let mut ids = vec![self.key_bos];
-        ids.extend(self.domain);
-        for c in norm.chars() {
-            ids.push(*self.char_to_id.get(&c).ok_or_else(|| Error::Key("unsupportedKey".into()))?);
-        }
-        ids.push(self.key_eos);
-        Ok(ids)
+        keytok::encode(&self.char_to_id, self.key_bos, self.key_eos, self.domain, &norm, ENC_LEN).map_err(|e| match e {
+            keytok::KeyError::TooMany(n) => Error::Key(format!("tooManyKeys({n})")),
+            keytok::KeyError::Unsupported => Error::Key("unsupportedKey".into()),
+        })
     }
 
     pub fn decode_text(&self, ids: &[u32]) -> String {
-        let mut b = Vec::new();
-        for &i in ids {
+        bytelevel::decode_pieces(ids, |i| {
             let i = i as usize;
-            if i < self.vocab {
-                b.extend_from_slice(&self.voc_bytes[self.voc_off[i] as usize..self.voc_off[i + 1] as usize]);
-            }
-        }
-        String::from_utf8_lossy(&b).into_owned()
+            (i < self.vocab).then(|| &self.voc_bytes[self.voc_off[i] as usize..self.voc_off[i + 1] as usize])
+        })
     }
 
     // ------------------------------------------------------------ network
@@ -463,89 +458,24 @@ impl Model {
         let ids = self.encode_keys(keys)?;
         let mem = self.encode(&ids);
         let mut lanes = vec![self.new_lane()];
-        let mut active: Vec<(Vec<u32>, f64, usize)> = vec![(Vec::new(), 0.0, 0)];
-        let mut completed: Vec<(Vec<u32>, f64)> = Vec::new();
-        let expand_k = beam * 2;
-        for pos in 0..CACHE_LEN {
+        beam_search(beam, alpha, CACHE_LEN, |active, pos| {
             if cancel() {
                 return Err(Error::Cancelled);
             }
-            if active.is_empty() {
-                break;
-            }
             // pk[:, lanes]: move a lane when it is used once, clone when a parent has several children.
             let mut uses = vec![0usize; lanes.len()];
-            for a in &active {
-                uses[a.2] += 1;
+            for a in active {
+                uses[a.parent] += 1;
             }
-            let mut src: Vec<Option<Lane>> = lanes.into_iter().map(Some).collect();
-            let mut step_lanes = Vec::with_capacity(active.len());
-            for a in &active {
-                uses[a.2] -= 1;
-                step_lanes.push(if uses[a.2] == 0 { src[a.2].take().unwrap() } else { src[a.2].clone().unwrap() });
+            let mut src: Vec<Option<Lane>> = std::mem::take(&mut lanes).into_iter().map(Some).collect();
+            for a in active {
+                uses[a.parent] -= 1;
+                lanes.push(if uses[a.parent] == 0 { src[a.parent].take().unwrap() } else { src[a.parent].clone().unwrap() });
             }
-            let toks: Vec<u32> = active.iter().map(|a| *a.0.last().unwrap_or(&BOS)).collect();
-            let lg = self.step(&toks, pos, &mut step_lanes, &mem);
-            struct Exp {
-                tokens: Vec<u32>,
-                ns: f64,
-                nsc: f64,
-                fin: bool,
-                bi: usize,
-            }
-            let mut exps: Vec<Exp> = Vec::new();
-            for (bi, (tokens, s, _)) in active.iter().enumerate() {
-                for (tid, lp) in topk_logprob(&lg[bi * self.vocab..(bi + 1) * self.vocab], expand_k) {
-                    let ns = s + lp;
-                    let nsc = norm_score(ns, tokens.len() + 1, alpha);
-                    if tid == EOS {
-                        exps.push(Exp { tokens: tokens.clone(), ns, nsc, fin: true, bi: 0 });
-                    } else {
-                        let mut t = tokens.clone();
-                        t.push(tid);
-                        exps.push(Exp { tokens: t, ns, nsc, fin: false, bi });
-                    }
-                }
-            }
-            exps.sort_by(|a, b| {
-                b.ns.partial_cmp(&a.ns)
-                    .unwrap_or(std::cmp::Ordering::Equal)
-                    .then((!a.fin).cmp(&!b.fin))
-                    .then(a.tokens.cmp(&b.tokens))
-            });
-            let mut nxt = Vec::new();
-            for (rank, e) in exps.into_iter().take(beam * 2).enumerate() {
-                if e.fin {
-                    if rank < beam {
-                        completed.push((e.tokens, e.nsc));
-                    }
-                } else if nxt.len() < beam {
-                    nxt.push((e.tokens, e.ns, e.bi));
-                }
-            }
-            lanes = step_lanes;
-            active = nxt;
-            if completed.len() >= beam {
-                sort_completed(&mut completed);
-                completed.truncate(beam);
-                if let Some(best) = active.first() {
-                    let hh = norm_score(best.1, (best.0.len() + 1).max(pos + 2), alpha);
-                    if hh <= completed[beam - 1].1 {
-                        break;
-                    }
-                } else {
-                    break;
-                }
-            }
-        }
-        if completed.len() < beam {
-            for (tokens, s, _) in active {
-                let sc = norm_score(s, tokens.len(), alpha);
-                completed.push((tokens, sc));
-            }
-        }
-        sort_completed(&mut completed);
-        Ok(completed)
+            let toks: Vec<u32> = active.iter().map(|a| a.last_token()).collect();
+            let lg = self.step(&toks, pos, &mut lanes, &mem);
+            Ok(lg.chunks(self.vocab).map(|row| topk_logprob(row, beam.saturating_mul(2))).collect())
+        })
     }
 
     pub fn convert(&self, keys: &str, cancel: &dyn Fn() -> bool) -> Result<String, Error> {
@@ -577,55 +507,6 @@ impl Model {
         res.truncate(beam);
         Ok(res)
     }
-}
-
-fn sort_completed(c: &mut [(Vec<u32>, f64)]) {
-    c.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal).then(a.0.cmp(&b.0)));
-}
-
-pub fn norm_score(sum_lp: f64, length: usize, alpha: f64) -> f64 {
-    if alpha == 0.0 {
-        return sum_lp;
-    }
-    sum_lp / ((5.0 + length.max(1) as f64) / 6.0).powf(alpha)
-}
-
-fn argmax_masked(lg: &[f32]) -> usize {
-    let mut best = (f64::NEG_INFINITY, 0usize);
-    let mut first = true;
-    for (i, &v) in lg.iter().enumerate() {
-        let v = if BANNED.contains(&i) { f64::NEG_INFINITY } else { v as f64 };
-        if first || v > best.0 {
-            best = (v, i);
-            first = false;
-        }
-    }
-    best.1
-}
-
-/// `_topk_logprob`: log-softmax over entries within 20 of the max; k best by (-logit, id).
-pub fn topk_logprob(lg: &[f32], k: usize) -> Vec<(u32, f64)> {
-    let val = |i: usize| if BANNED.contains(&i) { f64::NEG_INFINITY } else { lg[i] as f64 };
-    let m = (0..lg.len()).map(val).fold(f64::NEG_INFINITY, f64::max);
-    let mut z = 0.0;
-    for i in 0..lg.len() {
-        let v = val(i);
-        if v >= m - 20.0 {
-            z += (v - m).exp();
-        }
-    }
-    let logz = m + z.ln();
-    let mut top: Vec<(f64, usize)> = Vec::with_capacity(k + 1);
-    for i in 0..lg.len() {
-        let v = val(i);
-        if top.len() == k && !(v > top[k - 1].0) {
-            continue; // ties keep the lower id already in the list
-        }
-        let at = top.iter().position(|&(tv, _)| v > tv).unwrap_or(top.len());
-        top.insert(at, (v, i));
-        top.truncate(k);
-    }
-    top.into_iter().map(|(v, i)| (i as u32, v - logz)).collect()
 }
 
 fn unfold(x: &[f32], l: usize, d: usize, k: usize) -> Vec<f32> {
@@ -675,30 +556,5 @@ fn attend(q: &[f32], k: &[f32], v: &[f32], t: usize, d: usize, dh: usize, inv: f
                 *oo += p * vv;
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn topk_ties_keep_lowest_id_and_mask_specials() {
-        let mut lg = vec![0f32; 16];
-        lg[0] = 9.0; // banned
-        lg[5] = 3.0;
-        lg[7] = 3.0;
-        lg[2] = 2.0;
-        let t = topk_logprob(&lg, 3);
-        assert_eq!(t.iter().map(|x| x.0).collect::<Vec<_>>(), vec![5, 7, 2]);
-        assert!(t[0].1 < 0.0);
-        assert_eq!(argmax_masked(&lg), 5);
-    }
-
-    #[test]
-    fn length_penalty_matches_python() {
-        // _norm(-1.0, 3, 1.2) = -1 / ((5+3)/6)**1.2
-        assert!((norm_score(-1.0, 3, 1.2) - (-1.0 / (8.0f64 / 6.0).powf(1.2))).abs() < 1e-15);
-        assert_eq!(norm_score(-2.0, 0, 0.0), -2.0);
     }
 }

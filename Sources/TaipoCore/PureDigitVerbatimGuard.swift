@@ -35,6 +35,7 @@ public enum PureDigitVerbatimGuard {
     /// True when the whole buffer is strictly a protected pure-digit or phone-hyphenated number
     /// that cannot be partitioned into toned pure-digit Zhuyin syllables.
     public static func isProtected(_ keys: String) -> Bool {
+        if let answer = SharedRustDigitGuard.active?(keys) { return answer }
         let bytes = Array(keys.utf8)
         guard !bytes.isEmpty else { return false }
 

@@ -82,6 +82,11 @@ public struct KeyTokenizer: Equatable, Sendable {
         _ softKey: Key2TextSoftKey,
         fallbackID: Int32
     ) -> Key2TextEncodedSoftKey {
+        if let rust = SharedRustKey2Text.codec.active,
+           let encoded = rust.encodeSoftKey(softKey.candidates.map { (charToID[$0.key], $0.probability) },
+                                            fallbackID: fallbackID, padID: pad) {
+            return encoded
+        }
         var ids: [Int32] = []
         var probs: [Double] = []
         ids.reserveCapacity(Key2TextEncodedSoftKey.slots)
@@ -118,6 +123,11 @@ public struct KeyTokenizer: Equatable, Sendable {
     /// sentence would be converted wrongly, and the rule engine's candidates stay correct.
     /// `domainID` (from `domainID(for:)`) is inserted right after `<bos>` and takes one encoder slot.
     public func encode(_ keys: String, encLen: Int, domainID: Int32? = nil) throws -> [Int32] {
+        if let rust = SharedRustKey2Text.codec.active,
+           let ids = rust.encodeKeys(keys, asciiIDs: (0 ..< 128).map { charToID[Character(Unicode.Scalar($0))] },
+                                     bos: bos, eos: eos, domainID: domainID, encLen: encLen) {
+            return ids
+        }
         let prefixCount = domainID == nil ? 1 : 2
         let limit = encLen - prefixCount - 1
         guard keys.count <= limit else { throw Key2TextError.tooManyKeys(keys.count) }
