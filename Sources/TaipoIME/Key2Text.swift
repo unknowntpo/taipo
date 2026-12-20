@@ -59,8 +59,8 @@ public enum Key2TextCommitWaitOutcome: Equatable, Sendable {
 
 /// Spec 043 Behavior 9–10 & Spec 046 Behavior 7 (whole-sentence mode + asymmetric Beam=4/Greedy).
 public enum Key2TextPolicy {
-    /// Spec 043 FK3 exception: Enter and punctuation may wait at most 200 ms when the current
-    /// buffer has no model result yet; regular typing keys never wait.
+    /// Spec 043 FK3 exception: eligible commit and review keys may wait at most 200 ms when the
+    /// current buffer has no model result yet; regular typing keys never wait.
     public static let commitWaitTimeout: TimeInterval = 0.2
     /// Spec 046 OD1=A: 150 ms pause requests Beam=4 Top-4 candidates for the candidate bar.
     public static let pauseMaxCandidates: UInt8 = 4
@@ -77,11 +77,9 @@ public enum Key2TextPolicy {
             && !PureDigitVerbatimGuard.isProtected(session.key2TextInput)
     }
 
-    /// Spec 043 Behavior 10 (FK3 exception): Enter, punctuation, and Chinese-composing Tab may
-    /// synchronously wait up to `commitWaitTimeout` (200 ms) when Key2Text is active and the
-    /// current clause has no model result yet (Tab fetches Beam=4 alternatives). Regular typing
-    /// keys, pure-ASCII Tab, English mode, empty buffers, or already-converted clauses return
-    /// `.skipped` with zero wait.
+    /// Spec 043 Behavior 10 (FK3 exception): eligible keys may wait up to 200 ms for an active
+    /// clause with no model result. Tab fetches alternatives for Chinese review. Equals, page
+    /// keys and Shift+Tab only wait before passing through from Chinese or mixed composition.
     public static func finishBeforeCommit(
         for key: Key,
         session: CompositionSession,
@@ -89,10 +87,12 @@ public enum Key2TextPolicy {
         convertSync: (String, TimeInterval) -> Result<Key2TextResult, Key2TextClientError>
     ) -> Key2TextCommitWaitOutcome {
         switch key {
-        case .enter, .punctuation, .tab: break
+        case .enter, .punctuation:
+            break
+        case .tab, .equals, .pageUp, .pageDown, .shiftTab:
+            guard !session.shouldPassThroughTab else { return .skipped }
         default: return .skipped
         }
-        if key == .tab && session.shouldPassThroughTab { return .skipped }
         guard !session.isEnglishMode,
               !session.hasGeneratedForCurrentBuffer,
               session.candidates.first?.source != .learned,

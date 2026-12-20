@@ -1,0 +1,13 @@
+{
+  "cases": [
+    {"id": "KX51-fast-equals", "keys": "su3cl3rex", "mode": "fast-enter", "actions": ["type:="], "expectCommit": "你好 rex"},
+    {"id": "KX51-ascii-equals", "keys": "abc", "mode": "fast-enter", "actions": ["type:="], "expectCommit": "abc"},
+    {"id": "KX52-url", "keys": "https://taipo.dev", "expectTop": "//taipo.dev", "expectCommit": "https://taipo.dev"},
+    {"id": "KX52-slash-token", "keys": "//taipo.dev", "expectCommit": "//taipo.dev"},
+    {"id": "KX52-http-prefix", "keys": "http://", "expectCommit": "http://"},
+    {"id": "KX52-colon", "keys": ":", "expectCommit": "："},
+    {"id": "KX52-slash", "keys": "/", "expectCommit": "/"},
+    {"id": "KX52-time", "keys": "10:30", "expectCommit": "10:30"},
+    {"id": "KX52-chinese-colon", "keys": "su3cl3:", "expectCommit": "你好："}
+  ]
+}

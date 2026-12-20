@@ -3685,6 +3685,16 @@ public final class CompositionSession {
                 merged.append(candidate)
             }
         }
+        // Keep a shown symbol-led literal ahead of a Mac model result that changes its leading
+        // symbols. The result is still available for explicit selection.
+        if preferMacPhysicalKeyboardPriors(), let literal = existing.first, literal.source == .literal,
+           literal.text == tailKeys, Self.isSymbolLeadingASCIIToken(literal.text), let generated = unique.first {
+            let isSymbol: (Character) -> Bool = { !$0.isLetter && !$0.isNumber && !$0.isWhitespace }
+            if literal.text.prefix(while: isSymbol) != generated.prefix(while: isSymbol),
+               included.insert(literal.text).inserted {
+                merged.append(literal)
+            }
+        }
         for text in unique {
             guard included.insert(text).inserted else { continue }
             if let reused = existingByText[text] {

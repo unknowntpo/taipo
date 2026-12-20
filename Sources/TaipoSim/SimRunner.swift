@@ -328,7 +328,13 @@ final class Drive {
     }
 
     func type(_ keys: String) {
-        for ch in keys { press(ch == " " ? .space : Key.typed(String(ch))) }
+        for ch in keys {
+            switch ch {
+            case " ": press(.space)
+            case "=" where profile == .mac: press(.equals)
+            default: press(Key.typed(String(ch)))
+            }
+        }
     }
 
     func perform(_ action: String) {

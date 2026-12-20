@@ -28,6 +28,126 @@ let rexBeams = ["趕快來", "出來", "回來", "起來"]
 let jo3Beams = ["尾", "唯", "偉", "我"]
 
 @Suite struct SimHarnessTests {
+    @Test("KX51: eligible Mac pass-through keys wait at most 200 ms and keep passing through")
+    func kx51PassThroughCommitWait() throws {
+        let keys = "su3cl3rex"
+        let answer = Key2TextResult(text: "你好 rex", helperMs: 0, roundTripMs: 0)
+        let r = try runner(MockModel([:]))
+        for key in [Key.equals, .pageUp, .pageDown, .shiftTab] {
+            let drive = try Drive(runner: r, profile: .mac, learning: false, seeds: [])
+            defer { drive.cleanUp() }
+            drive.type(keys)
+            var cancelled = 0
+            let outcome = Key2TextPolicy.finishBeforeCommit(for: key, session: drive.session, cancelPause: { cancelled += 1 }) { input, timeout in
+                #expect(input == keys)
+                #expect(timeout == 0.2)
+                return .success(answer)
+            }
+            #expect(outcome == .inserted(answer))
+            #expect(cancelled == 1)
+            #expect(drive.session.handle(key) == Response(consumed: false, commit: answer.text))
+
+            drive.type(keys)
+            let preview = drive.session.markedText
+            let expired = Key2TextPolicy.finishBeforeCommit(for: key, session: drive.session, cancelPause: {}) { _, _ in
+                .failure(.displayTimeout)
+            }
+            #expect(expired == .failed(.displayTimeout))
+            #expect(drive.session.handle(key) == Response(consumed: false, commit: preview))
+
+            for input in ["", "abc", keys] {
+                drive.type(input)
+                if input == keys { _ = drive.session.handle(.down) }
+                let skipped = Key2TextPolicy.finishBeforeCommit(for: key, session: drive.session, cancelPause: {
+                    Issue.record("Unexpected pause cancellation for \(key) with \(input)")
+                }) { _, _ in
+                    Issue.record("Unexpected model request for \(key) with \(input)")
+                    return .success(answer)
+                }
+                #expect(skipped == .skipped)
+                if input == keys, key != .shiftTab {
+                    #expect(drive.session.handle(key) == Response(consumed: true, commit: nil))
+                } else {
+                    #expect(!drive.session.handle(key).consumed)
+                }
+            }
+        }
+    }
+
+    @Test("KX51: Mac review paging keeps the model idle and moves to the first candidate on the target page")
+    func kx51ReviewPaging() throws {
+        let mock = MockModel([:])
+        let drive = try Drive(runner: runner(mock), profile: .mac, learning: false, seeds: [])
+        defer { drive.cleanUp() }
+        drive.type("jo3")
+        drive.press(.down)
+
+        let session = drive.session
+        let pageSize = CompositionSession.pageSize
+        let candidates = session.displayCandidates
+        try #require(candidates.count > pageSize)
+        try #require(session.showsCandidateWindow)
+        #expect(session.pageStart == 0)
+
+        for (key, start) in [(Key.equals, pageSize), (.pageUp, 0), (.pageDown, pageSize), (.pageUp, 0)] {
+            drive.press(key)
+            #expect(session.showsCandidateWindow)
+            #expect(session.pageStart == start)
+            #expect(session.currentIndex == start)
+            #expect(session.visibleCandidates.first == candidates[start])
+            #expect(session.markedText == candidates[start])
+        }
+        #expect(drive.commits.isEmpty)
+        #expect(mock.calls.isEmpty)
+    }
+
+    @Test("KX52: Mac literals keep their leading symbols and the model alternatives remain selectable")
+    func kx52MacDroppedKeys() throws {
+        let mock = MockModel([
+            "su3cl3rex": ["你好 rex"], "su3cl3": ["你好"],
+            "https": ["https"], "http": ["http"], "//": ["//", "/."],
+            "//taipo.dev": ["/taipodev", "/taipo. dev", "/taipondev", "/taipol dev"],
+            "/": ["/", "."], "10": ["10"], "30": ["30", "40"],
+            "/catchup": ["/catch up"],
+        ])
+        let r = try runner(mock)
+        let url = try #require(Bundle.module.url(forResource: "Cases/mac-dropped-keys", withExtension: "json"))
+        for scenario in try SimCaseFile.load(url) {
+            let result = try r.run(scenario)
+            #expect(result.passed, "\(scenario.id): \(result.failures)")
+            if scenario.id == "KX52-url" {
+                #expect(result.downCandidates.contains { $0.text == "/taipodev" })
+            }
+        }
+        let selected = try r.run(SimCase(id: "url-model-selected", keys: "https://taipo.dev",
+                                        actions: ["pause", "down", "select:2"],
+                                        expectCommit: "https:/taipodev"))
+        #expect(selected.passed, "\(selected.failures)")
+        let unchanged = try r.run(SimCase(id: "slash-kept", keys: "/catchup", expectCommit: "/catch up"))
+        #expect(unchanged.passed, "\(unchanged.failures)")
+    }
+
+    @Test("KX52: Mac literal protection covers only the specified leading symbols")
+    func kx52LeadingSymbolBoundaries() throws {
+        let cases = [
+            (keys: "./BIN", reply: "/BIN", expected: "./BIN"),
+            (keys: "../BIN", reply: "./BIN", expected: "../BIN"),
+            (keys: "/BIN", reply: "BIN", expected: "/BIN"),
+            (keys: "--HELP", reply: "-HELP", expected: "--HELP"),
+            (keys: "-V", reply: "V", expected: "-V"),
+            (keys: ".ENV", reply: "ENV", expected: "ENV"),
+        ]
+        let mock = MockModel(Dictionary(uniqueKeysWithValues: cases.map { ($0.keys, [$0.reply]) }))
+        let r = try runner(mock)
+        for (keys, reply, expected) in cases {
+            let scenario = SimCase(id: keys, keys: keys, expectCommit: expected, expectTop: expected,
+                                   expectCandidateContains: [reply])
+            let result = try r.run(scenario)
+            #expect(result.ruleCandidates.first == SimCandidate(text: keys, source: "literal"))
+            #expect(result.passed, "\(keys): \(result.failures)")
+        }
+    }
+
     @Test("SM1: the shipped regression suite and the TSV format parse; every action and seed is accepted")
     func sm1ParseSuite() throws {
         let url = try #require(Bundle.module.url(forResource: "Cases/macos-threads-regression", withExtension: "json"))

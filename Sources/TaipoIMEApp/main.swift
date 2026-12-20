@@ -345,9 +345,8 @@ final class TaipoInputController: IMKInputController {
         return response.consumed
     }
 
-    /// Spec 043 Behavior 10 (FK3 exception): only Enter and punctuation may wait up to 200 ms when
-    /// Key2Text is on and there is no model result yet for the current buffer; on timeout or
-    /// failure, commit what is already shown (fail-open). Regular typing keys never wait.
+    /// Spec 043 Behavior 10 (FK3 exception): eligible keys may wait up to 200 ms when Key2Text
+    /// is on and the current clause has no model result. On timeout or failure, use the shown text.
     @discardableResult
     private func finishKey2TextBeforeCommitIfNeeded(for key: Key) -> Bool {
         guard let session = router.session,
