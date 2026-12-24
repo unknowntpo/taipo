@@ -62,6 +62,10 @@ private extension CompositionSession {
 
 private let weiKeys = "ji3q/6u.3cj;654jo3"
 private let weiSentences = ["我朋友黃志偉", "我朋友黃智偉"]
+private let thingsKeys = "5 fu062k72j/ vu y94s84ao6u.3g;4vu04"
+private let things = "之前的東西在那沒有上線", otherThings = "之前的東西在那沒有上限"
+/// The model's second sentence: another text in the part the tests lock.
+private let thingsSentences = [things, "之前的東西在哪沒有上線"]
 
 @Suite struct SegmentPrefixCommitTests {
     /// The owner's two sentences and a few shapes: the ends of the first 3 words, longest first, then the first
@@ -182,16 +186,17 @@ private let weiSentences = ["我朋友黃志偉", "我朋友黃智偉"]
         let (s, dir) = try makeSession()
         defer { try? FileManager.default.removeItem(at: dir) }
         let host = Host(), bridge = KeyboardBridge(session: s, target: host)
-        for ch in weiKeys { bridge.press(.char(ch)) }
-        #expect(bridge.insertGenerated(weiSentences, ifBuffer: weiKeys))
+        for ch in thingsKeys { bridge.press(ch == " " ? .space : .char(ch)) }
+        _ = bridge.insertGenerated(thingsSentences, ifBuffer: thingsKeys)  // false when the draft already shows it
+        try #require(host.marked == things)
         host.shown = []
-        #expect(bridge.lockSegment(try s.prefix("我朋友黃志")))
-        #expect(host.text.isEmpty && host.marked == weiSentences[0])
-        _ = bridge.insertForcedContinuations(["瑋"], for: try #require(s.segmentForcedDecodeRequest))
-        #expect(bridge.session.candidates.map(\.text).prefix(2) == ["偉", "瑋"])
-        #expect(host.shown.allSatisfy { $0 == weiSentences[0] }, "\(host.shown)")
+        #expect(bridge.lockSegment(try s.prefix("之前的東西在那沒有")))
+        #expect(host.text.isEmpty && host.marked == things)
+        _ = bridge.insertForcedContinuations(["上限"], for: try #require(s.segmentForcedDecodeRequest))
+        #expect(bridge.session.candidates.map(\.text).prefix(2) == ["上限", "上線"])
+        #expect(host.shown.allSatisfy { $0 == things || $0 == otherThings } && host.marked == otherThings, "\(host.shown)")
         bridge.tapCandidate(1)
-        #expect(host.text == "我朋友黃志瑋" && host.marked.isEmpty)
+        #expect(host.text == things && host.marked.isEmpty)
     }
 
     @Test("LK2: a pause, an ordinary result and more keys never change the locked text")
@@ -281,6 +286,20 @@ private let weiSentences = ["我朋友黃志偉", "我朋友黃智偉"]
         #expect(s.markedText.hasPrefix("我朋友黃智"))
     }
 
+    @Test("LK4: after a lock and a change the whole sentence is fixed: Backspace decodes only the last character again")
+    func backspaceAfterAChangeKeepsTheRest() throws {
+        let (s, dir) = try generated(weiKeys, weiSentences)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        #expect(s.lockSegment(try s.prefix("我朋友黃")))
+        let draft = try #require(s.inlineDraft())
+        let index = try #require(draft.grains.firstIndex { $0.text == "友" })
+        let target = try #require(draft.target(at: index))
+        guard case .applied = s.applyInlineEdit(target, .replace("有")) else { throw Missing() }
+        _ = s.handle(.backspace)
+        #expect(s.buffer == String(weiKeys.dropLast()) && s.markedText.hasPrefix("我朋有黃志"), "\(s.markedText)")
+        #expect(s.segmentForcedDecodeRequest?.prefix == "我朋有黃志")
+    }
+
     @Test("LK5: after a lock a candidate, Enter, punctuation and leaving the field each send the whole sentence once")
     func everythingIsSentOnce() throws {
         for finish in ["candidate", "enter", "punct", "leave"] {
@@ -300,20 +319,26 @@ private let weiSentences = ["我朋友黃志偉", "我朋友黃智偉"]
         }
     }
 
-    @Test("SP3: the same forced result changes nothing; a different one is added after the shown tail without replacing it; ji3tlunch keeps tlunch (known limit)")
-    func forcedResultNeverRewritesTheShownTail() throws {
-        let (s, dir) = try generated(weiKeys, weiSentences)
+    @Test("SP3: the same forced result changes nothing; a different one replaces the shown tail, which is offered next (Spec 069 SH18); one with more characters is only offered; ji3tlunch keeps tlunch (known limit)")
+    func forcedResultReplacesTheShownTail() throws {
+        let (s, dir) = try generated(thingsKeys, thingsSentences)
         defer { try? FileManager.default.removeItem(at: dir) }
-        #expect(s.lockSegment(try s.prefix("我朋友黃志")))
+        let locked = "之前的東西在那沒有"
+        #expect(s.lockSegment(try s.prefix(locked)))
         let request = try #require(s.segmentForcedDecodeRequest)
         let before = s.candidates.map(\.text)
         let revision = s.draftRevision
-        #expect(!s.insertForcedContinuations(["偉"], for: request))
+        #expect(!s.insertForcedContinuations(["上線"], for: request))
         #expect(s.candidates.map(\.text) == before)
         #expect(s.draftRevision == revision)
-        #expect(s.insertForcedContinuations(["瑋", "偉"], for: request))
-        #expect(s.markedText == weiSentences[0])
-        #expect(Array(s.candidates.map(\.text).prefix(2)) == ["偉", "瑋"])
+        #expect(s.insertForcedContinuations(["上限", "上線"], for: request))
+        #expect(s.markedText == otherThings && s.lockedText == locked && s.buffer == thingsKeys)
+        #expect(Array(s.candidates.map(\.text).prefix(2)) == ["上限", "上線"])
+        _ = s.handle(.backspace)
+        #expect(s.markedText == things && s.segmentLockCount == 0)
+        #expect(s.lockSegment(try s.prefix(locked)))
+        #expect(s.insertForcedContinuations(["上一線"], for: try #require(s.segmentForcedDecodeRequest)))
+        #expect(s.markedText == things && Array(s.candidates.map(\.text).prefix(2)) == ["上線", "上一線"])
 
         let (l, dirL) = try generated("ji3tlunch", ["我 tlunch", "我 flunch"])
         defer { try? FileManager.default.removeItem(at: dirL) }
@@ -690,7 +715,7 @@ private let weiSentences = ["我朋友黃志偉", "我朋友黃智偉"]
         #expect(leftovers(s) == [] && s.markedText.isEmpty && !s.isSelecting)
     }
 
-    @Test("SP16: the longest draft locked one character at a time: no prefix word after 64 locks, Backspace takes back all 64, and what they keep stays small")
+    @Test("SP16: the longest draft locked one character at a time: after 64 locks it still offers prefix words and homophones, Backspace takes back the last 64, and what they keep stays small")
     func locksHaveALimit() throws {
         let (s, dir) = try makeSmallSession()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -698,35 +723,41 @@ private let weiSentences = ["我朋友黃志偉", "我朋友黃智偉"]
             type(s, String(repeating: "u4", count: count))
             _ = s.insertGenerated([String(repeating: "義", count: tail)], ifBuffer: s.key2TextInput)
         }
-        // The part after the lock holds at most 158 keys, the draft 632: three long locks, then one character at a time.
+        // A finished word is sent by the next key from 142 keys after the lock, or 616 in the draft (Spec 043
+        // Behavior 10): four long locks, then one character at a time, stay just below both.
         let before = memoryInUse()
-        grow(78, tail: 78)
-        for _ in 0 ..< 2 {
+        grow(71, tail: 71)
+        for count in [70, 70, 32] {
             #expect(s.lockSegment(try #require(s.allSegmentPrefixes.last)))
-            grow(77, tail: 78)
+            grow(count, tail: count + 1)
         }
         #expect(s.lockSegment(try #require(s.allSegmentPrefixes.last)))
-        var locks = 3
-        for _ in 0 ..< 70 {  // bounded: without the limit this must fail, not run on
+        var locks = 4
+        for _ in 0 ..< 64 {
             grow(1, tail: 2)
+            // From the 65th on the oldest step is dropped; what can be locked stays the same.
+            #expect(s.segmentHomophoneCandidates(["易"]).map(\.text) == ["易"], "after \(locks) locks")
             guard let p = s.allSegmentPrefixes.first, s.lockSegment(p) else { break }
             locks += 1
         }
         let kept = memoryInUse() - before
         print("[SP16] \(locks) locks, \(s.buffer.utf8.count) keys, keep \(kept / 1024) KB")
-        #expect(locks == CompositionSession.maxSegmentLocks && locks == 64)
-        #expect(s.allSegmentPrefixes.isEmpty && s.segmentHomophoneCandidates(["易"]).isEmpty)
+        #expect(locks == 68 && s.segmentLockCount == CompositionSession.maxSegmentLocks && s.segmentLockCount == 64)
         #expect(kept < 8 * 1024 * 1024)
         let keys = s.buffer.utf8.count
-        #expect(keys == 588 && s.markedText == String(repeating: "義", count: 294))
-        // Each of the 60 newest: its 2 keys, then the lock.
-        for left in (4 ..< 64).reversed() {
+        #expect(keys == 614 && s.markedText == String(repeating: "義", count: 307))
+        // Each of the 64 newest: the lock, then its 2 keys.
+        for left in (0 ..< 64).reversed() {
             for _ in 0 ..< 3 { _ = s.handle(.backspace) }
             #expect(s.segmentLockCount == left)
         }
-        #expect(s.buffer.utf8.count == keys - 120 && s.markedText == String(repeating: "義", count: 234))
+        #expect(s.buffer.utf8.count == keys - 128 && s.markedText == String(repeating: "義", count: 243))
+        // The 4 oldest locks cannot be taken back any more; one more character can be locked again.
+        grow(1, tail: 2)
         #expect(!s.allSegmentPrefixes.isEmpty)
-        #expect(s.handle(.enter).commit == String(repeating: "義", count: 234))
+        #expect(s.lockSegment(try #require(s.segmentHomophoneCandidates(["易"]).first)))
+        #expect(s.segmentLockCount == 1)
+        #expect(s.handle(.enter).commit == String(repeating: "義", count: 242) + "易義")
     }
 
     /// Bytes of heap memory in use.

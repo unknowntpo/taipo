@@ -1,0 +1,20 @@
+# Spec 062: the CI overlay scripts/ci-ios-sim/project.yml (no iOS/Vendor/) with the Rust core put back, so the
+# shipping wiring of iOS/project.yml builds and runs its tests without models. Releases never use this file.
+# Build: scripts/build-taipo-core-xcframework.sh && scripts/taipo-core-ffi/ios-build.sh
+include:
+  - path: ../ci-ios-sim/project.yml
+    relativePaths: true
+targets:
+  TaipoRustCore:
+    sources:REPLACE:
+      - path: ../../Packages/TaipoCoreFFI/Sources/TaipoRustCore
+    dependencies:REPLACE:
+      - target: TaipoCore
+        embed: false
+      - framework: ../../Packages/TaipoCoreFFI/Artifacts/TaipoCoreFFI.xcframework
+        embed: false
+  TaipoIOSUnitTests:
+    sources:REPLACE:
+      - path: ../../iOS/UnitTests
+      - path: ../../iOS/Keyboard
+        excludes: ["Info.plist", "Keyboard.entitlements", "PrivacyInfo.xcprivacy"]

@@ -34,3 +34,12 @@ scripts/ci-ios-sim/*.xcodeproj/
 *.p8
 *.onnx
 typing-*.jsonl
+
+# Item #232 Phase 1 (Spec 062): Rust UniFFI build outputs (scripts/build-taipo-core-xcframework.sh). Never commit
+# compiled libraries or generated bindings.
+rust/taipo-core-ffi/target/
+Packages/TaipoCoreFFI/.build/
+Packages/TaipoCoreFFI/Artifacts/
+Packages/TaipoCoreFFI/Sources/TaipoRustCore/Generated/
+scripts/taipo-core-ffi/*.xcodeproj/
+*.a

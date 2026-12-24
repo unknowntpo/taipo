@@ -1,8 +1,9 @@
 import Foundation
 import SwiftUI
-import TaipoIOSShared
+@testable import TaipoIOSShared
 import TaipoVoiceIPC
 import XCTest
+@testable import Taipo
 
 /// Spec 061 + ADR 007 guard rails: contrast is computed (never claimed), helper hit areas meet
 /// WCAG 2.5.8 (≥ 24 pt), and the main app's copy stays clean.
@@ -12,36 +13,72 @@ final class IOSUIUXGuardTests: XCTestCase {
 
     private func ratio(_ fg: UInt32, on bg: UInt32) -> Double { WCAGContrast.ratio(fg, bg) }
 
-    /// Text on a tint (`alpha`) drawn over an opaque surface.
-    private func ratio(_ fg: UInt32, onTint tint: UInt32, alpha: Double, over surface: UInt32) -> Double {
-        WCAGContrast.ratio(RGB(hex: fg), WCAGContrast.composite(RGB(hex: tint), alpha: alpha, over: RGB(hex: surface)))
+    // MARK: Contrast
+
+    /// What `DraftRailPalette` really draws, with its opacity over `surface`.
+    private func drawn(_ color: Color, over surface: RGB? = nil) -> RGB {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        XCTAssertTrue(UIColor(color).getRed(&r, green: &g, blue: &b, alpha: &a))
+        let own = RGB(r: Double(r), g: Double(g), b: Double(b))
+        guard a < 1 else { return own }
+        guard let surface else {
+            XCTFail("a color with opacity needs what is behind it")
+            return own
+        }
+        return WCAGContrast.composite(own, alpha: Double(a), over: surface)
     }
 
-    // MARK: Contrast
+    private static let palettes = [("dark", DraftRailPalette(colorScheme: .dark)), ("light", DraftRailPalette(colorScheme: .light))]
+
+    private static func keyboardHostSurface(dark: Bool, increased: Bool) -> RGB {
+        // Representative host surfaces from the voice design. The keyboard does not draw these.
+        switch (dark, increased) {
+        case (false, false): RGB(hex: 0xD8DCE2)
+        case (false, true): RGB(hex: 0xCFD5DC)
+        case (true, false): RGB(hex: 0x242527)
+        case (true, true): RGB(hex: 0x1C1D1F)
+        }
+    }
 
     /// PK4 / ADR 007 keyboard rule 1: hint text (`secondaryText`) ≥ 4.5:1 on the rail and on the grid.
     func testPK4SecondaryTextContrast() {
-        let pairs: [(String, UInt32, UInt32)] = [
-            ("dark rail", 0xA7B0BE, 0x1E2128), ("dark grid", 0xA7B0BE, 0x111318),
-            ("light rail", 0x475569, 0xFFFFFF), ("light grid", 0x475569, 0xDFE4EC),
-        ]
-        for (name, fg, bg) in pairs {
-            let r = ratio(fg, on: bg)
-            print("[PK4] secondaryText \(name): \(String(format: "%.2f", r)):1")
-            XCTAssertGreaterThanOrEqual(r, 4.5, name)
+        for (name, palette) in Self.palettes {
+            for increased in [false, true] {
+                let ground = Self.keyboardHostSurface(dark: palette.colorScheme == .dark, increased: increased)
+                XCTAssertGreaterThanOrEqual(WCAGContrast.ratio(drawn(palette.secondaryText), ground), 4.5, name)
+            }
         }
         XCTAssertTrue(InlineHomophoneGridView.emptyHint.contains("確認"))
         XCTAssertFalse(InlineHomophoneGridView.emptyHint.contains("重打"), "no dead retype button or hint")
     }
 
-    /// PK2: `[↩ 復原]` text on its tint over the rail ≥ 4.5:1 in both modes (values mirror
-    /// `DraftRailPalette.undoPill*`).
+    func testCaretAndHighlightedTextContrast() {
+        for (name, palette) in Self.palettes {
+            let dark = palette.colorScheme == .dark
+            for increased in [false, true] {
+                let surface = Self.keyboardHostSurface(dark: dark, increased: increased)
+                let caret = GboardPalette(colorScheme: palette.colorScheme, increasedContrast: increased).draftCaretChipColors
+                let accent = KeyboardColorTokens.prominentAccent(dark: dark, increasedContrast: increased)
+                let selected = drawn(Color(uiColor: caret.accentBackground))
+                XCTAssertGreaterThanOrEqual(WCAGContrast.ratio(drawn(Color(uiColor: caret.accentBorder)), surface), 3, name)
+                let letters = drawn(Color(uiColor: caret.accentForeground))
+                XCTAssertEqual(WCAGContrast.ratio(selected, letters), ratio(accent.foreground, on: accent.background), accuracy: 0.01)
+                XCTAssertGreaterThanOrEqual(WCAGContrast.ratio(selected, letters), 4.5, name)
+                XCTAssertGreaterThanOrEqual(WCAGContrast.ratio(selected, surface), 3, name)
+                if dark { XCTAssertGreaterThanOrEqual(WCAGContrast.ratio(selected, RGB(hex: 0x202126)), 7.6) }
+            }
+        }
+    }
+
+    /// PK2: `[↩ 復原]`, its text and its arrow alone, on its tint over the rail ≥ 4.5:1 in both modes.
     func testPK2UndoPillContrast() {
-        let dark = ratio(0x93C5FD, onTint: 0x5CB0FF, alpha: 0.18, over: 0x1E2128)
-        let light = ratio(0x1D4ED8, onTint: 0x2563EB, alpha: 0.12, over: 0xFFFFFF)
-        print("[PK2] undo pill dark \(String(format: "%.2f", dark)):1, light \(String(format: "%.2f", light)):1")
-        XCTAssertGreaterThanOrEqual(dark, 4.5)
-        XCTAssertGreaterThanOrEqual(light, 4.5)
+        for (name, palette) in Self.palettes {
+            for increased in [false, true] {
+                let host = Self.keyboardHostSurface(dark: palette.colorScheme == .dark, increased: increased)
+                let ground = drawn(palette.undoPillBackground, over: host)
+                XCTAssertGreaterThanOrEqual(WCAGContrast.ratio(drawn(palette.undoPillForeground), ground), 4.5, name)
+            }
+        }
         XCTAssertGreaterThanOrEqual(InlineDraftAnchorBar.undoPillMinWidth, 44)
     }
 
@@ -71,7 +108,235 @@ final class IOSUIUXGuardTests: XCTestCase {
         }
     }
 
+    func testGT4ReturnCapsuleContrastInFourAppearances() {
+        let appearances: [(Bool, Bool, UInt32, UInt32, UInt32, UInt32)] = [
+            (false, false, 0x1967D2, 0xFFFFFF, 0xECEFF1, 0x111827),
+            (false, true, 0x1458B8, 0xFFFFFF, 0xECEFF1, 0x0B1220),
+            (true, false, 0x8AB4F8, 0x111827, 0x1F2024, 0xE8EAED),
+            (true, true, 0xAECBFA, 0x0B1220, 0x1F2024, 0xFFFFFF),
+        ]
+        XCTAssertEqual(KeyboardColorTokens.darkFunctionalKey, 0x34373E)
+        XCTAssertEqual(KeyboardColorTokens.lightFunctionalKey, 0xCFD8DC)
+        for (dark, increased, fill, ink, referenceCanvas, neutralInk) in appearances {
+            let colors = KeyboardColorTokens.prominentAccent(dark: dark, increasedContrast: increased)
+            let palette = GboardPalette(colorScheme: dark ? .dark : .light, increasedContrast: increased)
+            let regularInk = KeyboardColorTokens.returnLineBreakForeground(dark: dark, increasedContrast: increased)
+            XCTAssertEqual(colors.background, fill)
+            XCTAssertEqual(colors.foreground, ink)
+            XCTAssertEqual(regularInk, neutralInk)
+            XCTAssertGreaterThanOrEqual(ratio(ink, on: fill), 4.5)
+            XCTAssertGreaterThanOrEqual(ratio(fill, on: referenceCanvas), 3)
+            let host = Self.keyboardHostSurface(dark: dark, increased: increased)
+            XCTAssertGreaterThanOrEqual(WCAGContrast.ratio(RGB(hex: fill), host), 3)
+            XCTAssertGreaterThanOrEqual(WCAGContrast.ratio(RGB(hex: regularInk), drawn(palette.functionalKey)),
+                                        increased ? 11 : 4.5)
+        }
+    }
+
+    func testIV74VoiceSurfaceAndCapsuleContrast() throws {
+        let appearances: [(dark: Bool, increased: Bool, canvas: UInt32, neutral: UInt32, recording: UInt32)] = [
+            (false, false, 0xF2F2F7, 0xDCE1E7, 0xC5221F),
+            (false, true, 0xEEF1F5, 0xCDD5DE, 0xB31412),
+            (true, false, 0x121316, 0x272930, 0xF28B82),
+            (true, true, 0x000000, 0x2C2F36, 0xF28B82),
+        ]
+        for (dark, increased, canvas, neutral, recording) in appearances {
+            let voice = VoiceRecordingPalette(dark: dark, increasedContrast: increased)
+            let confirm = KeyboardColorTokens.prominentAccent(dark: dark, increasedContrast: increased)
+            XCTAssertEqual(voice.canvas, canvas)
+            XCTAssertEqual(voice.neutral, neutral)
+            XCTAssertEqual(voice.recording, recording)
+            XCTAssertEqual(voice.accent.background, confirm.background)
+            XCTAssertEqual(voice.accent.foreground, confirm.foreground)
+            let pairs = [(voice.text, canvas), (voice.secondaryText, canvas), (voice.text, neutral),
+                         (voice.accent.foreground, voice.accent.background),
+                         (recording, canvas), (voice.accent.background, canvas)]
+            for (ink, fill) in pairs {
+                XCTAssertGreaterThanOrEqual(ratio(ink, on: fill), 4.5, String(format: "%06X on %06X", ink, fill))
+            }
+            let host = Self.keyboardHostSurface(dark: dark, increased: increased)
+            for ink in [voice.text, voice.secondaryText] {
+                XCTAssertGreaterThanOrEqual(WCAGContrast.ratio(RGB(hex: ink), host), 4.5)
+            }
+            if increased {
+                let border = try XCTUnwrap(voice.neutralBorder)
+                XCTAssertGreaterThanOrEqual(ratio(border, on: neutral), 3)
+                XCTAssertGreaterThanOrEqual(ratio(border, on: canvas), 3)
+            } else {
+                XCTAssertNil(voice.neutralBorder)
+            }
+        }
+    }
+
+    func testIV74SharedVoiceControlsFitAccessibilitySizeAndNameFinish() {
+        XCTAssertEqual(VoiceRecordingControls.Placement.keyboard.finishAccessibilityLabel, "完成語音並輸入")
+        XCTAssertEqual(VoiceRecordingControls.Placement.app.finishAccessibilityLabel, "完成錄音並辨識")
+        for recognizing in [false, true] {
+            let view = VoiceRecordingControls(placement: .app, recognizing: recognizing,
+                                              elapsedSeconds: 8, level: 0.4, preview: "",
+                                              cancel: { XCTFail("not tapped") }, finish: { XCTFail("not tapped") })
+                .fixedSize(horizontal: false, vertical: true)
+            let room: CGFloat = 320 - 2 * 16
+            let normal = UIHostingController(rootView: view.environment(\.dynamicTypeSize, .large))
+                .sizeThatFits(in: CGSize(width: room, height: 1_000))
+            let large = UIHostingController(rootView: view.environment(\.dynamicTypeSize, .accessibility3))
+                .sizeThatFits(in: CGSize(width: room, height: 1_000))
+            XCTAssertLessThanOrEqual(large.width, room + 0.5)
+            XCTAssertGreaterThanOrEqual(large.height, 88)
+            XCTAssertGreaterThan(large.height, normal.height)
+        }
+    }
+
+    func testIV74TransparentKeyboardSurfaceAndTimerCopy() throws {
+        let keyboard = try String(contentsOf: Self.repo("iOS/Keyboard/KeyboardView.swift"), encoding: .utf8)
+        let controller = try String(contentsOf: Self.repo("iOS/Keyboard/KeyboardViewController.swift"), encoding: .utf8)
+        let recording = try String(contentsOf: Self.repo("iOS/Shared/VoiceRecordingControls.swift"), encoding: .utf8)
+        XCTAssertTrue(keyboard.contains(".frame(height: GboardKeyboardMetrics.totalHeight)\n        .background(Color.clear)"))
+        XCTAssertTrue(keyboard.contains("InlineHomophoneGridView(coordinator: model.inlineDraft, colorScheme: colorScheme)\n                    .background(Color.clear)"))
+        XCTAssertTrue(controller.contains("super.viewDidLoad()\n        view.backgroundColor = .clear"))
+        XCTAssertTrue(controller.contains("host.view.backgroundColor = .clear"))
+        for name in ["InlineDraftAnchorBar", "InlineHomophoneGridView", "LightweightEmojiPanel"] {
+            let source = try String(contentsOf: Self.repo("iOS/Keyboard/\(name).swift"), encoding: .utf8)
+            for background in ["railBackground", "gridBackground"] {
+                XCTAssertFalse(source.contains(background), "\(name): \(background)")
+            }
+        }
+        XCTAssertFalse(recording.contains("離線語音"))
+        XCTAssertFalse(recording.contains("Image(systemName: \"waveform\")"))
+        XCTAssertTrue(recording.contains(".monospacedDigit()"))
+    }
+
+    func testIV74RecordingActionsHaveEqualWidths() {
+        XCTAssertEqual(VoiceRecordingActionLayout.gap, 10)
+        for rowWidth: CGFloat in [268, 296, 366, 406] {
+            let widths = VoiceRecordingActionLayout.widths(for: rowWidth)
+            XCTAssertEqual(widths.cancel, widths.finish)
+            XCTAssertEqual(widths.cancel + widths.finish + VoiceRecordingActionLayout.gap, rowWidth)
+        }
+        XCTAssertEqual(VoiceRecordingActionLayout.widths(for: 268).cancel, 129)
+    }
+
+    func testIV74StandbyControlsAppearOnlyOutsideRecordingAndRecognition() {
+        for recording in [false, true] {
+            for recognizing in [false, true] {
+                XCTAssertEqual(
+                    VoiceSessionView.showsStandbyControls(isRecording: recording, recognizing: recognizing),
+                    !recording && !recognizing
+                )
+            }
+        }
+    }
+
+    func testIV74RecognitionKeepsControlGroupHeight() {
+        for placement in [VoiceRecordingControls.Placement.app, .keyboard] {
+            for size in [DynamicTypeSize.large, .accessibility3] {
+                func height(recognizing: Bool) -> CGFloat {
+                    let controls = VoiceRecordingControls(
+                        placement: placement, recognizing: recognizing,
+                        elapsedSeconds: 15, level: 0.4, preview: recognizing ? "" : "測試",
+                        cancel: {}, finish: {}
+                    )
+                    .fixedSize(horizontal: false, vertical: true)
+                    .environment(\.dynamicTypeSize, size)
+                    return UIHostingController(rootView: controls)
+                        .sizeThatFits(in: CGSize(width: 358, height: 1_000)).height
+                }
+                XCTAssertEqual(height(recognizing: false), height(recognizing: true), accuracy: 0.5)
+            }
+        }
+    }
+
+    func testIV74DarkVoiceControlsSnapshot() throws {
+        let palette = VoiceRecordingPalette(dark: true, increasedContrast: false)
+        for recognizing in [false, true] {
+            let view = VoiceRecordingControls(placement: .keyboard, recognizing: recognizing,
+                                              elapsedSeconds: 8, level: 0.42, preview: "",
+                                              cancel: {}, finish: {})
+                .padding(.horizontal, 12)
+                .padding(.vertical, 14)
+                .frame(width: 390, height: 270)
+                .background(VoiceRecordingPalette.color(palette.canvas))
+                .environment(\.colorScheme, .dark)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            let contents = try XCTUnwrap(renderer.uiImage)
+            let attachment = XCTAttachment(image: contents)
+            attachment.name = recognizing ? "voice-dark-recognizing" : "voice-dark-listening"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+    }
+
+    /// Spec 068 NR13: a reading on the column, plain and highlighted, ≥ 4.5:1; the bar of the highlighted one ≥ 3:1.
+    /// It also has a trait and a heavier weight: never the color alone.
+    func testNR13ReadingColumnContrast() throws {
+        for (name, palette) in Self.palettes {
+            for increased in [false, true] {
+                let surface = Self.keyboardHostSurface(dark: palette.colorScheme == .dark, increased: increased)
+                let tinted = drawn(palette.slotBackground, over: surface)
+                XCTAssertGreaterThanOrEqual(WCAGContrast.ratio(drawn(palette.text), surface), 4.5, name)
+                XCTAssertGreaterThanOrEqual(WCAGContrast.ratio(drawn(palette.text), tinted), 4.5, name)
+                XCTAssertGreaterThanOrEqual(WCAGContrast.ratio(drawn(palette.slotBorder), tinted), 3, name)
+            }
+        }
+        let grid = try String(contentsOf: Self.repo("iOS/Keyboard/InlineHomophoneGridView.swift"), encoding: .utf8)
+        XCTAssertTrue(grid.contains(".accessibilityAddTraits(isSelected ? .isSelected : [])"))
+        XCTAssertTrue(grid.contains("weight: isSelected ? .semibold : .regular"))
+    }
+
+    /// Spec 069 SH13: the three states on top of the picker and 「✓ …」 on the rail ≥ 4.5:1, the bar of a picked
+    /// character ≥ 3:1, in the colors the strip gets. The weight, the tint and the bar differ too: never the color alone.
+    func testSH13PickerHeaderContrast() {
+        for (name, palette) in Self.palettes {
+            for increased in [false, true] {
+                let surface = Self.keyboardHostSurface(dark: palette.colorScheme == .dark, increased: increased)
+                let colors = palette.grainColors
+                let tinted = drawn(Color(uiColor: colors.slotBackground), over: surface)
+                func ratio(_ color: UIColor, _ ground: RGB) -> Double { WCAGContrast.ratio(drawn(Color(uiColor: color)), ground) }
+                XCTAssertGreaterThanOrEqual(ratio(colors.text, surface), 4.5, "\(name): picked")
+                XCTAssertGreaterThanOrEqual(ratio(colors.pendingText, surface), 4.5, "\(name): left")
+                XCTAssertGreaterThanOrEqual(ratio(colors.text, tinted), 4.5, "\(name): open")
+                XCTAssertGreaterThanOrEqual(ratio(colors.slotBorder, surface), 3, "\(name): the bar")
+                XCTAssertGreaterThanOrEqual(WCAGContrast.ratio(drawn(palette.text), surface), 4.5, "\(name): 「✓」")
+                XCTAssertNotEqual(drawn(Color(uiColor: colors.pendingText)), drawn(Color(uiColor: colors.text)), "\(name): left looks like picked")
+            }
+        }
+    }
+
+    func testIV74TransparentPickerAndEmojiControlContrast() {
+        for (name, palette) in Self.palettes {
+            for increased in [false, true] {
+                let surface = Self.keyboardHostSurface(dark: palette.colorScheme == .dark, increased: increased)
+                let highlighted = drawn(palette.slotBackground, over: surface)
+                for ink in [palette.iconForeground, palette.mutedIcon, palette.slotBorder] {
+                    XCTAssertGreaterThanOrEqual(WCAGContrast.ratio(drawn(ink), surface), 4.5, name)
+                }
+                XCTAssertGreaterThanOrEqual(WCAGContrast.ratio(drawn(palette.iconForeground), highlighted), 4.5, name)
+                XCTAssertGreaterThanOrEqual(WCAGContrast.ratio(drawn(palette.iconForeground), drawn(palette.iconBackground)), 4.5, name)
+                XCTAssertGreaterThanOrEqual(WCAGContrast.ratio(drawn(palette.panelDivider), surface), 3, name)
+            }
+        }
+    }
+
     // MARK: Hit areas
+
+    /// Spec 068 NR13: five readings fill the key area, each large enough for a finger; VoiceOver says what they are.
+    /// Without readings the grid has the columns of 1.1 (5).
+    func testNR13ReadingColumnSizeAndLabels() {
+        XCTAssertGreaterThanOrEqual(InlineHomophoneGridView.readingSize.width, 44)
+        XCTAssertGreaterThanOrEqual(InlineHomophoneGridView.readingSize.height, 44)
+        XCTAssertEqual(InlineHomophoneGridView.readingSize.height * 5, GboardKeyboardMetrics.keyAreaHeight, accuracy: 0.01)
+        XCTAssertEqual(InlineHomophoneGridView.readingLabel("ㄅㄢ"), "讀音 ㄅㄢ")
+        XCTAssertEqual(InlineHomophoneGridView.readingHint, "換成這個讀音的字")
+        XCTAssertEqual(InlineHomophoneGridView.columnCount(isEnglish: false, hasReadings: false), 7)
+        XCTAssertEqual(InlineHomophoneGridView.columnCount(isEnglish: true, hasReadings: false), 3)
+        // Beside the column on the narrowest phone a cell is still wider than 36 pt.
+        for english in [true, false] {
+            let columns = CGFloat(InlineHomophoneGridView.columnCount(isEnglish: english, hasReadings: true))
+            let room = 375 - InlineHomophoneGridView.readingSize.width - 2 * InlineHomophoneGridView.gridPadding
+            XCTAssertGreaterThanOrEqual((room - InlineHomophoneGridView.cellSpacing * (columns - 1)) / columns, 36)
+        }
+    }
 
     /// PK3 + BN1 + VK1: helper controls ≥ 24 pt (WCAG 2.5.8); delete sits apart from collapse.
     func testPK3HelperHitAreas() {
@@ -96,6 +361,9 @@ final class IOSUIUXGuardTests: XCTestCase {
     func testUP1UndoPillSingleLineAndCX1ExpandKey() throws {
         XCTAssertEqual(InlineDraftAnchorBar.undoLineLimit, 1)
         XCTAssertEqual(InlineDraftAnchorBar.undoTitle, "復原")
+        XCTAssertGreaterThanOrEqual(InlineDraftAnchorBar.undoPillMinWidth, 44)
+        XCTAssertGreaterThanOrEqual(InlineDraftAnchorBar.undoPillHeight, 36)
+        XCTAssertTrue(InlineDraftAnchorBar.undoLabel.hasPrefix("復原"))
         XCTAssertGreaterThanOrEqual(InlineDraftAnchorBar.expandKeySize.width, 24)
         XCTAssertGreaterThanOrEqual(InlineDraftAnchorBar.expandKeySize.height, 24)
         XCTAssertEqual(InlineDraftAnchorBar.expandKeyLabel(expanded: false), "展開選字")
@@ -145,6 +413,22 @@ final class IOSUIUXGuardTests: XCTestCase {
             XCTAssertFalse(text.contains("共用容器"), "\(file): engineering jargon")
             XCTAssertFalse(text.contains("按「說」") || text.contains("按『說』"), "\(file): the key is the mic icon now")
         }
+    }
+
+    func testUX1KeyHapticCopyUsesAccessibleSettingsRows() throws {
+        let path = "iOS/App/Settings/LookAndFeelPage.swift"
+        let page = try String(contentsOf: Self.repo(path), encoding: .utf8)
+        for label in ["按鍵震感", "細緻刻度（預設）", "輕快", "溫潤", "紮實"] {
+            XCTAssertTrue(page.contains("\"\(label)\""))
+        }
+        for preview in ["試按一般鍵", "試按定位鍵"] {
+            XCTAssertTrue(page.contains("SettingsRowLabel(title: \"\(preview)\")"))
+        }
+        XCTAssertTrue(page.contains("SettingsChoiceRow("))
+        XCTAssertTrue(page.contains(".accessibilityLabel(\"按鍵震感\")"))
+        XCTAssertTrue(page.contains(".accessibilityValue(Self.title(preset))"))
+        XCTAssertTrue(page.contains(".frame(minHeight: SettingsMetrics.minimumRowHeight)"))
+        XCTAssertFalse(page.contains("你"))
     }
 
     private static func repo(_ path: String) -> URL {

@@ -38,6 +38,12 @@ public enum Punctuation {
         return style.halfWidth || (style.halfWidthAfterASCII && isASCIIAlphanumeric(previous)) ? row.half : row.full
     }
 
+    /// Spec 071 Behavior 2: what a kept mark is in the draft's keys, always one byte: the key itself, the key of a
+    /// full-width mark (the iPhone sends `，`, not `<`), or `~` for a mark with no key (`…`, `～`).
+    public static func storedKey(for c: Character) -> Character {
+        c.isASCII ? c : rows.first { $0.full == String(c) }?.key ?? "~"
+    }
+
     /// Spec 040 Behavior 6: an ASCII letter or digit before the key makes it half-width.
     public static func isASCIIAlphanumeric(_ c: Character?) -> Bool {
         guard let c, c.isASCII else { return false }

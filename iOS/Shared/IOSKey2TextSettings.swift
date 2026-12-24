@@ -45,12 +45,14 @@ public enum IOSKey2TextModelVariant: String, CaseIterable, Equatable, Sendable {
     /// Temporary TestFlight experiment: Key2Text v5, bundled only when the archive is built with
     /// `TAIPO_BUNDLE_V5_EXP=1`. Default builds have no `key2text-v5` folder, so it never resolves.
     case v5 = "v5"
+    case l2c = "l2c"
 
     /// Folder inside `TaipoKey2TextCoreML.framework`.
     public var bundledFolderName: String {
         switch self {
         case .v4: return "key2text-v4"
         case .v5: return "key2text-v5"
+        case .l2c: return "key2text-l2c"
         }
     }
 
@@ -61,14 +63,16 @@ public enum IOSKey2TextModelVariant: String, CaseIterable, Equatable, Sendable {
         switch self {
         case .v4: return "v4.2"
         case .v5: return "v5"
+        case .l2c: return "L2C"
         }
     }
 
-    /// Numeric telemetry code (IV29: codes only): 4 for v4; 0 means no model loaded.
+    /// Numeric telemetry code (IV29: codes only); 0 means no model loaded.
     public var telemetryCode: Int {
         switch self {
         case .v4: return 4
         case .v5: return 5
+        case .l2c: return 6
         }
     }
 
@@ -76,6 +80,7 @@ public enum IOSKey2TextModelVariant: String, CaseIterable, Equatable, Sendable {
         switch telemetryCode {
         case 4: self = .v4
         case 5: self = .v5
+        case 6: self = .l2c
         default: return nil
         }
     }
@@ -209,22 +214,9 @@ public enum IOSZhuyinLayoutAlignment: String, CaseIterable, Equatable, Sendable 
     }
 }
 
-/// Which Taptic feedback a key press should fire.
-public enum IOSKeyHapticKind: Equatable, Sendable {
-    /// Haptics disabled: silent.
-    case none
-    /// Regular keys: `.light` impact at intensity 0.55.
-    case standardLight
-    /// Homing anchor keys F (ㄑ) / J (ㄨ): crisp `.rigid` impact at intensity 0.95.
-    case homingRigid
-}
-
 /// Physical-keyboard style homing anchors (F / J) for two-thumb touch typing on glass.
 /// Stateless and text-free: it only classifies a single pressed key (Spec 037 IV29).
 public enum IOSKeyboardHomingKey {
-    public static let standardIntensity: Double = 0.55
-    public static let homingIntensity: Double = 0.95
-
     /// `true` only for ASCII `f`, `F`, `j`, `J`.
     public static func isHomingKey(_ character: Character) -> Bool {
         switch character {
@@ -237,32 +229,6 @@ public enum IOSKeyboardHomingKey {
     public static func isHomingKey(_ text: String) -> Bool {
         guard text.count == 1, let first = text.first else { return false }
         return isHomingKey(first)
-    }
-
-    /// Pure haptic selection for a pressed key (`nil` = non-character key such as space or ⌫).
-    public static func hapticKind(
-        for key: Character?,
-        hapticsEnabled: Bool,
-        homingHapticsEnabled: Bool
-    ) -> IOSKeyHapticKind {
-        guard hapticsEnabled else { return .none }
-        if homingHapticsEnabled, let key, isHomingKey(key) {
-            return .homingRigid
-        }
-        return .standardLight
-    }
-
-    /// `String` convenience: only a single homing character selects `.homingRigid`.
-    public static func hapticKind(
-        for text: String,
-        hapticsEnabled: Bool,
-        homingHapticsEnabled: Bool
-    ) -> IOSKeyHapticKind {
-        hapticKind(
-            for: text.count == 1 ? text.first : nil,
-            hapticsEnabled: hapticsEnabled,
-            homingHapticsEnabled: homingHapticsEnabled
-        )
     }
 }
 
@@ -299,8 +265,9 @@ public final class IOSKey2TextSettings {
         public static let key2textEnabled = "ios.key2text.enabled"
         public static let key2textBeamSize = "ios.key2text.beamSize"
         public static let hapticsEnabled = "ios.keyboard.hapticsEnabled"
-        /// Crisp `.rigid` homing bump + bottom ridge on F (ㄑ) / J (ㄨ) (defaults to `true`).
+        /// Homing feedback and bottom ridge on F (ㄑ) / J (ㄨ) (defaults to `true`).
         public static let homingHapticsEnabled = "ios.keyboard.homingHapticsEnabled"
+        public static let keyHapticPreset = "ios.keyboard.keyHapticTrial"
         public static let keycapLegendMode = "ios.keyboard.keycapLegendMode"
         public static let englishLegendStyle = "ios.keyboard.englishLegendStyle"
         public static let zhuyinLayoutAlignment = "ios.keyboard.zhuyinLayoutAlignment"
@@ -309,6 +276,7 @@ public final class IOSKey2TextSettings {
         public static let glideHapticStyle = "ios.keyboard.glide.hapticStyle"
         public static let glideHapticCooldown = "ios.keyboard.glide.hapticCooldown"
         public static let composingGlideBehavior = "ios.keyboard.glide.composingBehavior"
+        public static let spacebarFlickDistance = "ios.keyboard.spacebarFlickDistance"
         /// Retired by Spec 059 PL1 (the rule-based border rewrite is gone): never read, removed by a reset.
         public static let invisibleTouchEnabled = "ios.keyboard.invisibleTouchEnabled"
         public static let invisibleTouchRescueCount = "ios.keyboard.invisibleTouchRescueCount"
@@ -443,11 +411,19 @@ public final class IOSKey2TextSettings {
         set { defaults.set(newValue, forKey: Keys.hapticsEnabled) }
     }
 
-    /// Virtual homing bumps on F (ㄑ) / J (ㄨ): distinct `.rigid` Taptic click + keycap ridge
+    /// Virtual homing bumps on F (ㄑ) / J (ㄨ): distinct feedback and a keycap ridge
     /// (defaults to `true`; only effective while `hapticsEnabled` is on for the haptic part).
     public var homingHapticsEnabled: Bool {
         get { defaults.object(forKey: Keys.homingHapticsEnabled) as? Bool ?? true }
         set { defaults.set(newValue, forKey: Keys.homingHapticsEnabled) }
+    }
+
+    public var keyHapticPreset: IOSKeyHapticPreset {
+        get {
+            let stored = defaults.dictionary(forKey: Keys.keyHapticPreset)
+            return (stored?["preset"] as? String).flatMap(IOSKeyHapticPreset.init(rawValue:)) ?? .defaultPreset
+        }
+        set { defaults.set(["preset": newValue.rawValue], forKey: Keys.keyHapticPreset) }
     }
 
     /// Keycap visual legend A/B mode (defaults to `.staticDualColor`: zero flicker).
@@ -493,6 +469,15 @@ public final class IOSKey2TextSettings {
     public var composingGlideBehavior: ComposingGlideBehavior {
         get { defaults.string(forKey: Keys.composingGlideBehavior).flatMap(ComposingGlideBehavior.init(rawValue:)) ?? .defaultBehavior }
         set { defaults.set(newValue.rawValue, forKey: Keys.composingGlideBehavior) }
+    }
+
+    public var spacebarFlickDistance: SpacebarFlickDistance {
+        get { SpacebarFlickDistance(rawValue: defaults.integer(forKey: Keys.spacebarFlickDistance)) ?? .defaultDistance }
+        set { defaults.set(newValue.rawValue, forKey: Keys.spacebarFlickDistance) }
+    }
+
+    public func resetSpacebarFlickDistance() {
+        defaults.removeObject(forKey: Keys.spacebarFlickDistance)
     }
 
     public var zhuyinLayoutAlignment: IOSZhuyinLayoutAlignment {

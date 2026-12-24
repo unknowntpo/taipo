@@ -373,7 +373,10 @@ func releaseAfterTyping() throws {
     r.type("{Down}1")
     #expect(r.session.lockedSegments.isEmpty)
     #expect(r.session.markedText == "他在公園三不我")
-    #expect(r.session.displayCandidates.first == r.session.markedText, "the tail list starts with the shown text")
+    // Spec 036 Behavior 17: typing `ji3` pinned the first four segments, so releasing the lock no longer
+    // turns the whole buffer back into the tail. The tail list still starts with the tail's shown text.
+    #expect(r.session.key2TextInput == "ji3")
+    #expect(r.session.displayCandidates.first == "我", "the tail list starts with the tail's shown text")
     r.type("{Enter}")
     #expect(r.committed == "他在公園三不我")
     #expect(r.learned.isEmpty)

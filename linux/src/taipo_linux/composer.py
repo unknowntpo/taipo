@@ -529,7 +529,8 @@ class Composer:
             return False
         if not pick and guards.is_bare_single_token_ascii(text):  # Red Line B: Enter never learns bare ASCII
             return False
-        if guards.is_protected_digits(keys) or guards.is_protected_digits(text):
+        if (guards.has_number_keys(keys) or guards.has_phone_number(text)
+                or guards.has_protected_digits(text)):
             return False
         if not guards.is_short_auto_learnable(keys, text):
             return False

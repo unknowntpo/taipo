@@ -33,6 +33,13 @@ public struct SegmentForcedDecodeRequest: Equatable, Sendable {
     let revision: Int
 }
 
+/// Spec 072: a commit-time decode that may only replace the last unconverted syllable.
+public struct DraftCompletionRequest: Equatable, Sendable {
+    public let keys: String
+    public let prefix: String
+    let revision: Int
+}
+
 /// Spec 062 SP12/SP13: which keys each shown character or English word owns. A least-cost
 /// alignment of the tokens' readings with the typed keys, so a slipped, missing or extra key does
 /// not need the rule engine to understand the sentence.

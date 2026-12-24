@@ -102,16 +102,22 @@ final class IOSExperimentTogglesTests: XCTestCase {
 
     // MARK: - EX3 Composing Return label
 
+    @MainActor
     func testEX3_composingReturnKeyReadsConfirm() throws {
-        XCTAssertEqual(ReturnKeyLabel.composingTitle, "確認")
+        for showsFieldAction in [false, true] {
+            let confirm = KeyboardModel.returnKeyPresentation(composing: true, fieldType: .send,
+                                                              showsFieldAction: showsFieldAction)
+            XCTAssertEqual(confirm.content, .symbol("checkmark", points: 17))
+            XCTAssertTrue(confirm.usesAccent)
+            XCTAssertEqual(confirm.accessibilityLabel, "確認")
+        }
         let iosDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         let url = iosDir.appendingPathComponent("Keyboard/KeyboardView.swift")
         guard FileManager.default.fileExists(atPath: url.path) else { throw XCTSkip("source not reachable") }
         let view = try String(contentsOf: url, encoding: .utf8)
-        XCTAssertFalse(view.contains("Text(\"送出\")"), "the composing Return key no longer says 送出")
-        // Spec 057: the Return title is chosen in `returnKeyTitle(composing:)` (retype 鑲回 > composing 確認 > trial).
-        let trial = try String(contentsOf: iosDir.appendingPathComponent("Keyboard/KeyboardModel+Trial.swift"), encoding: .utf8)
-        XCTAssertTrue(trial.contains("if composing { return ReturnKeyLabel.composingTitle }"))
-        XCTAssertTrue(view.contains("returnKeyTitle(composing:"))
+        XCTAssertFalse(view.contains("Text(\"送出\")"))
+        XCTAssertEqual(view.components(separatedBy: "ReturnActionKey(").count - 1, 3)
+        XCTAssertTrue(view.contains("returnKeyPresentation(composing: model.isComposing)"))
+        XCTAssertTrue(view.contains("returnKeyPresentation(composing: model.isEnglishComposing)"))
     }
 }

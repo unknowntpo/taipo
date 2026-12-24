@@ -52,6 +52,7 @@
     {"id": "pd23-preview-backspace-enter-restores-original", "keys": "ji3", "actions": ["pause", "left", "down", "down", "backspace", "enter"],
      "expectCommit": "我", "note": "Item #232 PD-23: Backspace discards the unconfirmed highlight; Enter on the empty retype slot restores the original"},
     {"id": "pd23-preview-backspace-enter-restores-sentence", "keys": "su3cl3", "actions": ["pause", "left", "down", "down", "backspace", "enter"],
-     "expectCommit": "你好", "note": "Item #232 PD-23: same on the last character of a two-character sentence"}
+     "expectCommit": "你好", "note": "Item #232 PD-23: same on the last character of a two-character sentence"},
+    {"id": "mark-keeps-the-text-before-it", "keys": "ji3ao20z83<", "expectCommit": "我沒辦法，", "note": "Spec 071 ST4: the split before a mark fell back to the rule engine's words and sent 我美法，"}
   ]
 }

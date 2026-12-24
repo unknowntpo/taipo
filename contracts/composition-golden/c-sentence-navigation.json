@@ -549,6 +549,467 @@
     "handled": false,
     "user_dict_entries": 0
    }
+  },
+  {
+   "id": "NAV-19",
+   "group": "sentence-navigation",
+   "description": "After 我 is replaced by 握, typing more changes none of the shown characters.",
+   "force": "Spec 036 Behavior 17 (the shown text stays after a pick)",
+   "mock_model": "keep-after-pick",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "2"
+    },
+    {
+     "expect": {
+      "preedit": "握沒辦法"
+     }
+    },
+    {
+     "type": "ji3"
+    },
+    {
+     "flush": true
+    }
+   ],
+   "expect": {
+    "preedit": "握沒辦法我",
+    "committed": []
+   }
+  },
+  {
+   "id": "NAV-20",
+   "group": "sentence-navigation",
+   "description": "After 辦 is confirmed with its own row (the text does not change), typing more keeps it.",
+   "force": "Spec 036 Behavior 17 (the shown text stays after a pick)",
+   "mock_model": "keep-after-pick",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "1"
+    },
+    {
+     "expect": {
+      "preedit": "我沒辦法"
+     }
+    },
+    {
+     "type": "ji3"
+    },
+    {
+     "flush": true
+    }
+   ],
+   "expect": {
+    "preedit": "我沒辦法我",
+    "committed": []
+   }
+  },
+  {
+   "id": "NAV-21",
+   "group": "sentence-navigation",
+   "description": "After an edit, deleting every key of the last character removes only that character.",
+   "force": "Spec 036 Behavior 17 (the shown text stays after a pick)",
+   "mock_model": "keep-after-pick",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "2"
+    },
+    {
+     "key": "Right"
+    },
+    {
+     "key": "Right"
+    },
+    {
+     "key": "Right"
+    },
+    {
+     "key": "Right"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "flush": true
+    }
+   ],
+   "expect": {
+    "preedit": "握沒辦",
+    "committed": []
+   }
+  },
+  {
+   "id": "NAV-22",
+   "group": "sentence-navigation",
+   "description": "After an edit, a comma and more typing keep the sentence before the comma.",
+   "force": "Spec 036 Behavior 17 (the shown text stays after a pick)",
+   "mock_model": "keep-after-pick",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "2"
+    },
+    {
+     "type": "<ji3"
+    },
+    {
+     "flush": true
+    }
+   ],
+   "expect": {
+    "preedit": "握沒辦法，我",
+    "committed": []
+   }
+  },
+  {
+   "id": "NAV-24",
+   "group": "sentence-navigation",
+   "description": "A confirmed character whose text did not change is kept but never learned.",
+   "force": "Spec 036 Behavior 17 (the shown text stays after a pick)",
+   "control": "negative",
+   "mock_model": "keep-after-pick",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "1"
+    },
+    {
+     "type": "ji3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "expect": {
+    "preedit": "",
+    "committed": [
+     "我沒辦法我"
+    ],
+    "user_dict_entries": 0
+   }
+  },
+  {
+   "id": "NAV-25",
+   "group": "sentence-navigation",
+   "description": "Moving the cursor is not a pick: typing on lets the new whole-sentence reply change a shown character.",
+   "force": "Spec 036 Behavior 17 (the shown text stays after a pick)",
+   "control": "positive",
+   "mock_model": "keep-after-pick",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Right"
+    },
+    {
+     "type": "cl3"
+    },
+    {
+     "flush": true
+    }
+   ],
+   "expect": {
+    "preedit": "我沒但法好",
+    "committed": []
+   }
+  },
+  {
+   "id": "NAV-26",
+   "group": "sentence-navigation",
+   "description": "Without a pick, a comma and more typing keep the sentence before the comma.",
+   "force": "Spec 036 Behavior 17 (the shown text stays after a mark)",
+   "mock_model": "keep-after-pick",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "type": "<ji3"
+    },
+    {
+     "flush": true
+    }
+   ],
+   "expect": {
+    "preedit": "我沒辦法，我",
+    "committed": []
+   }
+  },
+  {
+   "id": "NAV-27",
+   "group": "sentence-navigation",
+   "description": "A comma that is typed and deleted brings the candidates back at once and teaches nothing.",
+   "force": "Spec 036 Behavior 17 (the shown text stays after a mark)",
+   "control": "negative",
+   "mock_model": "keep-after-pick",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "type": "<"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "flush": true
+    },
+    {
+     "expect": {
+      "preedit": "我沒辦法",
+      "candidates_contain": [
+       "我沒辦法",
+       "我沒但法"
+      ],
+      "committed": []
+     }
+    },
+    {
+     "type": "ji3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "expect": {
+      "preedit": "我沒辦法我"
+     }
+    },
+    {
+     "key": "Enter"
+    }
+   ],
+   "expect": {
+    "preedit": "",
+    "committed": [
+     "我沒辦法我"
+    ],
+    "user_dict_rows": []
+   }
+  },
+  {
+   "id": "NAV-28",
+   "group": "sentence-navigation",
+   "description": "A change before a comma, more typing, then a second change before the comma: both changes stay while typing goes on.",
+   "force": "Spec 036 Behavior 17 (the shown text stays after a mark)",
+   "mock_model": "keep-after-pick",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "2"
+    },
+    {
+     "type": "<ji3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Left"
+    },
+    {
+     "key": "Down"
+    },
+    {
+     "key": "2"
+    },
+    {
+     "expect": {
+      "preedit": "握沒但法，我"
+     }
+    },
+    {
+     "type": "cl3"
+    },
+    {
+     "flush": true
+    }
+   ],
+   "expect": {
+    "preedit": "握沒但法，我好",
+    "committed": [],
+    "user_dict_rows": []
+   }
+  },
+  {
+   "id": "NAV-29",
+   "group": "sentence-navigation",
+   "description": "Deleting a comma that was just typed brings back the sentence and its whole-sentence candidates.",
+   "force": "Spec 036 Behavior 17 (deleting a mark is an undo)",
+   "mock_model": "keep-after-pick",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "type": "<"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "flush": true
+    },
+    {
+     "expect": {
+      "preedit": "我沒辦法"
+     }
+    },
+    {
+     "key": "Down"
+    }
+   ],
+   "expect": {
+    "preedit": "我沒辦法",
+    "candidates_contain": [
+     "我沒辦法",
+     "我沒但法"
+    ],
+    "committed": []
+   }
   }
  ]
 }

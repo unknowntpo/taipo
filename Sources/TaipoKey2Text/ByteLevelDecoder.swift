@@ -62,6 +62,24 @@ public struct ByteLevelDecoder: Sendable {
         return String(decoding: bytes, as: UTF8.self)
     }
 
+    /// Merge step scores across UTF-8 pieces and retain them through whitespace-only output repairs.
+    func characterMargins(for ids: [Int], margins: [Float], raw: String, shown: String) -> [Float] {
+        guard !margins.isEmpty, ids.count == margins.count, !raw.contains("\u{FFFD}"),
+              raw.filter({ !$0.isWhitespace }) == shown.filter({ !$0.isWhitespace }) else { return [] }
+
+        var bytes: [Float] = []
+        for (id, margin) in zip(ids, margins) where bytesByID.indices.contains(id) {
+            if let piece = bytesByID[id] { bytes.append(contentsOf: repeatElement(margin, count: piece.count)) }
+        }
+        var offset = 0
+        return raw.compactMap { character in
+            let end = offset + String(character).utf8.count
+            defer { offset = end }
+            guard !character.isWhitespace else { return nil }
+            return bytes[offset..<end].min()
+        }
+    }
+
     /// GPT-2 `bytes_to_unicode`, inverted: printable bytes map to themselves, the other 68 bytes
     /// map to U+0100 and up.
     static let unicodeToByte: [Unicode.Scalar: UInt8] = {

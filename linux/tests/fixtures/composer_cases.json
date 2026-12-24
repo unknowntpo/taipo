@@ -3,6 +3,7 @@
  "doc": "Composer contract shared by the Python composer, the Rust core (C ABI), the IBus and Fcitx5 adapters. Steps run against a fake model: `table` answers Beam=4 requests, `sync` answers the 200 ms Greedy fallback; ['flush'] fires pending timers (150 ms pause, voice hold). A case with \"impls\" runs only on those implementations: the review / selection mode (focus, retype, Vim keys, -/= paging) is native only (\"rust\"), and the Python fallback engine keeps Left/Right paging (\"python\").",
  "env": {
   "table": {
+   "ji3ji3": ["我我", "我2345678"],
    "ji3ao6204z83": ["我沒辦法"],
    "ji3ao6204z83ji3": ["我沒辦法我"],
    "su3cl3": [
@@ -141,7 +142,7 @@
    "03-4184184184184": "錯",
    "up and running": "up and running"
   },
-  "lexicon": "ao6\t沒\t900\nao6\t梅\t50\n204\t辦\t900\nz83\t法\t900\nji3\t我\t900\nji3\t握\t50\nji3\t婐\t0\nji3\t捰\t1\nji3cl3\t我好\t3\nji \t窩\t72\nsu3\t你\t900\nsu3\t妳\t300\nsu3\t擬\t100\nsu3\t尼\t10\ncl3\t好\t900\ncl3\t郝\t10\nm/4\t用\t500\n5j; \t裝\t500\nwl4\t套\t500\nru04\t件\t500\nrup \t今\t900\nwu0 \t天\t900\nfu4\t氣\t900\ncp3\t很\t900\nup \t因\t100\nmp3\t允\t100\nai \t愛\t100\nmp4\t運\t100\n03\t俺\t100\n04\t案\t100\n06\t摁\t100\nfm4\t去\t900\n"
+  "lexicon": "ao6\t沒\t900\nao6\t梅\t50\n204\t辦\t900\nz83\t法\t900\nji3\t我\t900\nji3\t握\t50\nji3\t婐\t0\nji3\t捰\t1\nji3cl3\t我好\t3\nji \t窩\t72\nsu3\t你\t900\nsu3\t妳\t300\nsu3\t擬\t100\nsu3\t尼\t10\ncl3\t好\t900\ncl3\t郝\t10\nm/4\t用\t500\n5j; \t裝\t500\nwl4\t套\t500\nru04\t件\t500\nrup \t今\t900\nwu0 \t天\t900\nfu4\t氣\t900\ncp3\t很\t900\nup \t因\t100\nmp3\t允\t100\nai \t愛\t100\nmp4\t運\t100\n03\t俺\t100\n04\t案\t100\n06\t摁\t100\nfm4\t去\t900\nu4\t一\t900\n"
  },
  "cases": [
   {
@@ -7133,6 +7134,353 @@
        "https://example.com/pull/18374"
       ],
       "model_calls": []
+     }
+    ]
+   ]
+  },
+  {
+   "name": "manual_pick_rollover_mobile",
+   "steps": [
+    [
+     "set",
+     "learning",
+     true
+    ],
+    [
+     "type",
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa091"
+    ],
+    [
+     "expect",
+     {
+      "keys": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa091",
+      "commits": []
+     }
+    ],
+    [
+     "type",
+     "2"
+    ],
+    [
+     "expect",
+     {
+      "keys": "0912",
+      "commits": [
+       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     }
+    ],
+    [
+     "type",
+     "345678u4"
+    ],
+    [
+     "key",
+     "Down"
+    ],
+    [
+     "expect",
+     {
+      "items": [
+       "0912345678一",
+       "0912345678u4"
+      ]
+     }
+    ],
+    [
+     "key",
+     "2",
+     "2"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+       "0912345678u4"
+      ],
+      "dict_entries": [],
+      "dict_exists": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "manual_pick_rollover_taipei",
+   "steps": [
+    [
+     "set",
+     "learning",
+     true
+    ],
+    [
+     "type",
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa02-"
+    ],
+    [
+     "expect",
+     {
+      "keys": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa02-",
+      "commits": []
+     }
+    ],
+    [
+     "type",
+     "2"
+    ],
+    [
+     "expect",
+     {
+      "keys": "02-2",
+      "commits": [
+       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     }
+    ],
+    [
+     "type",
+     "345-6789u4"
+    ],
+    [
+     "key",
+     "Down"
+    ],
+    [
+     "expect",
+     {
+      "items": [
+       "02-2345-6789一",
+       "02-2345-6789u4"
+      ]
+     }
+    ],
+    [
+     "key",
+     "2",
+     "2"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+       "02-2345-6789u4"
+      ],
+      "dict_entries": [],
+      "dict_exists": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "manual_pick_rollover_regional",
+   "steps": [
+    [
+     "set",
+     "learning",
+     true
+    ],
+    [
+     "type",
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa03-"
+    ],
+    [
+     "expect",
+     {
+      "keys": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa03-",
+      "commits": []
+     }
+    ],
+    [
+     "type",
+     "4"
+    ],
+    [
+     "expect",
+     {
+      "keys": "03-4",
+      "commits": [
+       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+     }
+    ],
+    [
+     "type",
+     "184841u4"
+    ],
+    [
+     "key",
+     "Down"
+    ],
+    [
+     "expect",
+     {
+      "items": [
+       "03-4184841一",
+       "03-4184841u4"
+      ]
+     }
+    ],
+    [
+     "key",
+     "2",
+     "2"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+       "03-4184841u4"
+      ],
+      "dict_entries": [],
+      "dict_exists": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "manual_pick_mixed_mobile_keys",
+   "steps": [
+    [
+     "set",
+     "learning",
+     true
+    ],
+    [
+     "type",
+     "tel0912345678"
+    ],
+    [
+     "key",
+     "Down"
+    ],
+    [
+     "key",
+     "2",
+     "2"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "妳好"
+      ],
+      "dict_entries": [],
+      "dict_exists": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "manual_pick_mixed_regional_keys",
+   "steps": [
+    [
+     "set",
+     "learning",
+     true
+    ],
+    [
+     "type",
+     "03-4184841cl3"
+    ],
+    [
+     "key",
+     "Down"
+    ],
+    [
+     "key",
+     "2",
+     "2"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "妳好"
+      ],
+      "dict_entries": [],
+      "dict_exists": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "manual_pick_protected_digits_in_text",
+   "steps": [
+    [
+     "set",
+     "learning",
+     true
+    ],
+    [
+     "type",
+     "ji3ji3"
+    ],
+    [
+     "key",
+     "Down"
+    ],
+    [
+     "key",
+     "2",
+     "2"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "我2345678"
+      ],
+      "dict_entries": [],
+      "dict_exists": false
+     }
+    ]
+   ]
+  },
+  {
+   "name": "manual_pick_digit_zhuyin",
+   "steps": [
+    [
+     "set",
+     "learning",
+     true
+    ],
+    [
+     "type",
+     "184184"
+    ],
+    [
+     "key",
+     "Down"
+    ],
+    [
+     "expect",
+     {
+      "items_prefix": [
+       "爸爸",
+       "八八"
+      ]
+     }
+    ],
+    [
+     "key",
+     "2",
+     "2"
+    ],
+    [
+     "expect",
+     {
+      "commits": [
+       "八八"
+      ],
+      "dict_entries": [
+       [
+        "184184",
+        "八八"
+       ]
+      ],
+      "dict_exists": true
      }
     ]
    ]

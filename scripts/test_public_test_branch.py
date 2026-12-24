@@ -12,6 +12,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, "public-test-branch.sh")
 SYNC = os.path.join(HERE, "public-sync.sh")
+RULES = os.path.join(HERE, "public_rules.py")
 BRANCH = "refs/heads/ci/ios-test"
 NOREPLY = "10594519+unknowntpo@users.noreply.github.com"
 SENTENCE = "企鵝在圖書館借了三本沒有封面的食譜"
@@ -34,6 +35,54 @@ AGENTS.md
 IDENT = "-c user.name=Somebody -c user.email=somebody@example.org"  # for git inside a hook
 PLANS = "# PRV-02 made-up plans\nplans/\n"
 PUBLIC_PLANS = "# PUB-02 made-up plans\n!plans/\n"
+PROMPT = "Categories: conversation personal-data secret training plan private-text\n"
+DECOYS = "# made up\nconversation\tDECOY one {d}\nsecret\tDECOY two {x}\ntraining\tDECOY three\nplan\tDECOY four\n"
+# A fake `agy`: it reports each entry with DECOY or SUSPICIOUS in it. FAKE_AGENT changes what it does, FAKE_LOG keeps its prompts.
+AGENT = r"""#!%s -I
+import json, os, re, sys, time
+prompt, mode, log = sys.stdin.read(), os.environ.get("FAKE_AGENT", ""), os.environ.get("FAKE_LOG")
+tries = 1
+if log:
+    with open(log, "a", encoding="utf-8") as f:
+        with open(".agents/agents/leak-reader.md", encoding="utf-8") as agent:
+            f.write(json.dumps([sys.argv[1:], prompt, os.listdir("."), agent.read()]) + "\n")
+    with open(log, encoding="utf-8") as f:
+        tries = len(f.readlines())
+entries = re.findall(r"^\[(\d+)\] (.*)$", prompt, re.M)
+found = [{"entry": int(n), "category": "conversation", **({"reason": "it says " + t} if mode == "reason" else {})}
+         for n, t in entries if "DECOY" in t or "SUSPICIOUS" in t]
+if mode == "miss" or mode == "miss-once" and tries == 1:
+    found = [f for f in found if f["entry"] != max(f["entry"] for f in found)]
+answer = {"code": entries[-1][1].split()[-1], "findings": found}
+if mode == "no-end":
+    answer["code"] = "00000000"
+if mode == "range":
+    found.append({"entry": 10 ** 6, "category": "secret"})
+if mode == "category":
+    found[0]["category"] = "other"
+if mode == "extra-key":
+    answer["note"] = "x"
+if mode == "twice":
+    found.append(dict(found[0], category="secret"))
+text = json.dumps(answer)
+if mode == "fence":
+    text = "```json\n" + text + "\n```"
+if mode == "bare-fence":
+    text = "```\n" + text + "\n```"
+if mode == "prose":
+    text = "Here is the result: " + text
+if mode == "cut":
+    text = text[:-5]
+if mode == "slow":
+    time.sleep(60)
+if mode == "crash":
+    sys.exit(1)
+if mode == "garbage":
+    print("not json")
+else:
+    print(json.dumps({"status": "ERROR" if mode == "quota" else "SUCCESS", "response": text}))
+sys.exit(1 if mode == "quota" else 0)
+""" % sys.executable
 ENV = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "PUBLIC_", "GITHUB_")) and k != "TAIPO_PYTHON"}
 ENV.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
 for role in ("AUTHOR", "COMMITTER"):
@@ -61,8 +110,10 @@ class Case(unittest.TestCase):
         git(self.priv, "remote", "add", "origin", self.origin)
         files = {".public-exclude": EXCLUDES, "private/asr-eval/sentences.tsv": f"f1\t{SENTENCE}\n",
                  "private/leak-patterns.txt": IDENTITY,  # no final newline on purpose
-                 "private/leak-phrases.txt": PHRASE + "\n", "README.md": "hello\n"}
-        for name in ("public-sync.sh", "public_leak_gate.py", "workflow_policy.py", "public_rules.py", "public_list.py", "public-test-branch.sh"):
+                 "private/leak-phrases.txt": PHRASE + "\n", "README.md": "hello\n",
+                 "private/public-scan/prompt.md": PROMPT, "private/public-scan/decoys.tsv": DECOYS}
+        for name in ("public-sync.sh", "public_leak_gate.py", "workflow_policy.py", "public_rules.py", "public_list.py", "public_scan.py",
+                     "public-test-branch.sh"):
             with open(os.path.join(HERE, name), encoding="utf-8") as f:
                 files["scripts/" + name] = f.read()
         self.commit(self.priv, files, f"Port the public release\n\nPorted-From: unknowntpo/taipo@{p0}")
@@ -72,6 +123,10 @@ class Case(unittest.TestCase):
         self.approvals = os.path.join(self.dir, "approvals")
         git(self.dir, "init", "-q", "-b", "public-approvals", self.approvals)
         git(self.approvals, "remote", "add", "origin", self.origin)
+        self.agent = os.path.join(self.dir, "agy")
+        with open(self.agent, "w", encoding="utf-8") as f:
+            f.write(AGENT)
+        os.chmod(self.agent, 0o755)
 
     def record(self, source="feature", text=None, **fields):
         """Puts an approval record of a source commit on the fixture branch public-approvals."""
@@ -80,9 +135,16 @@ class Case(unittest.TestCase):
         record = {"commit": sha, "item": "7", "approved_by": "somebody", "approved_on": "2026-12-19",
                   "reason": "made up", **fields}
         record = {k: v for k, v in record.items() if v is not None}
+        self.pull_approvals()
         self.commit(self.approvals, {f"test-branch/{sha}.json": json.dumps(record) if text is None else text})
         git(self.approvals, "push", "-q", "origin", "public-approvals")
         return sha
+
+    def pull_approvals(self):
+        """The leak check adds its records to the same branch."""
+        if git(self.origin, "for-each-ref", "refs/heads/public-approvals"):
+            git(self.approvals, "fetch", "-q", "origin", "public-approvals")
+            git(self.approvals, "reset", "-q", "--hard", "FETCH_HEAD")
 
     def commit(self, repo, files, message="change"):
         for path, text in files.items():
@@ -99,7 +161,8 @@ class Case(unittest.TestCase):
     def bash(self, *args, test_mode=True, **env):
         e = dict(ENV, **env)
         if test_mode:
-            e.update(PUBLIC_SYNC_TEST_MODE="1", TAIPO_PYTHON=sys.executable)
+            e.update(PUBLIC_SYNC_TEST_MODE="1", TAIPO_PYTHON=env.get("TAIPO_PYTHON", sys.executable))
+            e.setdefault("PUBLIC_SCAN_AGENT", self.agent if hasattr(self, "agent") else "")
         r = subprocess.run(["bash", *args], env=e, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                            universal_newlines=True)
         return r
@@ -155,7 +218,7 @@ class TargetTests(Case):
     def test_G44_only_the_test_branch_is_a_target(self):
         self.commit(self.priv, {"new.txt": "new\n"})
         before = self.refs()
-        for target in ("main", "refs/heads/main", "feature", "refs/heads/ci/ios-test", "ci/ios-test2", "refs/tags/v1",
+        for target in ("refs/heads/main", "feature", "refs/heads/ci/ios-test", "ci/ios-test2", "refs/tags/v1",
                        "ci/ios-test:main", ""):
             with self.subTest(target=target):
                 self.refused(self.push("--branch", target), before, "the only target is the branch ci/ios-test")
@@ -312,6 +375,25 @@ class PushTests(Case):
         self.assertNotEqual(r.returncode, 0, r.stdout)
         self.assertIn("push rejected", r.stdout)
         self.assertEqual(git(self.pub, "rev-parse", BRANCH), main)
+
+    def test_G66_private_main_ahead_requires_approval_for_the_whole_diff(self):
+        original = git(self.pub, "rev-parse", "main")
+        git(self.priv, "switch", "-q", "main")
+        self.commit(self.priv, {"README.md": "pending readme\n"})
+        self.commit(self.priv, {"new.txt": "pending new file\n"})
+        git(self.priv, "push", "-q", "origin", "main")
+        preview = self.push("--dry-run", source="main", approve=False)
+        self.assertEqual(preview.returncode, 0, preview.stdout)
+        self.assertIn("M\tREADME.md", preview.stdout)
+        self.assertIn("A\tnew.txt", preview.stdout)
+        self.assertIn("a push would be refused", preview.stdout)
+        refused = self.push(source="main", approve=False)
+        self.assertNotEqual(refused.returncode, 0, refused.stdout)
+        approved = self.push(source="main")
+        self.assertEqual(approved.returncode, 0, approved.stdout)
+        self.assertEqual(git(self.pub, "rev-parse", f"{BRANCH}^"), original)
+        self.assertEqual(git(self.pub, "rev-parse", "main"), original)
+        self.assertEqual(git(self.pub, "diff", "--name-only", "main", BRANCH), "README.md\nnew.txt")
 
 
 class SyncTests(Case):
@@ -665,7 +747,7 @@ class DeleteTests(GhCase):
                 self.assertIn(f"CI result: {result} https://github.com/unknowntpo/taipo/actions/runs/4711", r.stdout)
                 self.assertIn("deleted: ci/ios-test", r.stdout)
                 self.assertEqual(self.refs(), "refs/heads/main " + main)
-        self.assertEqual(len(git(self.origin, "ls-tree", "-r", "--name-only", "public-approvals").split()), 4)  # they stay
+        self.assertEqual(len(git(self.origin, "ls-tree", "-r", "--name-only", "public-approvals", "test-branch/").split()), 4)  # they stay
 
     def test_G63_the_branch_stays_while_ci_runs(self):
         r = self.start(state="git -C '{pub}' rev-parse -q --verify ci/ios-test >/dev/null && echo x >> '{dir}/polls'; "
@@ -849,7 +931,7 @@ class ApprovalTests(Case):
         sha = self.record()
         for change in (f"git rm -q test-branch/{sha}.json", "touch more && git add more"):
             with self.subTest(change=change):
-                move = f"cd '{self.approvals}' && {change} && git {IDENT} commit -qm later && git push -q origin public-approvals"
+                move = f"cd '{self.approvals}' && git fetch -q origin public-approvals && git reset -q --hard FETCH_HEAD && {change} && git {IDENT} commit -qm later && git push -q origin public-approvals"
                 r = self.push(approve=False, PUBLIC_TEST_BRANCH_HOOK=self.at("push", move))
                 self.refused(r, self.before, "public-approvals moved during the check, or cannot be read")
                 git(self.approvals, "reset", "-q", "--hard", "HEAD^")
@@ -908,6 +990,339 @@ class ApprovalTests(Case):
     def test_G62_no_option_skips_the_record(self):
         for option in ("--force", "--no-approval", "--skip-approval", "--yes"):
             self.refused(self.push(option, approve=False), self.before, "unknown option")
+
+
+class MainTests(Case):
+    """G90: the one-time exception (Behavior 24). --branch main pushes the head of private main to public main from this Mac."""
+
+    def setUp(self):
+        super().setUp()
+        git(self.priv, "switch", "-q", "main")
+        self.commit(self.priv, {"new.txt": "new\n", "private/plan.md": "a plan that nobody should see yet\n"})
+        git(self.priv, "push", "-q", "origin", "main")
+        self.sha, self.before = git(self.priv, "rev-parse", "main"), self.refs()
+
+    def approve(self, number=1, folder="public-main", **fields):
+        self.pull_approvals()
+        record = {"commit": self.sha, "item": "7", "approved_by": "somebody", "approved_on": "2026-12-23", "reason": "made up",
+                  "public_parent": git(self.pub, "rev-parse", "main"), "public_tree": self.public_tree(), **fields}
+        self.commit(self.approvals, {f"{folder}/{self.sha}-{number}.json": json.dumps(record)})
+        git(self.approvals, "push", "-q", "origin", "public-approvals")
+
+    def public_tree(self):
+        files = subprocess.run([sys.executable, "-I", RULES, "public-files", "--repo", self.priv, "--tree", self.sha, "--rules",
+                                os.path.join(self.priv, ".public-exclude")], env=ENV, check=True, stdout=subprocess.PIPE).stdout
+        index = {**ENV, "GIT_INDEX_FILE": os.path.join(tempfile.mkdtemp(dir=self.dir), "index")}
+        subprocess.run(["git", "-C", self.priv, "update-index", "-z", "--index-info"], env=index, input=files, check=True)
+        return subprocess.run(["git", "-C", self.priv, "write-tree"], env=index, check=True, stdout=subprocess.PIPE, universal_newlines=True).stdout.strip()
+
+    def wrapped(self, program, arms, before=""):
+        """A program that does its work, then runs `arms` of a shell `case` on its arguments, for example to report a failure."""
+        path = os.path.join(tempfile.mkdtemp(dir=self.dir), os.path.basename(program))
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(f"#!/bin/sh\n{before}\n'{shutil.which(program)}' \"$@\" || exit\ncase \"$*\" in {arms}\nesac\n")
+        os.chmod(path, 0o755)
+        return path
+
+    def with_git(self, arms, before=""):
+        return os.path.dirname(self.wrapped("git", arms, before)) + os.pathsep + ENV["PATH"]
+
+    def release(self, *extra, source=None, **env):
+        return self.bash(SCRIPT, "--repo", self.priv, "--public", self.pub, "--branch", "main", "--source", source or self.sha, *extra, **env)
+
+    def later(self, change):
+        """A command that adds a commit to public-approvals."""
+        return (f"cd '{self.approvals}' && git fetch -q origin public-approvals && git reset -q --hard FETCH_HEAD && {change}"
+                f" && git {IDENT} commit -qm later && git push -q origin public-approvals")
+
+    def used(self):
+        return "public-main-used/" in git(self.origin, "ls-tree", "-r", "--name-only", "public-approvals")
+
+    def test_G90_an_approved_head_of_private_main_is_pushed_once(self):
+        old = git(self.pub, "rev-parse", "main")
+        self.approve()
+        r = self.release()
+        self.assertEqual(r.returncode, 0, r.stdout)
+        new = git(self.pub, "rev-parse", "main")
+        self.assertEqual(self.refs(), "refs/heads/main " + new)  # no other branch and no tag
+        self.assertEqual(git(self.pub, "rev-list", "--parents", "-1", "main"), f"{new} {old}")
+        self.assertEqual(git(self.pub, "log", "-1", "--format=%an %ae %cn %ce%n%B", "main"),
+                         f"Eric Chang {NOREPLY} Eric Chang {NOREPLY}\nSync from private main\n\nSynced-From: {self.sha}")
+        self.assertNotIn("private/", git(self.pub, "ls-tree", "-r", "--name-only", "main"))
+        audit = subprocess.run([sys.executable, "-I", RULES, "audit", "--repo", self.priv, "--private", self.origin,
+                                "--public", self.pub], env={**ENV, "PUBLIC_SYNC_TEST_MODE": "1"}, stdout=subprocess.PIPE, universal_newlines=True).stdout
+        self.assertEqual([line for line in audit.splitlines() if "FAIL" in line or line.startswith("  ")], [
+            "PB8 FAIL (1)", "  cannot read: git cat-file failed (exit 128)",  # the fixture has none of the files that PB8 reads
+            "PB12 FAIL (2)", *(f"  {c} on main: there is no leak check record" for c in git(self.pub, "rev-list", old).split())])  # made by setUp
+        self.refused(self.release(), self.refs(), "the approval was used already")  # also when nothing is left to push
+        self.assertEqual(self.sync().returncode, 0)  # the normal sync goes on from here
+
+    def test_G90_only_the_head_of_private_main_is_a_source(self):
+        old, self.sha = self.sha, git(self.priv, "commit-tree", "main^{tree}", "-p", "main", "-m", "not on private main")
+        git(self.priv, "update-ref", "refs/heads/main", self.sha)  # the local branch is ahead
+        git(self.priv, "push", "-q", "origin", self.sha + ":refs/heads/work")
+        self.approve()
+        self.refused(self.release(), self.before, "the source is not the head of private main")
+        git(self.priv, "push", "-q", "origin", "main")  # now the old head is behind
+        self.sha = old
+        self.approve()
+        self.refused(self.release("--dry-run"), self.before, "the source is not the head of private main")
+        self.assertFalse(self.used())
+
+    def test_G90_only_an_approval_for_public_main_counts(self):
+        self.record("main")  # an approval for the test branch
+        r = self.release()
+        self.refused(r, self.before, "no valid approval record")
+        self.assertIn("no approval record for public main", r.stdout)
+        self.approve(commit="1" * 40)
+        self.assertIn("is for another commit", self.release().stdout)
+        self.approve(number=2, reason=" ")
+        self.assertIn("reason of the approval record is missing or blank", self.release().stdout)
+        self.approve(number=2)
+        self.assertIn("was changed or deleted later", self.release().stdout)
+        self.assertEqual(self.refs(), self.before)
+
+    def test_G90_an_approval_for_public_main_does_not_open_the_test_branch(self):
+        self.approve()
+        self.refused(self.push(source="main", approve=False), self.before, "no approval record")
+
+    def test_G90_a_failed_run_uses_the_approval_up(self):
+        self.approve()
+        r = self.release(FAKE_AGENT="miss")
+        self.refused(r, self.before, "the leak check did not pass; nothing pushed. The approval is used up")
+        self.refused(self.release(), self.before, "the approval was used already")
+        self.approve(number=2)
+        r = self.release()
+        self.assertEqual(r.returncode, 0, r.stdout)
+
+    def test_G90_a_removed_mark_does_not_renew_the_approval(self):
+        self.approve()
+        self.release(FAKE_AGENT="miss")
+        subprocess.run(["sh", "-c", self.later("git rm -qr public-main-used")], env=ENV, check=True)
+        self.refused(self.release(), self.before, "was changed or deleted later")
+
+    def test_G90_of_two_runs_with_one_approval_only_one_goes_on(self):
+        self.approve()
+        other = self.later(f"mkdir -p public-main-used && : > public-main-used/{self.sha}-1.json && git add -A")  # empty: it still counts
+        self.refused(self.release(PUBLIC_TEST_BRANCH_HOOK=self.at("resolved", other)), self.before, "cannot mark the approval as used")
+        self.refused(self.release(), self.before, "the approval was used already")
+
+    def test_G90_a_dry_run_and_a_check_push_nothing_and_use_nothing(self):
+        r = self.release("--dry-run")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("a push would be refused: cannot read the branch public-approvals", r.stdout)
+        self.approve()
+        for option in ("--check", "--dry-run"):
+            r = self.release(option)
+            self.assertEqual((r.returncode, self.refs()), (0, self.before), r.stdout)
+            self.assertIn("A\tnew.txt", r.stdout)
+            self.assertNotIn("would be refused", r.stdout)
+        self.assertNotIn("would start the leak check", r.stdout)  # the record of --check counts
+        self.assertFalse(self.used())
+        self.assertEqual(self.release(PUBLIC_SCAN_AGENT="/nonexistent").returncode, 0)
+
+    def test_G90_forbidden_content_stops(self):
+        self.commit(self.priv, {"notes.md": PHRASE + "\n"})
+        git(self.priv, "push", "-q", "origin", "main")
+        self.sha = git(self.priv, "rev-parse", "main")
+        self.approve()
+        r = self.release()
+        self.refused(r, self.before, "the public content check failed")
+        self.assertNotIn(PHRASE, r.stdout)
+
+    def test_G90_a_change_before_the_push_stops_it(self):
+        moved = git(self.pub, "commit-tree", "main^{tree}", "-p", "main", "-m", "later")
+        for number, (move, message) in enumerate((
+                (f"git -C '{self.priv}' push -q origin {git(self.priv, 'commit-tree', 'main^{tree}', '-p', 'main', '-m', 'x')}:main", "private main moved"),
+                (self.later("touch more && git add more"), "public-approvals moved"),
+                (f"git -C '{self.origin}' update-ref -d refs/heads/public-approvals", "public-approvals moved during the check, or cannot be read"),
+                (f"git -C '{self.pub}' update-ref refs/heads/main {moved}", "public main moved")), 1):
+            with self.subTest(message=message):
+                git(self.priv, "push", "-q", "-f", "origin", self.sha + ":main")
+                self.approve(number)
+                r = self.release(PUBLIC_TEST_BRANCH_HOOK=self.at("push", move))
+                self.refused(r, "refs/heads/main " + moved if message == "public main moved" else self.before, message)
+
+    def test_G90_the_push_is_a_fast_forward(self):
+        """Public main moves after the last look at it: git itself has to refuse."""
+        self.patch("scripts/public-test-branch.sh", ('unmoved qgit main "$public_main" "public main"\n', "hook late\n"))
+        self.approve()
+        moved = git(self.pub, "commit-tree", "main^{tree}", "-p", "main", "-m", "later")
+        r = self.bash(os.path.join(self.priv, "scripts/public-test-branch.sh"), "--repo", self.priv, "--public", self.pub, "--branch", "main",
+                      "--source", self.sha, PUBLIC_TEST_BRANCH_HOOK=self.at("late", f"git -C '{self.pub}' update-ref refs/heads/main {moved}"))
+        self.refused(r, "refs/heads/main " + moved, "push rejected")
+
+    def patch(self, path, *changes):
+        self.patch_main(path, *changes)
+        git(self.priv, "switch", "-q", "main")
+        self.sha = git(self.priv, "rev-parse", "main")
+
+    def test_G90_a_sync_script_that_goes_wrong_stops(self):
+        would = '  echo "dry run: would push $commit onto $public_head"\n'
+        with open(SYNC, encoding="utf-8") as f:
+            sync = f.read()
+        for what, tree, args in (("no source", "$new_tree", '-p "$public_head" -m x'), ("no parent", "$new_tree", '-F "$msg"'),
+                                 ("another tree was scanned", "$private_sha^{tree}", '-p "$public_head" -F "$msg"'),
+                                 ("an older source", "$new_tree", '-p "$public_head" -m "Sync from private main" -m "Synced-From: $(pgit rev-parse "$private_sha^")"'),
+                                 ("more text than was scanned", "$new_tree", '-p "$public_head" -m "Sync from private main" -m "a private title" -m "Synced-From: $private_sha"'),
+                                 ("a name that can move", "$new_tree", '-p "$public_head" -F "$msg"')):
+            with self.subTest(what=what):
+                text = sync.replace(would, would + (
+                    '  commit="$(git -C "$pub" -c user.name="$NOREPLY_NAME" -c user.email="$NOREPLY_EMAIL" commit-tree '
+                    f'"$new_tree" {args})"\n'
+                    + ('  git -C "$pub" update-ref refs/heads/x "$commit"; commit=refs/heads/x\n' if what.startswith("a name") else "") +
+                    f'  printf "tree %s\\ncommit %s\\n" "$(pgit rev-parse "{tree}")" "$commit" > "$verified"\n'))
+                self.commit(self.priv, {"scripts/public-sync.sh": text, "tick": what})
+                self.commit(self.priv, {"private/tick": what})  # the commit before has the same public files
+                git(self.priv, "push", "-q", "origin", "main")
+                self.sha = git(self.priv, "rev-parse", "main")
+                self.approve()
+                self.refused(self.release(), self.before, "the commit to push does not pass the last check" if what.startswith(("more", "a name"))
+                             else "is not a sync commit of the source on public main")
+
+    def test_G90_other_options_and_another_copy_of_the_script_are_refused(self):
+        self.approve()
+        self.refused(self.release("--run", PUBLIC_TEST_BRANCH_GH="true"), self.before, "--branch main stands without --run and --delete")
+        r = self.bash(SCRIPT, "--public", self.pub, "--branch", "main", "--delete", "1" * 40, PUBLIC_TEST_BRANCH_GH="true")
+        self.refused(r, self.before, "--branch main stands without --run and --delete")
+        self.patch("scripts/public-test-branch.sh", ("set -euo pipefail\n", "set -euo pipefail\n# newer\n"))
+        self.approve()
+        self.refused(self.release(), self.before, "is not the one on private main")
+
+    def test_G90_records_go_to_the_private_repo_only(self):
+        """The fetch address of origin is right, but it pushes somewhere else, or to a second repo too."""
+        self.approve()
+        other = self.other()
+        before = git(self.origin, "rev-parse", "public-approvals"), self.refs(other)
+        git(self.priv, "remote", "set-url", "--push", "origin", other)
+        for urls in ("another repo", "two repos"):
+            for option, message in (((), "cannot mark the approval as used"), (("--check",), "the leak check did not pass")):
+                with self.subTest(urls=urls, option=option):
+                    self.refused(self.release(*option), self.before, message)
+                    self.assertEqual((git(self.origin, "rev-parse", "public-approvals"), self.refs(other)), before)
+            git(self.priv, "remote", "set-url", "--add", "--push", "origin", self.origin)
+
+    def test_G90_two_runs_in_the_same_second_do_not_share_an_approval(self):
+        """Both make their mark at the same time on the same head: without an ID of the run, it would be the same commit."""
+        self.approve()
+        args = ["-I", os.path.join(HERE, "public_scan.py"), "claim", "--repo", self.priv, "--source", self.sha, "--run"]
+        env = {**ENV, "PUBLIC_SYNC_TEST_MODE": "1", "GIT_AUTHOR_DATE": "2026-12-23T00:00:00Z", "GIT_COMMITTER_DATE": "2026-12-23T00:00:00Z"}
+        first = f"PATH='{ENV['PATH']}' '{sys.executable}' " + " ".join(f"'{a}'" for a in args) + " first"
+        path = self.with_git("x) ;;", f'case "$*" in *" push "*) [ -e "$0.ran" ] || {{ touch "$0.ran"; {first} >"$0.ran" || exit 9; }} ;; esac')
+        r = subprocess.run([sys.executable, *args, "second"], env={**env, "PATH": path}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn('"run": "first"', git(self.origin, "show", f"public-approvals:public-main-used/{self.sha}-1.json"))
+
+    def test_G90_a_mark_that_did_not_stay_stops(self):
+        self.approve()
+        hook = os.path.join(self.origin, "hooks", "post-receive")
+        os.makedirs(os.path.dirname(hook), exist_ok=True)
+        with open(hook, "w", encoding="utf-8") as f:
+            f.write('#!/bin/sh\nread old new ref && git update-ref "$ref" "$old"\n')
+        os.chmod(hook, 0o755)
+        self.refused(self.release(), self.before, "cannot mark the approval as used")
+
+    def test_G90_the_approval_of_another_run_does_not_count(self):
+        self.approve()
+        name = f"{self.sha}-2.json"
+        more = self.later(f"cp public-main/{self.sha}-1.json public-main/{name} && echo another run > public-main-used/{name} && git add -A")
+        self.refused(self.release(PUBLIC_TEST_BRANCH_HOOK=self.at("scanned", more)), self.before, "no valid approval record")
+
+    def test_G90_an_approval_is_for_one_public_main_and_one_tree(self):
+        self.approve(public_parent=None)
+        self.assertIn("public_parent of the approval record is missing or blank", self.release().stdout)
+        for number, field in enumerate(("public_parent", "public_tree"), 2):
+            with self.subTest(field=field):
+                self.approve(number, **{field: "1" * 40})
+                r = self.release("--dry-run")
+                self.assertEqual(r.returncode, 0, r.stdout)
+                self.assertIn("a push would be refused: the approval is not for this public main and tree", r.stdout)
+                r = self.release()
+                self.refused(r, self.before, "the approval is not for this public main and tree")
+                self.assertIn(f"the approval is for another {field}", r.stdout)
+
+    def test_G90_the_content_is_built_with_the_checks_of_a_release(self):
+        self.patch("scripts/public-sync.sh", ('main_ref="${main_ref:-', '[ "$release" -eq 1 ] || fail "no release"\nmain_ref="${main_ref:-'))
+        self.approve()
+        r = self.release()
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertNotIn("a release would be refused", r.stdout)
+
+    def test_G90_the_commit_is_checked_again_before_the_push(self):
+        self.approve()
+        graft = "sed -n 's/^commit //p' \"$PUB/../verified\" > \"$PUB/info/grafts\""  # git now shows another parent
+        self.refused(self.release(PUBLIC_TEST_BRANCH_HOOK=self.at("push", f'mkdir -p "$PUB/info"; {graft}')), self.before,
+                     "the commit to push does not pass the last check")
+
+    def test_G90_a_command_that_fails_does_not_count_by_its_output(self):
+        python = self.wrapped(sys.executable, '*"public_rules.py reconcile"*" --main "*) ;; *"public_rules.py reconcile"*) exit 1 ;;')
+        for number, (env, message) in enumerate((
+                ({"PATH": self.with_git('*"/priv ls-remote --get-url origin") exit 1 ;;')}, "a git setting rewrites the address"),
+                ({"PATH": self.with_git('*"/priv ls-remote --refs origin refs/heads/main") exit 1 ;;')}, "private main moved during the check, or cannot be read"),
+                ({"PATH": self.with_git('*"/public.git remote get-url --all origin") exit 1 ;;')}, "the push address is not the public repo"),
+                ({"PATH": self.with_git('*"/public.git remote get-url --push --all origin") exit 1 ;;')}, "the push address is not the public repo"),
+                ({"PATH": self.with_git('*"^@"*) exit 1 ;;')}, "is not a sync commit of the source"),
+                ({"TAIPO_PYTHON": python}, "is not a sync commit of the source")), 1):
+            with self.subTest(number=number, message=message):
+                self.approve(number)
+                self.refused(self.release(**env), self.before, message)
+
+    def test_G90_a_push_without_an_answer_is_looked_up(self):
+        for number, (arms, code, message) in enumerate((
+                ('*"/public.git push "*) exit 1 ;;', 0, "pushed: main"),
+                ('*"/public.git push "*) touch "$0.pushed"; exit 1 ;; *"/public.git ls-remote "*) [ ! -e "$0.pushed" ] || exit 1 ;;', 1, "look at public main first"),
+                ('*"/back.git rev-parse "*) exit 1 ;;', 1, "pushed, but main does not hold")), 1):
+            with self.subTest(message=message):
+                git(self.pub, "update-ref", "refs/heads/main", self.before.split()[1])
+                self.approve(number)
+                r = self.release(PATH=self.with_git(arms))
+                self.assertEqual(r.returncode, code, r.stdout)
+                self.assertIn(message, r.stdout)
+                self.assertNotEqual(self.refs(), self.before)
+
+    def test_G90_the_manual_steps_push_to_the_private_repo_only(self):
+        """Runs the commands of docs/process/public-boundary.md that write an approval, here with the fixture repositories."""
+        path = os.path.join(HERE, "..", "docs", "process", "public-boundary.md")
+        if not os.path.exists(path):
+            self.skipTest("docs/ is not in the public repository")
+        with open(path, encoding="utf-8") as f:
+            text = f.read().split("<SHA>-1.json", 1)[1].split("```sh\n")[1].split("```")[0].replace("\n   ", "\n")
+        self.approve(number=2, folder="other")  # makes the branch
+        for old, new in (("https://github.com/unknowntpo/taipo-private.git", self.origin), ("<SHA>", self.sha),
+                         ("<公開 main>", git(self.pub, "rev-parse", "main")), ("<tree>", self.public_tree()), ("<YYYY-MM-DD>", "2026-12-23")):
+            self.assertIn(old, text)
+            text = text.replace(old, new)
+        other, records, config = self.other(), self.refs(self.origin), os.path.join(self.dir, "worktrees.config")
+        git(self.dir, "config", "--file", config, "remote.origin.pushurl", other)
+        only_there = "includeIf.gitdir:worktrees/.path"  # the settings of the temporary worktree, not of the checkout
+        failing = {what: self.with_git(f'*"{what}"*) exit 1 ;;') for what in ("worktree add", "get-url", " commit ")}
+        failing["mktemp"] = os.path.dirname(self.wrapped("mktemp", "x) ;;", "exit 1")) + os.pathsep + ENV["PATH"]
+        for shell in filter(shutil.which, ("bash", "zsh")):
+            # takes back the approval of the shell before; the one of the last shell stays, for the release below
+            git(self.origin, "update-ref", "refs/heads/public-approvals", records.split("refs/heads/public-approvals ")[1].split()[0])
+            def run(path=ENV["PATH"]):
+                out = subprocess.run([shell, "-c", text + "\necho the shell is still open"], cwd=self.priv, env={**ENV, "PATH": path},
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True).stdout
+                self.assertIn("the shell is still open", out)
+                self.assertEqual(self.refs(other), self.before, out)
+                self.assertEqual(git(self.priv, "worktree", "list").count("\n"), 0, out)
+                return out
+            for what, path in failing.items():
+                with self.subTest(shell=shell, fails=what):
+                    self.assertNotIn("核准已推送", run(path))
+                    self.assertEqual(self.refs(self.origin), records)
+            for key, *values in ((only_there, config), ("remote.origin.pushurl", other), ("remote.origin.pushurl", self.origin, other)):
+                with self.subTest(shell=shell, key=key, values=values):
+                    for value in values:
+                        git(self.priv, "config", "--add", key, value)
+                    self.assertIn("沒有推送", run())
+                    self.assertEqual(self.refs(self.origin), records)
+                git(self.priv, "config", "--unset-all", key)
+            self.assertIn("核准已推送", run())
+            self.assertNotEqual(self.refs(self.origin), records)
+        self.pull_approvals()
+        r = self.release()
+        self.assertEqual(r.returncode, 0, r.stdout)
 
 
 if __name__ == "__main__":

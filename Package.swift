@@ -85,7 +85,9 @@ let package = Package(
         .target(name: "TaipoPromptEval"),
         .executableTarget(name: "taipo-asr-prompt", dependencies: ["TaipoPromptEval", "TaipoSpeech", "TaipoIME", "whisper"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "TaipoCoreTests", dependencies: ["TaipoCore"], resources: [.copy("Cases")]),
-        .testTarget(name: "TaipoIMETests", dependencies: ["TaipoCore", "TaipoIME", "TaipoKey2Text", "TaipoVoiceIPC", "TaipoVoice"], exclude: ["Fixtures"], resources: [.copy("Cases")]),
+        .testTarget(name: "TaipoIMETests", dependencies: ["TaipoCore", "TaipoIME", "TaipoKey2Text", "TaipoVoiceIPC", "TaipoVoice",
+                    .target(name: "TaipoSettingsApp", condition: .when(platforms: [.macOS]))],
+                    exclude: ["Fixtures"], resources: [.copy("Cases")]),
         .testTarget(name: "TaipoSpeechTests", dependencies: ["TaipoSpeech", "TaipoSherpa", "TaipoIME"]),
         .testTarget(
             name: "TaipoVoiceTests",
@@ -103,3 +105,18 @@ let package = Package(
         .testTarget(name: "TaipoSimTests", dependencies: ["TaipoSim", "TaipoIME", "TaipoCore"], resources: [.copy("Cases")]),
     ]
 )
+
+// Spec 062 Behavior 10: opt-in Rust personal memory for the macOS apps. Without TAIPO_RUST_CORE=1 nothing below
+// runs, so a checkout or CI job without Rust sees the same targets as before. With it, run
+// scripts/build-taipo-core-xcframework.sh first. Do not set it for Packages/TaipoCoreFFI, which declares the same targets.
+if Context.environment["TAIPO_RUST_CORE"] == "1" {
+    package.targets += [
+        .binaryTarget(name: "TaipoCoreFFI", path: "Packages/TaipoCoreFFI/Artifacts/TaipoCoreFFI.xcframework"),
+        .target(name: "TaipoRustCore", dependencies: ["TaipoCoreFFI", "TaipoCore"],
+                path: "Packages/TaipoCoreFFI/Sources/TaipoRustCore", swiftSettings: [.swiftLanguageMode(.v5)]),
+    ]
+    for target in package.targets where ["TaipoIMEApp", "TaipoSettingsApp"].contains(target.name) {
+        target.dependencies.append("TaipoRustCore")
+        target.swiftSettings = (target.swiftSettings ?? []) + [.define("TAIPO_RUST_CORE")]
+    }
+}

@@ -1,580 +1,467 @@
-/* ==========================================================================
-   Taipo Product Landing Page - Interactive Behavior & Bilingual Dictionary
-   Zero external runtime dependencies.
-   ========================================================================== */
-
 (() => {
   "use strict";
 
+  /* In zh, "|" ends a line of a heading and "_" marks a place between two words where a line may break: inside a word it may not.
+     scripts/site/build.mjs writes the zh text into the HTML. */
   const I18N = {
     zh: {
-      page_title: "Taipo | 全本機中英混打與雙語語音輸入法",
-      skip: "跳至主要內容",
-      nav_pillars: "核心設計",
-      nav_metrics: "實測數據",
-      nav_arch: "系統架構",
-      nav_download: "下載",
-      nav_install: "原始碼與常見問題",
-      cta_header: "免費下載",
-      cta_primary: "GitHub 原始碼",
-      cta_download: "下載 macOS 版",
-      cta_install_steps: "macOS 安裝說明",
-      cta_appstore: "App Store 免費下載（iOS）",
-      hero_beta_meta: "目前僅支援 M 系列晶片（不支援 Intel Mac）· macOS 14+ · Apple 公證簽章 · 打字永久免費",
-      hero_ios_meta: "iPhone · iOS 17+ · App Store 上架 · 免開「允許完整取用」就能打字",
+      page_title: "Taipo 注音輸入法｜中英一起打，手滑不用改",
 
-      dl_eyebrow: "macOS v0.1.3",
-      dl_title_1: "macOS 版，",
-      dl_title_2: "現在就能下載。",
-      dl_lead: "一個 .dmg 裝好輸入法與設定 App。內建本地 AI 整句選字預設開啟，零上傳保護隱私。",
-      dl_meta_chip: "目前僅支援 M 系列晶片（不支援 Intel Mac）",
-      dl_meta_notarized: "Apple 公證簽章",
-      cta_download_dmg: "下載 .dmg（68.3 MB）",
-      dl_release_link: "GitHub Release 頁面與更新說明",
-      dl_changelog_link: "更新紀錄（Changelog）",
-      footer_changelog: "更新紀錄",
-      footer_privacy: "隱私權政策",
-      copy_sha: "複製",
-      dl_verify_hint: "下載後可在終端機核對：",
-      steps_title: "三步完成安裝",
-      step1_head: "打開 .dmg，拖進「應用程式」",
-      step1_desc: "下載並打開 Taipo-0.1.3-arm64.dmg，將 Taipo.app 拖進「應用程式」資料夾。",
-      step2_head: "開啟 Taipo，點「安裝 Taipo 輸入法」",
-      step2_desc: "設定 App 會把輸入法裝到你的使用者帳號下，不需要終端機或系統管理員密碼。",
-      step3_head: "在「系統設定 → 鍵盤 → 輸入方式」加入 Taipo",
-      step3_desc: "按「+」，選「繁體中文」→「Taipo」。內建本地 AI 整句選字預設開啟；若要使用右 Shift 離線語音，在設定 App 的語音區打開「按住右 Shift 說話」，再按「下載語音模型（約 1.2 GB）」即可。",
-      bt1_title: "打字與語音，永久免費",
-      bt1_desc: "注音英文直接連打、不打聲調、手滑自動救回、本地 AI 整句選字、選字記憶，加上右 Shift 離線語音，全部免費使用。",
-      bt2_title: "已免費的功能，以後也免費",
-      bt2_desc: "已開放的免費功能不會改成付費；日後若有另外推出的付費項目，會額外公開公告。",
-      bt3_title: "零上傳保護隱私",
-      bt3_desc: "按鍵與語音只在你的 Mac 上處理，錄音不存檔、不上傳。只有下載語音模型或檢查更新時才會連網，自動檢查更新可在設定中關閉。",
-      ios_status: "iOS 1.0 已在 App Store 上架：26 MB 離線 AI 鍵盤，免開「允許完整取用」就能直接打字與手滑救字，打字永久免費。",
-      ios_appstore_link: "前往 App Store",
-      contact_label: "聯絡與社群：",
+      hero_title: "中英_一起打，|手滑_不用改",
+      hero_for: "一套_注音輸入法。回客人、顧店、約朋友_吃飯，中英文_都不用切換。",
+      cta_mac: "下載 Mac 版",
+      cta_ios: "下載 iPhone 版",
+      hero_meta_mac: "Mac：限 M\u00a0系列晶片，macOS 14\u00a0以上。",
+      hero_meta_ios: "iPhone：iOS 17\u00a0以上，免費。",
 
-      hero_eyebrow: "Mac / iPhone 離線中文輸入法",
-      hero_title_1: "中英一起打，",
-      hero_title_2: "手滑不用改。",
-      hero_subtext: "專為台灣打造的大千注音 × 英文免切換輸入法。不打聲調、手滑按偏隔壁鍵自動救回，輕量本機 AI 模型（iPhone 約 26 MB／Mac 約 41 MB）完全離線，資料永不離開你的裝置。",
+      film_label: "打字示範影片",
+      film_story: "依序打三句話，中間沒有切換中英文：晚上在家看 netflix、我想吃 pizza 配可樂、我快到了你先點。最後一句手滑，把 ㄎ 按成隔壁的 ㄑ，沒有刪。",
+      film_play: "播放影片",
+      film_pause: "暫停影片",
+      slip_note: "{want} 按成 {hit}",
 
-      tab_typing: "中英混打與容錯",
-      tab_voice: "右 Shift 本機語音",
-      tab_privacy: "Secure Input 鎖定",
+      type_label: "怎麼打",
+      mix_title: "打這一句，|你按了幾次_中英切換？",
+      mix_body: "一次_都不用，英文前後_按_空白鍵就好。",
+      mix_space: "有些句子_會選錯，像_「晚上 7 點2位」。在中文_和數字之間_按一次_空白鍵再試。",
+      slip_title: "按到_隔壁鍵，|先別_急著刪",
+      slip_story: "想按 ㄒ，手滑按成 ㄕ。Taipo 仍選出「可以改到下禮拜嗎」。",
+      slip_body: "Taipo 會看_前後文，幫你選字。",
+      slip_film: "手滑示範影片",
+      slip_film_story: "按歪一鍵，仍打出『我快到了你先點』",
+      tone_body: "打上_聲調會更準。",
 
-      typing_meta_label: "零切換大千注音 + 英文手殘容錯",
-      replay: "重播輸入",
-      raw_keys: "原始按鍵",
-      typo_note: "未切換英數 / 鄰鍵容錯",
-      cand_top: "首選",
-      cand_hint: "點選任一候選詞即可即時切換送出結果。",
-      cand_selected_prefix: "已選擇第 ",
-      cand_selected_suffix: " 項候選，本機將靜默記住你的偏好。",
+      voice_title: "不想打，|就用_說的",
+      voice_body: "中文裡_夾著英文_說也可以。",
+      voice_mac_say: "按住右 Shift 說話，說完放開。",
+      voice_ios_say: "按_鍵盤上的「說」，開始說話。",
+      voice_setup: "第一次使用怎麼設定",
+      voice_mac: "Mac：在 Taipo App 打開「按住右 Shift 說話，放開後_自動轉文字」，再下載_語音模型（約\u00a01.2\u00a0GB）。輕按一下_右 Shift 也會_開始錄音，再按一下_結束；錄音中_按 Esc\u00a0取消。",
+      voice_ios: "iPhone：在 Taipo App 下載_語音模型（約\u00a0940\u00a0MB），開啟「允許_完整取用」和_麥克風權限，再按_鍵盤上的「說」。錄完後，麥克風_預設會_待命_一小段時間，可以關掉。",
+      voice_link: "麥克風待命多久，怎麼關",
 
-      voice_meta_label: "按住右 Shift 說話，全程留在本機記憶體",
-      voice_btn: "按一下模擬右 Shift 語音",
-      voice_btn_active: "本機辨識中...",
-      voice_ready: "已就緒 · 靜音閘門與防回音啟用中",
-      voice_listening: "僅存於記憶體 · 辨識完成即釋放音訊",
-      voice_done: "完成辨識 · 0 bytes 上傳雲端",
+      privacy_title: "你打的字，|留在_你的裝置上",
+      privacy_lead: "打字和語音_都不上傳。",
+      privacy_1: "錄音不存檔。",
+      privacy_2: "在密碼欄，Taipo 不會記住_你的選字。",
+      privacy_3: "iPhone 打字_不用開「允許_完整取用」，語音才要。",
+      privacy_4: "下載_語音模型，和 Mac 版檢查_或下載_更新時，會連網。",
+      privacy_source: "查看 GitHub 程式碼",
+      privacy_policy: "隱私權政策",
 
-      privacy_meta_label: "作業系統層級密碼欄保護與登入框防護",
-      guard_locked: "學習已鎖定",
-      secret_field_label: "模擬密碼欄或單詞登入框（可試打任意字元）",
-      guard_rule_1: "短時工作記憶狀態",
-      guard_val_1: "已即時歸零",
-      guard_rule_2: "單一英數字串 Enter 送出",
-      guard_val_2: "絕不寫入學習紀錄",
-      guard_rule_3: "網路連線封包",
+      exact_title: "趕時間、_回客人，|一樣_打得出來",
+      exact_tone: "不打聲調",
+      exact_reply: "回客人",
+      exact_who: "打名字",
+      exact_name: "少見的字，從清單選。Mac 版可按 ↓\u00a0找。",
 
-      pillars_title_1: "三種輸入體驗，",
-      pillars_title_2: "收進同一套離線引擎。",
-      pillars_lead: "捨棄傳統「詞圖加補丁規則」與雲端語音工具的兩難，讓本機 AI 整句打字、本機雙語語音與本機選字記憶在你的電腦上協作。",
-      p1_title_1: "零切換中英混打，",
-      p1_title_2: "手滑也能直接對",
-      p1_desc: "不用反覆按中英切換鍵。輕量本機 AI 模型（Key2Text，iPhone 約 26 MB／Mac 約 41 MB）一次看完整串按鍵，直接判讀整句大千注音與英文技術名詞，容忍鄰鍵誤按、漏鍵與漏聲調，並提供多個候選。",
-      p2_title: "純本機中英雙語語音",
-      p2_desc: "按住右 Shift 即可口說輸入，由本機 MLX 量化模型（Qwen3-ASR 1.7B 4-bit）在記憶體內完成辨識，不落地存檔也不上傳音訊。內建靜音閘門與防回音保護，避免空白片段吐出幻覺文字。",
-      p3_title_1: "隱私優先的本機選字記憶，",
-      p3_title_2: "不改動底層權重",
-      p3_desc: "你選過的字只記在自己的 Mac 上，不需要手動維護詞表。Taipo 不把私密詞彙微調進模型權重，可隨時在設定 App 關閉「自動記住常用選字」或一次清除全部紀錄。",
-      r1_title: "作業系統層級密碼欄零記錄",
-      r1_desc: "偵測到 Secure Input 或切換應用程式時，短時工作記憶立刻歸零。",
-      r2_title: "防登入框誤學保護",
-      r2_desc: "單獨一串 ASCII 英文直接按 Enter 送出時，系統強制略過自動學習。",
-      r3_title: "完整使用者主權",
-      r3_desc: "100% 離線不傳送按鍵或音訊，可隨時關閉學習開關或清除全部紀錄。",
+      dl_title: "免費下載",
+      dl_lead: "打字和語音_都免費。已免費的功能，以後也免費。",
+      mac_name: "Mac",
+      mac_need: "v0.1.4。限 M\u00a0系列晶片，macOS 14\u00a0以上。",
+      mac_get: "下載 Mac 版（約 75.5 MB）",
+      mac_step1: "打開 .dmg，把 Taipo 拖進「應用程式」。",
+      mac_step2: "打開 Taipo，輸入法_會自動_裝好。看到「安裝 Taipo 輸入法」時，按一下。",
+      mac_step3: "到「系統設定 →\u00a0鍵盤」，在「文字輸入」按「編輯」。",
+      mac_step4: "按「＋」，從「繁體中文」選 Taipo，再按「加入」。",
+      mac_release: "這一版的說明",
+      mac_changelog: "更新紀錄",
+      sha_title: "核對下載的檔案",
+      sha_how: "這個檔案_經 Apple 公證。想_自己核對，在_終端機執行：",
+      sha_want: "結果應該是：",
+      ios_name: "iPhone",
+      ios_need: "Taipo 1.0。需要 iOS 17\u00a0以上。",
+      ios_get: "下載 iPhone 版",
+      ios_step1: "從 App Store 安裝 Taipo。",
+      ios_step2: "到「設定 →\u00a0一般 →\u00a0鍵盤 →\u00a0鍵盤 →\u00a0新增鍵盤」，選 Taipo。",
+      ios_step3: "打字時_按住_地球鍵，切換到 Taipo。",
 
-      metrics_title_1: "實測工程數據，",
-      metrics_title_2: "不靠行銷話術。",
-      metrics_lead: "每項數字皆來自 Apple Silicon 本機自動化評測與記憶體閘門，公開可核對。",
-      m1_label: "Key2Text 打字推論 p50",
-      m1_note: "p95 延遲 88.5 ms，M 系列晶片 Mac 本機實測，採用 Mac 版約 41 MB 本機多候選整句模型。",
-      m2_label: "Top-4 Oracle 整句命中率",
-      m2_note: "實測 105/120 驗證集命中，獨立子程序記憶體占用 28-87 MB。",
-      m3_label: "本機雙語語音 p50 延遲",
-      m3_note: "macOS MLX Qwen3-ASR 1.7B 4-bit，峰值記憶體約 1.58 GB。",
-      m4_label: "送往雲端的輸入與音訊",
-      m4_note: "100% 離線推論，主輸入法程序零連結 MLX 與 CoreML 框架。",
+      how_title: "常見問題",
+      arch_title: "它怎麼選字",
+      arch_1: "Taipo 用_小型_語言模型_讀完_整串按鍵，再寫出_最可能的句子。模型_裝在 App 裡，Mac 約 48\u00a0MB，iPhone 約 26\u00a0MB。",
+      arch_2: "Mac 版的_打字和語音_分開執行，語音_出錯時，比較_不會_影響打字。",
+      arch_3: "指令_也能_直接打，試過 npm、cli、bug，都是英文。",
+      num_title: "例句怎麼算的",
+      num_1: "例句是_挑過的，不代表_整體的_正確率。答案_都是_預先算好的：有手滑的_那一句，是把_一個_正確的鍵_換成_相鄰的鍵，記下_排第一的答案。更遠的_誤按、漏按、多按、手滑多鍵，都沒有算。",
+      num_2: "例句_都是用 Mac 版_算的：Mac v0.1.4 的模型、同一版的_測試程式_和空的_個人詞庫。正式版的_排序_可能不同，iPhone 版_也可能_選出_別的字。",
+      q_memory: "它會記住我打過的字嗎？",
+      a_memory_1: "在 Mac 上，選過的詞_會記在_電腦裡，下次_排前面一點。在密碼欄，Taipo 不會記住_你的選字。只打_一串_英文數字_就按 Enter，也不會記，以免_記下帳號。",
+      a_memory_2: "你可以在 Taipo App 裡讓它「忘記」某個詞，把詞_放進「不再學習」，清掉全部，或把學習_整個關掉。",
+      q_network: "什麼時候會連網？",
+      a_network: "下載_語音模型，和 Mac 版檢查_或下載_更新時。Mac 版預設_每天_檢查一次，你選擇更新_才下載。可以在 Taipo App 關掉「自動_檢查更新」。打字_和語音辨識_都不用連網。",
+      q_open: "哪些公開，哪些沒有？",
+      a_open: "Mac 和 iPhone 的程式碼_以 Apache-2.0 公開在 GitHub。打字模型_和訓練方法_沒有公開，也不適用_這份授權。",
+      build_title: "從原始碼建置",
+      build_need: "需要 M\u00a0系列晶片的 Mac、macOS 14\u00a0以上_和 Xcode 26（Swift 6.2）。先確認_你的 macOS 能用_這版 Xcode。",
+      build_note: "自己_建置的版本_不含_打字模型。只是_想用的話，下載_上面的 .dmg\u00a0就好。",
 
-      arch_eyebrow: "系統架構與隔離邊界",
-      arch_title_1: "純 Swift 輸入法核心，",
-      arch_title_2a: "將模型推論",
-      arch_title_2b: "完全隔離在程序之外。",
-      arch_lead: "macOS 輸入法掛載在系統層級，穩定性與記憶體上限絕不能與大型推論引擎綁死。Taipo 將 CoreML 與 MLX 推論全數移出主程序，透過清晰邊界控管故障與隱私。",
-
-      svg_zone: "獨立程序隔離區 (OUT-OF-PROCESS HELPERS)",
-      svg_app_1: "任意文字框、終端機、IDE",
-      svg_app_2: "系統 Secure Input 密碼欄",
-      svg_ime_1: "0 MLX / 0 CoreML 框架連結",
-      svg_ime_2: "低記憶體常駐、按鍵事件派送",
-      svg_ime_3: "候選窗呈現與降級容錯",
-      svg_mem_title: "本機私有記憶 (Local Memory)",
-      svg_mem_1: "OS Secure Input 零學習閘門",
-      svg_mem_2: "單詞 ASCII Enter 登入防護",
-      svg_h1_1: "輕量本機模型（iPhone 26 MB／Mac 41 MB）",
-      svg_h1_2: "整句大千注音與英文混打、多候選",
-      svg_h2_1: "Qwen3-ASR 1.7B 4-bit 本機雙語辨識",
-      svg_h2_2: "純記憶體錄音、靜音閘門與防回音強化",
-
-      an1_title: "主程序隔離 CoreML / MLX",
-      an1_desc: "Taipo 輸入法主程序以純 Swift 建置，不連結 CoreML 或 MLX。即使模型子程序重啟或記憶體回收，使用者打字與切換焦點依然穩定不卡死。",
-      an2_title: "客戶端開源，隱私可查證",
-      an2_desc: "macOS 與 iOS 客戶端原始碼完整公開於 GitHub，macOS 安裝檔皆經 Apple 官方簽章與公證。密碼欄退讓、離線處理，以及只在下載語音模型或檢查更新時連網（自動檢查更新可在設定中關閉），任何人都能直接檢查程式碼確認。",
-      an3_title: "跨平台務實路線",
-      an3_desc: "macOS 端已開放 v0.1.3 下載，包含完整本機打字與雙語語音；iOS 1.0 已在 App Store 免費上架，是 26 MB 離線 AI 鍵盤，免開「允許完整取用」就能直接打字與手滑救字。",
-
-      install_title_1: "想自己審計？",
-      install_title_2: "從原始碼建置。",
-      install_lead: "一般使用者請直接下載上方的公證版 .dmg。客戶端原始碼以 Apache-2.0 開源供隱私審計，也能自行建置；.dmg 內附的 Key2Text 模型權重為專有資產，不適用 Apache-2.0，自行建置版也不含這些權重。",
-      req_hw_label: "硬體需求",
-      req_hw_value: "目前僅支援 M 系列晶片的 Mac",
-      req_os_label: "系統與工具",
-      req_status_label: "平台進度",
-      req_status_val: "macOS v0.1.3 開放下載 / iOS 1.0 App Store 上架",
-      copy_btn: "複製指令",
-      copy_done: "已複製",
-      copy_fail: "請手動選取",
-
-      faq_heading: "開源邊界與常見問題",
-      q1: "為什麼客戶端開源，但訓練配方與模型權重維持私有？",
-      a1: "輸入法會接觸密碼、私訊與機密程式碼。所以 Taipo 把客戶端 App、核心引擎與評測框架以 Apache-2.0 開源在 GitHub，任何人都能自己檢查它的網路行為與隱私保護邏輯；訓練好的 AI 模型權重與訓練配方則保留為專有資產。",
-      q2: "Taipo 真的完全離線嗎？什麼時候會連網？",
-      a2: "所有整句選字、語音辨識與個人化紀錄都在你的 Mac 上完成，按鍵與音訊傳送至雲端的位元組數為 0 bytes。只有下載語音模型（約 1.2 GB）或檢查更新時才會連網。設定 App 預設每天自動檢查一次更新，可關閉「自動檢查更新」，改成只在你按「檢查更新」時檢查。",
-      q3: "個人化學習會記住密碼或帳號嗎？能刪除嗎？",
-      a3: "不會。當作業系統啟用 Secure Input（密碼欄）時學習自動鎖定且短時記憶歸零；未標記密碼欄但直接以單一英數字串按 Enter 送出的登入框也會強制略過。在 Taipo App 可以隨時關閉學習或清除全部紀錄，也能對單一詞條按「忘記」或「不再學習」，並在「不再學習清單」管理。",
-      q4: "支援 iPhone 或 Intel Mac 嗎？",
-      a4: "支援 iPhone：iOS 1.0 已在 App Store 免費上架（iOS 17 以上），一般打字與本地 AI 整句選字不需開啟「允許完整取用」；離線語音輸入為選配，使用時才需開啟。macOS 版目前僅支援 M 系列晶片的 Mac（macOS 14 以上），不支援 Intel Mac。",
-
-      footer_tagline: "Taipo · 專為台灣打造的純本機中英混打與語音輸入法"
+      new_tab: "（開新分頁）",
+      build_label: "建置指令",
+      foot_line: "Taipo，唸起來就是 typo。",
+      foot_by: "獨立開發",
+      foot_fonts: "字型授權"
     },
-
     en: {
-      page_title: "Taipo | On-Device Bilingual Typing & Voice IME for macOS",
-      skip: "Skip to main content",
-      nav_pillars: "Design",
-      nav_metrics: "Benchmarks",
-      nav_arch: "Architecture",
-      nav_download: "Download",
-      nav_install: "Source & FAQ",
-      cta_header: "Download",
-      cta_primary: "Source on GitHub",
-      cta_download: "Download for macOS",
-      cta_install_steps: "Install on macOS",
-      cta_appstore: "Download on the App Store (iOS)",
-      hero_beta_meta: "Apple Silicon Macs only (M-series; Intel Macs not supported) · macOS 14+ · Notarized by Apple · Typing free forever",
-      hero_ios_meta: "iPhone · iOS 17+ · On the App Store · Type without Allow Full Access",
+      page_title: "Taipo | Type two languages. Slip? Keep typing.",
 
-      dl_eyebrow: "macOS v0.1.3",
-      dl_title_1: "Taipo for macOS ",
-      dl_title_2: "is ready to download.",
-      dl_lead: "One .dmg installs the input method and its Settings app. On-device AI sentence conversion is on by default, and nothing is uploaded.",
-      dl_meta_chip: "Apple Silicon Macs only (M-series; no Intel)",
-      dl_meta_notarized: "Notarized by Apple",
-      cta_download_dmg: "Download .dmg (68.3 MB)",
-      dl_release_link: "GitHub Release page & notes",
-      dl_changelog_link: "Changelog",
-      footer_changelog: "Changelog",
-      footer_privacy: "Privacy",
-      copy_sha: "Copy",
-      dl_verify_hint: "Verify after download in Terminal:",
-      steps_title: "Install in three steps",
-      step1_head: "Open the .dmg and drag Taipo to Applications",
-      step1_desc: "Download and open Taipo-0.1.3-arm64.dmg, then drag Taipo.app into the Applications folder.",
-      step2_head: "Open Taipo and click “Install Taipo Input Method”",
-      step2_desc: "The Settings app installs the input method for your user account. No Terminal or admin password needed.",
-      step3_head: "Add Taipo in System Settings → Keyboard → Input Sources",
-      step3_desc: "Click “+”, choose Traditional Chinese → Taipo. On-device AI sentence conversion is on by default. For Right Shift offline voice, turn on “Hold Right Shift to talk” in the Settings app’s voice section, then click “Download voice model (~1.2 GB)”.",
-      bt1_title: "Typing and voice, free forever",
-      bt1_desc: "Mixed Zhuyin-English typing without tones, typo rescue, on-device AI sentence conversion, choice memory, and Right Shift offline voice. All free.",
-      bt2_title: "Free features stay free",
-      bt2_desc: "Features already available for free will never turn paid. Any separate paid offering in the future will be announced separately.",
-      bt3_title: "Zero upload, privacy first",
-      bt3_desc: "Keystrokes and audio are processed only on your Mac. Recordings are never saved or uploaded. Taipo goes online only to download the voice model or check for updates, and automatic update checks can be turned off in Settings.",
-      ios_status: "Taipo for iOS 1.0 is on the App Store: a 26 MB offline AI keyboard that types and rescues adjacent-key slips without Allow Full Access. Typing is free forever.",
-      ios_appstore_link: "View on the App Store",
-      contact_label: "Contact & community:",
+      hero_title: "Type two languages.|Slip? Keep typing.",
+      hero_for: "A Zhuyin (Bopomofo) keyboard. Answer customers, mind the shop, plan dinner with friends, and never switch for English.",
+      cta_mac: "Download for Mac",
+      cta_ios: "Get it for iPhone",
+      hero_meta_mac: "Mac: M-series chips only, macOS 14 or later.",
+      hero_meta_ios: "iPhone: iOS 17 or later, free.",
 
-      hero_eyebrow: "Offline Zhuyin-English IME for Mac & iPhone",
-      hero_title_1: "Type Chinese & English together, ",
-      hero_title_2: "typos fixed on-device.",
-      hero_subtext: "Built for Taiwan: Dachen Zhuyin and English with zero mode switching. Skip tones, type fast, and let a compact on-device AI model (~26 MB on iPhone / ~41 MB on Mac) rescue adjacent-key slips—100% offline.",
+      film_label: "Typing demo video",
+      film_story: "Three sentences typed in a row, with no switch between Chinese and English: 晚上在家看 netflix, 我想吃 pizza 配可樂, 我快到了你先點. In the last one, ㄎ slips to its neighbour ㄑ, and nothing is deleted.",
+      film_play: "Play video",
+      film_pause: "Pause video",
+      slip_note: "Hit {hit}, not {want}",
 
-      tab_typing: "Mixed Typing & Typos",
-      tab_voice: "Right Shift Voice",
-      tab_privacy: "Secure Input Guard",
+      type_label: "Ways to type",
+      mix_title: "How many times would you switch keyboards for this?",
+      mix_body: "“I’ll send you the Wi-Fi password on LINE.” Not once: just press Space on each side of the English.",
+      mix_space: "Some sentences come out wrong, such as 晚上 7 點2位 (“7 pm, table for two”). Press Space once between the Chinese and the number, then try again.",
+      slip_title: "Hit the key next door? Don’t delete it yet",
+      slip_story: "Meant to press ㄒ, but hit ㄕ. Taipo still picked 可以改到下禮拜嗎.",
+      slip_body: "“Can we move it to next week?” Taipo looks at the words around a slip before it picks.",
+      slip_film: "Slip demo video",
+      slip_film_story: "One wrong key, and it still types 我快到了你先點",
+      tone_body: "“Almost there, go ahead and order.” Adding tones makes it more accurate.",
 
-      typing_meta_label: "Zero-switch Dachen Zhuyin + English typo tolerance",
-      replay: "Replay",
-      raw_keys: "Raw keys",
-      typo_note: "No mode switch / typo tolerant",
-      cand_top: "Top 1",
-      cand_hint: "Click any candidate to update the committed sentence.",
-      cand_selected_prefix: "Selected candidate #",
-      cand_selected_suffix: ". Preference is recorded locally with zero cloud calls.",
+      voice_title: "Don’t feel like typing? Say it",
+      voice_body: "Speak Mandarin with English mixed in.",
+      voice_mac_say: "Hold Right Shift while you speak, then let go.",
+      voice_ios_say: "Tap 說 (“speak”) on the keyboard and start talking.",
+      voice_setup: "Setting it up the first time",
+      voice_mac: "Mac: in the Taipo app, turn on 按住右 Shift 說話，放開後自動轉文字 (hold Right Shift to speak, let go for text), then download the voice model (about 1.2 GB). A quick tap of Right Shift also starts recording; tap again to stop, or press Esc while recording to cancel.",
+      voice_ios: "iPhone: download the voice model (about 940 MB) in the Taipo app, allow Full Access and the microphone, then tap 說 (“speak”) on the keyboard. By default the microphone stays on standby briefly after a recording; you can turn that off.",
+      voice_link: "How long the microphone stays on standby, and how to turn that off",
 
-      voice_meta_label: "Hold Right Shift to dictate in RAM only",
-      voice_btn: "Simulate Right Shift dictation",
-      voice_btn_active: "Transcribing locally...",
-      voice_ready: "Ready · Silence gate & echo-guard active",
-      voice_listening: "In-memory audio only · Discarded after decode",
-      voice_done: "Done · 0 bytes sent to cloud",
+      privacy_title: "What you type stays on your device",
+      privacy_lead: "Neither typing nor voice is uploaded.",
+      privacy_1: "Recordings are not saved.",
+      privacy_2: "In password fields, Taipo does not remember your word choices.",
+      privacy_3: "Typing on iPhone works without Allow Full Access. Only voice needs it.",
+      privacy_4: "Taipo goes online to download the voice model and, on Mac, to check for or download updates.",
+      privacy_source: "See the code on GitHub",
+      privacy_policy: "Privacy policy",
 
-      privacy_meta_label: "OS Secure Input & bare ASCII login-field protection",
-      guard_locked: "Learning locked",
-      secret_field_label: "Simulated password or login field (type anything to test)",
-      guard_rule_1: "Short-term working memory",
-      guard_val_1: "Cleared immediately",
-      guard_rule_2: "Single-token ASCII + Enter",
-      guard_val_2: "Skipped by learning guard",
-      guard_rule_3: "Outbound network traffic",
+      exact_title: "In a hurry, or answering a customer",
+      exact_tone: "No tones",
+      exact_reply: "To a customer",
+      exact_who: "A name",
+      exact_name: "Pick less common characters from the list. On Mac, press ↓ to look through it.",
 
-      pillars_title_1: "Three fragmented input workflows, ",
-      pillars_title_2: "unified completely offline.",
-      pillars_lead: "Built to replace brittle dictionary-plus-patch rules and cloud voice tools with on-device AI sentence typing, bilingual speech, and choice memory that stays on your Mac.",
-      p1_title_1: "Zero-switch mixed typing ",
-      p1_title_2: "with typo tolerance",
-      p1_desc: "Stop toggling between Chinese and English modes. A compact on-device AI model (Key2Text, ~26 MB on iPhone / ~41 MB on Mac) reads the whole key sequence at once, handling mixed Dachen Zhuyin and English technical terms while tolerating adjacent-key slips, dropped keys, and missing tones, with multiple candidates.",
-      p2_title: "Pure on-device bilingual voice dictation",
-      p2_desc: "Hold Right Shift to speak naturally in Mandarin and English. Powered by local MLX Qwen3-ASR 1.7B 4-bit running entirely in RAM with silence gating and echo-guard hardening, writing zero audio to disk.",
-      p3_title_1: "Privacy-first choice memory ",
-      p3_title_2: "without mutating model weights",
-      p3_desc: "Candidates you pick are remembered only on your own Mac, with no glossary to maintain. Taipo never fine-tunes private terms into model weights; turn off “Auto-remember preferred choices” or wipe all history anytime in the Settings app.",
-      r1_title: "OS-level Secure Input zero-learning",
-      r1_desc: "When macOS reports Secure Input or focus changes, short-term memory is zeroed immediately.",
-      r2_title: "Bare ASCII login-field safeguard",
-      r2_desc: "Submitting a single bare ASCII token with Enter is automatically excluded from learning.",
-      r3_title: "Full local user sovereignty",
-      r3_desc: "100% offline with 0 bytes sent to cloud. Disable learning or wipe all history anytime.",
+      dl_title: "Free to download",
+      dl_lead: "Typing and voice are free. What is free stays free.",
+      mac_name: "Mac",
+      mac_need: "v0.1.4. M-series chips only, macOS 14 or later.",
+      mac_get: "Download for Mac (about 75.5 MB)",
+      mac_step1: "Open the .dmg and drag Taipo into Applications.",
+      mac_step2: "Open Taipo, and it installs the keyboard for you. If you see “安裝 Taipo 輸入法” (Install), click it.",
+      mac_step3: "Go to System Settings → Keyboard. Under Text Input, click Edit.",
+      mac_step4: "Click +, choose Taipo under Traditional Chinese, then click Add.",
+      mac_release: "About this version",
+      mac_changelog: "Changelog",
+      sha_title: "Verify your download",
+      sha_how: "This file is notarized by Apple. To check it yourself, run this in Terminal:",
+      sha_want: "You should see:",
+      ios_name: "iPhone",
+      ios_need: "Taipo 1.0. Requires iOS 17 or later.",
+      ios_get: "Get it for iPhone",
+      ios_step1: "Install Taipo from the App Store.",
+      ios_step2: "Go to Settings → General → Keyboard → Keyboards → Add New Keyboard, and choose Taipo.",
+      ios_step3: "While typing, hold the globe key and switch to Taipo.",
 
-      metrics_title_1: "Verified engineering numbers, ",
-      metrics_title_2: "measured on Apple Silicon.",
-      metrics_lead: "Every metric is tracked by repeatable on-device latency and memory gates in the repository.",
-      m1_label: "Key2Text typing latency (p50)",
-      m1_note: "88.5 ms p95 measured on an M-series Mac with the ~41 MB Mac on-device multi-candidate sentence model.",
-      m2_label: "Top-4 Oracle sentence accuracy",
-      m2_note: "105/120 on evaluation suite, running in a 28-87 MB isolated helper.",
-      m3_label: "On-device bilingual voice (p50)",
-      m3_note: "macOS MLX Qwen3-ASR 1.7B 4-bit, ~1.58 GB peak memory footprint.",
-      m4_label: "Keystrokes & audio sent to cloud",
-      m4_note: "100% offline execution with zero MLX or CoreML linked in the main IME.",
+      how_title: "Common questions",
+      arch_title: "How it picks words",
+      arch_1: "Taipo uses a small language model that reads the whole run of keys, then writes the most likely sentence. The model comes with the app: about 48 MB on Mac, 26 MB on iPhone.",
+      arch_2: "On Mac, typing and voice run separately, so trouble with voice is less likely to get in the way of typing.",
+      arch_3: "You can type commands too. We tried npm, cli and bug, and they came out in English.",
+      num_title: "How we ran the examples",
+      num_1: "We chose these examples, so they do not show overall accuracy. The answers were run in advance: for the sentence with a slip, we swapped one right key for a key that touches it and recorded the first answer. Keys further away, missed keys, extra keys and more than one slip are not covered.",
+      num_2: "All examples were run with the Mac version: the model from Taipo for Mac v0.1.4, a test program of the same version and an empty personal dictionary. Rankings in the released app may differ, and the iPhone app may pick other words.",
+      q_memory: "Does it remember what I type?",
+      a_memory_1: "On Mac, the words you pick are remembered on your own computer and move up the list. In password fields, Taipo does not remember your word choices. It also skips a lone run of letters and digits sent with Enter, in case it was a login.",
+      a_memory_2: "In the Taipo app you can forget a word, stop it from being learned again, clear everything, or turn learning off.",
+      q_network: "When does it go online?",
+      a_network: "When you download the voice model, and when the Mac app checks for or downloads updates. It checks once a day by default and downloads a new version only when you choose to. You can turn off automatic checks in the Taipo app. Typing and voice recognition never need a connection.",
+      q_open: "What is open, and what isn’t?",
+      a_open: "The Mac and iPhone code is on GitHub under Apache-2.0. The typing model and how it was trained are not public, and that licence does not cover them.",
+      build_title: "Build from source",
+      build_need: "You need an M-series Mac, macOS 14 or later, and Xcode 26 (Swift 6.2). Check that your macOS can run that Xcode.",
+      build_note: "A build of your own does not include the typing model. If you just want to use Taipo, the .dmg above is the one to get.",
 
-      arch_eyebrow: "System Architecture",
-      arch_title_1: "Pure Swift IME host ",
-      arch_title_2a: "with strict out-of-process ",
-      arch_title_2b: "ML isolation.",
-      arch_lead: "System input methods must never risk freezing user apps or bloating host memory. Taipo keeps CoreML and MLX inference out of the main IME process and isolates every inference worker across a clean boundary.",
-
-      svg_zone: "OUT-OF-PROCESS ISOLATED HELPERS",
-      svg_app_1: "Text fields, terminal, or IDE",
-      svg_app_2: "OS Secure Input passwords",
-      svg_ime_1: "0 MLX / 0 CoreML linked",
-      svg_ime_2: "Low-memory keystroke host",
-      svg_ime_3: "Candidate UI & graceful fallback",
-      svg_mem_title: "Local Private Memory",
-      svg_mem_1: "OS Secure Input zero-learning gate",
-      svg_mem_2: "Bare ASCII Enter login safeguard",
-      svg_h1_1: "On-device model: iPhone 26 MB / Mac 41 MB",
-      svg_h1_2: "Mixed Zhuyin-English decoding, multi-candidate",
-      svg_h2_1: "Qwen3-ASR 1.7B 4-bit bilingual ASR",
-      svg_h2_2: "In-RAM audio, silence gate & echo-guard",
-
-      an1_title: "CoreML & MLX isolated out of process",
-      an1_desc: "The macOS IME process is pure Swift with zero CoreML or MLX linkage. Helper restarts or memory reclamation never freeze typing across your apps.",
-      an2_title: "Open-source client, verifiable privacy",
-      an2_desc: "The full macOS and iOS client source code is public on GitHub, and macOS builds are Apple-signed and notarized. Anyone can inspect the code to verify password-field bypass, offline processing, and that Taipo goes online only to download the voice model or check for updates (automatic update checks can be turned off in Settings).",
-      an3_title: "Pragmatic cross-platform path",
-      an3_desc: "macOS v0.1.3 ships full local typing and bilingual voice. Taipo for iOS 1.0 is free on the App Store: a 26 MB offline AI keyboard that types and rescues adjacent-key slips without Allow Full Access.",
-
-      install_title_1: "Want to audit it? ",
-      install_title_2: "Build from source.",
-      install_lead: "Most people should download the notarized .dmg above. The client source code is open source under Apache-2.0 for privacy audits and can be built from source. The Key2Text model weights bundled in the .dmg are proprietary and not under Apache-2.0; source builds do not include them.",
-      req_hw_label: "Hardware",
-      req_hw_value: "Apple Silicon Macs only (M-series)",
-      req_os_label: "OS & Toolchain",
-      req_status_label: "Platform status",
-      req_status_val: "macOS v0.1.3 available / iOS 1.0 on the App Store",
-      copy_btn: "Copy",
-      copy_done: "Copied",
-      copy_fail: "Select manually",
-
-      faq_heading: "Open / Private Boundary & FAQ",
-      q1: "Why is the client open-source while training recipes and model weights stay private?",
-      a1: "An input method sees passwords, private messages, and proprietary code. That is why Taipo open-sources the client app, the core engine, and the evaluation framework under Apache License 2.0 on GitHub, so anyone can audit its network behavior and privacy logic. The trained AI model weights and training recipes stay proprietary.",
-      q2: "Is Taipo truly 100% offline? When does it use the network?",
-      a2: "All typing inference, voice recognition, and local learning stay on your Mac with 0 bytes of keystrokes or audio sent to any server. Taipo goes online only to download the voice model (~1.2 GB) or check for updates. The Settings app checks for updates once a day by default; turn off automatic update checks in Settings to check only when you click “Check for updates”.",
-      q3: "Can personalization accidentally learn passwords, and can I erase history?",
-      a3: "No. OS-level Secure Input locks learning and clears short-term memory immediately, and single-token bare ASCII strings submitted with Enter are skipped to protect unmarked login fields. In Taipo App you can disable learning or clear all history anytime, and use “Forget” or “Never learn” on a single entry, managed in the “Never-learn list”.",
-      q4: "Is iPhone or Intel Mac supported?",
-      a4: "iPhone is supported: Taipo for iOS 1.0 is free on the App Store (iOS 17+). Everyday typing and on-device AI sentence conversion work without Allow Full Access; offline voice dictation is optional and needs it only when you use it. Taipo for macOS supports Apple Silicon Macs only (M-series, macOS 14+). Intel Macs are not supported.",
-
-      footer_tagline: "Taipo · On-device bilingual typing & voice IME built for Taiwan"
+      new_tab: " (opens in a new tab)",
+      build_label: "Build commands",
+      foot_line: "Say “Taipo” and you get “typo.”",
+      foot_by: "Made independently by",
+      foot_fonts: "Font licences"
     }
   };
 
-  let currentLang = "zh";
-  const reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+  /* Only readers of English need to be told what the sentence means. */
+  const calm = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const $ = (id) => document.getElementById(id);
+  let lang = "zh";
 
-  function applyLanguage(lang) {
-    currentLang = lang === "en" ? "en" : "zh";
-    const dict = I18N[currentLang];
+  function say(key, values) {
+    return I18N[lang][key].replace(/\{(\w+)\}/g, (_, name) => values[name]);
+  }
 
-    document.documentElement.lang = currentLang === "en" ? "en" : "zh-Hant-TW";
-    document.documentElement.dataset.lang = currentLang;
-    document.title = dict.page_title;
-
-    document.querySelectorAll("[data-i18n]").forEach((el) => {
-      const key = el.getAttribute("data-i18n");
-      if (dict[key] !== undefined) {
-        el.textContent = dict[key];
-      }
-    });
-
-    document.querySelectorAll("[data-svg-i18n]").forEach((el) => {
-      const key = el.getAttribute("data-svg-i18n");
-      if (dict[key] !== undefined) {
-        el.textContent = dict[key];
-      }
-    });
-
-    document.querySelectorAll("[data-set-lang]").forEach((btn) => {
-      const active = btn.getAttribute("data-set-lang") === currentLang;
-      btn.classList.toggle("is-active", active);
-      btn.setAttribute("aria-pressed", String(active));
+  /* English text keeps each run of Chinese or Zhuyin whole, and tells screen readers what language it is. */
+  function words(text) {
+    return text.split(/([\u3000-\u30ff\u3100-\u312f\u4e00-\u9fff\u02c7\u02ca\u02cb\u02d9]+)/).filter(Boolean).map((part) => {
+      if (!/[\u3100-\u312f\u4e00-\u9fff]/.test(part)) return part;
+      return piece("zh", part, "zh-Hant-TW");
     });
   }
 
-  applyLanguage(currentLang);
+  function piece(name, text, language) {
+    const span = document.createElement("span");
+    span.className = name;
+    if (language) span.lang = language;
+    span.textContent = text;
+    return span;
+  }
 
-  /* Language Toggle */
-  document.querySelectorAll("[data-set-lang]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      applyLanguage(btn.getAttribute("data-set-lang"));
+  /* Chinese text breaks between words, never inside one: at "_", after a space and beside punctuation, but not where it would leave fewer than four
+     characters on the last line, unless that makes a piece too long for a narrow phone. scripts/site/build.mjs does the same. */
+  const breaks = (text) => text.replace(/([，。；：、？！」） ])(?=[^，。；：、？！」）\s_])/g, "$1_").replace(/([^「（\s_]{2})(?=[「（])/g, "$1_").replace(/([^_]*)_([^_]*)$/, (all, a, b) => (b.replace(/[^\w\u4e00-\u9fff]/g, "").length < 4 && (a + b).length < 9 ? a + b : all));
+  const whole = (text) => /..\s*$/.test(text) && /[^\w.\s]/.test(text);
+
+  function parts(text, prose) {
+    if (text.includes("|")) return text.split("|").map((part) => {
+      const phrase = piece("ph", "");
+      phrase.append(...part.split("_").flatMap((word, i) => (i ? [document.createElement("wbr"), word] : [word])));
+      return phrase;
     });
+    if (lang === "en") return words(text);
+    if (!prose) return [text]; /* a link or a button may lay its children out as a row, which drops the spaces */
+    return breaks(text).split("_").flatMap((word) => (whole(word) ? [piece("whole", word.trimEnd()), word.slice(word.trimEnd().length)] : [word]));
+  }
+
+  function fill(el, text) {
+    el.replaceChildren(...parts(text, el.matches("p, li")));
+  }
+
+  /* ---- the blue string: under the sentence, bent below the character where a key slipped, and its end stands up as the cursor ---- */
+  const NS = "http://www.w3.org/2000/svg";
+  const range = document.createRange();
+  const cords = [...document.querySelectorAll(".strung")].map((box) => {
+    const svg = document.createElementNS(NS, "svg"), path = document.createElementNS(NS, "path");
+    svg.setAttribute("class", "cord");
+    svg.setAttribute("aria-hidden", "true");
+    svg.append(path);
+    box.append(svg);
+    return { box, path };
   });
 
-  /* Theme Toggle (Defaults to crisp light paper palette per brief) */
-  const themeToggle = document.getElementById("themeToggle");
-  if (themeToggle) {
-    themeToggle.addEventListener("click", () => {
-      const current = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
-      const next = current === "dark" ? "light" : "dark";
-      document.documentElement.dataset.theme = next;
-    });
-  }
-
-  /* Interactive Showcase Tabs */
-  const tabs = Array.from(document.querySelectorAll(".mac-tab"));
-  const panels = {
-    typing: document.getElementById("panel-typing"),
-    voice: document.getElementById("panel-voice"),
-    privacy: document.getElementById("panel-privacy")
-  };
-
-  function activateTab(name) {
-    tabs.forEach((tab) => {
-      const isTarget = tab.getAttribute("data-tab") === name;
-      tab.classList.toggle("is-active", isTarget);
-      tab.setAttribute("aria-selected", String(isTarget));
-    });
-    Object.entries(panels).forEach(([key, panel]) => {
-      if (!panel) return;
-      const show = key === name;
-      panel.hidden = !show;
-      panel.classList.toggle("is-active", show);
-    });
-  }
-
-  tabs.forEach((tab) => {
-    tab.addEventListener("click", () => {
-      activateTab(tab.getAttribute("data-tab"));
-    });
-  });
-
-  /* Tab 1: Typing Simulation & Clickable Top-4 Candidates */
-  const typingCommitted = document.getElementById("typingCommitted");
-  const typingRawKeys = document.getElementById("typingRawKeys");
-  const candidateList = document.getElementById("candidateList");
-  const candidateHint = document.getElementById("candidateHint");
-  const replayTypingBtn = document.getElementById("replayTypingBtn");
-
-  const typingSteps = [
-    { raw: "5k4", text: "這" },
-    { raw: "5k4ek4", text: "這個" },
-    { raw: "5k4ek4 API", text: "這個 API" },
-    { raw: "5k4ek4 API cl3vu;4", text: "這個 API 好像" },
-    { raw: "5k4ek4 API cl3vu;4 u.32u03", text: "這個 API 好像有點" },
-    { raw: "5k4ek4 API cl3vu;4 u.32u03 tricyk", text: "這個 API 好像有點 tricky" }
-  ];
-
-  let typingTimer = null;
-
-  function selectCandidate(index) {
-    if (!candidateList || !typingCommitted) return;
-    const items = Array.from(candidateList.querySelectorAll(".candidate-item"));
-    items.forEach((item, idx) => {
-      const active = idx === index;
-      item.classList.toggle("is-selected", active);
-      item.setAttribute("aria-selected", String(active));
-      if (active) {
-        const textEl = item.querySelector(".cand-text");
-        if (textEl) typingCommitted.textContent = textEl.textContent;
-      }
-    });
-    if (candidateHint) {
-      const d = I18N[currentLang];
-      candidateHint.textContent = `${d.cand_selected_prefix}${index + 1}${d.cand_selected_suffix}`;
+  /* Every character of a sentence as it was drawn. */
+  function letters(el) {
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), all = [];
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) for (let i = 0; i < n.length; i += 1) {
+      range.setStart(n, i);
+      range.setEnd(n, i + 1);
+      all.push({ text: n.data[i], box: range.getBoundingClientRect() });
     }
+    return all;
   }
 
-  if (candidateList) {
-    candidateList.querySelectorAll(".candidate-item").forEach((item) => {
-      item.addEventListener("click", () => {
-        const idx = Number(item.getAttribute("data-cand-index") || "0");
-        selectCandidate(idx);
+  /* Where the sentence, the slip and the cursor are now. One em is the width of a Chinese character on the screen: a phone may draw
+     letters larger than their computed size. */
+  function measureCord(cord) {
+    const from = cord.box.getBoundingClientRect(), all = letters(cord.box.querySelector(".said-text")), last = all[all.length - 1].box;
+    const slip = cord.box.querySelector(".at"), note = cord.box.querySelector(".slip"), bar = cord.box.querySelector(".caret").getBoundingClientRect();
+    const em = cord.em = all.find((c) => c.text > "\u3000").box.width, mid = (last.top + last.bottom) / 2 - from.top;
+    cord.start = -from.left - 9; /* it comes in from the edge of the page */
+    cord.y = mid + em * 0.82;
+    cord.end = { x: (bar.left + bar.right) / 2 - from.left, top: mid - em * 0.5 };
+    if (!slip) return;
+    const at = slip.getBoundingClientRect(), wide = note.offsetWidth;
+    cord.slip = (at.left + at.right) / 2 - from.left;
+    note.style.transform = `translateX(${Math.round(Math.max(0, Math.min(cord.slip - wide / 2, from.width - wide)))}px)`;
+    const lower = cord.y + em * 0.68 - (note.getBoundingClientRect().top - from.top); /* the note hangs under the bend */
+    if (Math.abs(lower) > 1) note.style.marginTop = (parseFloat(getComputedStyle(note).marginTop) + lower).toFixed(1) + "px";
+  }
+
+  /* One cubic curve as points. */
+  function curve(a, b, c, d) {
+    return Array.from({ length: 28 }, (_, i) => {
+      const t = (i + 1) / 28, s = 1 - t;
+      return [0, 1].map((k) => s * s * s * a[k] + 3 * s * s * t * b[k] + 3 * s * t * t * c[k] + t * t * t * d[k]);
+    });
+  }
+
+  function thread({ em, y, start, slip, end }) {
+    const wide = em * 0.8, deep = em * 0.52, turn = em * 0.34, points = [[start, y]];
+    if (slip !== undefined) {
+      const a = [slip - wide, y], b = [slip, y + deep], c = [slip + wide, y];
+      points.push(a, ...curve(a, [slip - wide * 0.45, y], [slip - wide * 0.5, y + deep], b), ...curve(b, [slip + wide * 0.5, y + deep], [slip + wide * 0.45, y], c));
+    }
+    const a = [end.x - turn, y], b = [end.x, y - turn];
+    points.push(a, ...curve(a, [end.x - turn * 0.4, y], [end.x, y - turn * 0.4], b), [end.x, end.top]);
+    return points;
+  }
+
+  function paintCord(cord) {
+    cord.path.setAttribute("d", "M" + thread(cord).map((p) => p.map((v) => v.toFixed(1)).join(" ")).join("L"));
+  }
+
+  function drawCords() {
+    cords.forEach((cord) => { measureCord(cord); paintCord(cord); });
+  }
+
+  /* Which key was hit instead of which. The only place on the page that shows Zhuyin. */
+  function tellSlip(line, want, hit) {
+    const key = (name, text) => piece("cell" + name, text, "zh-Hant-TW");
+    line.replaceChildren(...say("slip_note", { want: "\n0\n", hit: "\n1\n" }).split("\n")
+      .map((part) => (part === "0" ? key("", want) : part === "1" ? key(" is-slip", hit) : part)));
+  }
+
+  /* ---- the films ----
+     Each plays by itself, without sound, only while it is on the screen. It does not when the visitor asked for less motion or to save data: then the picture
+     stays, nothing is loaded, and the button still plays it. A browser that refuses (a phone that saves power) leaves the picture and the button.
+     When the file does not load, the picture stays and the button goes. */
+  const quietly = () => calm.matches || !!(navigator.connection && navigator.connection.saveData);
+
+  function buildFilm(film) {
+    const video = film.querySelector("video"), word = film.querySelector(".film-word");
+    let wanted = !quietly(), near = false, stopped = false; /* stopped: by the visitor, who alone may start it again */
+    const name = () => {
+      const key = wanted ? "film_pause" : "film_play";
+      film.classList.toggle("is-on", wanted);
+      word.dataset.i18n = key;
+      fill(word, I18N[lang][key]);
+    };
+    const run = () => {
+      name();
+      if (!wanted || !near) { video.pause(); return; }
+      video.play().catch((e) => {
+        if (e.name !== "NotAllowedError") return; /* stopped on purpose, or the file is broken: see "error" */
+        wanted = false;
+        name();
       });
+    };
+    video.controls = false;
+    video.muted = true;
+    video.addEventListener("playing", () => film.classList.add("has-picture"));
+    video.addEventListener("error", () => film.classList.add("is-broken"));
+    film.querySelector(".film-button").addEventListener("click", () => { wanted = !wanted; stopped = !wanted; near = true; run(); });
+    calm.addEventListener("change", () => {
+      wanted = !stopped && !quietly();
+      if (!wanted) film.classList.remove("has-picture");
+      run();
     });
+    new IntersectionObserver((seen) => { near = seen[seen.length - 1].isIntersecting; run(); }, { threshold: 0.25 }).observe(video);
   }
 
-  function runTypingReplay() {
-    if (!typingCommitted || !typingRawKeys) return;
-    if (typingTimer) {
-      clearTimeout(typingTimer);
-      typingTimer = null;
+  /* A phone may draw text larger than the style sheet asks for, and not by the same amount everywhere. So measure what was drawn against
+     what is visible, and make the title and the examples smaller until each phrase fits on one line, and the headings until each word does. Body text is left alone. */
+  const taken = (el) => Number(getComputedStyle(el).getPropertyValue("--room")) || 1; /* how much of the width the text may take: styles.css leaves the rest empty on phones */
+  const drawn = (el) => { range.selectNodeContents(el); return range.getBoundingClientRect().width; };
+  /* Headings may break between words but not inside one. A word that is already broken still adds up to its full width. */
+  const across = () => [...range.getClientRects()].reduce((sum, r) => sum + r.width, 0);
+  const longest = (el) => {
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let most = 0;
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) for (const word of n.data.matchAll(/\S+/g)) {
+      range.setStart(n, word.index);
+      range.setEnd(n, word.index + word[0].length);
+      most = Math.max(most, across());
     }
-
-    if (reducedMotionQuery.matches) {
-      const last = typingSteps[typingSteps.length - 1];
-      typingRawKeys.textContent = last.raw;
-      typingCommitted.textContent = last.text;
-      selectCandidate(0);
-      return;
+    return most;
+  };
+  /* How large the letters were drawn, whatever the style sheet says: the first word against the same word at 100 px. */
+  const pen = document.createElement("canvas").getContext("2d");
+  const tall = (el) => {
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), css = getComputedStyle(el);
+    let n = walk.nextNode();
+    while (!/[\p{L}\p{N}]/u.test(n.data)) n = walk.nextNode();
+    const word = n.data.match(/[\p{L}\p{N}]+/u); /* no punctuation: English sets it narrower than the font does by itself */
+    range.setStart(n, word.index);
+    range.setEnd(n, word.index + word[0].length);
+    pen.font = `${css.fontWeight} 100px ${css.fontFamily}`;
+    return across() / (pen.measureText(word[0]).width / 100 + word[0].length * (parseFloat(css.letterSpacing) || 0) / parseFloat(css.fontSize));
+  };
+  /* WebKit draws small letters at whole widths, so a short word may measure 3% too wide or too narrow. Text that may grow again after each
+     measurement never comes to rest. So the sizes start again from the full size when the window, the text size, the font or the language is new, and otherwise only shrink. */
+  let fitted = "", fresh = true;
+  function shrink(el, parts, room, wide = drawn, limit = () => Infinity) {
+    let fit = Number(el.style.getPropertyValue("--fit")) || 1;
+    for (let turn = 0; turn < 5; turn += 1) {
+      const share = Math.min(room() / Math.max(...parts.map(wide)), limit());
+      if (!Number.isFinite(share) || (fit === 1 && share > 0.996)) return;
+      const next = Math.min(1, fit * share * 0.99);
+      if (Math.abs(next / fit - 1) < 0.008 || (next > fit && !fresh)) return;
+      fit = next;
+      el.style.setProperty("--fit", fit.toFixed(3));
     }
-
-    let step = 0;
-    function tick() {
-      const current = typingSteps[step];
-      typingRawKeys.textContent = current.raw;
-      typingCommitted.textContent = current.text;
-      step += 1;
-      if (step < typingSteps.length) {
-        typingTimer = setTimeout(tick, 220);
-      } else {
-        selectCandidate(0);
+  }
+  function fitLines() {
+    const top = document.querySelector("h1"), head = document.querySelector("h2"), text = document.querySelector(".hero-for");
+    const now = [document.documentElement.clientWidth, text ? text.getBoundingClientRect().height : 0, lang].join(" ");
+    fresh = now !== fitted;
+    fitted = now;
+    if (fresh) document.querySelectorAll("[style*=--fit]").forEach((el) => el.style.removeProperty("--fit"));
+    document.querySelectorAll(".hero-title, main h2, .said, .fix-text").forEach((el) => { /* in the order of the page, so the title comes first */
+      if (el.matches("h2")) { shrink(el, [el], () => el.clientWidth, longest, () => 0.82 * tall(top) / tall(el)); return; } /* a phone enlarges a heading until it is as large as the title, which has to fit its line */
+      const phrases = [...el.querySelectorAll(".ph")], room = () => Math.min(el.clientWidth, document.documentElement.clientWidth - el.getBoundingClientRect().left - 16) * taken(el);
+      /* A phone may enlarge an example more than a heading. An example stays under 84% of a heading, as drawn. */
+      const title = el.matches(".hero-title");
+      /* Two lines, unless they would have to be hardly larger than the text: then the title may break between words, too. A broken phrase still adds up to its full width. */
+      const whole = (ph) => { range.selectNodeContents(ph); return across(); }, english = document.documentElement.dataset.lang === "en";
+      if (title) {
+        el.classList.toggle("is-long", tall(el) * 0.85 * text.clientWidth < 1.6 * tall(text) * (english ? longest(el) : Math.max(...phrases.map(whole))));
       }
-    }
-    tick();
-  }
-
-  if (replayTypingBtn) {
-    replayTypingBtn.addEventListener("click", runTypingReplay);
-  }
-
-  /* Tab 2: Right Shift On-Device Bilingual Voice Simulation */
-  const voiceSimBtn = document.getElementById("voiceSimBtn");
-  const waveformBox = document.getElementById("waveformBox");
-  const voiceStateText = document.getElementById("voiceStateText");
-  const voiceOutput = document.getElementById("voiceOutput");
-
-  const voicePhrases = [
-    "幫我把這個 PR 的 benchmark 跑完再 merge，測試報告貼在 Slack 就好。",
-    "這版 CoreML 模型的 p95 latency 已經壓在 88.5 ms 以內，可以直接進 review。"
-  ];
-  let voicePhraseIdx = 0;
-  let voiceTimer = null;
-
-  function triggerVoiceSim() {
-    if (!voiceSimBtn || !waveformBox || !voiceStateText || !voiceOutput) return;
-    if (voiceTimer) {
-      clearTimeout(voiceTimer);
-      voiceTimer = null;
-    }
-
-    const d = I18N[currentLang];
-    voicePhraseIdx = (voicePhraseIdx + 1) % voicePhrases.length;
-    const nextPhrase = voicePhrases[voicePhraseIdx];
-
-    if (reducedMotionQuery.matches) {
-      voiceOutput.textContent = nextPhrase;
-      voiceStateText.textContent = d.voice_done;
-      return;
-    }
-
-    voiceSimBtn.classList.add("is-recording");
-    voiceSimBtn.setAttribute("aria-pressed", "true");
-    waveformBox.classList.add("is-active");
-    voiceStateText.textContent = d.voice_listening;
-    voiceOutput.textContent = "...";
-
-    voiceTimer = setTimeout(() => {
-      voiceSimBtn.classList.remove("is-recording");
-      voiceSimBtn.setAttribute("aria-pressed", "false");
-      waveformBox.classList.remove("is-active");
-      voiceOutput.textContent = nextPhrase;
-      voiceStateText.textContent = I18N[currentLang].voice_done;
-    }, 1150);
-  }
-
-  if (voiceSimBtn) {
-    voiceSimBtn.addEventListener("click", triggerVoiceSim);
-  }
-
-  /* Copy buttons: each [data-copy-target] copies the text of the element with that id */
-  document.querySelectorAll("[data-copy-target]").forEach((btn) => {
-    const target = document.getElementById(btn.getAttribute("data-copy-target"));
-    if (!target) return;
-    const labelKey = btn.getAttribute("data-i18n");
-    btn.addEventListener("click", async () => {
-      const dict = I18N[currentLang];
-      let ok = true;
-      try {
-        await navigator.clipboard.writeText((target.textContent || "").trim());
-      } catch (_err) {
-        ok = false;
-      }
-      btn.textContent = ok ? dict.copy_done : dict.copy_fail;
-      setTimeout(() => {
-        btn.textContent = I18N[currentLang][labelKey];
-      }, 1600);
+      const wide = title && (el.matches(".is-long") || english) ? longest : drawn;
+      shrink(el, phrases.length ? phrases : [el], room, wide, title ? undefined : () => 0.84 * tall(head) / tall(el));
     });
+    drawCords();
+  }
+  const resized = new ResizeObserver(() => requestAnimationFrame(fitLines));
+  [document.documentElement, ...document.querySelectorAll(".hero-title, .hero-for, .strung")].forEach((el) => resized.observe(el));
+  document.fonts.ready.then(() => { fitted = ""; fitLines(); });
+
+  /* ---- language ---- */
+  function applyLanguage(next) {
+    lang = next === "en" ? "en" : "zh";
+    const root = document.documentElement;
+    root.lang = lang === "en" ? "en" : "zh-Hant-TW";
+    root.dataset.lang = lang;
+    document.title = I18N[lang].page_title;
+    document.querySelectorAll("[data-i18n]").forEach((el) => fill(el, I18N[lang][el.dataset.i18n]));
+    document.querySelectorAll("[data-i18n-label]").forEach((el) => el.setAttribute("aria-label", I18N[lang][el.dataset.i18nLabel]));
+    document.querySelectorAll("[data-set-lang]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.setLang === lang)));
+    document.querySelectorAll('a[href^="/privacy"]').forEach((a) => {
+      const part = a.dataset.part ? "#" + a.dataset.part + (lang === "en" ? "-en" : "") : "";
+      a.setAttribute("href", (lang === "en" ? "/privacy/?lang=en" : "/privacy") + part);
+    });
+    document.querySelectorAll("[data-hit]").forEach((el) => tellSlip(el, el.dataset.want, el.dataset.hit));
+    fitLines();
+  }
+
+  function chooseLanguage(next) {
+    applyLanguage(next);
+    const url = new URL(location.href);
+    if (lang === "en") url.searchParams.set("lang", "en"); else url.searchParams.delete("lang");
+    try { history.replaceState(null, "", url); } catch { /* a page opened from a file may not change its address */ }
+    if (!document.activeElement.offsetParent) document.querySelector('[data-set-lang][aria-pressed="false"]').focus({ preventScroll: true }); /* on phones only the other language has a button */
+  }
+
+  /* A link to #metrics and friends opens the fold it points at. */
+  function openTarget() {
+    const el = location.hash.length > 1 && document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    if (el && el.tagName === "DETAILS") { el.open = true; el.scrollIntoView(); }
+  }
+
+  document.querySelectorAll(".film").forEach(buildFilm);
+  applyLanguage(new URLSearchParams(location.search).get("lang"));
+  document.querySelectorAll("[data-set-lang]").forEach((b) => b.addEventListener("click", () => chooseLanguage(b.dataset.setLang)));
+  window.addEventListener("hashchange", openTarget);
+  document.addEventListener("click", (e) => { /* the same link again: the address does not change, the fold may be closed */
+    const a = e.target.closest("a");
+    if (a && a.hash && a.hash === location.hash) setTimeout(openTarget);
   });
-
-  /* Scroll Reveal via IntersectionObserver (No scroll event listeners) */
-  const revealEls = Array.from(document.querySelectorAll(".reveal"));
-  if ("IntersectionObserver" in window && !reducedMotionQuery.matches) {
-    const observer = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((entry) => {
-          if (entry.isIntersecting) {
-            entry.target.classList.add("is-visible");
-            observer.unobserve(entry.target);
-          }
-        });
-      },
-      { threshold: 0.14, rootMargin: "0px 0px -32px 0px" }
-    );
-    revealEls.forEach((el) => observer.observe(el));
-  } else {
-    revealEls.forEach((el) => el.classList.add("is-visible"));
-  }
+  openTarget();
 })();

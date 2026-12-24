@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Spec 019 G56: mutation test of the public boundary rules. Each mutant breaks one check on purpose in a temporary
-copy; a test of scripts/test_public_rules.py must then fail. Run: python3 -I scripts/mutate_public_rules.py [--jobs N]
+copy; a test of the boundary rules or workflow policy must then fail. Run: python3 -I scripts/mutate_public_rules.py [--jobs N]
 
 A mutant is caught only by a failed assertion of a test of its rule. A test that ends in an ERROR (any exception), or a
 traceback of a script that the sync started, means that the change broke the code instead of the rule: INVALID.
@@ -14,6 +14,7 @@ import glob
 import importlib.util
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -24,11 +25,43 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 RULES, PATHS, SYNC, GATE = "public_rules.py", "public_list.py", "public-sync.sh", "public_leak_gate.py"
 SUITE = "test_public_rules.py"
+WORKFLOW_SUITE = "test_workflow_policy.py"
+WORKFLOW = ".github/workflows/public-sync.yml"
 COPIED = [RULES, PATHS, SYNC, GATE, SUITE, "workflow_policy.py"]
 LIST = ".public-exclude"
+FONT = "site/assets/fonts/noto-sans-tc-taipo.woff2"  # the one pinned binary; a PB10 test reads the real file
 
 # (rule, what is broken, file, old text, new text). The old text must occur exactly once.
 MUTANTS = [
+    ("G64", "a main push triggers the publish workflow", WORKFLOW,
+     "    tags: ['public-*']", "    branches: [main]\n    tags: ['public-*']"),
+    ("G64", "every tag triggers the publish workflow", WORKFLOW, "['public-*']", "['*']"),
+    ("G64", "manual dispatch enters the publish job", WORKFLOW,
+     "github.event_name == 'push' && github.event.created",
+     "(github.event_name == 'workflow_dispatch' || github.event_name == 'push')"),
+    ("G64", "manual dispatch runs without dry run", WORKFLOW, "--dry-run --release", "--release"),
+    ("G64", "an existing tag run can be retried", WORKFLOW, " && github.run_attempt == '1'", ""),
+    ("G64", "the deploy key stays in the environment", WORKFLOW, "unset PUBLIC_DEPLOY_KEY", ":"),
+    ("G64", "the deploy key file keeps its permissions", WORKFLOW, 'chmod 600 "$key"', ":"),
+    ("G64", "the deploy key file is not cleaned up", WORKFLOW, "trap 'rm -f \"$key\"' EXIT", ":"),
+    ("G64", "Sync does not pass the tag ref", WORKFLOW, ' --tag-ref "$GITHUB_REF"', ""),
+    ("G64", "SSH skips strict host verification", WORKFLOW, "StrictHostKeyChecking=yes", "StrictHostKeyChecking=no"),
+    ("G64", "a new run cancels an active sync", WORKFLOW, "cancel-in-progress: false", "cancel-in-progress: true"),
+    ("G64", "Sync uses HEAD in place of the event SHA", WORKFLOW,
+     ' --tag-ref "$GITHUB_REF" --source "$GITHUB_SHA"', ' --tag-ref "$GITHUB_REF" --source HEAD'),
+    ("G65", "the script accepts a retry", SYNC, '[ "${GITHUB_RUN_ATTEMPT:-}" = 1 ]', "true"),
+    ("G65", "the script does not recheck private refs before pushing", SYNC,
+     '|| fail "$changed changed; get approval and use a new tag"', "|| true"),
+    ("G65", "a source outside main can be published", SYNC,
+     'pgit merge-base --is-ancestor "$private_sha" "$main_sha"', "true"),
+    ("G65", "the publish tag prefix is optional", SYNC, "^refs/tags/public-[a-z0-9]+", "^refs/tags/[a-z0-9]+"),
+    ("G65", "the tag can point away from the event SHA", SYNC, '[ "$tag_sha" = "$private_sha" ]', "true"),
+    ("G65", "an earlier source counts as the latest source", RULES,
+     "if base not in history.private_commits:", "if False:"),
+    ("G66", "an older release ignores the current scan lists", SYNC,
+     'if [ -n "$latest" ]; then scan_gate "$latest" "$@" || return 1; fi', ":"),
+    ("G66", "an older release ignores private copies from main", SYNC,
+     '[ ! -s "$latest/copies" ] || fail "new public files match private files on main"', ":"),
     # PB1: the list
     ("PB1", "reason is optional", PATHS, "            if not reason:\n", "            if False:\n"),
     ("PB1", "entry without a rule ID is accepted", PATHS, '            problem("no rule ID above this entry")\n', "            pass\n"),
@@ -68,10 +101,10 @@ MUTANTS = [
     ("PB2", "empty private repository counts as a pass", RULES, '        if not files:\n            raise Unreadable("the private repository has no files")\n', ""),
     ("PB2", "unreadable data counts as a pass", RULES, 'findings = [f"cannot read: {e}"]', "findings = []"),
     ("PB2", "several findings count as a pass", RULES, "        if findings:\n            failed", "        if len(findings) == 1:\n            failed"),
-    ("PB2", "sync does not run the rules", SYNC, 'rules check --repo "$repo"', 'true check --repo "$repo"'),
+    ("PB2", "sync does not run the rules", SYNC, 'rules check --repo "$repo" --tree "$tree"', 'true check --repo "$repo" --tree "$tree"'),
     ("PB2", "sync ignores the exit code", SYNC, '|| fail "public boundary (paths', '|| echo "public boundary (paths'),
     ("PB2", "sync checks HEAD instead of the source", SYNC, '--repo "$repo" --tree "$tree" --rules', '--repo "$repo" --tree HEAD --rules'),
-    ("PB2", "sync skips the rules when git cannot find the list", SYNC, 'rules check --repo "$repo"', '! pgit cat-file -e "$tree:.public-exclude" 2>/dev/null || rules check --repo "$repo"'),
+    ("PB2", "sync skips the rules when git cannot find the list", SYNC, 'rules check --repo "$repo" --tree "$tree"', '! pgit cat-file -e "$tree:.public-exclude" 2>/dev/null || rules check --repo "$repo" --tree "$tree"'),
     ("PB2", "sync goes on after a failed git command", SYNC, '[ "$rc" -eq 0 ] || fail "$name failed (exit $rc; git diagnostics hidden)"', ":"),
     ("PB2", "a git failure inside a test is ignored", SYNC, 'if [ "$new_tree" = "$public_tree" ]; then', 'if [ "$new_tree" = "$(step "read it" qgit rev-parse "$public_head^{tree}")" ]; then'),
     ("PB2", "sync goes on when the public history cannot be read", SYNC, '[ "$rc" -eq 0 ] || fail "read the public history', '[ "$rc" -eq 0 ] || echo "read the public history'),
@@ -122,6 +155,12 @@ MUTANTS = [
     ("PB5", "every exit code is 0", RULES, "return 1 if failed else 0", "return 0"),
     # PB6, PB7: the history of public main, the same for the audit and the sync
     ("PB6", "only the newest commit is read", RULES, 'self.public_branches["main"]).split()', 'self.public_branches["main"]).split()[:1]'),
+    ("G91", "only the name is compared", GATE, "not public_list.is_approved(lines[first - 1], approved)", "not any(phrase in alnum(a) for a in approved)"),
+    ("G91", "a line with more text than the approved line passes", PATHS, "return line.rstrip() in approved", "return any(a in line for a in approved)"),
+    ("G91", "only letters and digits of the line are compared", PATHS, "return line.rstrip() in approved", "return alnum(line) in map(alnum, approved)"),
+    ("G91", "a phrase may run into the next line", GATE, "if first != last or not public_list", "if not public_list"),
+    ("G91", "a line is approved in every file", GATE, "self.allowed.get(rel, ())", "sum(self.allowed.values(), [])"),
+    ("G91", "a line that one commit approves is enough", PATHS, "all(l in other for other in lists)", "any(l in other for other in lists)"),
     ("PB6", "other files are accepted", RULES, "if f\"tree {GATE.tree_id(records, 'sha1')}\" != header[0]:", "if False:"),
     ("PB6", "an executable file counts as the same file", RULES, "        records = [(os.fsencode(p), *meta.split()[::2]) for p, meta in files.items()]\n        if f\"tree {GATE.tree_id(records, 'sha1')}\" != header[0]:",
      "        records = {p: meta.split()[2] for p, meta in files.items()}\n        if records != {p: meta.split()[2] for p, meta in tree_entries(self.store, commit).items()}:"),
@@ -164,7 +203,26 @@ MUTANTS = [
     ("PB10", "small files are not checked", RULES, "if not link and GATE.is_unlisted_binary", "if not link and len(content) > 128 and GATE.is_unlisted_binary"),
     ("PB10", "sync gate accepts binary data", GATE, "if gate.file_rules(where, rel, e.data) and is_unlisted_binary(rel, e.data):", "if gate.file_rules(where, rel, e.data) and False:"),
     ("PB10", "an unused image format is accepted as text", GATE, '"jpg jpeg gif ico', '"jpg jpeg ico'),
+    ("PB10", "the site font passes with any content", GATE, "return hashlib.sha256(data).hexdigest() not in PINNED_BINARIES[rel]", "return False"),
+    ("PB10", "only one of the approved fonts passes", GATE, "hexdigest() not in PINNED_BINARIES[rel]", "hexdigest() not in sorted(PINNED_BINARIES[rel])[:1]"),
+    ("PB10", "the site font passes in other letter case", GATE, "    if rel in PINNED_BINARIES:\n        return hashlib.sha256(data).hexdigest() not in PINNED_BINARIES[rel]\n",
+     "    if rel.lower() in PINNED_BINARIES:\n        return hashlib.sha256(data).hexdigest() not in PINNED_BINARIES[rel.lower()]\n"),
+    ("PB10", "the site font passes at every path", GATE, "    if rel in PINNED_BINARIES:\n        return hashlib.sha256(data).hexdigest() not in PINNED_BINARIES[rel]\n",
+     "    if hashlib.sha256(data).hexdigest() in set().union(*PINNED_BINARIES.values()):\n        return False\n"),
     ("PB10", "Big5 text is refused", GATE, 'for enc in ("utf-8", "cp950"):', 'for enc in ("utf-8",):'),
+    # PB12: the leak check records
+    ("PB12", "no public commit needs a record", RULES, "for commit, branch in scanned_commits(data).items():", "for commit, branch in ():"),
+    ("PB12", "only the newest commit of public main needs a record", RULES,
+     'commits = {c: "main" for c in git(data.store, "rev-list", main, *(["--not", *old] if old else [])).split()}', 'commits = {main: "main"} if main not in old else {}'),
+    ("PB12", "other branches need no record", RULES, "commits.update({c: branch for branch, c in data.public_branches.items() if c not in known})", "pass"),
+    ("PB12", "the commits before the rule need a record", RULES, "old = [SCAN_START] if SCAN_START in", "old = [] if SCAN_START in"),
+    ("PB12", "a record for another tree counts", RULES, 'if r.get("tree") != tree:', "if False:"),
+    ("PB12", "a record of any model counts", RULES, 'if r.get("model") != SCAN_MODEL and not', "if False and not"),
+    ("PB12", "a missed made-up line passes", RULES, ' or decoys.get("caught") != decoys["planted"]:', ":"),
+    ("PB12", "a finding without a decision passes", RULES, 'return [f for f in findings if', 'return [f for f in [] if'),
+    ("PB12", "a decision does not count", RULES, 'released |= set(record["findings"])', "pass"),
+    ("PB12", "a decision without a name counts", RULES, 'for k in ("tree", "group", "approved_by", "reason")', 'for k in ("tree", "group", "reason")'),
+    ("PB12", "a changed record counts and is not reported", RULES, "self.changed = set(changed_records(repo, ref, *folders))", "self.changed = set()"),
     # PB11: the test branch
     ("PB11", "source on private main needs no record", RULES, "problems = record_findings(data.store, data.approvals, source) +", 'problems = (record_findings(data.store, data.approvals, source) if git(data.store, "rev-list", "-1", source, "--not", data.private_main) else []) +'),
     ("PB11", "commit without a source is accepted", RULES, '["it does not name one source commit"]', "[]"),
@@ -229,16 +287,25 @@ def every_mutant(checks):
     return out + MUTANTS
 
 
-def run_copy(change=None, rule=None):
+def run_copy(change=None, rule=None, suite=SUITE, workflow=None):
     """(failing tests, output) of the suite in a fresh copy; `change` = (file, old, new), `rule` limits the tests."""
     with tempfile.TemporaryDirectory(prefix="taipo-mutant-") as d:
         scripts = os.path.join(d, "scripts")
         os.mkdir(scripts)
         for name in COPIED:
             shutil.copy(os.path.join(HERE, name), scripts)
+        os.makedirs(os.path.join(d, os.path.dirname(FONT)))
+        shutil.copy(os.path.join(ROOT, FONT), os.path.join(d, FONT))
+        if workflow is not None:
+            wf_dir = os.path.join(d, ".github", "workflows")
+            os.makedirs(wf_dir)
+            shutil.copy(os.path.join(ROOT, ".github", "workflows", "ci.yml"), wf_dir)
+            shutil.copy(os.path.join(HERE, WORKFLOW_SUITE), scripts)
+            with open(os.path.join(d, WORKFLOW), "w", encoding="utf-8") as f:
+                f.write(workflow)
         if change:
             name, old, new = change
-            path = os.path.join(scripts, name)
+            path = os.path.join(d, name) if name == WORKFLOW else os.path.join(scripts, name)
             with open(path, encoding="utf-8") as f:
                 text = f.read()
             if text.count(old) != 1 or old == new:
@@ -248,7 +315,7 @@ def run_copy(change=None, rule=None):
             with open(path, encoding="utf-8") as f:
                 if f.read() == text:
                     return None, "the file did not change"
-        r = subprocess.run([sys.executable, "-W", "ignore", "-I", os.path.join(scripts, SUITE)] + (["-k", f"test_{rule}_"] if rule else []),
+        r = subprocess.run([sys.executable, "-W", "ignore", "-I", os.path.join(scripts, suite)] + (["-k", f"test_{rule}_"] if rule else []),
                            capture_output=True, text=True, env=dict(os.environ, TMPDIR=d))
         failing = sorted(set(re.findall(r"^FAIL: (test_\w+)", r.stderr, re.M)))
         crashed = re.search(r"^ERROR: ", r.stderr, re.M) is not None
@@ -294,10 +361,22 @@ def main():
         print(f"the unchanged copy does not pass: {failing}\n{output}")
         return 1
     print(f"unchanged copy: every test passes ({re.search(r'Ran .*', output).group(0)})")
+    workflow_path = os.path.join(ROOT, WORKFLOW)
+    if os.path.isfile(workflow_path):
+        with open(workflow_path, encoding="utf-8") as f:
+            workflow = f.read()
+    else:
+        workflow = runpy.run_path(os.path.join(HERE, WORKFLOW_SUITE))["SYNC"]
+    failing, output = run_copy(rule="G64", suite=WORKFLOW_SUITE, workflow=workflow)
+    if failing is None or failing:
+        print(f"the unchanged workflow does not pass: {failing}\n{output}")
+        return 1
+    print(f"unchanged workflow policy: every test passes ({re.search(r'Ran .*', output).group(0)})")
     mutants = every_mutant(module.CHECKS)
     print("\n| Rule | Broken on purpose | File | Result | Caught by |\n| --- | --- | --- | --- | --- |")
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
-        normal = [pool.submit(run_copy, m[2:5], m[0]) for m in mutants]
+        normal = [pool.submit(run_copy, m[2:5], m[0], WORKFLOW_SUITE, workflow)
+                  if m[2] == WORKFLOW else pool.submit(run_copy, m[2:5], m[0]) for m in mutants]
         for (rule, what, name, _, _), future in zip(mutants, normal):
             failing, output = future.result()
             result = "INVALID" if failing is None else "caught" if failing else "SURVIVED"

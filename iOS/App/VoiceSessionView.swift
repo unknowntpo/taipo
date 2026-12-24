@@ -1,98 +1,112 @@
 import SwiftUI
+import TaipoIOSShared
 import TaipoVoiceIPC
-import UIKit
 
-/// Spec 061 UX1 / ADR 007: the voice standby and recording screen. The user came here from the
-/// keyboard's voice key and wants to go straight back to the other app, so the screen shows one
-/// clear state in the middle and the swipe-back hint at the bottom, next to the Home Indicator.
-/// Stop and cancel stay as low-key single taps; 「結束語音待命」 is quiet small text.
 struct VoiceSessionView: View {
     @ObservedObject var model: AppModel
     let statusText: String
     var onShowSettings: () -> Void = {}
 
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    private var palette: VoiceRecordingPalette {
+        VoiceRecordingPalette(dark: colorScheme == .dark, increasedContrast: contrast == .increased)
+    }
+
     private var recognizing: Bool { model.code == .recognizing }
 
-    private var title: String {
-        if model.isRecording { return "錄音中" }
-        if recognizing { return "辨識中" }
-        if model.code == .modelUnavailable { return statusText }  // the model was there but did not load
-        if model.s2Active { return "語音待命中" }
-        return statusText
+    static func showsStandbyControls(isRecording: Bool, recognizing: Bool) -> Bool {
+        !isRecording && !recognizing
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            Spacer(minLength: 24)
-            VStack(spacing: 12) {
-                Image(systemName: model.isRecording ? "waveform" : "mic.fill")
-                    .font(.system(size: 44, weight: .regular))
-                    .foregroundStyle(model.isRecording ? Color.red : Color.settingsAccent)
-                    .symbolEffect(.pulse, isActive: model.isRecording)
-                    .accessibilityHidden(true)
-                Text(title)
-                    .font(.title2.weight(.semibold))
-                    .accessibilityIdentifier("voiceStatus")
-                if model.s2Active, !model.isRecording, !recognizing, model.code != .modelUnavailable {
-                    MicKeyHint(text: "語音鍵：在任何 App 直接講")
-                        .font(.subheadline)
-                        .foregroundStyle(.settingsSecondaryText)
-                }
-                if model.isRecording, !model.previewText.isEmpty {
-                    Text(model.previewText)
-                        .font(.body)
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
-                        .accessibilityIdentifier("appVoicePreview")
-                }
-                if model.isRecording {
-                    HStack(spacing: 16) {
-                        Button("停止") { model.stop() }
-                            .buttonStyle(.bordered)
-                            .controlSize(.large)
-                            .accessibilityIdentifier("stopButton")
-                        Button { model.cancel() } label: { Text("取消").touchTarget() }
-                            .buttonStyle(.borderless)
-                            .foregroundStyle(.settingsSecondaryText)
-                            .accessibilityIdentifier("cancelButton")
+        VStack(spacing: VoiceScreenMetrics.sectionGap) {
+            Text("Taipo")
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(VoiceRecordingPalette.color(palette.text))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityAddTraits(.isHeader)
+
+            if Self.showsStandbyControls(isRecording: model.isRecording, recognizing: recognizing) {
+                GeometryReader { area in
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            standby.padding(.bottom, VoiceScreenMetrics.sectionGap)
+                            actions
+                            Spacer(minLength: VoiceScreenMetrics.hintGap - VoiceScreenMetrics.handRise)
+                            swipeHint
+                        }
+                        .frame(minHeight: area.size.height)
                     }
-                    .font(.body.weight(.medium))
-                    .padding(.top, 4)
+                    .scrollBounceBehavior(.basedOnSize)
                 }
+            } else {
+                VoiceRecordingControls(
+                    placement: .app, recognizing: recognizing, elapsedSeconds: model.voiceElapsedSeconds,
+                    level: model.audioLevel, preview: "",
+                    cancel: { model.cancel() }, finish: { model.stop() }
+                )
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxHeight: .infinity)
+                swipeHint
             }
-            .padding(.horizontal, 24)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("s2StandbyBanner")
-
-            Spacer(minLength: 24)
-
-            VStack(spacing: 0) {
-                if model.s2Active {
-                    Button { model.endSession() } label: { Text("結束語音待命").touchTarget() }
-                        .font(.footnote)
-                        .foregroundStyle(.settingsSecondaryText)
-                        .accessibilityIdentifier("endSession")
-                }
-                Button(action: onShowSettings) { Text("查看設定").touchTarget() }
-                    .font(.footnote)
-                    .foregroundStyle(.settingsSecondaryText)
-                    .accessibilityIdentifier("voiceShowSettings")
-                SwipeBackHint(manual: model.returnStatus == .manualReturn)
-                    .padding(.top, 20) // the hand is drawn above the bar
-            }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 8)
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(VoiceRecordingPalette.color(palette.canvas).ignoresSafeArea())
+    }
+
+    private var standby: some View {
+        let standingBy = model.s2Active && model.code != .modelUnavailable
+        return VStack(spacing: 12) {
+            Image(systemName: "mic.fill")
+                .font(.system(size: 44))
+                .foregroundStyle(VoiceRecordingPalette.color(palette.accent.background))
+                .accessibilityHidden(true)
+            Text(standingBy ? "語音待命中" : statusText)
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(VoiceRecordingPalette.color(palette.text))
+                .multilineTextAlignment(.center)
+                .accessibilityIdentifier("voiceStatus")
+            if standingBy {
+                MicKeyHint(text: "語音鍵：在任何 App 直接講")
+                    .font(.subheadline)
+                    .foregroundStyle(VoiceRecordingPalette.color(palette.secondaryText))
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("s2StandbyBanner")
+    }
+
+    private var swipeHint: some View {
+        SwipeBackHint(ink: VoiceRecordingPalette.color(palette.secondaryText))
+            .padding(.bottom, 8)
+    }
+
+    private var actions: some View {
+        VStack(spacing: VoiceScreenMetrics.capsuleGap) {
+            if model.s2Active {
+                Button("結束語音待命") { model.endSession() }
+                    .buttonStyle(VoiceCapsuleButtonStyle(icon: "mic.slash", outlineInIncreasedContrast: true))
+                    .accessibilityIdentifier("endSession")
+            }
+            Button("查看設定", action: onShowSettings)
+                .buttonStyle(VoiceCapsuleButtonStyle(icon: "gearshape", outlineInIncreasedContrast: true))
+                .accessibilityIdentifier("voiceShowSettings")
+        }
     }
 }
 
-private extension View {
-    /// The text keeps its size; the area that takes the tap is at least 44 × 44 pt.
-    func touchTarget() -> some View {
-        frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-    }
+enum VoiceScreenMetrics {
+    static let sectionGap: CGFloat = 24
+    static let capsuleGap: CGFloat = 12
+    /// From the last button to the top of the hand that moves over the swipe hint.
+    static let hintGap: CGFloat = 28
+    /// How far the hand stands above its bar.
+    static let handRise: CGFloat = 24
 }
 
 /// The voice key named with its icon: `mic.fill` (hidden from VoiceOver) + text with 「語音鍵」.
@@ -108,30 +122,32 @@ struct MicKeyHint: View {
 }
 
 /// A short animated hint right above the Home Indicator: swipe right along the bottom bar to go
-/// back to the other app. The top-left system back link stays the single-tap alternative.
+/// back to the other app. The illustration uses the same ink as its caption.
 private struct SwipeBackHint: View {
-    let manual: Bool
+    let ink: Color
     @State private var shift = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 6) {
             Capsule()
-                .fill(Color.secondary.opacity(0.35))
+                .fill(ink.opacity(0.65))
                 .frame(width: 120, height: 5)
                 .overlay(alignment: .leading) {
                     Image(systemName: "hand.point.up.left.fill")
                         .font(.system(size: 16))
-                        .foregroundStyle(Color.settingsAccent)
+                        .foregroundStyle(ink)
                         .offset(x: shift ? 96 : 0, y: -14)
                         .accessibilityHidden(true)
                 }
-            Text(manual ? "沿底部橫條往右滑，回原 App（或點左上角返回）" : "沿底部橫條往右滑，回原 App")
+                .padding(.top, VoiceScreenMetrics.handRise)
+            Text("沿底部橫條往右滑回原 App")
                 .font(.footnote.weight(.medium))
-                .foregroundStyle(.settingsSecondaryText)
+                .foregroundStyle(ink)
                 .multilineTextAlignment(.center)
                 .accessibilityIdentifier("manualReturn")
         }
+        .allowsHitTesting(false)
         .onAppear {
             guard !reduceMotion else { return }
             withAnimation(.easeInOut(duration: 1.2).repeatForever(autoreverses: false)) { shift = true }

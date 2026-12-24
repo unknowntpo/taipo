@@ -1,17 +1,40 @@
+import CoreFoundation
 import Foundation
+
+func readsEnabledBoolean(_ key: String, in defaults: UserDefaults?) -> Bool {
+    guard let value = defaults?.object(forKey: key) as? NSNumber,
+          CFGetTypeID(value) == CFBooleanGetTypeID() else { return false }
+    return value.boolValue
+}
+
+func writeEnabledBoolean(_ enabled: Bool, forKey key: String, in defaults: UserDefaults?) {
+    guard let defaults else { return }
+    // UserDefaults may treat a stored numeric 1 as equal to true and keep the numeric type.
+    if let stored = defaults.object(forKey: key), CFGetTypeID(stored as AnyObject) != CFBooleanGetTypeID() {
+        defaults.removeObject(forKey: key)
+    }
+    defaults.set(enabled, forKey: key)
+}
 
 /// Spec 050 Behavior 9: the default-off Developer Mode that reveals engineering sections in the
 /// macOS Settings app (the iOS host app keeps its flag in `IOSKey2TextSettings`).
 public enum DeveloperModeSettings {
     public static let enabledKey = "taipoDeveloperModeEnabled"
 
-    /// Off unless the user explicitly turned it on; a non-Bool value counts as off.
-    public static func isEnabled(in defaults: UserDefaults = .standard) -> Bool {
-        defaults.object(forKey: enabledKey) as? Bool ?? false
+    // The setting already lives in this domain. The IME reads it there too, even before
+    // the settings app has run after an update.
+    public static var defaults: UserDefaults? {
+        let suiteName = "com.unknowntpo.TaipoSettings"
+        return Bundle.main.bundleIdentifier == suiteName ? .standard : UserDefaults(suiteName: suiteName)
     }
 
-    public static func setEnabled(_ enabled: Bool, in defaults: UserDefaults = .standard) {
-        defaults.set(enabled, forKey: enabledKey)
+    /// Off unless the user explicitly turned it on; a non-Bool value counts as off.
+    public static func isEnabled(in defaults: UserDefaults? = DeveloperModeSettings.defaults) -> Bool {
+        readsEnabledBoolean(enabledKey, in: defaults)
+    }
+
+    static func setEnabled(_ enabled: Bool, in defaults: UserDefaults?) {
+        writeEnabledBoolean(enabled, forKey: enabledKey, in: defaults)
     }
 }
 

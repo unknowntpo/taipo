@@ -1,0 +1,4285 @@
+{
+ "schema": 1,
+ "group": "ios",
+ "doc": "Spec 078 iPhone and shared-core cases. Read by Tests/TaipoIMETests/GoldenIOSCompositionContractTests.swift (Swift, current behavior) and linux/rust/taipo-core/tests/composition_v2_golden.rs (CompositionCore v2). The Mac runners of the parent directory do not read subdirectories.",
+ "cases": [
+  {
+   "id": "IOS-01",
+   "group": "ios-segment",
+   "description": "Tapping a segment chip locks it: nothing is sent, the shown sentence and keys stay, the rest is the first row.",
+   "force": "Spec 062 LK1 (lock, send nothing)",
+   "control": "positive",
+   "source": "Spec 062 LK1",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "expect": {
+      "segments_contain": [
+       "我",
+       "我沒"
+      ]
+     }
+    },
+    {
+     "lock": "我"
+    }
+   ],
+   "expect": {
+    "preedit": "我沒辦法",
+    "committed": [],
+    "locked_text": "我",
+    "candidates_first": "沒辦法",
+    "keys": "ji3ao6204z83"
+   }
+  },
+  {
+   "id": "IOS-02",
+   "group": "ios-segment",
+   "description": "Two locks in a row: the second segment follows the first.",
+   "force": "Spec 062 LK1",
+   "source": "Spec 062 LK1",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "lock": "我"
+    },
+    {
+     "lock": "沒"
+    }
+   ],
+   "expect": {
+    "preedit": "我沒辦法",
+    "committed": [],
+    "locked_text": "我沒",
+    "keys": "ji3ao6204z83"
+   }
+  },
+  {
+   "id": "IOS-03",
+   "group": "ios-segment",
+   "description": "After a lock, typing and the pause decode only the keys after the lock: the whole-keys answer (握 first) never replaces the locked 我.",
+   "force": "Spec 062 LK2 (locked text never changes)",
+   "control": "negative",
+   "source": "Spec 062 LK2, SP4",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "lock": "我"
+    },
+    {
+     "type": "cl3"
+    },
+    {
+     "flush": true
+    }
+   ],
+   "expect": {
+    "preedit": "我沒辦法好",
+    "committed": [],
+    "locked_text": "我",
+    "candidates_not_contain": [
+     "握沒辦法好"
+    ]
+   }
+  },
+  {
+   "id": "IOS-04",
+   "group": "ios-segment",
+   "description": "Without a lock the same keys and pause take the model answer: the positive control of IOS-03.",
+   "force": "Spec 062 LK2",
+   "control": "positive",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6204z83cl3"
+    },
+    {
+     "flush": true
+    }
+   ],
+   "expect": {
+    "preedit": "握沒辦法好",
+    "locked_text": ""
+   }
+  },
+  {
+   "id": "IOS-05",
+   "group": "ios-segment",
+   "description": "Backspace right after a lock unlocks it: keys and shown text stay.",
+   "force": "Spec 062 LK3 / Spec 072 delete row (take back the last segment)",
+   "source": "Spec 062 LK3",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "lock": "我"
+    },
+    {
+     "key": "Backspace"
+    }
+   ],
+   "expect": {
+    "preedit": "我沒辦法",
+    "committed": [],
+    "locked_text": ""
+   }
+  },
+  {
+   "id": "IOS-06",
+   "group": "ios-segment",
+   "description": "Two locks need two Backspaces; the keys stay.",
+   "force": "Spec 062 LK3",
+   "source": "Spec 062 LK3",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "lock": "我"
+    },
+    {
+     "lock": "沒"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "expect": {
+      "locked_text": "我",
+      "preedit": "我沒辦法"
+     }
+    },
+    {
+     "key": "Backspace"
+    }
+   ],
+   "expect": {
+    "preedit": "我沒辦法",
+    "locked_text": ""
+   }
+  },
+  {
+   "id": "IOS-07",
+   "group": "ios-segment",
+   "description": "After a lock and three new keys, three Backspaces delete the new keys and bring back the shown text of the lock; the fourth unlocks; the fifth deletes an original key.",
+   "force": "Spec 062 LK3",
+   "source": "Spec 062 LK3 (4 keys / 5th / 6th, here 3 keys)",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "lock": "我"
+    },
+    {
+     "type": "cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "expect": {
+      "preedit": "我沒辦法",
+      "locked_text": "我"
+     }
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "expect": {
+      "preedit": "我沒辦法",
+      "locked_text": ""
+     }
+    },
+    {
+     "key": "Backspace"
+    }
+   ],
+   "expect": {
+    "locked_text": "",
+    "committed": [],
+    "keys": "ji3ao6204z8"
+   }
+  },
+  {
+   "id": "IOS-08",
+   "group": "ios-segment",
+   "description": "Confirm sends the whole draft, the locked segments included, exactly once.",
+   "force": "Spec 062 LK5 / Spec 072 invariant 5 (one send)",
+   "control": "positive",
+   "source": "Spec 062 LK5",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "lock": "我"
+    },
+    {
+     "lock": "沒"
+    },
+    {
+     "confirm": true
+    }
+   ],
+   "expect": {
+    "preedit": "",
+    "committed": [
+     "我沒辦法"
+    ],
+    "locked_text": ""
+   }
+  },
+  {
+   "id": "IOS-09",
+   "group": "ios-segment",
+   "description": "Picking a character recomputes the text to its right once with the forced prefix; keys stay; nothing is sent.",
+   "force": "Spec 062 LK7 (right side recomputed)",
+   "control": "positive",
+   "source": "Spec 062 LK7 example ao6204z83",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "pick": {
+      "at": 1,
+      "text": "沒"
+     }
+    }
+   ],
+   "expect": {
+    "preedit": "沒辦法",
+    "committed": [],
+    "keys": "ao6204z83"
+   }
+  },
+  {
+   "id": "IOS-10",
+   "group": "ios-segment",
+   "description": "A character the user picked is never changed by a later recompute. In the four-grain 我沒辦法, 但 is picked at grain 3 (not the last grain, so nothing is sent, unlike IOS-11); its recompute 我沒但|… keeps 法. Picking 握 at grain 1 then recomputes 沒辦法, which would change the picked 但, so that recompute is dropped whole and only 握 changes. The last filter of the candidates (Spec 078 第 3 節 DecodeReply 規則 3) keeps the picked 但 on the right: the recomputed 沒辦法 is never a candidate, the shown right side 沒但法 is, and choosing it sends 握沒但法 with 但.",
+   "force": "Spec 062 LK7 (chosen characters stay; all or nothing) / CX3 only at the last grain / Spec 069 SH18 (every candidate after a skipped pick keeps the picked characters)",
+   "control": "negative",
+   "source": "Spec 062 LK7, CX3",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "但"
+     }
+    },
+    {
+     "expect": {
+      "preedit": "我沒但法",
+      "committed": [],
+      "keys": "ji3ao6204z83"
+     }
+    },
+    {
+     "pick": {
+      "at": 1,
+      "text": "握"
+     }
+    },
+    {
+     "expect": {
+      "preedit": "握沒但法",
+      "committed": [],
+      "keys": "ji3ao6204z83",
+      "candidates_not_contain": [
+       "沒辦法",
+       "握沒辦法"
+      ],
+      "candidates_contain": [
+       "沒但法"
+      ]
+     }
+    },
+    {
+     "choose": "沒但法"
+    }
+   ],
+   "expect": {
+    "preedit": "",
+    "committed": [
+     "握沒但法"
+    ],
+    "keys": ""
+   }
+  },
+  {
+   "id": "IOS-11",
+   "group": "ios-segment",
+   "description": "Picking the last character with another character (髮 for 法) sends the whole draft once, like Confirm, with the picked character in it: the core answers with one SendReady and no Decode or Commit, the runner's SendPicked with that token sends it once, and the same token again does nothing.",
+   "force": "Spec 062 CX3 / Spec 072 (a pick at the end sends)",
+   "source": "Spec 062 CX3",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "pick": {
+      "at": 1,
+      "text": "沒"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "髮"
+     }
+    }
+   ],
+   "expect": {
+    "preedit": "",
+    "committed": [
+     "沒辦髮"
+    ],
+    "keys": ""
+   }
+  },
+  {
+   "id": "IOS-12",
+   "group": "ios-segment",
+   "description": "Tapping a first-character homophone replaces and locks the first character; one Backspace restores it.",
+   "force": "Spec 062 SP14",
+   "source": "Spec 062 SP14",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "homophone": "握"
+    },
+    {
+     "expect": {
+      "preedit": "握沒辦法",
+      "locked_text": "握",
+      "committed": []
+     }
+    },
+    {
+     "key": "Backspace"
+    }
+   ],
+   "expect": {
+    "preedit": "我沒辦法",
+    "locked_text": ""
+   }
+  },
+  {
+   "id": "IOS-13",
+   "group": "ios-segment",
+   "description": "Esc clears the draft and every lock; nothing is sent; the next draft has no lock.",
+   "force": "Spec 062 SP5 (lock lifetime)",
+   "source": "Spec 062 SP5",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "lock": "我"
+    },
+    {
+     "key": "Esc"
+    },
+    {
+     "expect": {
+      "preedit": "",
+      "committed": []
+     }
+    },
+    {
+     "type": "ji3"
+    },
+    {
+     "flush": true
+    }
+   ],
+   "expect": {
+    "preedit": "我",
+    "locked_text": "",
+    "committed": []
+   }
+  },
+  {
+   "id": "IOS-14",
+   "group": "ios-segment",
+   "description": "Backspace that empties a locked draft clears the lock too: the first Backspace unlocks, twelve more delete every key, the next draft has no lock.",
+   "force": "Spec 062 SP5",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "lock": "我"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "expect": {
+      "preedit": "",
+      "committed": []
+     }
+    },
+    {
+     "type": "ji3"
+    },
+    {
+     "flush": true
+    }
+   ],
+   "expect": {
+    "preedit": "我",
+    "locked_text": ""
+   }
+  },
+  {
+   "id": "IOS-15",
+   "group": "ios-segment",
+   "description": "A swipe left with no confidence scores moves one character from the end and frames it; no text changes.",
+   "force": "Spec 072 invariant 2 (moving changes no text); model without scores",
+   "source": "Spec 072 模型停用 row",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "flick": "left"
+    }
+   ],
+   "expect": {
+    "preedit": "我沒辦法",
+    "framed_text": "法",
+    "caret": 4,
+    "committed": []
+   }
+  },
+  {
+   "id": "IOS-16",
+   "group": "ios-segment",
+   "description": "Swipes never enter the locked range: after locking 我沒, swiping left stops at the first unlocked character.",
+   "force": "Spec 072 SC20 (locked prefix is the left bound)",
+   "control": "negative",
+   "source": "Spec 072 SC20",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "lock": "我"
+    },
+    {
+     "lock": "沒"
+    },
+    {
+     "flick": "left"
+    },
+    {
+     "flick": "left"
+    },
+    {
+     "flick": "left"
+    },
+    {
+     "flick": "left"
+    }
+   ],
+   "expect": {
+    "preedit": "我沒辦法",
+    "framed_text": "辦",
+    "locked_text": "我沒"
+   }
+  },
+  {
+   "id": "IOS-17",
+   "group": "ios-segment",
+   "description": "A tap on Space with a frame goes back to the end and drops the frame; nothing changes.",
+   "force": "Spec 072 invariant 4",
+   "source": "Spec 072 action table",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "flick": "left"
+    },
+    {
+     "key": "Space"
+    }
+   ],
+   "expect": {
+    "preedit": "我沒辦法",
+    "framed_text": null,
+    "caret": 4,
+    "committed": []
+   }
+  },
+  {
+   "id": "IOS-18",
+   "group": "ios-segment",
+   "description": "Picking a character inside the locked range is refused: the text and the lock stay.",
+   "force": "Spec 072 invariant 1 (locked never changes)",
+   "control": "negative",
+   "source": "Spec 062 LK4",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "lock": "我"
+    },
+    {
+     "pick": {
+      "at": 1,
+      "text": "握"
+     }
+    }
+   ],
+   "expect": {
+    "preedit": "我沒辦法",
+    "locked_text": "我"
+   }
+  },
+  {
+   "id": "IOS-19",
+   "group": "ios-segment",
+   "description": "Without the 分段上字 setting there are no segment chips and a pick changes only that character.",
+   "force": "Spec 062 TG6 / Spec 061 PK1",
+   "control": "positive",
+   "source": "Spec 062 TG6",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": false,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "expect": {
+      "segments_contain": []
+     }
+    },
+    {
+     "pick": {
+      "at": 1,
+      "text": "沒"
+     }
+    }
+   ],
+   "expect": {
+    "preedit": "沒但法",
+    "committed": []
+   }
+  },
+  {
+   "id": "IOS-20",
+   "group": "ios-segment",
+   "description": "Backspace with a frame deletes the framed character and its keys; the frame goes and the caret stays where the character was.",
+   "force": "Spec 072 delete row, framed column (delete the framed character)",
+   "source": "Spec 072 動作表 刪除",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "flick": "left"
+    },
+    {
+     "key": "Backspace"
+    }
+   ],
+   "expect": {
+    "preedit": "我沒辦",
+    "keys": "ji3ao6204",
+    "framed_text": null,
+    "caret": 3,
+    "committed": []
+   }
+  },
+  {
+   "id": "IOS-21",
+   "group": "ios-segment",
+   "description": "Switching 分段上字 off while composing ends every lock: the chips go, the text and keys stay, and the next Backspace deletes a key instead of unlocking.",
+   "force": "Spec 062 TG5 (switch off mid-draft)",
+   "source": "Spec 062 TG5",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "lock": "我"
+    },
+    {
+     "segment_prefix": false
+    },
+    {
+     "expect": {
+      "preedit": "我沒辦法",
+      "locked_text": "",
+      "segments_contain": [],
+      "keys": "ji3ao6204z83",
+      "committed": []
+     }
+    },
+    {
+     "key": "Backspace"
+    }
+   ],
+   "expect": {
+    "locked_text": "",
+    "keys": "ji3ao6204z8",
+    "committed": []
+   }
+  },
+  {
+   "id": "IOS-22",
+   "group": "ios-segment",
+   "description": "With confidence scores a swipe jumps between suspicious characters (the three least confident): left from the end frames 法, left again 沒, right goes back to 法.",
+   "force": "Spec 072 swipe = jump to a suspicious character",
+   "source": "Spec 072 往左撇／往右撇",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6204z83cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "flick": "left"
+    },
+    {
+     "expect": {
+      "framed_text": "法",
+      "caret": 4
+     }
+    },
+    {
+     "flick": "left"
+    },
+    {
+     "expect": {
+      "framed_text": "沒",
+      "caret": 2
+     }
+    },
+    {
+     "flick": "right"
+    }
+   ],
+   "expect": {
+    "preedit": "握沒辦法好",
+    "framed_text": "法",
+    "caret": 4,
+    "committed": []
+   }
+  },
+  {
+   "id": "IOS-23",
+   "group": "ios-segment",
+   "description": "A step (hold-and-slide on iPhone, ←/→ on Mac) moves one character whatever the scores: from the end it frames the last character 好, the next step frames 法. The positive control of IOS-22.",
+   "force": "Spec 072 hold 0.3 s: one character at a time",
+   "source": "Spec 072 按住 0.3 秒",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6204z83cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "step": "left"
+    },
+    {
+     "expect": {
+      "framed_text": "好",
+      "caret": 5
+     }
+    },
+    {
+     "step": "left"
+    }
+   ],
+   "expect": {
+    "preedit": "握沒辦法好",
+    "framed_text": "法",
+    "caret": 4,
+    "committed": []
+   }
+  },
+  {
+   "id": "IOS-24",
+   "group": "ios-segment",
+   "description": "End-of-draft send: after 我, 沒 and 辦 are locked only 法 is left; tapping its homophone 髮 replaces it and sends the whole draft once, like Confirm. No forced decode follows.",
+   "force": "Spec 072 (選同音字或分段選到最後一個字會和確認一樣送出整句) / SC25 (one send)",
+   "control": "positive",
+   "source": "Spec 072 SC25, Spec 078 第 3 節 TapHomophone",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "lock": "我"
+    },
+    {
+     "lock": "沒"
+    },
+    {
+     "lock": "辦"
+    },
+    {
+     "expect": {
+      "preedit": "我沒辦法",
+      "locked_text": "我沒辦",
+      "committed": []
+     }
+    },
+    {
+     "homophone": "髮"
+    }
+   ],
+   "expect": {
+    "preedit": "",
+    "committed": [
+     "我沒辦髮"
+    ],
+    "locked_text": ""
+   }
+  },
+  {
+   "id": "IOS-25",
+   "group": "ios-segment",
+   "description": "A step right that reaches the end frames the last character and keeps the frame; more steps or flicks right at the end do not move it and do not drop it.",
+   "force": "Spec 072 SC14 (回句尾保留最後一格) / Spec 078 第 3 節 Step(Right) 與 Flick(Right) 列（spec.md:121、124：最右端再右移或右撇不動，框留著）",
+   "control": "negative",
+   "source": "Spec 072 SC14; Spec 078 spec.md:121, 124",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "step": "left"
+    },
+    {
+     "step": "left"
+    },
+    {
+     "expect": {
+      "framed_text": "辦",
+      "caret": 3
+     }
+    },
+    {
+     "step": "right"
+    },
+    {
+     "expect": {
+      "framed_text": "法",
+      "caret": 4
+     }
+    },
+    {
+     "step": "right"
+    },
+    {
+     "flick": "right"
+    }
+   ],
+   "expect": {
+    "preedit": "我沒辦法",
+    "framed_text": "法",
+    "caret": 4,
+    "committed": []
+   }
+  },
+  {
+   "id": "IOS-26",
+   "group": "ios-segment",
+   "description": "Switching 分段上字 off cancels a forced-prefix pause decode that is still on its way. The held request is checked first (Pause with the prefix 我沒); after the switch it is cancelled (CancelDecode with its id). Its late answer (辦法樂, a text no other answer gives) changes nothing: the state right after the switch and after the answer is the same. The next pause decodes the whole keys with no prefix and its answer (握沒辦法好) is applied. A runner that took the late answer would show 我沒辦法樂.",
+   "force": "Spec 062 TG5 (還在路上的強迫解碼回覆不收) / LK7 (latest user action wins)",
+   "control": "negative",
+   "source": "Spec 062 TG5, Spec 078 第 3 節 SetSegmentPrefix(false); Swift: iOS/UnitTests/IOSSegmentPrefixKeyboardTests.swift:407–430 testTG5SwitchingTheTrialOffEndsPrefixWordsAndForcedDecodes",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "lock": "我沒"
+    },
+    {
+     "type": "cl3"
+    },
+    {
+     "pause": true
+    },
+    {
+     "expect": {
+      "held": {
+       "purpose": "Pause",
+       "forced_prefix": "我沒"
+      },
+      "locked_text": "我沒"
+     }
+    },
+    {
+     "segment_prefix": false
+    },
+    {
+     "expect": {
+      "held_cancelled": true,
+      "locked_text": "",
+      "keys": "ji3ao6204z83cl3",
+      "committed": []
+     }
+    },
+    {
+     "snapshot": "switched_off"
+    },
+    {
+     "deliver": true
+    },
+    {
+     "expect": {
+      "same_as": "switched_off",
+      "candidates_not_contain": [
+       "辦法樂"
+      ]
+     }
+    },
+    {
+     "pause": true
+    },
+    {
+     "expect": {
+      "held": {
+       "purpose": "Pause",
+       "forced_prefix": null
+      }
+     }
+    },
+    {
+     "deliver": true
+    }
+   ],
+   "expect": {
+    "preedit": "握沒辦法好",
+    "locked_text": "",
+    "committed": []
+   }
+  },
+  {
+   "id": "IOS-27",
+   "group": "ios-segment",
+   "description": "A recompute that fails keeps only the picked character. The runner holds the Recompute request and checks its prefix (我每), sends DecodeFailed with its id (what the adapter sends when it drops a late answer, Spec 078 A8 point 3), and checks that the core no longer waits for it: the draft, its other characters and the keys stay, nothing is sent and the field is not lost. Then the answer for the same id arrives late (但髮, which would change the draft to 我每但髮) and changes nothing. IOS-09 is the positive control (the answer arrives in time and is applied).",
+   "force": "Spec 062 LK7 (已選好的字與手動選字不受影響) / Spec 078 A8 point 3",
+   "control": "negative",
+   "source": "Spec 062 LK7, Spec 078 A8; Swift: iOS/UnitTests/IOSSegmentPrefixKeyboardTests.swift:1390–1401 testLK7WithoutAResultOnlyThePickStays, :1319 testLK7ARecomputeWithoutAReplyIsForgotten, :1083 testLK7ALateResultIsDropped",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "pick": {
+      "at": 2,
+      "text": "每",
+      "hold": true
+     }
+    },
+    {
+     "expect": {
+      "held": {
+       "purpose": "Recompute",
+       "forced_prefix": "我每"
+      }
+     }
+    },
+    {
+     "fail": true
+    },
+    {
+     "expect": {
+      "held_stale": true,
+      "preedit": "我每辦法",
+      "keys": "ji3ao6204z83",
+      "committed": []
+     }
+    },
+    {
+     "snapshot": "failed"
+    },
+    {
+     "deliver": true
+    }
+   ],
+   "expect": {
+    "same_as": "failed",
+    "preedit": "我每辦法",
+    "committed": [],
+    "keys": "ji3ao6204z83"
+   }
+  },
+  {
+   "id": "IOS-28",
+   "group": "ios-segment",
+   "description": "A lock answer whose first row differs from the shown tail and fits it (the same number of grains, the same kinds, the same key boundaries) replaces the tail on screen and becomes the first candidate; the old tail is still offered; nothing is sent; Confirm sends what is shown. One more key and Backspace bring back the new tail 但髮 (the top step's after state is updated by the lock answer, Spec 069 SH18 「打字又刪回後一起回來」), not the tail 辦法 of the moment of the lock.",
+   "force": "Spec 069 SH18 (鎖住後重新生成的第 1 名換掉畫面上的尾巴; replaces Spec 062 SP3)",
+   "control": "positive",
+   "source": "Spec 069 SH18; Swift: Tests/TaipoIMETests/SegmentPickerTests.swift:996–1018 sameAsALock (:1013–1018 a key and Backspace), CompositionSession.swift:2898–2902 updateLastStep, iOS/UnitTests/IOSSegmentPrefixRailTests.swift:194–206",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "expect": {
+      "preedit": "我辦法",
+      "segments_contain": [
+       "我"
+      ]
+     }
+    },
+    {
+     "lock": "我"
+    },
+    {
+     "expect": {
+      "preedit": "我但髮",
+      "locked_text": "我",
+      "candidates_first": "但髮",
+      "candidates_contain": [
+       "辦法"
+      ],
+      "committed": [],
+      "keys": "ji3204z83"
+     }
+    },
+    {
+     "type": "j"
+    },
+    {
+     "expect": {
+      "keys": "ji3204z83j",
+      "committed": []
+     }
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "expect": {
+      "preedit": "我但髮",
+      "locked_text": "我",
+      "candidates_first": "但髮",
+      "candidates_contain": [
+       "辦法"
+      ],
+      "keys": "ji3204z83",
+      "committed": []
+     }
+    },
+    {
+     "confirm": true
+    }
+   ],
+   "expect": {
+    "committed": [
+     "我但髮"
+    ],
+    "preedit": "",
+    "keys": ""
+   }
+  },
+  {
+   "id": "IOS-29",
+   "group": "ios-segment",
+   "description": "A lock answer with another number of grains (沒辦法 over the two grains of 沒法) does not fit: the screen keeps the tail, the answer is offered after it, and a tap on it sends it as shown.",
+   "force": "Spec 069 SH18 (格數不同時仍只加在後面)",
+   "control": "negative",
+   "source": "Spec 069 SH18; Swift: Tests/TaipoIMETests/SegmentPickerTests.swift:1020–1031 resultThatDoesNotFit",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "lock": "我"
+    },
+    {
+     "expect": {
+      "preedit": "我沒法",
+      "locked_text": "我",
+      "candidates_prefix": [
+       "沒法",
+       "沒辦法"
+      ],
+      "committed": []
+     }
+    },
+    {
+     "choose": "沒辦法"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "我沒辦法"
+    ],
+    "preedit": ""
+   }
+  },
+  {
+   "id": "IOS-30",
+   "group": "ios-segment",
+   "description": "65 picks in a row with 分段上字 on: each pick is one step of the step stack (Spec 069 SH16), and a pick is chosen, not locked. The 65th pick is not refused: the oldest step is dropped. Backspace then takes back the 64 newest steps, newest first, without deleting a key. The oldest pick, whose step was dropped, stays; the next Backspace deletes a key.",
+   "force": "Spec 069 SH16 (到了上限丟掉最舊的一步; replaces Spec 062 SP16)",
+   "control": "negative",
+   "source": "Spec 069 SH16; Swift: Tests/TaipoIMETests/SegmentPickerTests.swift:534–575 manySteps, Tests/TaipoIMETests/SegmentPrefixCommitTests.swift:730–760",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4"
+    },
+    {
+     "flush": true
+    },
+    {
+     "pick": {
+      "at": 1,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 2,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 4,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 5,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 6,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 7,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 8,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 9,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 10,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 11,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 12,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 13,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 14,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 15,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 16,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 17,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 18,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 19,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 20,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 21,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 22,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 23,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 24,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 25,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 26,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 27,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 28,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 29,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 30,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 31,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 32,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 33,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 34,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 35,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 36,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 37,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 38,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 39,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 40,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 41,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 42,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 43,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 44,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 45,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 46,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 47,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 48,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 49,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 50,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 51,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 52,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 53,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 54,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 55,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 56,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 57,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 58,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 59,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 60,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 61,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 62,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 63,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 64,
+      "text": "意"
+     }
+    },
+    {
+     "pick": {
+      "at": 65,
+      "text": "意"
+     }
+    },
+    {
+     "expect": {
+      "preedit": "意意意意意意意意意意意意意意意意意意意意意意意意意意意意意意意意意意意意意意意意意意意意意意意意意意意意意意意意意意意意意意意意意義",
+      "locked_text": "",
+      "keys": "u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4",
+      "committed": []
+     }
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "expect": {
+      "preedit": "意義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義",
+      "locked_text": "",
+      "keys": "u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4",
+      "committed": []
+     }
+    },
+    {
+     "key": "Backspace"
+    }
+   ],
+   "expect": {
+    "keys": "u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u",
+    "locked_text": "",
+    "committed": []
+   }
+  },
+  {
+   "id": "IOS-31",
+   "group": "ios-segment",
+   "description": "Switching 分段上字 off while Confirm waits for a forced-prefix CommitWait cancels that request (Spec 062 TG5: a forced answer on its way is not taken) and sends what is shown at once, once, as when the wait times out: the locked text and the unconverted keys as typed. The late answer changes nothing.",
+   "force": "Spec 062 TG5 / Spec 078 第 3 節 SetSegmentPrefix(false) (帶前段的 CommitWait 也撤銷)",
+   "control": "negative",
+   "source": "Spec 062 TG5, Spec 078 第 3 節 送出",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "lock": "我"
+    },
+    {
+     "type": "cl3"
+    },
+    {
+     "confirm_hold": true
+    },
+    {
+     "expect": {
+      "held": {
+       "purpose": "CommitWait",
+       "forced_prefix": "我"
+      },
+      "committed": []
+     }
+    },
+    {
+     "segment_prefix": false
+    },
+    {
+     "expect": {
+      "held_cancelled": true,
+      "committed": [
+       "我沒辦法cl3"
+      ],
+      "preedit": "",
+      "keys": ""
+     }
+    },
+    {
+     "deliver": true
+    }
+   ],
+   "expect": {
+    "committed": [
+     "我沒辦法cl3"
+    ],
+    "preedit": "",
+    "keys": ""
+   }
+  },
+  {
+   "id": "IOS-32",
+   "group": "ios-segment",
+   "description": "A key typed while a character is framed goes back to the end, drops the frame and joins the keys (no in-place replace in phase 1); the next pause decodes the whole keys.",
+   "force": "Spec 078 第 3 節 Key (有框) / 永遠成立 2",
+   "control": "negative",
+   "source": "Spec 078 第 3 節; Swift: iOS/UnitTests/IOSTrialDraftRailTests.swift:782 testSC7LightSpaceReturnsHomeAndTheNextLetterTypesAtTheEnd, :975 testSC13TypingReplacesInsideTheMarkedDraftAndLosesTheFrame (Swift replaces in place, a Spec 078 non-goal)",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "step": "left"
+    },
+    {
+     "expect": {
+      "framed_text": "法",
+      "caret": 4
+     }
+    },
+    {
+     "type": "cl3"
+    },
+    {
+     "expect": {
+      "framed_text": null,
+      "keys": "ji3ao6204z83cl3"
+     }
+    },
+    {
+     "flush": true
+    }
+   ],
+   "expect": {
+    "preedit": "握沒辦法好",
+    "framed_text": null,
+    "caret": 5,
+    "committed": []
+   }
+  },
+  {
+   "id": "IOS-33",
+   "group": "ios-segment",
+   "description": "The field becomes a password field while a character is framed: the draft, the frame and the caret go; nothing is sent.",
+   "force": "Spec 078 第 3 節 SetSecure(true) (有框) / 外殼 1",
+   "control": "negative",
+   "source": "Spec 078 第 3 節, Spec 062 SP5; Swift: iOS/UnitTests/IOSTrialDraftRailTests.swift:1102 testSC1SecureAndOtherPagesDoNotShowTheCaret, iOS/UnitTests/IOSNearReadingKeyboardTests.swift:255–309 testNR14NothingOfTheDraftGoesIntoAFieldThatBecameSecure",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "step": "left"
+    },
+    {
+     "expect": {
+      "framed_text": "法",
+      "caret": 4
+     }
+    },
+    {
+     "secure": true
+    }
+   ],
+   "expect": {
+    "preedit": "",
+    "keys": "",
+    "framed_text": null,
+    "committed": []
+   }
+  },
+  {
+   "id": "IOS-34",
+   "group": "ios-segment",
+   "description": "The adapter finds another field (FieldLost) while a character is framed: the draft, the frame and the caret go; nothing is sent.",
+   "force": "Spec 078 第 3 節 FieldLost (有框) / A8",
+   "control": "negative",
+   "source": "Spec 078 第 3 節, Spec 065 第 5 點; Swift: iOS/UnitTests/IOSKeyboardDraftFieldTests.swift:108 testDF1NothingOfTheOldDraftIsWrittenInAnotherField",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "step": "left"
+    },
+    {
+     "expect": {
+      "framed_text": "法",
+      "caret": 4
+     }
+    },
+    {
+     "field_lost": true
+    }
+   ],
+   "expect": {
+    "preedit": "",
+    "keys": "",
+    "framed_text": null,
+    "committed": []
+   }
+  },
+  {
+   "id": "IOS-35",
+   "group": "ios-segment",
+   "description": "Consecutive picks from the first grain (握, then 每): the recompute answer after 每 has another number of grains (但法子 over the two grains of 辦法), so the draft keeps 辦法, the answer is offered after it, the picked 握 and 每 stay, and a tap on the answer sends 握每 + the answer as shown.",
+   "force": "Spec 069 SH18 (格數不同時只加在後面，選字與鎖住相同) / Spec 062 LK7",
+   "control": "negative",
+   "source": "Spec 069 SH18; Swift: Tests/TaipoIMETests/SegmentPickerTests.swift:1024–1032 resultThatDoesNotFit, CompositionSession.swift:2922–2942 applyInlineRecompute (rows kept as chips when every grain on the left is picked)",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "pick": {
+      "at": 1,
+      "text": "握"
+     }
+    },
+    {
+     "expect": {
+      "preedit": "握沒辦法",
+      "committed": []
+     }
+    },
+    {
+     "pick": {
+      "at": 2,
+      "text": "每"
+     }
+    },
+    {
+     "expect": {
+      "preedit": "握每辦法",
+      "candidates_prefix": [
+       "辦法",
+       "但法子"
+      ],
+      "locked_text": "",
+      "committed": [],
+      "keys": "ji3ao6204z83"
+     }
+    },
+    {
+     "choose": "但法子"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "握每但法子"
+    ],
+    "preedit": "",
+    "keys": ""
+   }
+  },
+  {
+   "id": "IOS-36",
+   "group": "ios-segment",
+   "description": "End-of-draft send of a last-grain pick, both checks refused, then sent by hand. The adapter's first check (before PickCharacter enters the core) fails: the event is not sent, nothing changes. The first check passes but the second (after SendReady) loses the evidence: the adapter answers SendRejected, the picked 髮 stays, nothing is sent or queued, and the same token again does nothing. Confirm then sends the draft once.",
+   "force": "Spec 062 CX3 (改字前和送出前都核對；不排隊等待) / Spec 078 第 3 節 末格自動送出",
+   "control": "negative",
+   "source": "Spec 062 CX3; Swift: iOS/Keyboard/InlineDraftCoordinator.swift:480 (maySendPick before the pick), KeyboardViewController.swift:1744–1757; iOS/UnitTests/IOSSegmentPrefixKeyboardTests.swift:773–806",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "pick": {
+      "at": 1,
+      "text": "沒"
+     }
+    },
+    {
+     "snapshot": "before_end"
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "髮",
+      "end_check": "reject_first"
+     }
+    },
+    {
+     "expect": {
+      "same_as": "before_end",
+      "preedit": "沒辦法",
+      "committed": []
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "髮",
+      "end_check": "reject_second"
+     }
+    },
+    {
+     "expect": {
+      "preedit": "沒辦髮",
+      "committed": [],
+      "keys": "ao6204z83"
+     }
+    },
+    {
+     "send_picked": "last"
+    },
+    {
+     "expect": {
+      "preedit": "沒辦髮",
+      "committed": []
+     }
+    },
+    {
+     "confirm": true
+    }
+   ],
+   "expect": {
+    "committed": [
+     "沒辦髮"
+    ],
+    "preedit": "",
+    "keys": ""
+   }
+  },
+  {
+   "id": "IOS-37",
+   "group": "ios-segment",
+   "description": "End-of-draft send of the last homophone, both checks refused, then sent by hand. First check refused: TapHomophone is not sent, nothing changes. Second check refused: 髮 replaces 法 and the whole draft is locked (locked = grains); a step and a flick do not enter the locked range and add no frame; the same token again does nothing; Confirm sends once.",
+   "force": "Spec 062 CX3 / Spec 078 第 3 節 末格自動送出, 全鎖時移動不動",
+   "control": "negative",
+   "source": "Spec 062 CX3, Spec 072 SC25; Swift: iOS/Keyboard/KeyboardViewController.swift:1505 (maySendPickedSentence before the lock), :1744–1757",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "lock": "我"
+    },
+    {
+     "lock": "沒"
+    },
+    {
+     "lock": "辦"
+    },
+    {
+     "snapshot": "before_end"
+    },
+    {
+     "homophone": {
+      "text": "髮",
+      "end_check": "reject_first"
+     }
+    },
+    {
+     "expect": {
+      "same_as": "before_end",
+      "preedit": "我沒辦法",
+      "locked_text": "我沒辦",
+      "committed": []
+     }
+    },
+    {
+     "homophone": {
+      "text": "髮",
+      "end_check": "reject_second"
+     }
+    },
+    {
+     "expect": {
+      "preedit": "我沒辦髮",
+      "locked_text": "我沒辦髮",
+      "committed": []
+     }
+    },
+    {
+     "step": "left"
+    },
+    {
+     "expect": {
+      "framed_text": null,
+      "caret": 4,
+      "preedit": "我沒辦髮",
+      "committed": []
+     }
+    },
+    {
+     "flick": "left"
+    },
+    {
+     "expect": {
+      "framed_text": null,
+      "caret": 4,
+      "preedit": "我沒辦髮",
+      "committed": []
+     }
+    },
+    {
+     "send_picked": "last"
+    },
+    {
+     "expect": {
+      "preedit": "我沒辦髮",
+      "committed": []
+     }
+    },
+    {
+     "confirm": true
+    }
+   ],
+   "expect": {
+    "committed": [
+     "我沒辦髮"
+    ],
+    "preedit": "",
+    "locked_text": "",
+    "keys": ""
+   }
+  },
+  {
+   "id": "IOS-38",
+   "group": "ios-segment",
+   "description": "As IOS-31 with a frame: the raw syllable cl3 is framed before Confirm waits for the forced-prefix CommitWait. Switching 分段上字 off cancels the request and the send goes out once through the same send check; the send clears the draft and the frame (sending wins over keeping the frame).",
+   "force": "Spec 078 第 3 節 送出優先於保框 / Spec 062 TG5",
+   "control": "negative",
+   "source": "Spec 062 TG5, Spec 078 第 3 節 SetSegmentPrefix(false)",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "lock": "我"
+    },
+    {
+     "type": "cl3"
+    },
+    {
+     "step": "left"
+    },
+    {
+     "expect": {
+      "framed_text": "cl3",
+      "caret": 5,
+      "committed": []
+     }
+    },
+    {
+     "confirm_hold": true
+    },
+    {
+     "expect": {
+      "held": {
+       "purpose": "CommitWait",
+       "forced_prefix": "我"
+      },
+      "committed": []
+     }
+    },
+    {
+     "segment_prefix": false
+    },
+    {
+     "expect": {
+      "held_cancelled": true,
+      "committed": [
+       "我沒辦法cl3"
+      ],
+      "preedit": "",
+      "keys": "",
+      "framed_text": null,
+      "caret": 0
+     }
+    },
+    {
+     "deliver": true
+    }
+   ],
+   "expect": {
+    "committed": [
+     "我沒辦法cl3"
+    ],
+    "preedit": "",
+    "keys": "",
+    "framed_text": null
+   }
+  },
+  {
+   "id": "IOS-39",
+   "group": "ios-segment",
+   "description": "Mid-sentence edge of a partial lock (caret = locked, no frame). With 我沒 locked, deleting the framed 辦 leaves 我沒法 with the caret at 2 = locked and no frame. A step left, a flick left, up or down do nothing: no grain left of the caret may be edited and nothing enters the locked range. A step right frames 法. In a second draft brought to the same state, Backspace takes back the latest lock (沒), deletes no text, and the right side stays editable: a step left now frames 沒. Each of the four non-moves is checked on its own, so an up that changes 沒 to 每 cannot hide behind a down that changes it back. Positive control: after the take-back, 沒 is editable, so the same flick up changes it to 每 and flick down brings back 沒, with no frame and the caret still at 2.",
+   "force": "Spec 072 invariant (the caret and the frame never enter the locked range) / Spec 078 第 3 節 caret <= locked / Spec 072 SC20",
+   "control": "negative",
+   "source": "Spec 078 spec.md 第 3 節 Step、Flick 列與「左邊沒有可編輯格」; Spec 072 SC20; Spec 072:122",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "lock": "我"
+    },
+    {
+     "lock": "沒"
+    },
+    {
+     "step": "left"
+    },
+    {
+     "step": "left"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "expect": {
+      "preedit": "我沒法",
+      "keys": "ji3ao6z83",
+      "locked_text": "我沒",
+      "framed_text": null,
+      "caret": 2,
+      "committed": []
+     }
+    },
+    {
+     "snapshot": "edge"
+    },
+    {
+     "step": "left"
+    },
+    {
+     "expect": {
+      "same_as": "edge",
+      "framed_text": null,
+      "caret": 2,
+      "committed": []
+     }
+    },
+    {
+     "flick": "left"
+    },
+    {
+     "expect": {
+      "same_as": "edge",
+      "framed_text": null,
+      "caret": 2,
+      "committed": []
+     }
+    },
+    {
+     "flick": "up"
+    },
+    {
+     "expect": {
+      "same_as": "edge",
+      "framed_text": null,
+      "caret": 2,
+      "committed": []
+     }
+    },
+    {
+     "flick": "down"
+    },
+    {
+     "expect": {
+      "same_as": "edge",
+      "framed_text": null,
+      "caret": 2,
+      "committed": []
+     }
+    },
+    {
+     "step": "right"
+    },
+    {
+     "expect": {
+      "preedit": "我沒法",
+      "locked_text": "我沒",
+      "framed_text": "法",
+      "caret": 3,
+      "committed": []
+     }
+    },
+    {
+     "confirm": true
+    },
+    {
+     "expect": {
+      "preedit": "",
+      "committed": [
+       "我沒法"
+      ],
+      "keys": ""
+     }
+    },
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "lock": "我"
+    },
+    {
+     "lock": "沒"
+    },
+    {
+     "step": "left"
+    },
+    {
+     "step": "left"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "expect": {
+      "preedit": "我沒法",
+      "keys": "ji3ao6z83",
+      "locked_text": "我",
+      "framed_text": null,
+      "caret": 2,
+      "committed": [
+       "我沒法"
+      ]
+     }
+    },
+    {
+     "flick": "up"
+    },
+    {
+     "expect": {
+      "preedit": "我每法",
+      "locked_text": "我",
+      "framed_text": null,
+      "caret": 2,
+      "committed": [
+       "我沒法"
+      ]
+     }
+    },
+    {
+     "flick": "down"
+    },
+    {
+     "expect": {
+      "preedit": "我沒法",
+      "locked_text": "我",
+      "framed_text": null,
+      "caret": 2,
+      "committed": [
+       "我沒法"
+      ]
+     }
+    },
+    {
+     "step": "left"
+    }
+   ],
+   "expect": {
+    "preedit": "我沒法",
+    "keys": "ji3ao6z83",
+    "locked_text": "我",
+    "framed_text": "沒",
+    "caret": 2,
+    "committed": [
+     "我沒法"
+    ]
+   }
+  },
+  {
+   "id": "IOS-40",
+   "group": "ios-segment",
+   "description": "Backspace at the end after deleting the framed 辦 (stale snapshot, short keys). Both locks were taken at the 12 keys ji3ao6204z83; deleting 辦 leaves ji3ao6z83 (9 keys) with 我沒 locked and the caret at 2. The space key goes back to the end without adding a key. Backspace then deletes the last key of 法: no 9 - 12 underflow, no pop of 沒 while an editable key is on the right, 辦 does not come back, nothing is sent.",
+   "force": "Spec 078 第 2 節 鎖定堆疊 (a deletion that edits keys makes every after stale) / Spec 072 SC20 (keep the right-side edit)",
+   "control": "negative",
+   "source": "Spec 078 spec.md 第 2 節 鎖定堆疊, 第 3 節 Backspace 句尾列 after 失效分支; CompositionSession.swift keepPrefixStepsAfterCorrection, reopenConfirmedDraftPrefix",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "lock": "我"
+    },
+    {
+     "lock": "沒"
+    },
+    {
+     "step": "left"
+    },
+    {
+     "step": "left"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "expect": {
+      "preedit": "我沒法",
+      "keys": "ji3ao6z83",
+      "locked_text": "我沒",
+      "framed_text": null,
+      "caret": 2,
+      "committed": []
+     }
+    },
+    {
+     "key": "Space"
+    },
+    {
+     "expect": {
+      "preedit": "我沒法",
+      "keys": "ji3ao6z83",
+      "locked_text": "我沒",
+      "framed_text": null,
+      "committed": []
+     }
+    },
+    {
+     "key": "Backspace"
+    }
+   ],
+   "expect": {
+    "keys": "ji3ao6z8",
+    "preedit_starts_with": "我沒",
+    "preedit_not_contain": [
+     "辦"
+    ],
+    "locked_text": "我沒",
+    "candidates_not_contain": [
+     "辦法",
+     "沒辦法"
+    ],
+    "framed_text": null,
+    "committed": []
+   }
+  },
+  {
+   "id": "IOS-41",
+   "group": "ios-segment",
+   "description": "Backspace back to the old key count after deleting the framed 辦 (stale snapshot, same length, other keys). From the same edge (ji3ao6z83, 我沒 locked) typing cl3j goes back to the end and appends: 13 keys. Backspace leaves the 12 keys ji3ao6z83cl3, the same count as the lock snapshot but other keys. The old after (我沒辦法) must not come back and 辦 must not reappear; 我沒 stays locked and nothing is sent.",
+   "force": "Spec 078 第 2 節 鎖定堆疊 (restore after only when the keys are the same, not only the count) / Spec 072 SC20",
+   "control": "negative",
+   "source": "Spec 078 spec.md 第 2 節 鎖定堆疊, 第 3 節 Backspace 句尾列 after 失效分支; CompositionSession.swift:1066-1073 (after.buffer == buffer)",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "lock": "我"
+    },
+    {
+     "lock": "沒"
+    },
+    {
+     "step": "left"
+    },
+    {
+     "step": "left"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "expect": {
+      "preedit": "我沒法",
+      "keys": "ji3ao6z83",
+      "locked_text": "我沒",
+      "framed_text": null,
+      "caret": 2,
+      "committed": []
+     }
+    },
+    {
+     "type": "cl3j"
+    },
+    {
+     "expect": {
+      "keys": "ji3ao6z83cl3j",
+      "locked_text": "我沒",
+      "framed_text": null,
+      "committed": []
+     }
+    },
+    {
+     "key": "Backspace"
+    }
+   ],
+   "expect": {
+    "keys": "ji3ao6z83cl3",
+    "preedit_starts_with": "我沒",
+    "preedit_not_contain": [
+     "辦"
+    ],
+    "locked_text": "我沒",
+    "candidates_not_contain": [
+     "辦法",
+     "沒辦法"
+    ],
+    "framed_text": null,
+    "committed": []
+   }
+  },
+  {
+   "id": "IOS-42",
+   "group": "ios-segment",
+   "description": "A deletion removes the Pick steps, so the edge Backspace takes back the nearest lock at once (mixed stack). With 我 and 沒 locked, 但 is picked at grain 3 (stack: Segment, Segment, Pick). Two steps left frame 但 and Backspace deletes it: 我沒法, ji3ao6z83, caret 2, no frame. The Pick step of the deleted 但 is gone, so the next Backspace at the edge takes back 沒 at once: only 我 stays locked, the caret stays at 2, 法 stays, nothing is sent.",
+   "force": "Spec 078 第 2 節 鎖定堆疊 (a deletion removes every Pick step and keeps the picked text) / Spec 072 SC20 (the edge Backspace takes back the nearest lock)",
+   "control": "negative",
+   "source": "Spec 078 spec.md 第 2 節 鎖定堆疊 (a deletion removes every Pick step), 第 3 節 Backspace 句中列; CompositionSession.swift keepPrefixStepsAfterCorrection (stack.removeAll { !$0.confirmsPrefix }), reopenConfirmedDraftPrefix (lastIndex(where: confirmsPrefix))",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "lock": "我"
+    },
+    {
+     "lock": "沒"
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "但"
+     }
+    },
+    {
+     "expect": {
+      "preedit": "我沒但法",
+      "keys": "ji3ao6204z83",
+      "locked_text": "我沒",
+      "committed": []
+     }
+    },
+    {
+     "step": "left"
+    },
+    {
+     "step": "left"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "expect": {
+      "preedit": "我沒法",
+      "keys": "ji3ao6z83",
+      "locked_text": "我沒",
+      "framed_text": null,
+      "caret": 2,
+      "committed": []
+     }
+    },
+    {
+     "key": "Backspace"
+    }
+   ],
+   "expect": {
+    "preedit": "我沒法",
+    "keys": "ji3ao6z83",
+    "locked_text": "我",
+    "framed_text": null,
+    "caret": 2,
+    "committed": []
+   }
+  },
+  {
+   "id": "IOS-43",
+   "group": "ios-segment",
+   "description": "After the mixed-stack deletion of IOS-42 (我沒 locked, 但 picked and deleted, ji3ao6z83), the space key goes back to the end and Backspace deletes the last key of 法. The editable tail is counted from the key end 6 of the locked prefix 我沒, not from the removed Pick step: the keys become ji3ao6z8, 我沒 stays locked, and neither 辦 nor 但 comes back.",
+   "force": "Spec 078 第 3 節 可編輯尾鍵 (counted from the locked prefix, never from the top of the stack) / Spec 072 SC20",
+   "control": "negative",
+   "source": "Spec 078 spec.md 第 3 節 可編輯尾鍵, Backspace 句尾列 after 失效分支; CompositionSession.swift keepPrefixStepsAfterCorrection",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "lock": "我"
+    },
+    {
+     "lock": "沒"
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "但"
+     }
+    },
+    {
+     "expect": {
+      "preedit": "我沒但法",
+      "keys": "ji3ao6204z83",
+      "locked_text": "我沒",
+      "committed": []
+     }
+    },
+    {
+     "step": "left"
+    },
+    {
+     "step": "left"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "expect": {
+      "preedit": "我沒法",
+      "keys": "ji3ao6z83",
+      "locked_text": "我沒",
+      "framed_text": null,
+      "caret": 2,
+      "committed": []
+     }
+    },
+    {
+     "key": "Space"
+    },
+    {
+     "expect": {
+      "preedit": "我沒法",
+      "keys": "ji3ao6z83",
+      "locked_text": "我沒",
+      "framed_text": null,
+      "committed": []
+     }
+    },
+    {
+     "key": "Backspace"
+    }
+   ],
+   "expect": {
+    "keys": "ji3ao6z8",
+    "preedit_starts_with": "我沒",
+    "preedit_not_contain": [
+     "辦",
+     "但"
+    ],
+    "locked_text": "我沒",
+    "candidates_not_contain": [
+     "辦法",
+     "沒辦法"
+    ],
+    "framed_text": null,
+    "committed": []
+   }
+  },
+  {
+   "id": "IOS-44",
+   "group": "ios-segment",
+   "description": "Only a Pick, no lock: in 我沒辦法, 但 is picked at grain 3 (stack: Pick). Two steps left frame 但 and Backspace deletes it: 我沒法, ji3ao6z83, nothing locked, caret 2. The deletion removes the Pick step, so the stack is empty. After the space key, Backspace counts the editable tail from key 0 (no locked prefix, no lock step to read) and deletes the last key of 法: ji3ao6z8, nothing locked, neither 辦 nor 但 comes back.",
+   "force": "Spec 078 第 3 節 可編輯尾鍵 (from key 0 when nothing is locked) / 第 2 節 鎖定堆疊 (a deletion removes every Pick step)",
+   "control": "negative",
+   "source": "Spec 078 spec.md 第 2 節 鎖定堆疊, 第 3 節 可編輯尾鍵, Backspace 句尾列 堆疊空; IOS-10 first pick",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "但"
+     }
+    },
+    {
+     "expect": {
+      "preedit": "我沒但法",
+      "keys": "ji3ao6204z83",
+      "locked_text": "",
+      "committed": []
+     }
+    },
+    {
+     "step": "left"
+    },
+    {
+     "step": "left"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "expect": {
+      "preedit": "我沒法",
+      "keys": "ji3ao6z83",
+      "locked_text": "",
+      "framed_text": null,
+      "caret": 2,
+      "committed": []
+     }
+    },
+    {
+     "key": "Space"
+    },
+    {
+     "expect": {
+      "preedit": "我沒法",
+      "keys": "ji3ao6z83",
+      "locked_text": "",
+      "framed_text": null,
+      "committed": []
+     }
+    },
+    {
+     "key": "Backspace"
+    }
+   ],
+   "expect": {
+    "keys": "ji3ao6z8",
+    "preedit_starts_with": "我沒",
+    "preedit_not_contain": [
+     "辦",
+     "但"
+    ],
+    "locked_text": "",
+    "framed_text": null,
+    "committed": []
+   }
+  },
+  {
+   "id": "IOS-45",
+   "group": "ios-segment",
+   "description": "The lock steps were pushed out, then a deletion empties the stack while 我沒 stays locked. After locking 我 and 沒, grain 3 is picked 64 times (但, 辦, ... ending on 辦): the 63rd and 64th picks push out the two lock steps (Spec 069 SH16), and 我沒 stays locked. Two steps left frame 辦 and Backspace deletes it: the deletion removes every Pick step, so the stack is empty with locked = 2 (我沒法, ji3ao6z83, caret 2). Backspace at the edge finds no lock step and does nothing. After the space key, three Backspaces delete z83 (the editable tail counted from the key end 6 of 我沒, not from key 0); the fourth does nothing: ji3ao6 and the lock on 我沒 stay, nothing is sent.",
+   "force": "Spec 078 第 3 節 可編輯尾鍵 (from the locked prefix whenever locked > 0, also with an empty stack) / Backspace with no lock step left does nothing (Spec 069 SH16 dropped steps keep their state)",
+   "control": "negative",
+   "source": "Spec 078 spec.md 第 2 節 鎖定堆疊, 第 3 節 可編輯尾鍵, Backspace 句尾列 堆疊空, 句中列; CompositionSession.swift:3543-3545 (reopenConfirmedDraftPrefix returns false); iOS/Keyboard/SpacebarCorrection.swift:237-249",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "lock": "我"
+    },
+    {
+     "lock": "沒"
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "但"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "辦"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "但"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "辦"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "但"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "辦"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "但"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "辦"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "但"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "辦"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "但"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "辦"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "但"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "辦"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "但"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "辦"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "但"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "辦"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "但"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "辦"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "但"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "辦"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "但"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "辦"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "但"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "辦"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "但"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "辦"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "但"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "辦"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "但"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "辦"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "但"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "辦"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "但"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "辦"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "但"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "辦"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "但"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "辦"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "但"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "辦"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "但"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "辦"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "但"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "辦"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "但"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "辦"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "但"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "辦"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "但"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "辦"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "但"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "辦"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "但"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "辦"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "但"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "辦"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "但"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "辦"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "但"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "辦"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "但"
+     }
+    },
+    {
+     "pick": {
+      "at": 3,
+      "text": "辦"
+     }
+    },
+    {
+     "expect": {
+      "preedit": "我沒辦法",
+      "keys": "ji3ao6204z83",
+      "locked_text": "我沒",
+      "committed": []
+     }
+    },
+    {
+     "step": "left"
+    },
+    {
+     "step": "left"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "expect": {
+      "preedit": "我沒法",
+      "keys": "ji3ao6z83",
+      "locked_text": "我沒",
+      "framed_text": null,
+      "caret": 2,
+      "committed": []
+     }
+    },
+    {
+     "snapshot": "edge"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "expect": {
+      "preedit": "我沒法",
+      "keys": "ji3ao6z83",
+      "locked_text": "我沒",
+      "framed_text": null,
+      "caret": 2,
+      "committed": [],
+      "same_as": "edge",
+      "handled": true
+     }
+    },
+    {
+     "key": "Space"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "key": "Backspace"
+    },
+    {
+     "expect": {
+      "preedit": "我沒",
+      "keys": "ji3ao6",
+      "locked_text": "我沒",
+      "framed_text": null,
+      "committed": []
+     }
+    },
+    {
+     "key": "Backspace"
+    }
+   ],
+   "expect": {
+    "preedit": "我沒",
+    "keys": "ji3ao6",
+    "locked_text": "我沒",
+    "framed_text": null,
+    "committed": [],
+    "handled": true
+   }
+  },
+  {
+   "id": "CASE-01",
+   "group": "letter-case",
+   "description": "Shift-typed capitals stay verbatim when the model gives no answer (LINE).",
+   "force": "Letter case: Shift capitals verbatim",
+   "control": "negative",
+   "source": "letter-case-assessment 2026-12-18 §1 (model off: 20 of 20 lost)",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "LINE"
+    },
+    {
+     "confirm": true
+    }
+   ],
+   "expect": {
+    "committed": [
+     "LINE"
+    ]
+   }
+  },
+  {
+   "id": "CASE-02",
+   "group": "letter-case",
+   "description": "Shift-typed capitals stay verbatim when the model gives no answer (PDF).",
+   "force": "Letter case: Shift capitals verbatim",
+   "control": "negative",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "PDF"
+    },
+    {
+     "confirm": true
+    }
+   ],
+   "expect": {
+    "committed": [
+     "PDF"
+    ]
+   }
+  },
+  {
+   "id": "CASE-03",
+   "group": "letter-case",
+   "description": "Mixed case typed with Shift stays verbatim when the model gives no answer (GitHub).",
+   "force": "Letter case: Shift capitals verbatim",
+   "control": "negative",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "GitHub"
+    },
+    {
+     "confirm": true
+    }
+   ],
+   "expect": {
+    "committed": [
+     "GitHub"
+    ]
+   }
+  },
+  {
+   "id": "CASE-04",
+   "group": "letter-case",
+   "description": "Typed lowercase line commits as line.",
+   "force": "Letter case: lowercase stays",
+   "control": "positive",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "line"
+    },
+    {
+     "flush": true
+    },
+    {
+     "confirm": true
+    }
+   ],
+   "expect": {
+    "committed": [
+     "line"
+    ]
+   }
+  },
+  {
+   "id": "CASE-05",
+   "group": "letter-case",
+   "description": "Typed lowercase line offers LINE and Line as candidates, never lIne.",
+   "force": "Letter case: case candidates",
+   "source": "owner requirement (Item 340)",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "line"
+    },
+    {
+     "flush": true
+    }
+   ],
+   "expect": {
+    "preedit": "line",
+    "candidates_first": "line",
+    "candidates_contain": [
+     "LINE",
+     "Line"
+    ],
+    "candidates_not_contain": [
+     "lIne"
+    ]
+   }
+  },
+  {
+   "id": "CASE-06",
+   "group": "letter-case",
+   "description": "Case candidates come after every model sentence: they never push a Chinese candidate out.",
+   "force": "Letter case: case candidates do not displace Chinese",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "su3line"
+    },
+    {
+     "flush": true
+    }
+   ],
+   "expect": {
+    "candidates_prefix": [
+     "你line",
+     "妳line"
+    ],
+    "candidates_contain": [
+     "你LINE",
+     "你Line"
+    ]
+   }
+  },
+  {
+   "id": "CASE-07",
+   "group": "letter-case",
+   "description": "Picking an uppercase candidate commits it and learns nothing.",
+   "force": "Letter case: an uppercase pick never auto-learns",
+   "control": "negative",
+   "config": {
+    "profile": "mac",
+    "segment_prefix": false,
+    "learning": true
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "line"
+    },
+    {
+     "flush": true
+    },
+    {
+     "choose": "LINE"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "LINE"
+    ],
+    "user_dict_entries": 0,
+    "entries": []
+   }
+  },
+  {
+   "id": "CASE-08",
+   "group": "letter-case",
+   "description": "Picking a real non-first candidate still learns: the positive control of CASE-07.",
+   "force": "Letter case: an uppercase pick never auto-learns",
+   "control": "positive",
+   "config": {
+    "profile": "mac",
+    "segment_prefix": false,
+    "learning": true
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "line"
+    },
+    {
+     "flush": true
+    },
+    {
+     "choose": "lien"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "lien"
+    ],
+    "user_dict_entries": 1,
+    "entries": [
+     [
+      "line",
+      "lien"
+     ]
+    ]
+   }
+  },
+  {
+   "id": "CASE-09",
+   "group": "letter-case",
+   "description": "The model answers the Shift-typed LINE in the wrong case (line, Line): the shown text and the send keep the typed LINE.",
+   "force": "Letter case: Shift capitals verbatim",
+   "source": "Spec 078 第 5 節 1",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "LINE"
+    },
+    {
+     "flush": true
+    },
+    {
+     "expect": {
+      "preedit": "LINE",
+      "candidates_first": "LINE"
+     }
+    },
+    {
+     "confirm": true
+    }
+   ],
+   "expect": {
+    "committed": [
+     "LINE"
+    ]
+   }
+  },
+  {
+   "id": "CASE-10",
+   "group": "letter-case",
+   "description": "Mixed su3LINE: the model answers 你line; only the English grain takes the typed case, the Chinese grain stays.",
+   "force": "Letter case: Shift capitals verbatim",
+   "source": "Spec 078 第 5 節 1",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "su3LINE"
+    },
+    {
+     "flush": true
+    },
+    {
+     "expect": {
+      "preedit": "你LINE"
+     }
+    },
+    {
+     "confirm": true
+    }
+   ],
+   "expect": {
+    "committed": [
+     "你LINE"
+    ]
+   }
+  },
+  {
+   "id": "SHELL-01",
+   "group": "shell",
+   "description": "Secure Input: every key passes through, nothing composes, nothing is learned.",
+   "force": "Shell 1: password field never learns",
+   "control": "negative",
+   "config": {
+    "profile": "mac",
+    "segment_prefix": false,
+    "learning": true
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "secure": true
+    },
+    {
+     "type": "ji3"
+    },
+    {
+     "confirm": true
+    }
+   ],
+   "expect": {
+    "preedit": "",
+    "committed": [],
+    "handled": false,
+    "user_dict_entries": 0
+   }
+  },
+  {
+   "id": "SHELL-02",
+   "group": "shell",
+   "description": "A bare English token sent with Confirm is not learned.",
+   "force": "Shell 2: bare English Enter never learns",
+   "control": "negative",
+   "config": {
+    "profile": "mac",
+    "segment_prefix": false,
+    "learning": true
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "cat"
+    },
+    {
+     "flush": true
+    },
+    {
+     "confirm": true
+    }
+   ],
+   "expect": {
+    "committed": [
+     "cat"
+    ],
+    "user_dict_entries": 0
+   }
+  },
+  {
+   "id": "SHELL-03",
+   "group": "shell",
+   "description": "Protected digits commit verbatim even when the model answers otherwise.",
+   "force": "Shell 3: digits verbatim",
+   "control": "negative",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "0912345678"
+    },
+    {
+     "flush": true
+    },
+    {
+     "confirm": true
+    }
+   ],
+   "expect": {
+    "committed": [
+     "0912345678"
+    ]
+   }
+  },
+  {
+   "id": "SHELL-04",
+   "group": "shell",
+   "description": "One syllable lists every lexicon row of its exact keys, zero-frequency rows included.",
+   "force": "Shell 4: exact homophone fallback",
+   "control": "positive",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": false
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3"
+    },
+    {
+     "flush": true
+    }
+   ],
+   "expect": {
+    "candidates_contain": [
+     "我",
+     "握",
+     "捰",
+     "婐"
+    ]
+   }
+  },
+  {
+   "id": "SHELL-05",
+   "group": "shell",
+   "description": "A text forgotten with a tombstone is not learned again, before and after a restart and in another Unicode form: the store is seeded with cl3 → U+F914, the entry is forgotten by its entry_id with a tombstone, the NFC form U+6A02 is picked at once (no reload; PersonalMemory::record answers BlockedByTombstone), then the store is reloaded from user.json and the same text is picked again (BlockedByTombstone again). Writing and reloading another entry does not bring the forgotten one back.",
+   "force": "Shell 5: NFC tombstone",
+   "control": "negative",
+   "config": {
+    "profile": "mac",
+    "segment_prefix": false,
+    "learning": true
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "seed": {
+      "keys": "cl3",
+      "text": "樂"
+     }
+    },
+    {
+     "expect": {
+      "user_dict_entries": 1
+     }
+    },
+    {
+     "forget": {
+      "keys": "cl3",
+      "text": "樂"
+     }
+    },
+    {
+     "expect": {
+      "user_dict_entries": 0
+     }
+    },
+    {
+     "type": "cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "choose": "樂"
+    },
+    {
+     "expect": {
+      "committed": [
+       "樂"
+      ],
+      "user_dict_entries": 0,
+      "entries": [],
+      "learned": {
+       "cl3": null
+      }
+     }
+    },
+    {
+     "reload": true
+    },
+    {
+     "expect": {
+      "user_dict_entries": 0,
+      "entries": [],
+      "learned": {
+       "cl3": null
+      }
+     }
+    },
+    {
+     "type": "cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "choose": "樂"
+    },
+    {
+     "expect": {
+      "committed": [
+       "樂",
+       "樂"
+      ],
+      "user_dict_entries": 0,
+      "entries": [],
+      "learned": {
+       "cl3": null
+      }
+     }
+    },
+    {
+     "seed": {
+      "keys": "cl3",
+      "text": "好"
+     }
+    },
+    {
+     "reload": true
+    }
+   ],
+   "expect": {
+    "committed": [
+     "樂",
+     "樂"
+    ],
+    "user_dict_entries": 1,
+    "entries": [
+     [
+      "cl3",
+      "好"
+     ]
+    ],
+    "learned": {
+     "cl3": null
+    }
+   },
+   "source": "linux/rust/taipo-core/src/personal_memory.rs forget, record, reload"
+  },
+  {
+   "id": "SHELL-06",
+   "group": "shell",
+   "description": "Without a tombstone the same pick learns: the positive control of SHELL-05. One pick of a single Chinese character is stored but is not yet the store's best match (single-syllable gate: 3 uses on 2 days, Spec 078 第 6 節).",
+   "force": "Shell 5: NFC tombstone",
+   "control": "positive",
+   "config": {
+    "profile": "mac",
+    "segment_prefix": false,
+    "learning": true
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "cl3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "choose": "樂"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "樂"
+    ],
+    "user_dict_entries": 1,
+    "entries": [
+     [
+      "cl3",
+      "樂"
+     ]
+    ],
+    "learned": {
+     "cl3": null
+    }
+   },
+   "source": "linux/rust/taipo-core/src/personal_memory.rs record, best_match (SINGLE_SYLLABLE_GLOBAL_MIN_COUNT, SINGLE_SYLLABLE_GLOBAL_MIN_DAYS, :1192–1218); Tests/TaipoCoreTests/PersonalMemoryTests.swift:558–638 singleSyllableGlobalPromotionBoundaries"
+  },
+  {
+   "id": "SHELL-07",
+   "group": "shell",
+   "description": "Entering a password field mid-draft drops the draft and its locks without sending anything; after the field leaves Secure Input the next draft starts clean and a pick learns again.",
+   "force": "Shell 1: password field never learns; Spec 062 SP5 (locks clear on Secure Input)",
+   "source": "Spec 062 SP5, Spec 078 外殼 1",
+   "config": {
+    "profile": "ios",
+    "segment_prefix": true,
+    "learning": true
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ji3ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "lock": "我"
+    },
+    {
+     "secure": true
+    },
+    {
+     "expect": {
+      "preedit": "",
+      "locked_text": "",
+      "keys": "",
+      "committed": [],
+      "user_dict_entries": 0
+     }
+    },
+    {
+     "secure": false
+    },
+    {
+     "type": "ji3"
+    },
+    {
+     "flush": true
+    },
+    {
+     "choose": "握"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "握"
+    ],
+    "locked_text": "",
+    "user_dict_entries": 1,
+    "entries": [
+     [
+      "ji3",
+      "握"
+     ]
+    ]
+   }
+  },
+  {
+   "id": "SHELL-08",
+   "group": "shell",
+   "description": "A protected number is never learned, even from an explicit pick.",
+   "force": "Shell 3: digits verbatim, never learned",
+   "source": "b-numeric-verbatim.json NUM-08",
+   "config": {
+    "profile": "mac",
+    "segment_prefix": false,
+    "learning": true
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "0912345678"
+    },
+    {
+     "flush": true
+    },
+    {
+     "choose": "0912345678"
+    }
+   ],
+   "expect": {
+    "committed": [
+     "0912345678"
+    ],
+    "user_dict_entries": 0,
+    "entries": []
+   }
+  },
+  {
+   "id": "SHELL-09",
+   "group": "shell",
+   "description": "A Learn takes effect: one pick of the multi-character 沒辦法 (row 2) is stored and is the store's best match at once (weight 1 ≥ ACTIVE_THRESHOLD 0.25, no single-syllable gate); the next draft with the same keys shows it first. The positive control of the learning gate.",
+   "force": "Shell 5 / learning: a stored entry is used",
+   "control": "positive",
+   "source": "Spec 078 第 6 節 學習生效條件; personal_memory.rs best_match",
+   "config": {
+    "profile": "mac",
+    "segment_prefix": false,
+    "learning": true
+   },
+   "mock_model": "ios",
+   "steps": [
+    {
+     "type": "ao6204z83"
+    },
+    {
+     "flush": true
+    },
+    {
+     "expect": {
+      "candidates_first": "每但法"
+     }
+    },
+    {
+     "choose": "沒辦法"
+    },
+    {
+     "expect": {
+      "committed": [
+       "沒辦法"
+      ],
+      "entries": [
+       [
+        "ao6204z83",
+        "沒辦法"
+       ]
+      ],
+      "learned": {
+       "ao6204z83": "沒辦法"
+      }
+     }
+    },
+    {
+     "type": "ao6204z83"
+    },
+    {
+     "flush": true
+    }
+   ],
+   "expect": {
+    "preedit": "沒辦法",
+    "candidates_first": "沒辦法",
+    "committed": [
+     "沒辦法"
+    ],
+    "user_dict_entries": 1
+   }
+  }
+ ]
+}

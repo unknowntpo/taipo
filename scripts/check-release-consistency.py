@@ -42,6 +42,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # -I drops the script directory
+import public_leak_gate  # noqa: E402
 import public_list  # noqa: E402
 
 # (d) Stale product wording that must not come back. Confidential phrases (internal document IDs,
@@ -352,15 +353,20 @@ def check_licenses(root: Path, errors: list) -> None:
 
 
 def check_phrases(root: Path, errors: list) -> str:
-    phrases = [(p, True) for p in FORBIDDEN_PHRASES]
+    confidential = []
+    allowed = {}  # file -> its approved lines, from the private list (public_list.split_phrases)
     private = root / PRIVATE_PHRASES_FILE
     if private.is_file():
-        for raw in private.read_text(encoding="utf-8").splitlines():
-            if raw.strip() and not raw.lstrip().startswith("#"):
-                phrases.append((raw.strip(), False))
-        note = f"{len(phrases)} phrases incl. private list"
+        lines = [raw.strip() for raw in private.read_text(encoding="utf-8").splitlines()]
+        try:
+            listed, allowed = public_list.split_phrases([line for line in lines if line and not line.startswith("#")])
+        except ValueError as e:
+            errors.append(f"phrases: {e}")
+            listed = [line for line in lines if line and line[0] not in "#@"]
+        confidential = sorted({public_list.alnum(phrase) for phrase in listed} - {""})
+        note = f"{len(FORBIDDEN_PHRASES) + len(confidential)} phrases incl. private list"
     else:
-        note = f"{len(phrases)} public phrases; {PRIVATE_PHRASES_FILE} not found"
+        note = f"{len(FORBIDDEN_PHRASES)} public phrases; {PRIVATE_PHRASES_FILE} not found"
     # Spec 019 G34: a private checkout must carry a non-empty private list; the public repo
     # (public_list.is_public_copy) has no private/ and checks the public phrases only. Two separate lists, two separate scopes:
     #   private/release-forbidden-phrases.txt (this check): release wording banned from the 9 public release
@@ -374,20 +380,23 @@ def check_phrases(root: Path, errors: list) -> str:
     except public_list.NotACheckout as e:
         errors.append(f"phrases: {e}")
         public = False
-    if not public and not any(not show for _, show in phrases):
+    if not public and not confidential:
         errors.append(f"phrases: {PRIVATE_PHRASES_FILE} is missing or has no entries in a private checkout")
+    gate = public_leak_gate.Gate((), (), (), confidential)
     for rel in PUBLIC_TEXT_FILES:
         if rel in PRIVATE_TEXT_FILES and public and not (root / rel).exists():
             note += f"; {rel} skipped: not in the public repository"
             continue
-        lowered = read(root, rel, errors).lower()
-        for phrase, show in phrases:
-            index = lowered.find(phrase.lower())
-            if index >= 0:
-                line = lowered[:index].count("\n") + 1
-                # A confidential phrase is never printed, only its line.
-                shown = repr(phrase) if show else "(private list entry)"
-                errors.append(f"phrases: {rel}:{line} contains forbidden phrase {shown}")
+        text = read(root, rel, errors)
+        for phrase in FORBIDDEN_PHRASES:  # an approved line never passes a public phrase
+            line = next((n for n, line in enumerate(text.split("\n"), 1) if phrase.lower() in line.lower()), None)
+            if line:
+                errors.append(f"phrases: {rel}:{line} contains forbidden phrase {phrase!r}")
+        # Spec 019 G91: the matching of the leak gate itself, so that a phrase over several lines is found here too.
+        # A confidential phrase is never printed, only the line where it starts.
+        found = gate.matches(text, allowed.get(rel, ()))
+        for line in sorted({n for n, rule in found if rule == "private-phrase"}):
+            errors.append(f"phrases: {rel}:{line} contains forbidden phrase (private list entry)")
     return note
 
 

@@ -147,6 +147,10 @@ public struct IMEAutoSync: Sendable {
 
     public init() {}
 
+    public init(cleaningRetiredInspectorIn defaults: UserDefaults?) {
+        DecisionSettings.removeRetiredInspectorPreference(in: defaults)
+    }
+
     /// The install to run now, or nil. Returns non-nil at most once.
     public mutating func next(for state: IMEInstallState) -> Action? {
         guard !attempted else { return nil }

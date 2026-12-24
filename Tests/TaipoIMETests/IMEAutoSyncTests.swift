@@ -2,6 +2,9 @@ import CryptoKit
 import Foundation
 import Testing
 @testable import TaipoIME
+#if os(macOS)
+@testable import TaipoSettingsApp
+#endif
 
 /// Spec 050 Behavior 14–15: the launch-time automatic input method install / update and the Sparkle wiring.
 /// Temporary folders only; the running input method and Text Input Sources are never touched.
@@ -100,6 +103,45 @@ import Testing
         #expect(IMEBundleVersion.read(bundle: missing.installedBundle)?.short == "0.1.1-beta")
     }
 
+    #if os(macOS)
+    @Test("V11: Settings clears the former inspector preference before a failed update and posts no inspector event",
+          .timeLimit(.minutes(1)))
+    @MainActor
+    func cleansInspectorBeforeFailedUpdate() async throws {
+        let (defaults, suite) = try TestDefaults.make()
+        defer { TestDefaults.remove(suite) }
+        let (installer, directory) = try fixture(installed: ("0.1.1", "202612142020"))
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.removeItem(at: try #require(installer.embeddedBundle))
+        defaults.set(true, forKey: "inspectorEnabled")
+
+        let center = DistributedNotificationCenter.default()
+        let checkpoint = Notification.Name("taipo.V11.\(UUID().uuidString)")
+        let events = AsyncStream<Bool>.makeStream()
+        let inspector = center.addObserver(forName: Notification.Name("com.unknowntpo.inputmethod.Taipo.inspector"),
+                                           object: nil, queue: .main) { _ in
+            events.continuation.yield(false)
+        }
+        let control = center.addObserver(forName: checkpoint, object: nil, queue: .main) { _ in
+            events.continuation.yield(true)
+        }
+        defer {
+            center.removeObserver(inspector)
+            center.removeObserver(control)
+            events.continuation.finish()
+        }
+        let model = InstallModel(installer: installer, inspectorDefaults: defaults)
+        #expect(defaults.object(forKey: "inspectorEnabled") == nil)
+        #expect(throws: IMEInstallError.self) { try model.installer.install(terminateRunning: {}, register: { _ in 0 }) }
+        #expect(defaults.object(forKey: "inspectorEnabled") == nil)
+
+        center.postNotificationName(checkpoint, object: nil, deliverImmediately: true)
+        var received = events.stream.makeAsyncIterator()
+        let firstEvent = await received.next()
+        #expect(firstEvent == true, "only the positive control should arrive")
+    }
+    #endif
+
     @Test("MB34: with no input method installed the first launch installs it once (Item #197), the state becomes upToDate (step 2 shows next) and the message is green-path text; a failure is not retried and points to 安裝 Taipo 輸入法")
     func notInstalledIsInstalledOnce() throws {
         let (installer, root) = try fixture(installed: nil)
@@ -139,7 +181,7 @@ import Testing
         #expect(view.contains(#"Button("打開系統設定 → 鍵盤輸入方式")"#))
     }
 
-    @Test("MB31: Settings-Info.plist carries the Sparkle keys and 0.1.3; only TaipoSettingsApp links Sparkle; the Settings app and both build scripts wire and sign it")
+    @Test("MB31: Settings-Info.plist carries the Sparkle keys and 0.1.4; only TaipoSettingsApp links Sparkle; the Settings app and both build scripts wire and sign it")
     func sparkleWiring() throws {
         let data = try Data(contentsOf: Self.repoRoot.appendingPathComponent("Packaging/Settings-Info.plist"))
         let plist = try #require(try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
@@ -150,12 +192,12 @@ import Testing
         #expect(plist["SUEnableAutomaticChecks"] as? Bool == true)
         #expect(plist["SUScheduledCheckInterval"] as? Int == 86400)
         #expect(plist["SUAutomaticallyUpdate"] as? Bool == false)
-        #expect(plist["CFBundleShortVersionString"] as? String == "0.1.3")
+        #expect(plist["CFBundleShortVersionString"] as? String == "0.1.4")
         let build = try #require(plist["CFBundleVersion"] as? String)
         #expect(!build.isEmpty && build.allSatisfy(\.isNumber) && Int(build)! > 202612111146)
         let imeData = try Data(contentsOf: Self.repoRoot.appendingPathComponent("Packaging/Info.plist"))
         let ime = try #require(try PropertyListSerialization.propertyList(from: imeData, format: nil) as? [String: Any])
-        #expect(ime["CFBundleShortVersionString"] as? String == "0.1.3")
+        #expect(ime["CFBundleShortVersionString"] as? String == "0.1.4")
         #expect(ime["CFBundleVersion"] as? String == build)
         #expect(ime["SUFeedURL"] == nil)
 

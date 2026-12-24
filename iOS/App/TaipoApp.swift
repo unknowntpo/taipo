@@ -29,6 +29,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var s2Active = false
     @Published private(set) var previewText = ""
     @Published private(set) var audioLevel: Double = 0
+    @Published private(set) var voiceElapsedSeconds = 0
     @Published private(set) var isVoiceModelReady = false
     /// IV29: the last 10 status lines (codes, session IDs, numbers), never text.
     @Published private(set) var debugLines: [String] = []
@@ -48,7 +49,7 @@ final class AppModel: ObservableObject {
     @Published var zhuyinLayoutAlignment: IOSZhuyinLayoutAlignment { didSet { key2TextSettings.zhuyinLayoutAlignment = zhuyinLayoutAlignment } }
     /// Key2Text variant for the next composition; the keyboard applies it between compositions.
     @Published var modelVariant: IOSKey2TextModelVariant { didSet { key2TextSettings.storedModelVariant = modelVariant } }
-    /// Models in this build (`[.v4]` by default; `[.v4, .v5]` only in a TAIPO_BUNDLE_V5_EXP build).
+    /// Models in this build, in picker order.
     let bundledModelVariants: [IOSKey2TextModelVariant] = IOSKey2TextModelVariant.allCases
         .filter { IOSKey2TextEngine.bundledVariants.contains($0) }
     @Published var gripCalibrationEnabled: Bool { didSet { key2TextSettings.gripCalibrationEnabled = gripCalibrationEnabled } }
@@ -61,7 +62,9 @@ final class AppModel: ObservableObject {
     @Published private(set) var spatialCalibrationTelemetry = SpatialCalibrationTelemetryPair()
     @Published private(set) var hasHierarchicalCalibrationData = false
     @Published private(set) var key2TextTelemetry: IOSKey2TextTelemetry = IOSKey2TextTelemetry()
-    @Published private(set) var bundledModelSizeMiB: Double?
+    let bundledModelSizesMiB = IOSKey2TextEngine.bundledModelDirectories.compactMapValues {
+        IOSKey2TextEngine.bundledModelSizeMiB(directory: $0)
+    }
     @Published private(set) var bundledSupportsSoftKeyMix: Bool = false
 
     /// True when UI labels should reflect Key2Text v3 soft-key mode (confirmed load or bundled config).
@@ -124,6 +127,7 @@ final class AppModel: ObservableObject {
     private var controller: VoiceSessionController!
     private var timer: Timer?
     private var livePreviewTimer: Timer?
+    private var recordingClock: (session: String, start: Double)?
     private var modelStateCancellable: AnyCancellable?
     private var interruptionObserver: NSObjectProtocol?
 
@@ -233,7 +237,6 @@ final class AppModel: ObservableObject {
         spatialCalibrationVariant = key2TextSettings.spatialCalibrationVariant
         spatialCalibrationTelemetry = key2TextSettings.readSpatialCalibrationTelemetry()
         hasHierarchicalCalibrationData = key2TextSettings.hasHierarchicalCalibrationData
-        bundledModelSizeMiB = IOSKey2TextEngine.bundledModelSizeMiB()
         bundledSupportsSoftKeyMix = IOSKey2TextEngine.bundledModelDeclaresSoftKeyMix(directory: IOSKey2TextEngine.bundledModelDirectory)
         key2TextTelemetry = key2TextSettings.readTelemetry()
         developerModeEnabled = key2TextSettings.developerModeEnabled
@@ -390,6 +393,7 @@ final class AppModel: ObservableObject {
             voiceModelManager.refreshState()
         }
         returnStatus = controller.returnStatus
+        updateRecordingClock()
         isRecording = controller.recordingSession != nil
         s2Active = controller.s2Active
         previewText = controller.latestPreviewText
@@ -400,6 +404,20 @@ final class AppModel: ObservableObject {
         gripCalibrationSnapshot = key2TextSettings.readGripCalibrationSnapshot()
         spatialCalibrationTelemetry = key2TextSettings.readSpatialCalibrationTelemetry()
         hasHierarchicalCalibrationData = key2TextSettings.hasHierarchicalCalibrationData
+    }
+
+    private func updateRecordingClock() {
+        guard let session = controller.recordingSession else {
+            recordingClock = nil
+            return
+        }
+        let time = now()
+        if recordingClock?.session != session {
+            recordingClock = (session, time)
+        }
+        guard let start = recordingClock?.start else { return }
+        let seconds = Int(max(0, time - start))
+        if voiceElapsedSeconds != seconds { voiceElapsedSeconds = seconds }
     }
 
     private func updateLivePreviewTimer() {
@@ -417,6 +435,7 @@ final class AppModel: ObservableObject {
                     self.controller.publishAudioLevel()
                     self.previewText = self.controller.latestPreviewText
                     self.audioLevel = self.controller.latestAudioLevel
+                    self.updateRecordingClock()
                 }
             }
         } else {
@@ -487,10 +506,7 @@ struct MainView: View {
     var body: some View {
         VStack(spacing: 0) {
             if isVoiceSessionActive && !screen.showsSettingsDuringVoice {
-                NavigationStack {
-                    VoiceSessionView(model: model, statusText: model.statusText) { screen.showsSettingsDuringVoice = true }
-                        .navigationTitle("Taipo")
-                }
+                VoiceSessionView(model: model, statusText: model.statusText) { screen.showsSettingsDuringVoice = true }
             } else {
                 settings
             }

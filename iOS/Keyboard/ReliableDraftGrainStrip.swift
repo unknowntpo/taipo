@@ -10,13 +10,15 @@ struct DraftGrainColors: Equatable {
     let slotBorder: UIColor
     let savedFlash: UIColor
     let englishGrain: UIColor
+    /// Spec 069 SH3: text nobody picked yet, on the picker.
+    let pendingText: UIColor
 }
 
 extension DraftRailPalette {
     var grainColors: DraftGrainColors {
         DraftGrainColors(text: UIColor(text), dimText: UIColor(dimText), slotBackground: UIColor(slotBackground),
                          slotBorder: UIColor(slotBorder), savedFlash: UIColor(savedFlash),
-                         englishGrain: UIColor(englishGrain))
+                         englishGrain: UIColor(englishGrain), pendingText: UIColor(secondaryText))
     }
 }
 
@@ -33,7 +35,9 @@ struct ReliableDraftGrainStrip: UIViewRepresentable {
     /// Picking or retyping: the grains that are not selected dim.
     let spotlight: Bool
     let colors: DraftGrainColors
-    let onTap: (Int) -> Void
+    /// Spec 069 SH3: the picked ones, on the top of the picker; nil: the strip as before.
+    var chosen: Set<Int>?
+    let onTap: (Int, [InlineDraftToken]) -> Void
 
     /// Minimum hit widths (owner feedback, Build 202612161024: grains were hard to hit).
     static let minChineseHitWidth: CGFloat = 30
@@ -58,7 +62,7 @@ struct ReliableDraftGrainStrip: UIViewRepresentable {
     func updateUIView(_ view: DraftGrainScrollView, context: Context) {
         view.onTap = onTap
         view.update(tokens: tokens, style: .init(selectedIndex: selectedIndex, savedIndex: savedIndex,
-                                                spotlight: spotlight, colors: colors))
+                                                spotlight: spotlight, colors: colors, chosen: chosen))
     }
 }
 
@@ -68,9 +72,12 @@ final class DraftGrainScrollView: UIScrollView, UIScrollViewDelegate {
         var savedIndex: Int?
         var spotlight: Bool
         var colors: DraftGrainColors
+        /// Not nil: the top of the picker (Spec 069): three states, and no word is cut.
+        var chosen: Set<Int>?
     }
 
-    var onTap: ((Int) -> Void)?
+    /// The place, and the list it was on when the finger landed (`InlineDraftToken.isSamePlace`).
+    var onTap: ((Int, [InlineDraftToken]) -> Void)?
     private var gate = CandidateListFreezeGate<InlineDraftToken>()
     private(set) var shown: [InlineDraftToken] = []
     private(set) var grains: [DraftGrainControl] = []
@@ -79,6 +86,10 @@ final class DraftGrainScrollView: UIScrollView, UIScrollViewDelegate {
     private var touchStartOffset: CGPoint = .zero
     private enum Reveal { case trailing, center }
     private var reveal: Reveal?
+    /// Spec 069 SH6: what is on screen at rest; nil: the strip as before.
+    private var headerWindow: SegmentHeaderWindow?
+    private var widths: [Double] = []
+    private var windowWidth: CGFloat = 0
 
     init() {
         super.init(frame: .zero)
@@ -102,6 +113,11 @@ final class DraftGrainScrollView: UIScrollView, UIScrollViewDelegate {
         self.style = style
         if let next = gate.offer(tokens) { show(next) }
         restyle()
+        if (headerWindow != nil) != (style.chosen != nil) {
+            headerWindow = nil
+            grains.forEach { $0.isDrawn = true }
+            reveal = reveal ?? .center
+        }
         if selectionMoved, style.selectedIndex != nil, reveal == nil { reveal = .center }
         if reveal != nil { setNeedsLayout() }
     }
@@ -113,6 +129,7 @@ final class DraftGrainScrollView: UIScrollView, UIScrollViewDelegate {
         grains = tokens.enumerated().map { index, token in
             let grain = DraftGrainControl(token: token, index: index)
             grain.owner = self
+            grain.list = tokens
             addSubview(grain)
             return grain
         }
@@ -124,20 +141,62 @@ final class DraftGrainScrollView: UIScrollView, UIScrollViewDelegate {
         guard let style else { return }
         for grain in grains {
             grain.apply(selected: style.selectedIndex == grain.index, saved: style.savedIndex == grain.index,
-                        spotlight: style.spotlight, colors: style.colors)
+                        spotlight: style.spotlight, colors: style.colors, isChosen: style.chosen?.contains(grain.index))
         }
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         var x: CGFloat = 0
+        widths = []
         for grain in grains {
             let w = ReliableDraftGrainStrip.hitWidth(for: grain.token)
             grain.frame = CGRect(x: x, y: 0, width: w, height: bounds.height)
-            x += w + (grain.token.separatorAfter.isEmpty ? 0 : ReliableDraftGrainStrip.separatorWidth)
+            let step = w + (grain.token.separatorAfter.isEmpty ? 0 : ReliableDraftGrainStrip.separatorWidth)
+            widths.append(Double(step))
+            x += step
         }
-        contentSize = CGSize(width: x, height: bounds.height)
+        if style?.chosen != nil {
+            // The last screen starts at a character too, so it may end with some room.
+            let end = SegmentHeaderWindow.make(widths: widths, open: grains.count - 1, viewport: Double(bounds.width))
+            contentSize = CGSize(width: max(x, CGFloat(end.offset) + bounds.width, CGFloat(headerWindow?.offset ?? 0) + bounds.width), height: bounds.height)
+            if bounds.width != windowWidth { reveal = reveal ?? .center }
+        } else {
+            contentSize = CGSize(width: x, height: bounds.height)
+        }
         revealIfNeeded()
+    }
+
+    // MARK: - Spec 069 SH6: no word is cut
+
+    private func rest(at window: SegmentHeaderWindow) {
+        headerWindow = window
+        windowWidth = bounds.width
+        contentSize.width = max(contentSize.width, CGFloat(window.offset) + bounds.width)
+        if contentOffset.x != CGFloat(window.offset) { contentOffset = CGPoint(x: window.offset, y: 0) }
+        for grain in grains { grain.isDrawn = window.whole.contains(grain.index) }
+    }
+
+    /// The character whose left edge is nearest to `x`.
+    private func nearestStart(to x: CGFloat) -> Int? {
+        grains.indices.min { abs(grains[$0].frame.minX - x) < abs(grains[$1].frame.minX - x) }
+    }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        if headerWindow != nil { grains.forEach { $0.isDrawn = true } }
+    }
+
+    func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,
+                                   targetContentOffset: UnsafeMutablePointer<CGPoint>) {
+        guard headerWindow != nil, let first = nearestStart(to: targetContentOffset.pointee.x) else { return }
+        targetContentOffset.pointee.x = grains[first].frame.minX
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { restAfterScroll() }
+
+    private func restAfterScroll() {
+        guard headerWindow != nil, let first = nearestStart(to: contentOffset.x) else { return }
+        rest(at: .starting(at: first, widths: widths, viewport: Double(bounds.width)))
     }
 
     /// Spec 062 RV1: the grain to reveal: the selected one, else the one just changed (a pick in
@@ -156,6 +215,12 @@ final class DraftGrainScrollView: UIScrollView, UIScrollViewDelegate {
         guard !isDragging, !isDecelerating,
               let index = Self.revealIndex(selected: style?.selectedIndex, saved: style?.savedIndex, count: grains.count)
         else { return }
+        if style?.chosen != nil {
+            // SH20: another width (the phone turned) is laid out afresh: the new room goes to what stands before.
+            rest(at: .make(widths: widths, open: index, viewport: Double(bounds.width),
+                           previous: bounds.width == windowWidth ? headerWindow : nil))
+            return
+        }
         let frame = grains[index].frame
         let maxX = max(0, contentSize.width - bounds.width)
         let centered = mode == .center || (style?.selectedIndex == nil && style?.savedIndex != nil)
@@ -167,13 +232,13 @@ final class DraftGrainScrollView: UIScrollView, UIScrollViewDelegate {
 
     // MARK: - Touch arbitration (same rules as `ChipStripScrollView`)
 
-    fileprivate func grainTouchBegan(_ grain: DraftGrainControl) {
+    func grainTouchBegan(_ grain: DraftGrainControl) {
         gate.beginTouch()
         pendingGrain = nil
         touchStartOffset = contentOffset
     }
 
-    fileprivate func grainTouchEnded(_ grain: DraftGrainControl, travel: CGFloat) {
+    func grainTouchEnded(_ grain: DraftGrainControl, travel: CGFloat) {
         finishTouch()
         if ChipTapTolerance.isTap(travel: Double(travel)) { fire(grain) }
     }
@@ -188,6 +253,7 @@ final class DraftGrainScrollView: UIScrollView, UIScrollViewDelegate {
     }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        defer { if !decelerate { restAfterScroll() } }
         guard let grain = pendingGrain else { return }
         pendingGrain = nil
         let moved = panGestureRecognizer.translation(in: self)
@@ -208,7 +274,7 @@ final class DraftGrainScrollView: UIScrollView, UIScrollViewDelegate {
 
     private func fire(_ grain: DraftGrainControl) {
         guard grain.token.isEditable else { return }
-        onTap?(grain.index)
+        onTap?(grain.index, grain.list)
     }
 
     fileprivate func activate(_ grain: DraftGrainControl) { fire(grain) }
@@ -220,10 +286,26 @@ final class DraftGrainControl: UIControl {
     let token: InlineDraftToken
     let index: Int
     weak var owner: DraftGrainScrollView?
+    /// The tokens this one was shown with.
+    fileprivate(set) var list: [InlineDraftToken] = []
     private let label = UILabel()
     private let plate = CALayer()
     private let caret = CAShapeLayer()
+    /// Spec 069 SH3: under a picked one, so it does not depend on the color.
+    private let chosenBar = CALayer()
     private(set) var isSelectedGrain = false
+    private(set) var isChosenGrain = false
+    var showsChosenBar: Bool { !chosenBar.isHidden }
+    /// Spec 069 SH6: false: it would be cut at the edge. VoiceOver still finds it.
+    var isDrawn = true {
+        didSet {
+            guard isDrawn != oldValue else { return }
+            label.alpha = isDrawn ? 1 : 0
+            plate.opacity = isDrawn ? 1 : 0
+            chosenBar.opacity = isDrawn ? 1 : 0
+            isUserInteractionEnabled = isDrawn
+        }
+    }
     private var startPoint: CGPoint = .zero
     private var travel: CGFloat = 0
 
@@ -240,6 +322,9 @@ final class DraftGrainControl: UIControl {
         plate.cornerCurve = .continuous
         layer.addSublayer(plate)
         layer.addSublayer(caret)
+        chosenBar.cornerRadius = 1
+        chosenBar.isHidden = true
+        layer.addSublayer(chosenBar)
         addSubview(label)
         isEnabled = token.isEditable
         isAccessibilityElement = true
@@ -252,10 +337,20 @@ final class DraftGrainControl: UIControl {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    func apply(selected: Bool, saved: Bool, spotlight: Bool, colors: DraftGrainColors) {
+    /// `isChosen`: nil: not on the picker of Spec 069.
+    func apply(selected: Bool, saved: Bool, spotlight: Bool, colors: DraftGrainColors, isChosen: Bool? = nil) {
         isSelectedGrain = selected
+        isChosenGrain = isChosen ?? false
         label.font = ReliableDraftGrainStrip.font(for: token, selected: selected)
-        label.textColor = spotlight && !selected ? colors.dimText : colors.text
+        if let isChosen {
+            label.textColor = selected || isChosen ? colors.text : colors.pendingText
+            accessibilityValue = selected ? "目前的字" : isChosen ? "選過" : token.isEditable ? "待選" : nil
+        } else {
+            label.textColor = spotlight && !selected ? colors.dimText : colors.text
+            accessibilityValue = nil
+        }
+        chosenBar.backgroundColor = colors.slotBorder.cgColor
+        chosenBar.isHidden = selected || isChosen != true
         let fill: UIColor = selected ? colors.slotBackground
             : saved ? colors.savedFlash
             : (token.isEnglish && !spotlight ? colors.englishGrain : .clear)
@@ -288,6 +383,7 @@ final class DraftGrainControl: UIControl {
         path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY + 6))
         path.close()
         caret.path = path.cgPath
+        chosenBar.frame = CGRect(x: rect.midX - textWidth / 2, y: rect.maxY, width: textWidth, height: 2)
         CATransaction.commit()
         label.frame = rect
     }

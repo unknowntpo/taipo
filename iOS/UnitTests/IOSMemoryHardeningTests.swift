@@ -440,7 +440,7 @@ final class IOSMemoryHardeningTests: XCTestCase {
             responders: { [.application] },
             open: { _, url in openedURLs.append(url) },
             notifier: notifier,
-            insert: { insertedInAppA.append($0) },
+            insert: { insertedInAppA.append($0); return true },
             commitComposition: {}
         ), memory: sharedMemory)
         notifier.observe(.resultReady) { keyboardA.resultReadySignal() }
@@ -483,7 +483,7 @@ final class IOSMemoryHardeningTests: XCTestCase {
             responders: { [.application] },
             open: { _, url in openedURLs.append(url) },
             notifier: notifier,
-            insert: { insertedInAppB.append($0) },
+            insert: { insertedInAppB.append($0); return true },
             commitComposition: {}
         ), memory: KeyboardVoiceMemory()) // even a fresh process memory works!
         notifier.observe(.resultReady) { keyboardB.resultReadySignal() }
@@ -552,6 +552,54 @@ final class IOSMemoryHardeningTests: XCTestCase {
     }
 
     // MARK: - 8. Real MicRecorder Immediate AVAudioSession Release (F1-a / Kills M1a)
+
+    private final class SpyRecordingAudioSession: RecordingAudioSession {
+        enum Call: Equatable {
+            case category(AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)
+            case allowHaptics(Bool)
+            case active(Bool, AVAudioSession.SetActiveOptions)
+        }
+
+        private(set) var calls: [Call] = []
+        var failsToAllowHaptics = false
+
+        func setCategory(_ category: AVAudioSession.Category, mode: AVAudioSession.Mode,
+                         options: AVAudioSession.CategoryOptions) throws {
+            calls.append(.category(category, mode, options))
+        }
+
+        func setAllowHapticsAndSystemSoundsDuringRecording(_ allowed: Bool) throws {
+            calls.append(.allowHaptics(allowed))
+            if failsToAllowHaptics { throw CocoaError(.featureUnsupported) }
+        }
+
+        func setActive(_ active: Bool, options: AVAudioSession.SetActiveOptions) throws {
+            calls.append(.active(active, options))
+        }
+    }
+
+    private static let recordingAudioActivation: [SpyRecordingAudioSession.Call] = [
+        .category(.playAndRecord, .default, [.mixWithOthers, .defaultToSpeaker, .allowBluetoothHFP]),
+        .allowHaptics(true),
+        .active(true, []),
+    ]
+
+    func testIV72ConfiguresHapticsBeforeAudioActivationOnEveryStart() throws {
+        let session = SpyRecordingAudioSession()
+        let driver = LiveMicAudioSessionDriver(session: session)
+        try driver.activateForRecording()
+        driver.deactivate()
+        try driver.activateForRecording()
+        XCTAssertEqual(session.calls, Self.recordingAudioActivation + [.active(false, .notifyOthersOnDeactivation)]
+                       + Self.recordingAudioActivation)
+    }
+
+    func testIV72HapticsPreferenceFailureStillActivatesRecordingAudio() throws {
+        let session = SpyRecordingAudioSession()
+        session.failsToAllowHaptics = true
+        try LiveMicAudioSessionDriver(session: session).activateForRecording()
+        XCTAssertEqual(session.calls, Self.recordingAudioActivation)
+    }
 
     private final class SpyMicAudioSessionDriver: MicAudioSessionDriver {
         private(set) var activateCount = 0
@@ -803,7 +851,7 @@ final class IOSMemoryHardeningTests: XCTestCase {
                 responders: { [.application] },
                 open: { [unowned self] _, url in self.openedURLs.append(url) },
                 notifier: notifier,
-                insert: inserted,
+                insert: { inserted($0); return true },
                 commitComposition: {}
             ), memory: KeyboardVoiceMemory())
             notifier.observe(.resultReady) { keyboard.resultReadySignal() }

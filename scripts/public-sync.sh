@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Spec 019: sync private main to the public repo as one fast-forward squash commit.
 #
-#   scripts/public-sync.sh [--dry-run] [--public PATH_OR_URL] [--source REV|worktree] [--repo DIR] [--branch main]
+#   scripts/public-sync.sh [--dry-run] [--public PATH_OR_URL] [--source REV|worktree] [--repo DIR] [--branch main] [--release | --tag-ref REF]
 #
 # The public tree = the files that .public-exclude names as public. The list must classify every path of the private
 # tree; there is no mode that skips this check. Only scripts/public_list.py reads the list (Behavior 19).
@@ -13,11 +13,14 @@
 #
 # A real sync (no --dry-run) pushes only to a PUBLIC_URLS entry and branch main, only a source commit on
 # private main (--main-ref, default refs/remotes/origin/main), and refuses every test override below.
+# --tag-ref binds the event SHA (--source) to a publish tag. --dry-run --release previews the snapshot checks.
+# A tag push may publish on its first run only. PRIVATE_READ_TOKEN authenticates the final read of private refs.
 # Test mode (PUBLIC_SYNC_TEST_MODE=1) allows the overrides and accepts only a local directory as --public:
 #   --exclude-file, --corpus, --patterns, --phrases replace the files read from the private tree;
 #   --main-ref names the private main ref;
 #   PUBLIC_SYNC_BEFORE_PUSH: a command run just before the push (tests use it to simulate a race or tampering;
 #   PUBLIC_SYNC_WORK is the temporary directory);
+#   PUBLIC_SYNC_TEST_RECORDS=1: test mode, too, asks for the leak check record (Behavior 21; a real sync always does);
 #   TAIPO_PYTHON: the gate's interpreter (default python3; it always runs with -I).
 # Dry runs accept the overrides too (G19 scans the public copy of this repo with made-up inputs).
 set -euo pipefail
@@ -25,14 +28,18 @@ set -euo pipefail
 NOREPLY_NAME="Eric Chang"
 NOREPLY_EMAIL="10594519+unknowntpo@users.noreply.github.com"
 PUBLIC_SLUG="unknowntpo/taipo"
+PRIVATE_URL="https://github.com/unknowntpo/taipo-private.git"
 PUBLIC_URLS=("git@github.com:unknowntpo/taipo.git" "https://github.com/unknowntpo/taipo.git")
 
 dry_run=0 public="" source_rev="HEAD" repo="." branch="main" main_ref=""
 exclude_file="" corpus="" patterns="" phrases=""
+release=0 tag_ref=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) dry_run=1; shift ;;
     --public) public="$2"; shift 2 ;;
+    --release) release=1; shift ;;
+    --tag-ref) tag_ref="$2"; release=1; shift 2 ;;
     --source) source_rev="$2"; shift 2 ;;
     --repo) repo="$2"; shift 2 ;;
     --branch) branch="$2"; shift 2 ;;
@@ -48,6 +55,10 @@ done
 fail() { echo "public-sync: $*; fail closed" >&2; exit 1; }
 summary() { if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then echo "$*" >> "$GITHUB_STEP_SUMMARY"; fi; }
 
+# Keep the read token out of subprocesses except for the final HTTPS query.
+read_token="${PRIVATE_READ_TOKEN:-}"
+unset PRIVATE_READ_TOKEN
+
 # 0. Push guard (Behavior 15): a real sync takes no override and goes only to the public main.
 test_mode=0; [ "${PUBLIC_SYNC_TEST_MODE:-}" = 1 ] && test_mode=1
 if [ "$dry_run" -eq 0 ]; then
@@ -58,11 +69,29 @@ if [ "$dry_run" -eq 0 ]; then
     known=0; for u in "${PUBLIC_URLS[@]}"; do [ "$public" = "$u" ] && known=1; done
     [ "$known" -eq 1 ] || fail "--public is not the public repo"
     [ "$branch" = main ] || fail "a real sync pushes only to main"
+    [ -n "$tag_ref" ] || fail "a real sync requires a publish tag"
+    [ "${GITHUB_EVENT_NAME:-}" = push ] && [ "${GITHUB_REPOSITORY:-}" = unknowntpo/taipo-private ] \
+      && [ "${GITHUB_REF:-}" = "$tag_ref" ] && [ "${GITHUB_SHA:-}" = "$source_rev" ] \
+      || fail "a real sync requires the tag push event"
   else
     case "$public" in *://*|*@*:*) fail "test mode pushes only to a local directory" ;; esac
     [ -d "$public" ] || fail "test mode pushes only to a local directory"
   fi
   [ "$source_rev" != worktree ] || fail "--source worktree is for dry runs only"
+fi
+if [ "$dry_run" -eq 0 ] && [ -n "$tag_ref" ]; then
+  [ "${GITHUB_RUN_ATTEMPT:-}" = 1 ] || fail "only the first run attempt can publish; get approval and use a new tag"
+  [ "$test_mode" -eq 1 ] || [ -n "$read_token" ] || fail "private repository read token is missing"
+fi
+if [ "$release" -eq 1 ]; then
+  [ "$dry_run" -eq 1 ] || [ -n "$tag_ref" ] || fail "a real sync requires a publish tag"
+  [ -n "$public" ] && [ "$branch" = main ] || fail "a release requires public main"
+  [[ "$source_rev" =~ ^[0-9a-f]{40}$ ]] || fail "a release requires a full source SHA"
+fi
+if [ -n "$tag_ref" ]; then
+  LC_ALL=C
+  [[ "$tag_ref" =~ ^refs/tags/public-[a-z0-9]+([.-][a-z0-9]+)*$ && "${#tag_ref}" -le 81 ]] \
+    || fail "invalid publish tag name"
 fi
 main_ref="${main_ref:-refs/remotes/origin/main}"
 
@@ -98,20 +127,27 @@ if [ "$source_rev" = worktree ]; then
   tree="$(GIT_INDEX_FILE="$index" step "write the working tree" pgit write-tree)"
   private_sha="$(step "read HEAD" pgit rev-parse --verify HEAD)"
 else
-  private_sha="$(step "resolve the source commit" pgit rev-parse --verify "$source_rev^{commit}")"
+  private_sha="$(step "resolve the source commit" pgit rev-parse --verify --end-of-options "$source_rev^{commit}")"
+  if [ -n "$tag_ref" ]; then
+    tag_object="$(step "read the publish tag" pgit show-ref --verify --hash "$tag_ref")"
+    tag_sha="$(step "resolve the publish tag" pgit rev-parse --verify "$tag_object^{commit}")"
+    [ "$tag_sha" = "$private_sha" ] || fail "the publish tag does not match the event SHA"
+  fi
   tree="$(step "read the source tree" pgit rev-parse "$private_sha^{tree}")"
 fi
 echo "private: $private_sha"
-if [ "$dry_run" -eq 0 ]; then
+release_main=""
+if [ "$dry_run" -eq 0 ] || [ "$release" -eq 1 ]; then
   main_sha="$(pgit rev-parse --verify -q "$main_ref^{commit}" 2>>"$diag")" || fail "private main ($main_ref) not found"
   pgit merge-base --is-ancestor "$private_sha" "$main_sha" 2>>"$diag" || fail "the source commit is not on private main"
+  [ "$release" -eq 0 ] || release_main="$main_sha"
 fi
 
 # 2. Inputs read from the private tree. The gate stops when one is empty or only comments; PB1 below stops when one is
 # not a regular file.
-from_tree() { # <path-in-tree> <override> <dest>
+from_tree() { # <path-in-tree> <override> <dest> [tree]
   if [ -n "$2" ]; then cp "$2" "$3" 2>/dev/null || fail "$1 override not found"
-  else step "read $1" pgit cat-file blob "$tree:$1" > "$3"; fi
+  else step "read $1" pgit cat-file blob "${4:-$tree}:$1" > "$3"; fi
 }
 from_tree .public-exclude "$exclude_file" "$work/exclude"
 from_tree private/asr-eval/sentences.tsv "$corpus" "$work/corpus.tsv"
@@ -123,6 +159,18 @@ rules() { "$python" -I "$scripts/public_rules.py" "$@"; }
 # Only the rule results reach the log (Behavior 16).
 rules check --repo "$repo" --tree "$tree" --rules "$work/exclude" --redact 2>>"$diag" \
   || fail "public boundary (paths: python3 -I scripts/public_rules.py check)"
+
+latest=""
+if [ -n "$release_main" ] && [ "$release_main" != "$private_sha" ]; then
+  latest="$work/main"
+  mkdir "$latest"
+  from_tree .public-exclude "" "$latest/exclude" "$release_main"
+  from_tree private/asr-eval/sentences.tsv "" "$latest/corpus.tsv" "$release_main"
+  from_tree private/leak-patterns.txt "" "$latest/patterns.txt" "$release_main"
+  from_tree private/leak-phrases.txt "" "$latest/phrases.txt" "$release_main"
+  rules check --repo "$repo" --tree "$release_main" --rules "$latest/exclude" --redact 2>>"$diag" \
+    || fail "public boundary on private main"
+fi
 
 # 3. The object store: a bare clone of the public repo (or an empty one without --public) that borrows the
 # private objects through alternates. The given repos are never changed.
@@ -148,13 +196,18 @@ new_tree="$(GIT_INDEX_FILE="$work/public-index" step "write the public tree" qgi
 # summary on every path, and the ids it hashed itself to $verified.
 gate_summary="$work/gate.md"
 verified="$work/verified"
-run_gate() { # --git-tree TREE | --commit COMMIT
+scan_gate() { # inputs (--git-tree TREE | --commit COMMIT)
+  local inputs="$1"; shift
   rm -f "$verified"
   local extra=()
   [ "$dry_run" -eq 1 ] && [ ! -e "$work/tree" ] && extra=(--extract "$work/tree")
-  "$python" -I "$gate_py" --git-dir "$pub" "$@" --exclude "$work/exclude" --corpus "$work/corpus.tsv" \
-    --patterns "$work/patterns.txt" --phrases "$work/phrases.txt" --summary "$gate_summary" --verified "$verified" \
+  "$python" -I "$gate_py" --git-dir "$pub" "$@" --exclude "$inputs/exclude" --corpus "$inputs/corpus.tsv" \
+    --patterns "$inputs/patterns.txt" --phrases "$inputs/phrases.txt" --summary "$gate_summary" --verified "$verified" \
     ${extra[@]+"${extra[@]}"}; }
+run_gate() {
+  if [ -n "$latest" ]; then scan_gate "$latest" "$@" || return 1; fi
+  scan_gate "$work" "$@"
+}
 gate_failed() {
   summary "Private \`$private_sha\` — leak gate failed; nothing pushed."; summary "$(cat "$gate_summary" 2>/dev/null)"
   fail "leak gate"
@@ -175,7 +228,11 @@ echo "public: $public_head"
 # 5. Every public commit since the last sync is a sync commit or was ported into private main. What counts as a sync
 # commit is decided in scripts/public_rules.py (PublicHistory), also for the audit. `base` = the private commit of the
 # last sync. Who may push such a commit at all is the job of the public branch protection (Spec 019, Behavior 9).
-rc=0; base="$(rules reconcile --repo "$pub" --source "$private_sha" --head "$public_head" 2>>"$diag")" || rc=$?
+reconcile_args=()
+[ -z "$release_main" ] || reconcile_args=(--main "$release_main")
+rc=0; base="$(rules reconcile --repo "$pub" --source "$private_sha" --head "$public_head" \
+  ${reconcile_args[@]+"${reconcile_args[@]}"} 2>>"$diag")" || rc=$?
+[ "$rc" -ne 4 ] || fail "the source commit precedes or diverges from the last published source ($base)"
 [ "$rc" -ne 3 ] || fail "public commits not ported into private main (git am them with Ported-From: $PUBLIC_SLUG@<full sha>): $base"
 [ "$rc" -eq 0 ] || fail "read the public history failed (exit $rc)"
 
@@ -192,12 +249,22 @@ if [ "$new_tree" = "$public_tree" ]; then
   exit 0
 fi
 
+if [ -n "$release_main" ] && [ "$private_sha" = "$base" ]; then
+  fail "the source was already published and public main has changed"
+fi
+
 # 6b. No new public file is the exact content of a private file, also one of an old private commit (PB4).
 # The paths never reach the log; a local dry run keeps them in $work/copies.
 step "compare with the private files" rules copies --repo "$pub" --source "$private_sha" --tree "$new_tree" \
   --head "$public_head" --rules "$work/exclude" > "$work/copies"
 ncopies="$(wc -l < "$work/copies" | tr -d ' ')"
 [ "$ncopies" -eq 0 ] || fail "$ncopies new public file(s) have the exact content of a private file (paths: copies in the directory above tree: of a local dry run; to publish one on purpose: .public-exclude)"
+
+if [ -n "$latest" ]; then
+  step "compare with the private files of main" rules copies --repo "$pub" --source "$release_main" --tree "$new_tree" \
+    --head "$public_head" --rules "$latest/exclude" > "$latest/copies"
+  [ ! -s "$latest/copies" ] || fail "new public files match private files on main"
+fi
 
 # 7. The commit message (Behavior 7): a fixed title and the Synced-From trailer; private commit titles never
 # reach it. External contributors keep credit as Co-authored-by, only with a GitHub noreply email.
@@ -245,15 +312,59 @@ echo "changes: $nchanges files"
 printf '%s\n' "$changes"
 changed_list() { summary "<details><summary>$nchanges changed files</summary>"; summary ""
   summary "$(printf '%s\n' "$changes" | sed 's/^/    /')"; summary ""; summary "</details>"; }
+# Behavior 21: the leak check of exactly this tree must be on record. This machine only reads the record; the check is made
+# before the tag, with scripts/public-test-branch.sh --check.
+approvals_sha=""
+scan_record() {
+  approvals_sha="$(pgit rev-parse --verify -q "refs/remotes/origin/public-approvals^{commit}" 2>>"$diag")" \
+    && rules scan-record --repo "$pub" --ref "$approvals_sha" --tree "$new_tree" --source "$private_sha" --main "$main_sha" 2>>"$diag"
+}
 if [ "$dry_run" -eq 1 ]; then
+  [ "$release" -eq 0 ] || scan_record \
+    || echo "a release would be refused: no valid leak check record; run scripts/public-test-branch.sh --source $private_sha --check"
   echo "dry run: would push $commit onto $public_head"
   summary "Dry run: private \`$private_sha\` — would push \`$commit\` onto public \`$public_head\`, $nchanges files changed."
   changed_list; summary "$(cat "$gate_summary")"
   exit 0
 fi
+refs=()
+[ -z "$tag_ref" ] || refs=(refs/heads/main "$tag_ref")
+if [ "$test_mode" -eq 0 ] || [ "${PUBLIC_SYNC_TEST_RECORDS:-}" = 1 ]; then
+  refs+=(refs/heads/public-approvals)
+  scan_record || fail "no valid leak check record for tree $new_tree; run scripts/public-test-branch.sh --source $private_sha --check, then use a new tag"
+fi
 if [ "$test_mode" -eq 1 ] && [ -n "${PUBLIC_SYNC_BEFORE_PUSH:-}" ]; then PUBLIC_SYNC_WORK="$work" sh -c "$PUBLIC_SYNC_BEFORE_PUSH"; fi
 verify_objects
-qgit push -q "$public" "$commit:refs/heads/$branch" 2>>"$diag" || fail "push rejected (public $branch moved?); rerun the sync"
+read_private_refs() {
+  if [ "$test_mode" -eq 1 ]; then
+    local test_origin
+    test_origin="$(pgit remote get-url origin)" || return 1
+    [ -d "$test_origin" ] || return 1
+    pgit ls-remote --exit-code --refs "$test_origin" "${refs[@]}"
+  else
+    PRIVATE_READ_TOKEN="$read_token" GIT_TERMINAL_PROMPT=0 pgit \
+      -c http.followRedirects=false -c credential.helper= \
+      -c 'credential.https://github.com.helper=!f() { if [ "$1" = get ]; then printf "username=x-access-token\npassword=%s\n" "$PRIVATE_READ_TOKEN"; fi; }; f' \
+      ls-remote --exit-code --refs "$PRIVATE_URL" "${refs[@]}"
+  fi
+}
+# The last step before the push: private main, the publish tag and the records on public-approvals must still be the ones that
+# the checks above read. Any new commit on public-approvals stops the push, as in scripts/public-test-branch.sh.
+if [ "${#refs[@]}" -gt 0 ]; then
+  remote_refs="$(read_private_refs 2>>"$diag")" || fail "cannot read private main or publish tag, or public-approvals; get approval and use a new tag"
+  unset read_token
+  for ref in "${refs[@]}"; do
+    case "$ref" in
+      refs/heads/main) want="$main_sha" changed="private main or publish tag" ;;
+      refs/heads/public-approvals) want="$approvals_sha" changed="public-approvals" ;;
+      *) want="$tag_object" changed="private main or publish tag" ;;
+    esac
+    [ "$(printf '%s\n' "$remote_refs" | awk -F '\t' -v ref="$ref" '$2 == ref { print $1 }')" = "$want" ] \
+      || fail "$changed changed; get approval and use a new tag"
+  done
+fi
+qgit push -q --no-follow-tags "$public" "$commit:refs/heads/$branch" 2>>"$diag" \
+  || fail "push rejected (public $branch moved?); get approval and use a new tag"
 echo "pushed: $public_head..$commit"
 summary "Private \`$private_sha\` — public \`$public_head\` → \`$commit\`, $nchanges files changed."
 changed_list; summary "$(cat "$gate_summary")"

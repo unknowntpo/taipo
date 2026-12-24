@@ -79,7 +79,7 @@ final class SegmentPrefixHostTests: XCTestCase {
         try driver.tap(id: "expandPicker")
         XCTAssertTrue(try driver.wait(10) { state in state.grains.contains { $0.text == "次" } }.met, "no draft grains")
         try driver.tapGrain("次")
-        XCTAssertTrue(try driver.wait(10) { state in state.grid.contains { $0.text == "字" } }.met, "no 字 in the grid")
+        XCTAssertTrue(try driver.showInGrid("字"), "no 字 in the grid")
         try check(driver, Self.shown, "after ⌄")
         try driver.tapGrid("字")
         let edited = Self.shown.replacingOccurrences(of: "次", with: "字")
@@ -108,18 +108,99 @@ final class SegmentPrefixHostTests: XCTestCase {
     func testHX3a_textView() throws { try typesRightAfterEnter(.textview) }
     func testHX3b_taipoTryBox() throws { try typesRightAfterEnter(.taipo) }
 
+    func testSC26LastKeysAndReturnWhileTheHostIsBusy() throws {
+        let driver = KeyboardDriver(field: .textview)
+        driver.app.launchEnvironment["TAIPO_HOST_BUSY_MARK"] = "1"
+        try driver.open()
+        try driver.type("ji3cp3")
+        let before = try driver.settled()
+        try driver.typeAndConfirmWhileHostIsBusy("cl3")
+        RunLoop.main.run(until: Date().addingTimeInterval(1))
+        let after = try driver.settled()
+        let calls = after.hostCalls.joined(separator: "\n")
+        let screenshot = XCUIScreen.main.screenshot()
+        let attachment = XCTAttachment(screenshot: screenshot)
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        print("[SC26] host[\(after.hostText)] sends=\(after.sends - before.sends)\n\(calls)")
+        XCTAssertTrue(calls.contains("busy mark began") && calls.contains("busy mark ended"), calls)
+        XCTAssertEqual(after.sends, before.sends + 1, calls)
+        XCTAssertEqual(after.hostText, "我很好", calls)
+        XCTAssertEqual(after.hostMarked, "", calls)
+        XCTAssertLessThan(try XCTUnwrap(driver.blueUnderlineWidth(in: screenshot, state: after)), 12)
+    }
+
+    func testSC27CorrectionCanOpenThePrecisePickerAtTheCaret() throws {
+        let driver = KeyboardDriver(field: .textview)
+        try driver.open()
+        try driver.type("e; y94 xj4 g;4")
+        let typed = try driver.wait { $0.hostText == "剛在路上" || $0.hostText == "剛在陸上" }
+        XCTAssertTrue(typed.met, "\(typed.state)")
+        try driver.holdSpacebar(sliding: [-2, 2])
+        let held = try driver.state()
+        XCTAssertTrue(held.buttons.contains("expandPicker"))
+        XCTAssertTrue(held.candidates.contains { $0.text == "上" && $0.id.hasPrefix("correctGrain-") })
+        try driver.tap(id: "expandPicker")
+        let opened = try driver.wait { $0.buttons.contains("collapsePicker") && $0.grid.contains { $0.text == "尚" } }
+        XCTAssertTrue(opened.met, "The grid should offer the last grain's homophones. \(opened.state)")
+        try driver.tap(id: "collapsePicker")
+        XCTAssertTrue(try driver.state().grid.isEmpty)
+        try driver.holdSpacebar()
+        try driver.tap(id: "expandPicker")
+        try driver.tapGrid("尚")
+        let sent = try driver.settled()
+        XCTAssertEqual(sent.hostText, String(typed.state.hostText.dropLast()) + "尚")
+        XCTAssertNil(sent.hostMarkedRange)
+        XCTAssertEqual(sent.sends, typed.state.sends + 1)
+    }
+
+    func testSC28SpaceAfterMixedReplacementDoesNotCommitAToneDigit() throws {
+        let driver = KeyboardDriver(field: .textview)
+        try driver.open()
+        try driver.type("taipo u vu84")
+        XCTAssertTrue(try driver.wait { $0.hostText == "taipo 一下" }.met)
+        try driver.flick(.left)
+        try driver.flick(.up)
+        let english = try driver.state()
+        XCTAssertEqual(english.hostText, "tail 一下")
+        try driver.press("space")
+        try driver.holdSpacebar()
+        try driver.type("m3")
+        let retyped = try driver.state()
+        XCTAssertEqual(retyped.hostText, "tail 一與")
+        try driver.press("space")
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        let afterSpace = try driver.state()
+        XCTAssertEqual(afterSpace.hostText.trimmingCharacters(in: .whitespaces), retyped.hostText)
+        let prefix = try XCTUnwrap(afterSpace.candidates.first { $0.id.hasPrefix("segmentPrefix-") && $0.text == "tail" })
+        try driver.tapCandidate(prefix.id)
+        let locked = try driver.state()
+        XCTAssertEqual(locked.hostText, afterSpace.hostText)
+        XCTAssertNotEqual(locked.candidates.first?.text, afterSpace.candidates.first?.text)
+        try driver.press("enter")
+        let sent = try driver.settled()
+        XCTAssertEqual(sent.hostText.trimmingCharacters(in: .whitespaces), retyped.hostText)
+        XCTAssertNil(sent.hostMarkedRange)
+        XCTAssertEqual(sent.sends, retyped.sends + 1)
+    }
+
     // MARK: HX4: the underline after Enter
 
     /// Prints how long the host still holds marked text after Enter (the recording showed an underline
     /// for about 1.8 s); at the end nothing is marked.
     func testHX4_underlineAfterEnter() throws {
         let driver = try draft(.textview)
+        let composing = try driver.state()
+        let before = XCUIScreen.main.screenshot()
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(driver.blueUnderlineWidth(in: before, state: composing)), 12)
         try driver.press("enter")
         let start = Date()
         let result = try driver.wait(5) { $0.hostMarked == "" }
         print(String(format: "[HX4] marked text gone by %.2f s (polling included)", Date().timeIntervalSince(start)))
         print("[HX4] calls:\n" + result.state.hostCalls.joined(separator: "\n"))
         XCTAssertTrue(result.met, "still marked: \(result.state.hostMarked ?? "nil")")
+        let after = XCUIScreen.main.screenshot()
+        XCTAssertLessThan(try XCTUnwrap(driver.blueUnderlineWidth(in: after, state: result.state)), 12)
         try checkSent(driver, Self.shown, "after Enter")
     }
 
@@ -129,8 +210,10 @@ final class SegmentPrefixHostTests: XCTestCase {
         let driver = try draft(.textview)
         try lock(driver, Self.parts[0])
         try check(driver, Self.shown, "first lock")
+        XCTAssertEqual(try driver.state().candidates.first?.text, String(Self.shown.dropFirst(Self.parts[0].count)))
         try lock(driver, Self.parts[1])
         try check(driver, Self.shown, "second lock")
+        XCTAssertEqual(try driver.state().candidates.first?.text, String(Self.shown.dropFirst(Self.parts.joined().count)))
         try driver.press("delete")
         try check(driver, Self.shown, "first Backspace")
         try driver.press("delete")
@@ -141,6 +224,8 @@ final class SegmentPrefixHostTests: XCTestCase {
         try driver.tapCandidate(rest)
         try checkSent(driver, Self.parts.joined() + rest, "after the candidate 「\(rest)」")
         XCTAssertEqual(Self.parts.joined() + rest, Self.shown)
+        try driver.press("delete")
+        try check(driver, String(Self.shown.dropLast()), "after the host deletes the last character", marked: "", sends: 1)
     }
 
     // MARK: HX6: a long sentence next to prefix words
@@ -177,7 +262,7 @@ final class SegmentPrefixHostTests: XCTestCase {
             try driver.tap(id: "expandPicker")
             XCTAssertTrue(try driver.wait(10) { state in state.grains.contains { $0.text == "黃" } }.met, "no draft grains")
             try driver.tapGrain("黃")
-            XCTAssertTrue(try driver.wait(10) { state in state.grid.contains { $0.text == "皇" } }.met, "no 皇 in the grid")
+            XCTAssertTrue(try driver.showInGrid("皇"), "no 皇 in the grid")
             try driver.tapGrid("皇")
             let picked = try driver.wait(10) { $0.hostText == "我朋友皇制偉" }
             XCTAssertTrue(picked.met, "\(picked.state)")
@@ -346,7 +431,7 @@ final class SegmentPrefixHostTests: XCTestCase {
             try driver.tap(id: "expandPicker")
             _ = try driver.wait(10) { state in state.grains.contains { $0.text == "次" } }
             try driver.tapGrain("次")
-            _ = try driver.wait(10) { state in state.grid.contains { $0.text == "字" } }
+            _ = try driver.showInGrid("字")
             try driver.tapGrid("字")
             var expected = Self.shown.replacingOccurrences(of: "次", with: "字")
             _ = try driver.wait(10) { $0.hostText == expected }

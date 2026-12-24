@@ -6,6 +6,9 @@ public protocol DraftFocusOwner: AnyObject {
     /// Nil while the host has no field to write to.
     var hostDocument: UUID? { get }
     var hostField: HostFieldSnapshot { get }
+    /// The host says now that the field is a password field. Always read from the host: its report can come late.
+    var isFieldSecure: Bool { get }
+    /// Also true while the field still shows a draft that was deleted to its last character and could not be written.
     var isDraftOpen: Bool { get }
     /// What the field may show now: the draft, and the one before the last pick.
     var shownDrafts: [String] { get }
@@ -13,12 +16,18 @@ public protocol DraftFocusOwner: AnyObject {
     var railEpoch: Int { get set }
     /// The draft belongs to another field: forget it. Nothing is written.
     func dropDraft()
+    /// Spec 065 Behavior 10: the field became a password field. Forget the draft and everything kept for it, so that no
+    /// work on its way can bring it back. This must not call the host to write, not even an empty text.
+    func fieldBecameSecure()
+    func fieldBecameOrdinary()
     /// The draft's field is known again: show the draft there, and ask for the answer it still lacks.
     func resumeDraft()
 }
 
 /// Spec 065: decides when the draft, a key, a tap or a late result may be written. All of it is here, so that one
 /// test can run it through any order of events (DF7).
+///
+/// Every event starts with `enter()`. The questions below ask it too, before they look at identifiers or at the draft.
 ///
 /// - `settled`: the host has an identifier, or never had one.
 /// - `moving`: the host had an identifier and has none now. Keys wait, nothing is written.
@@ -43,6 +52,14 @@ public final class DraftFocusGate {
     /// enough for one that is 3 writes behind (DF7).
     private static let mostLate = 4
     private var mayBeLate: Bool { moments <= Self.mostLate }
+    /// The field is a password field, as the last `enter` found it.
+    public private(set) var isSecure = false
+    /// How often the field changed between ordinary and password field.
+    private var changes = 0
+    /// How often a password field was left.
+    private var timesLeft: Int { changes / 2 }
+    /// The last identifier of the password field: keys pressed there belong there and nowhere else.
+    private var secureDocument: UUID?
 
     public init(owner: any DraftFocusOwner, after: @escaping (TimeInterval, @escaping @MainActor () -> Void) -> Void) {
         self.owner = owner
@@ -53,29 +70,74 @@ public final class DraftFocusGate {
     /// The field of the draft had an identifier and the host has none now: the focus may be anywhere.
     public var isFieldLost: Bool { field?.hasDocument == true && owner?.hostDocument == nil }
 
-    /// Runs before everything that may write. Without a draft it takes the field for the next one. In another field
-    /// the draft is dropped here, before anything is written.
+    // MARK: - Password fields
+
+    /// The first step of every event: is this an ordinary field now? The host is asked each time, with or without an
+    /// identifier or a draft. The change to or from a password field is made here, once, and nowhere else.
+    ///
+    /// A password field without an identifier may be on its way out: that the host calls it ordinary counts when the
+    /// identifier is back or the wait for it is over. `closing`: it does not count at all.
+    @discardableResult
+    public func enter(closing: Bool = false) -> Bool {
+        guard let owner else { return false }
+        let now = owner.isFieldSecure || (isSecure && (closing || isAway))
+        guard now != isSecure else { return !now }
+        isSecure = now
+        changes += 1
+        (field, secureDocument) = (nil, nil)
+        if now {
+            // Keys that wait were pressed on the way here: they belong to this field (Behavior 8) and go in as they are.
+            owner.railEpoch += 1
+            owner.fieldBecameSecure()
+        } else {
+            // Keys of a password field go into no other field.
+            forgetKeys()
+            owner.fieldBecameOrdinary()
+        }
+        return !isSecure
+    }
+
+    /// What `HostOutlet` asks before each step of a draft.
+    public func ordinaryField() -> Int? { enter() ? changes : nil }
+
+    /// The host had an identifier and has none now, and the wait for it is not over.
+    private var isAway: Bool {
+        if case .overdue = state { return false }
+        return hostHasIdentifiers && owner?.hostDocument == nil
+    }
+
+    private func forgetKeys() { if case let .moving(move) = state { move.keys = [] } }
+
+    // MARK: - The field of the draft
+
+    /// Runs before everything that may write. Without a draft it takes the field for the next one. In another field, or
+    /// in one that became a password field, the draft is dropped here, before anything is written. A key typed there
+    /// after that is no part of a draft: it goes in as it is.
     @discardableResult
     public func match() -> HostDraftField.Match {
         guard let owner else { return .unknown }
+        let before = changes
+        enter()
         if isMoving, owner.hostDocument != nil { endMove() }
         let host = owner.hostField
         // Any sight of an identifier ends the last wait: the next move has a wait of its own.
         var wasOverdue = false
         if let document = host.document {
             hostHasIdentifiers = true
+            if isSecure { secureDocument = document }
             if case .overdue = state { (state, wasOverdue) = (.settled, true) }
         }
-        guard owner.isDraftOpen, var known = field else {
-            take(host)
-            return .unknown
-        }
-        guard known.match(host, drafts: owner.shownDrafts, mayBeLate: mayBeLate) != .moved else {
+        if owner.isDraftOpen, let known = field,
+           known.match(host, drafts: owner.shownDrafts, mayBeLate: mayBeLate) == .moved {
             owner.railEpoch += 1
             owner.dropDraft()
             field = known  // the dropped draft cleared it; `take` compares the two fields
             take(host)
             return .moved
+        }
+        guard owner.isDraftOpen, var known = field else {
+            take(host)
+            return changes == before ? .unknown : .moved
         }
         known.observe(host, mayBeLate: mayBeLate)
         field = known
@@ -94,11 +156,12 @@ public final class DraftFocusGate {
     /// The host reported a change.
     public func hostReported() {
         guard let owner else { return }
+        enter()
         field?.newMoment()
         if owner.hostDocument != nil { moments += 1 }
         if owner.hostDocument != nil {
             endMove()
-        } else if owner.isDraftOpen {
+        } else if owner.isDraftOpen || isSecure {
             waitIfAway()
         }
     }
@@ -116,10 +179,11 @@ public final class DraftFocusGate {
 
     private func timeIsUp(_ move: Move) {
         guard case let .moving(current) = state, current === move else { return }
+        enter()
         guard owner?.hostDocument == nil else { return endMove() }
         state = .overdue
         // Nobody typed: nothing is written before the field is known.
-        if !move.keys.isEmpty { replay(move) }
+        if move.keys.isEmpty { enter() } else { replay(move) }
     }
 
     /// The field is known again: the draft is dropped or goes on, then the keys follow in order.
@@ -130,18 +194,38 @@ public final class DraftFocusGate {
     }
 
     private func replay(_ move: Move) {
+        let before = timesLeft
+        var keys = move.keys
+        move.keys = []  // the timer still holds `move`
+        if isSecure, let own = secureDocument, let now = owner?.hostDocument, own != now { keys = [] }
         if match() != .moved, let owner, owner.isDraftOpen { owner.resumeDraft() }
+        guard !keys.isEmpty else { return }
         // The draft is another one after these keys: a tap on an older candidate is void.
-        if !move.keys.isEmpty { owner?.railEpoch += 1 }
-        move.keys.forEach { $0() }
+        owner?.railEpoch += 1
+        // Before each key: still the field they go into? That field may become a password field meanwhile.
+        let document = isSecure ? secureDocument : owner?.hostDocument
+        for key in keys {
+            enter()
+            let now = owner?.hostDocument
+            guard timesLeft == before, document == nil || now == nil || now == document else { return }
+            key()
+        }
     }
 
     // MARK: - What the user does
 
     /// True when `key` was put aside until the field is known.
     public func waits(_ key: @escaping @MainActor () -> Void) -> Bool {
+        enter()
         waitIfAway()
-        guard case let .moving(move) = state else { return false }
+        guard case let .moving(move) = state else {
+            // The wait is over and the old draft was deleted to its last character: this key begins another draft, in
+            // the field the host shows now. Counted for the old field, it would wait for that identifier for ever.
+            if case .overdue = state, let owner, owner.hostDocument == nil, owner.isDraftOpen, owner.shownDrafts.allSatisfy(\.isEmpty) {
+                take(owner.hostField)
+            }
+            return false
+        }
         if owner?.hostDocument != nil {
             endMove()
             return false
@@ -150,8 +234,9 @@ public final class DraftFocusGate {
         return true
     }
 
-    /// Before an edit or a commit is written: not into another field, and not while the focus moves.
+    /// Before an edit or a commit is written: not into another field or a password field, and not while the focus moves.
     public func mayWriteNow() -> Bool {
+        guard enter() else { return false }
         waitIfAway()
         return mayWrite()
     }
@@ -171,10 +256,19 @@ public final class DraftFocusGate {
         return mayWriteNow() && owner?.railEpoch == epoch
     }
 
+    /// Before a tap changes the draft itself: afterwards a draft that became empty no longer tells its field. While the
+    /// host has no identifier the keyboard may change its own draft; nothing is written then.
+    public func mayEdit() -> Bool {
+        guard enter() else { return false }
+        if isMoving, owner?.hostDocument == nil { return true }
+        let epoch = owner?.railEpoch
+        return match() != .moved && owner?.railEpoch == epoch
+    }
+
     /// A result nobody is waiting for with a finger. When the host tells too little: not after a change that was
     /// not ours, unless the draft is seen there.
     public func mayWriteLate() -> Bool {
-        guard !isMoving, !isFieldLost, let owner else { return false }
+        guard enter(), !isMoving, !isFieldLost, let owner else { return false }
         return switch match() {
         case .same: true
         case .moved: false
@@ -182,15 +276,30 @@ public final class DraftFocusGate {
         }
     }
 
+    /// Spec 068 NR14, Spec 062 LK7: a late result that changes the draft by itself, long after the tap. Only with proof:
+    /// the host told the identifier `start` before the first key of the draft, and tells the same one now. That is looked
+    /// at before `match`, which can take an identifier that came later for the one of the draft, and again after it.
+    public func mayWriteLate(startedIn start: UUID?) -> Bool {
+        func isStart() -> Bool { start != nil && owner?.hostDocument == start }
+        return enter() && isStart() && !isMoving && !isFieldLost && match() == .same && isStart()
+    }
+
     /// The keyboard closes: nobody asked for this write.
     public func mayWriteOnClose() -> Bool {
+        guard enter(closing: true) else {
+            forgetKeys()
+            return false
+        }
         if case .overdue = state, isFieldLost { return false }
         // Without a report this is the last chance to keep the draft: it is written, as before.
         return mayWrite()
     }
 
     /// The keyboard is closed: the keys that waited have no field any more.
-    public func closed() { if isMoving { state = .settled } }
+    public func closed() {
+        forgetKeys()
+        if isMoving { state = .settled }
+    }
 
     // MARK: - What the keyboard writes
 

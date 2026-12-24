@@ -10,11 +10,39 @@ publish = false
 name = "taipo_core"
 crate-type = ["cdylib", "staticlib", "rlib"]
 
+[features]
+# The C ABI (src/ffi.rs, include/taipo_core.h) used by the Linux IBus/Fcitx5 frontends. On by default;
+# the Apple UniFFI wrapper (rust/taipo-core-ffi) turns it off so no #[no_mangle] export pulls the
+# composer or Key2Text into its static library.
+default = ["c-abi"]
+c-abi = []
+# Apple-only pure modules (personal_memory.rs = user.json v2, hsb.rs = HSB touch calibration), turned on by
+# rust/taipo-core-ffi. Off by default so the Linux libtaipo_core.a / .so stay byte-for-byte the same.
+# unicode-normalization (NFC comparison keys, Swift `String ==` semantics) is compiled only with this feature.
+# float_roundtrip: a time read back from user.json is the exact f64 that was written, as in Swift. Without it the
+# last bit can differ, and the merge takes an unchanged record for a changed one.
+apple-modules = ["dep:unicode-normalization", "serde_json/float_roundtrip"]
+# Spec 078 CompositionCore v2 (src/composition/). Off by default: the shipped libraries stay the same.
+composition-v2 = ["apple-modules"]
+
 [dependencies]
 memmap2 = "0.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+unicode-normalization = { version = "0.1", optional = true, default-features = false }
+
+[build-dependencies]
+unicode-normalization = { version = "0.1", optional = true, default-features = false }
+
+[[test]]
+name = "composition_v2_golden"
+required-features = ["composition-v2"]
 
 [[bin]]
 name = "taipo-k2t"
 path = "src/bin/taipo-k2t.rs"
+
+# `cargo test` (Linux CI) also builds and tests the Apple-only modules: a dev-dependency on this crate turns
+# the feature on only while tests are built (resolver 2), never for `cargo build --release`.
+[dev-dependencies]
+taipo-core = { path = ".", default-features = false, features = ["apple-modules", "composition-v2"] }

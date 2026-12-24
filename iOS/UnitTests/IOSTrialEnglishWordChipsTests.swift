@@ -50,9 +50,10 @@ final class IOSTrialEnglishWordChipsTests: XCTestCase {
         else { IOSAppGroup.defaults.removeObject(forKey: IOSKey2TextSettings.Keys.enKey2TextEnabled) }
     }
 
-    private func show() throws -> KeyboardModel {
+    private func show(host: FakeHostField? = nil) throws -> KeyboardModel {
         window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 400))
         vc = KeyboardViewController()
+        vc.hostProxyForTesting = host
         window.rootViewController = vc
         window.isHidden = false
         vc.loadViewIfNeeded()
@@ -169,7 +170,8 @@ final class IOSTrialEnglishWordChipsTests: XCTestCase {
             if let savedK2T { IOSAppGroup.defaults.set(savedK2T, forKey: IOSKey2TextSettings.Keys.key2textEnabled) }
             else { IOSAppGroup.defaults.removeObject(forKey: IOSKey2TextSettings.Keys.key2textEnabled) }
         }
-        let model = try show()
+        let host = FakeHostField()
+        let model = try show(host: host)
         XCTAssertTrue(model.isKey2TextActiveForEnglish, "v4 EN Key2Text is the default English path")
         for ch in "dont" { model.typeEnglishCharacter(String(ch)) }
         XCTAssertTrue(model.isEnglishComposing)
@@ -178,7 +180,21 @@ final class IOSTrialEnglishWordChipsTests: XCTestCase {
         vc.hostWriteObserverForTesting = { writes.append($0) }
         model.tapEnglishWordChip("don't")
         XCTAssertFalse(model.isEnglishComposing, "the composition is committed")
-        XCTAssertEqual(writes, ["setMarkedText", "unmarkText", "insertText"], "the replaced sentence, then a space")
+        XCTAssertEqual(writes, ["insertText"], "the replaced sentence and space are one write")
+        XCTAssertEqual(host.text, "don't ")
         XCTAssertEqual(model.englishWordChips, [])
+
+        for punctuate in [true, false] {
+            let before = host.text
+            for ch in "dont" { model.typeEnglishCharacter(String(ch)) }
+            XCTAssertTrue(model.isEnglishComposing)
+            writes.removeAll()
+            if punctuate { model.pressPunctuation(".") } else { model.pressDirectReturn() }
+            XCTAssertEqual(writes, ["insertText"])
+            XCTAssertTrue(host.text.hasPrefix(before))
+            XCTAssertEqual(host.text.hasSuffix("."), punctuate)
+            XCTAssertFalse(host.text.hasSuffix("\n"))
+            XCTAssertEqual(host.marked, "")
+        }
     }
 }

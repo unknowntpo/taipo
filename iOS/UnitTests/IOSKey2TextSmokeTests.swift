@@ -22,7 +22,7 @@ final class IOSKey2TextSmokeTests: XCTestCase {
     private final class MockTarget: TextTarget {
         var text = ""
         var marked = ""
-        func insert(_ string: String) { text += string }
+        func insert(_ string: String) { marked = ""; text += string }
         func setMarked(_ string: String) { marked = string }
         func unmark() { text += marked; marked = "" }
         func deleteBackward() { if !text.isEmpty { text.removeLast() } }
@@ -32,7 +32,14 @@ final class IOSKey2TextSmokeTests: XCTestCase {
     func testBundledModelSubsetExcludesDesktopB4() throws {
         let modelDir = try requireBundledKey2TextV4()
         XCTAssertEqual(modelDir.lastPathComponent, "key2text-v4")
-        XCTAssertEqual(IOSKey2TextEngine.bundledVariants, [.v4])
+        let variants = IOSKey2TextEngine.bundledVariants
+        let l2cDirectory = modelDir.deletingLastPathComponent().appendingPathComponent("key2text-l2c")
+        if FileManager.default.fileExists(atPath: l2cDirectory.path) {
+            XCTAssertEqual(variants, [.v4, .l2c])
+            XCTAssertTrue(IOSKey2TextEngine.isPackagedModelValid(.l2c, directory: l2cDirectory))
+        } else {
+            XCTAssertEqual(variants, [.v4])
+        }
         XCTAssertTrue(Key2TextModelFiles.missing(in: modelDir).isEmpty)
 
         // Legacy v3.1 (key2text-v2) MUST NOT be bundled in iOS 1.0.0 (~25 MB IPA reduction).
@@ -322,9 +329,9 @@ final class IOSKey2TextSmokeTests: XCTestCase {
         print(String(format: "[IOS_MEM_AUDIT] empty_baseline_mb=%.2f after_load_mb=%.2f after_1_decode_mb=%.2f soft_key=%@",
                      emptyBaseline, afterLoad, b1.after1, engine.supportsSoftKeyMix ? "true" : "false"))
         for (name, p) in [("B1", b1), ("B2", b2)] {
-            print(String(format: "[IOS_MEM_AUDIT] %@ after_1_mb=%.2f after_5_mb=%.2f after_50_mb=%.2f after_100_mb=%.2f peak_mb=%.2f delta_5_to_100_mb=%.2f median_6_15_mb=%.2f median_91_100_mb=%.2f",
+            print(String(format: "[IOS_MEM_AUDIT] %@ after_1_mb=%.2f after_5_mb=%.2f after_50_mb=%.2f after_100_mb=%.2f peak_mb=%.2f delta_5_to_100_mb=%.2f median_6_15_mb=%.2f median_91_100_mb=%.2f delta_median_mb=%.6f",
                          name, p.after1, p.after5, p.after50, p.after100, p.peak, p.after100 - p.after5,
-                         median(p.window6to15), median(p.window91to100)))
+                         median(p.window6to15), median(p.window91to100), median(p.window91to100) - median(p.window6to15)))
         }
         print("[IOS_MEM_AUDIT] reload_cycles_mb=" + reloadFootprints.map { String(format: "%.1f", $0) }.joined(separator: ","))
 

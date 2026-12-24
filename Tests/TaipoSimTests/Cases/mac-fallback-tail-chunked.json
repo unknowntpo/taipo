@@ -1,0 +1,8 @@
+{
+  "cases": [
+    {"id": "KX53-cross-chunk-oauth", "keys": "su3cl3su3cl3su3cl3su3cl3su3cl3oauth", "mode": "fast-enter", "actions": ["left", "enter"], "expectTop": "你好你好你好你好你好 oauth", "expectCommit": "你好你好你好你好你好 oauth", "expectCandidateContains": ["你好你好你好你好你好 oath"]},
+    {"id": "KX53-cross-chunk-sqlite", "keys": "vu,4vu,4vu,4vu,4vu,4vu,4vu,4vu,4sqlite", "mode": "fast-enter", "actions": ["left", "enter"], "expectTop": "謝謝謝謝謝謝謝謝 sqlite", "expectCommit": "謝謝謝謝謝謝謝謝 sqlite", "expectCandidateContains": ["謝謝謝謝謝謝謝謝 elite"]},
+    {"id": "KX53-mixed-prefix-oauth", "keys": "docker rup wu0 ji3ap7x96hk4g4oauth", "mode": "fast-enter", "actions": ["left", "enter"], "expectTop": "docker 今天我們來測試 oauth", "expectCommit": "docker 今天我們來測試 oauth", "expectCandidateContains": ["docker 今天我們來測試 oath"]},
+    {"id": "KX53-mixed-prefix-sqlite", "keys": "docker rup wu0 ji3ap7x96hk4g4sqlite", "mode": "fast-enter", "actions": ["left", "enter"], "expectTop": "docker 今天我們來測試 sqlite", "expectCommit": "docker 今天我們來測試 sqlite", "expectCandidateContains": ["docker 今天我們來測試 elite"]}
+  ]
+}

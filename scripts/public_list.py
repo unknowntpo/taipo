@@ -11,6 +11,8 @@ purpose: a line that is not exactly one of these forms is refused, never interpr
   !Sources/link -> target    the one symlink that may be published at this path, with exactly this target
   !Sources/a = BLOB reason   this file may be published although Git blob BLOB (40 digits) is a private file too
 
+It also reads the @allow lines of the two private phrase lists (split_phrases), for the leak gate and the release check.
+
 Paths are literal: no wildcard, no second `!`, no backslash, no leading `/`, no empty, `.` or `..` part, no space at
 the end of a part and no invisible character. Free comments stand above the first header only.
 Standard library only. Python 3.10+.
@@ -24,6 +26,10 @@ LIST = ".public-exclude"
 # These stay private. To publish one of them, change this line and the rule table in docs/process/public-boundary.md
 # (PB8 compares the two), so that the diff shows it.
 REQUIRED_PRIVATE = ("private/", ".public-exclude", ".github/workflows/public-sync.yml", "docs/", "AGENTS.md")
+# The only files where a phrase of a private list may stand, because a license can require the name of a data source.
+# The approved lines are in the private lists, as `@allow FILE LINE`. A new file here needs the approval of the owner.
+ATTRIBUTION_FILES = ("NOTICE", "THIRD_PARTY_NOTICES.md")
+ALLOW = re.compile(r"@allow (\S+) (.*\S)")
 HEADER = re.compile(r"# ((PRV|PUB)-\d{2})(?: (.*))?")
 FORBIDDEN = set("*?[]!\\")
 ARROW = " -> "
@@ -40,6 +46,39 @@ def fold(path):
     """One spelling for names that a file system may treat as the same: letter case and Unicode form are ignored."""
     return "/".join(unicodedata.normalize("NFC", unicodedata.normalize("NFD", part).casefold())
                     for part in path.removesuffix("/").split("/"))
+
+
+def alnum(text):
+    """Letters and digits only, lowercased: phrases match across spaces, punctuation, comment markers and lines."""
+    return "".join(c for c in text.lower() if c.isalnum())
+
+
+def split_phrases(lines):
+    """(phrases, {file: [approved line]}) of the lines of a private phrase list. Every line that starts with `@` must be
+    `@allow FILE LINE`: an attribution file, and the whole text of a line that has a listed phrase in it and says more than
+    that phrase. The error does not show the line."""
+    phrases, allowed = [line for line in lines if not line.startswith("@")], {}
+    listed = {alnum(p) for p in phrases} - {""}
+    for line in lines:
+        if line.startswith("@"):
+            m = ALLOW.fullmatch(line)
+            if (not m or m[1] not in ATTRIBUTION_FILES or alnum(m[2]) in listed
+                    or not any(p in alnum(m[2]) for p in listed)):
+                raise ValueError("a line of the private phrase list is not a valid @allow line")
+            allowed.setdefault(m[1], []).append(m[2])
+    return phrases, allowed
+
+
+def agreed_allows(texts):
+    """The phrase lists of several commits, without the @allow lines that are not in all of them: a branch cannot
+    approve a line that private main does not approve."""
+    lists = [[line.strip() for line in text.splitlines()] for text in texts]
+    return ["\n".join(l for l in lines if not l.startswith("@") or all(l in other for other in lists)) for lines in lists]
+
+
+def is_approved(line, approved):
+    """True only for the exact text of an approved line; white space at the end does not count."""
+    return line.rstrip() in approved
 
 
 class PathList:

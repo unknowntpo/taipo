@@ -52,12 +52,17 @@ public struct Response: Equatable, Sendable {
 /// tail, shown from `candidates[selectedIndex]`. With nothing locked, the tail is the whole buffer
 /// and `candidates` is the whole-buffer list, exactly as before Spec 036.
 public final class CompositionSession {
+    /// Spec 072: iOS presents one draft with a confirmed prefix and an editable remainder.
+    public var usesConfirmedDraftRail = false
+
     /// Spec 005: above this many keys, leading phrases are committed automatically…
     public static let autoCommitAbove = 24
     /// …keeping at least this many keys composing.
     public static let keepKeys = 12
     /// Spec 043 Behavior 10: hard key cap in whole-sentence Key2Text mode (`enc_len - 2`).
     public static let wholeSentenceMaxKeys = 158
+    /// Spec 043 Behavior 10: from this many keys the sentence is sent as soon as a word is finished.
+    public static let wholeSentenceSendFrom = 142
     /// Maximum character count for non-ASCII whole-tail auto-learning (prevents long-sentence pollution).
     public static let maxAutoLearnTailChars = 6
     /// Maximum key byte count for whole-tail auto-learning.
@@ -114,13 +119,31 @@ public final class CompositionSession {
         /// Spec 057 Behavior 3: after an inline edit every shown piece is pinned, so later keys decode
         /// only the new tail and never re-guess the edited sentence.
         var isPinned = false
+        /// Spec 036 Behavior 17: pinned by the first key after a pick in the segment list (macOS), or by a
+        /// punctuation mark kept in the composition. The next key may still finish the last such word (`ul` + `4`).
+        var pinnedByPick = false
         /// Spec 057 Behavior 3: the user replaced this piece on the draft rail. No later decode
         /// ever changes it.
         var isUserLocked = false
-        /// Spec 062 LK1: `text` ends with the shown space between two Chinese parts, so `join` adds none.
+        /// `join` adds no space after this piece: `text` ends with the shown space between two Chinese parts
+        /// (Spec 062 LK1), or the sentence shows none there (我要2026, Spec 036 Behavior 2).
         var ownsSpaceAfter = false
+        /// Spec 084 Behavior 7: whether `join` puts a space before this piece while it starts with a letter or digit;
+        /// false holds only after Chinese. Nil: the languages decide. A copy of the piece, or of its first part, keeps this;
+        /// another text gets its own (`setSpaceBefore`).
+        var spaceBefore: Bool?
         /// Spec 062 LK7: the characters (offsets in `text`) the user picked or locked. No recompute changes them.
         var chosen: Set<Int> = []
+
+        /// A space is shown between `previous` and this piece.
+        func hasSpace(after previous: Piece) -> Bool {
+            guard !isTail, !isPunctuation, !previous.isPunctuation else { return false }
+            let own = text.first?.isASCII == true ? spaceBefore : nil, isAfterChinese = previous.text.last.map(SegmentCorrectionModel.isCJK) == true
+            // `ownsSpaceAfter` may tell of a text that is gone (用LINE → 用 line); the answer for this text counts more.
+            if previous.ownsSpaceAfter { return own == true && isAfterChinese }
+            if let own, own || isAfterChinese { return own }
+            return language == .en || previous.language == .en
+        }
 
         var isLocked: Bool { !isPunctuation && text != original }
         var isFixedBoundary: Bool { isLocked || isPunctuation || isPinned }
@@ -167,15 +190,18 @@ public final class CompositionSession {
         var pinpointTexts: Set<String> = []
     }
 
-    private let decoder: Decoder
+    let decoder: Decoder
+    private let draftRankings = Decoder.DraftRankings()
     public private(set) var buffer = ""
     /// The tail's candidates (the whole buffer's when nothing is locked).
     /// Spec 052 + v0.1.2: every assignment passes through `shaped(_:)` (`withZhuyinLiteral`, then
     /// `withAmbiguousVerbatimFallback`, then the Mac-only `withMacPhysicalKeyboardPriors`), the one
     /// shared place for both macOS and iOS.
     public private(set) var candidates: [Candidate] = [] {
-        didSet { candidates = shaped(candidates) }
+        didSet { if !restoresCandidates { candidates = shaped(candidates) } }
     }
+    /// True while a snapshot goes back: its list was shaped when it was made, so it returns row for row.
+    private var restoresCandidates = false
     /// The selected tail candidate.
     public private(set) var selectedIndex = 0
     public private(set) var previousLanguage: Language?
@@ -184,7 +210,7 @@ public final class CompositionSession {
     public private(set) var isEnglishMode = false
     private var deepenedBuffer: String?
     /// Spec 036: segments before the tail; empty, or ending with a locked segment.
-    private var fixed: [Piece] = []
+    private(set) var fixed: [Piece] = []
     /// Spec 036: the segments of `candidates[selectedIndex]`.
     private var tail: [Piece] = []
     /// Spec 036 Behavior 2: index into `fixed + tail`; nil is the end.
@@ -201,6 +227,12 @@ public final class CompositionSession {
     private var visitedUncertainSegments: Set<Int> = []
     /// Stack of segment indices jumped from during segment editing, popped by `Shift+Tab`.
     private var editJumpHistory: [Int] = []
+    /// Spec 036 Behavior 17: the user picked or retyped a segment and has not typed since. The next key
+    /// that changes the buffer pins everything shown first; until then no model result replaces it.
+    private var pickAwaitsPin = false
+    /// Spec 036 Behavior 17: the draft before the punctuation marks at its end, for a Backspace right after
+    /// them. One snapshot, also for several marks; nil once anything else is typed, picked or pinned.
+    private var beforeMarks: InlineUndoSnapshot?
     /// Active in-place segment retype state entered by pressing `Backspace` while `cursor != nil`.
     private var retype: RetypeState?
     /// Tests: every `Decoder.learn` call, as (keys, text).
@@ -236,18 +268,20 @@ public final class CompositionSession {
     /// v0.1.2 Mac physical-keyboard priors (Safeguards 2 & 3): `true` only in the macOS IME app.
     /// iOS and the default stay `false`, so their candidate order is unchanged.
     private let preferMacPhysicalKeyboardPriors: () -> Bool
+    /// Spec 084: one space between Chinese and English words in model texts. `true` only in the macOS IME app.
+    private let spacesMixedText: Bool
     /// Spec 043 FK6/FK7: per-key flag aligned 1:1 with `buffer` (every layout key and Space is
     /// 1-byte ASCII), recording whether each key was typed while whole-sentence mode was enabled.
     /// Guarantees `contains(true)` is false whenever no whole-sentence keys remain in `buffer`
     /// after clear, Backspace, or autoCommit, regardless of arbitrary mid-composition toggles.
-    private var wholeSentenceKeyFlags: [Bool] = []
+    private(set) var wholeSentenceKeyFlags: [Bool] = []
     /// Spec 043 Behavior 10 & Spec 046 Behavior 8: last model result(s) inserted for the active
-    /// clause (`tailKeys` at `fixedCount`), preserved when typing past 32 keys (using `primary` as
-    /// prefix, honoring any pinned `.learned` candidate at `#1`) or when backspacing back to `tailKeys`.
+    /// clause (`tailKeys` at `fixedCount`), preserved when typing past 32 keys or keys the rule engine cannot read
+    /// (using `primary` as prefix, honoring any pinned `.learned` candidate at `#1`) or when backspacing back to `tailKeys`.
     private var lastGenerated: (tailKeys: String, fixedCount: Int, texts: [String], primary: String)?
     /// Spec 043 Behavior 10: cached decode of completed ≤ 32-key chunks when typing > 32 keys
     /// without an anchor, keeping each keystroke O(1) instead of re-decoding every earlier chunk.
-    private var chunkCache: (keys: String, text: String, language: Language?)?
+    private var chunkCache: (keys: String, text: String, language: Language?, endsInTonedChinese: Bool)?
     /// Spec 040 Behavior 6: the character before the insertion point in the client; nil when the
     /// client does not say. Asked only when nothing is composing and the trial switch decides.
     public var precedingCharacter: () -> Character? = { nil }
@@ -268,7 +302,8 @@ public final class CompositionSession {
                 twoStageEnterReview: @escaping () -> Bool = { false },
                 vimEditNavigation: @escaping () -> Bool = { false },
                 keepPunctuationInComposition: @escaping () -> Bool = { false },
-                preferMacPhysicalKeyboardPriors: @escaping () -> Bool = { false }) {
+                preferMacPhysicalKeyboardPriors: @escaping () -> Bool = { false },
+                spacesMixedText: Bool = false) {
         self.decoder = decoder
         self.isLearningEnabled = isLearningEnabled
         self.punctuationStyle = punctuationStyle
@@ -278,19 +313,22 @@ public final class CompositionSession {
         self.vimEditNavigation = vimEditNavigation
         self.keepPunctuationInComposition = keepPunctuationInComposition
         self.preferMacPhysicalKeyboardPriors = preferMacPhysicalKeyboardPriors
+        self.spacesMixedText = spacesMixedText
     }
 
     /// True while composing a regular buffer or retyping an in-place segment slot.
-    private var isComposing: Bool { !buffer.isEmpty || retype != nil }
+    public var isComposing: Bool { !buffer.isEmpty || isRetyping }
 
     /// True while editing an in-place segment slot created by pressing `Backspace` on a segment.
     public var isRetyping: Bool { retype != nil }
 
-    /// True when the active tail has non-empty keys and no locked segments of its own (either
-    /// `fixed` is empty or `fixed` ends at a punctuation clause boundary), so Key2Text may convert
-    /// `key2TextInput` (`tailKeys`). Disabled during in-place segment retype.
-    public var canConvertActiveTail: Bool {
-        retype == nil && !tailKeys.isEmpty
+    /// True when the active tail has a key other than whitespace and does not extend a locked segment.
+    /// Key2Text converts `key2TextInput` (`tailKeys`). In-place retype disables this path.
+    /// Also false between a pick and the next key: the shown text is the user's (Spec 036 Behavior 17).
+    public var canConvertActiveTail: Bool { tailIsConvertible && !pickAwaitsPin }
+
+    private var tailIsConvertible: Bool {
+        retype == nil && tailKeys.contains(where: { !$0.isWhitespace })
             && (fixed.isEmpty || fixed.last?.isPunctuation == true || fixed.last?.isPinned == true)
     }
 
@@ -302,12 +340,23 @@ public final class CompositionSession {
     /// was (Spec 062 LK6: a stopped model must not send such a draft in parts).
     private var usesWholeSentence: Bool { wholeSentenceKey2Text() || draftStaysWhole }
 
+    /// Spec 071 Behavior 7: a key of this draft was typed under the whole-sentence rules, or the draft holds a
+    /// punctuation mark. Read-only: the iPhone keyboard asks it to keep those rules when the model stops.
+    public var isWholeSentenceDraft: Bool {
+        wholeSentenceKeyFlags.contains(true) || fixed.contains(where: \.isPunctuation)
+    }
+
     /// Spec 043 Behavior 10: true when whole-sentence Key2Text mode is active and the current
     /// active clause already has a model result (so Enter and punctuation commit/continue with zero wait).
     public var hasGeneratedForCurrentBuffer: Bool {
-        usesWholeSentence && canConvertActiveTail
+        usesWholeSentence && tailIsConvertible
             && lastGenerated?.fixedCount == fixed.count
             && lastGenerated?.tailKeys == tailKeys
+    }
+
+    /// The current model's alternatives, before the rule engine's fallback candidates.
+    public var generatedTextsForCurrentBuffer: [String]? {
+        hasGeneratedForCurrentBuffer ? lastGenerated?.texts : nil
     }
 
     // MARK: - Spec 052: literal Zhuyin candidate
@@ -324,10 +373,9 @@ public final class CompositionSession {
     /// composition is in English mode, a segment cursor or retype is active, the keys are longer
     /// than `zhuyinLiteralMaxKeys`, or the keys are longer than 2 and read as English (the top or
     /// the rule engine's top is pure ASCII).
-    private func withZhuyinLiteral(_ list: [Candidate]) -> [Candidate] {
+    private func withZhuyinLiteral(_ list: [Candidate], keys: String) -> [Candidate] {
         guard let top = list.first, !list.contains(where: { $0.source == .zhuyin }),
               !isEnglishMode, retype == nil, cursor == nil else { return list }
-        let keys = tailKeys
         guard !PureDigitVerbatimGuard.isProtected(keys) else { return list }
         guard let literal = Layout.bopomofoLiteral(forKeys: keys),
               !list.contains(where: { $0.text == literal }) else { return list }
@@ -356,9 +404,8 @@ public final class CompositionSession {
     /// Chinese hit (`rex`, `env`, `npm`, `zsh`) or symbol-leading mixed inputs (`- 測試`, `2. 測試`,
     /// `./`, `../`). Never pollutes valid single-syllable Zhuyin (`jo3`, `ji3`, `g4`) or normal
     /// Chinese sentences.
-    private func withAmbiguousVerbatimFallback(_ list: [Candidate]) -> [Candidate] {
+    private func withAmbiguousVerbatimFallback(_ list: [Candidate], keys: String) -> [Candidate] {
         guard !list.isEmpty, !isEnglishMode, retype == nil, cursor == nil else { return list }
-        let keys = tailKeys
         guard !keys.isEmpty, !PureDigitVerbatimGuard.isProtected(keys) else { return list }
         guard !decoder.isSingleZhuyinSyllable(Self.normalizedZhuyinKeys(keys), includePersonal: false) else { return list }
 
@@ -378,19 +425,28 @@ public final class CompositionSession {
     }
 
     /// The full candidate-shaping chain applied on every `candidates` assignment (and by `deepen()`
-    /// before it compares). Each step is idempotent, so re-shaping a restored snapshot is a no-op.
+    /// before it compares). Each step is idempotent. A restored snapshot is not shaped again:
+    /// its list may have been shaped while the cursor was on a segment.
     private func shaped(_ list: [Candidate]) -> [Candidate] {
+        var generated: Set<String> = []
+        if let anchor = lastGenerated, anchor.tailKeys == tailKeys, anchor.fixedCount == fixed.count { generated = Set(anchor.texts) }
+        return shaped(list, keys: tailKeys, generated: generated, onGuardFired: onGuardFired)
+    }
+
+    /// The same for the list of any `keys`; `generated`: the Key2Text texts for them.
+    private func shaped(_ list: [Candidate], keys: String, generated: Set<String>, onGuardFired: ((String) -> Void)? = nil) -> [Candidate] {
         guard let onGuardFired else {
-            return withMacPhysicalKeyboardPriors(withAmbiguousVerbatimFallback(withZhuyinLiteral(withoutGibberishVerbatim(list))))
+            return withMacPhysicalKeyboardPriors(withAmbiguousVerbatimFallback(
+                withZhuyinLiteral(withoutGibberishVerbatim(list, generated: generated), keys: keys), keys: keys), keys: keys)
         }
         // Item #186 diagnostics (`taipo trace` / `taipo sim`): report each step that changed the list.
-        let cleaned = withoutGibberishVerbatim(list)
+        let cleaned = withoutGibberishVerbatim(list, generated: generated)
         if cleaned != list { onGuardFired("withoutGibberishVerbatim") }
-        let literal = withZhuyinLiteral(cleaned)
+        let literal = withZhuyinLiteral(cleaned, keys: keys)
         if literal != cleaned { onGuardFired("withZhuyinLiteral") }
-        let fallback = withAmbiguousVerbatimFallback(literal)
+        let fallback = withAmbiguousVerbatimFallback(literal, keys: keys)
         if fallback != literal { onGuardFired("withAmbiguousVerbatimFallback") }
-        let priors = withMacPhysicalKeyboardPriors(fallback)
+        let priors = withMacPhysicalKeyboardPriors(fallback, keys: keys)
         if priors != fallback { onGuardFired("withMacPhysicalKeyboardPriors") }
         return priors
     }
@@ -413,10 +469,9 @@ public final class CompositionSession {
     /// reading (`rex`, `zsh`, `ssh`) puts its verbatim literal at `#1`, Chinese suggestions after.
     /// Safeguard 2: a complete toned single syllable (`o4`) keeps an exact-reading character at
     /// `#1`; the model's slip candidate (`愛`) moves to right after it and is never removed.
-    private func withMacPhysicalKeyboardPriors(_ list: [Candidate]) -> [Candidate] {
+    private func withMacPhysicalKeyboardPriors(_ list: [Candidate], keys: String) -> [Candidate] {
         guard let first = list.first, first.source != .learned, preferMacPhysicalKeyboardPriors(),
               !isEnglishMode, retype == nil, cursor == nil else { return list }
-        let keys = tailKeys
         guard !keys.isEmpty, !PureDigitVerbatimGuard.isProtected(keys) else { return list }
 
         if (2...5).contains(keys.utf8.count),
@@ -475,7 +530,7 @@ public final class CompositionSession {
             let restText: String
             if let top = list.first, top.source == .generated {
                 if top.text.hasPrefix(prefix) { return nil }
-                let decodedRest = decodeChunked(restKeys, previousLanguage: .zh)
+                let decodedRest = decodeChunked(restKeys, previousLanguage: .zh).text
                 if !decodedRest.isEmpty, top.text.hasSuffix(decodedRest) {
                     restText = decodedRest
                 } else if top.text.count > 1,
@@ -486,7 +541,7 @@ public final class CompositionSession {
                     restText = decodedRest
                 }
             } else {
-                restText = decodeChunked(restKeys, previousLanguage: .zh)
+                restText = decodeChunked(restKeys, previousLanguage: .zh).text
             }
             guard !restText.isEmpty else { return nil }
             let combined = prefix + restText
@@ -520,12 +575,8 @@ public final class CompositionSession {
     /// `.literal` candidates whose text is positively raw Dachen keys (`b0c.jrm,2`, `xuvu0mup`), but
     /// only when `#1` already shows Chinese. Never drops `#1` (what Enter commits) or a text Key2Text
     /// itself produced for these keys. Idempotent.
-    private func withoutGibberishVerbatim(_ list: [Candidate]) -> [Candidate] {
+    private func withoutGibberishVerbatim(_ list: [Candidate], generated: Set<String>) -> [Candidate] {
         guard list.count > 1, !isEnglishMode, list[0].text.contains(where: SegmentCorrectionModel.isCJK) else { return list }
-        var generated: Set<String> = []
-        if let anchor = lastGenerated, anchor.tailKeys == tailKeys, anchor.fixedCount == fixed.count {
-            generated = Set(anchor.texts)
-        }
         func drops(_ candidate: Candidate) -> Bool {
             candidate.source == .literal && !generated.contains(candidate.text)
                 && Self.isGibberishVerbatimKeys(candidate.text, lexicon: decoder)
@@ -647,6 +698,7 @@ public final class CompositionSession {
     /// All pieces currently shown in the composition area (including non-overlapping suffix pieces during in-place retype).
     private var displayPieces: [Piece] {
         guard let retype else { return pieces }
+        if draftRetype != nil { return fixed + visibleDraftRetypeSlot + retype.suffixPieces }
         let slotText = Self.join(tail).text
         let overlap = retypeSuffixOverlap(for: slotText, state: retype)?.pieceCount ?? 0
         return fixed + tail + Array(retype.suffixPieces.dropFirst(overlap))
@@ -655,11 +707,39 @@ public final class CompositionSession {
     /// What the composition area shows, and what every commit sends (Spec 036 F18).
     public var markedText: String { Self.join(displayPieces).text }
 
+    /// Spec 072: confirmation may resolve only the unconverted last syllable.
+    public var draftCompletionRequest: DraftCompletionRequest? {
+        guard usesConfirmedDraftRail, !isSecureInput(), !bufferTaintedBySecureInput,
+              retype == nil, cursor == nil, !isSelecting, let last = tail.last, last.isTail,
+              last.end == buffer.utf8.count, last.start < last.end,
+              !PureDigitVerbatimGuard.isProtected(buffer), buffer.utf8.count <= SegmentForcedDecodeRequest.maxKeys
+        else { return nil }
+        return DraftCompletionRequest(keys: buffer, prefix: Self.join(fixed + Array(tail.dropLast())).text, revision: draftRevision)
+    }
+
+    @discardableResult
+    public func completeDraftTail(_ answer: String, for request: DraftCompletionRequest) -> Bool {
+        let text = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard draftCompletionRequest == request, text.count == 1, text.allSatisfy(SegmentCorrectionModel.isCJK),
+              let last = tail.last else { return false }
+        tail[tail.count - 1] = Piece(start: last.start, end: last.end, text: text, language: .zh, isTail: false)
+        draftRevision &+= 1
+        return true
+    }
+
     public var displayCandidates: [String] { candidates.map(displayText) }
     /// Candidates matching `currentList` (whole-sentence at end, segment choices when cursor is on a segment),
     /// guaranteed 1-to-1 with `select(_ index:)`.
     public var currentDisplayCandidates: [String] {
-        cursor == nil ? currentList.map(displayText) : currentList.map(\.text)
+        if let rest = segmentRest() { return rest.sentences.map(\.shown) }
+        return cursor == nil ? currentList.map(displayText) : currentList.map(\.text)
+    }
+
+    /// The chip that sends exactly the marked sentence, including any prefix outside the chip.
+    public var displayedRailCandidate: String? {
+        if let rest = segmentRest() { return rest.sentences.first?.shown }
+        let list = currentDisplayCandidates
+        return list.indices.contains(currentIndex) ? list[currentIndex] : nil
     }
 
     /// Spec 036 Behavior 1: the segment texts, in order.
@@ -670,7 +750,7 @@ public final class CompositionSession {
     /// in-place retype, at `segmentCursor`'s start during segment editing, else at the end).
     public var markedCaretLocation: Int {
         if retype != nil {
-            return Self.join(fixed + tail).text.utf16.count
+            return Self.join(fixed + (isDraftRetyping ? visibleDraftRetypeSlot : tail)).text.utf16.count
         }
         let ranges = segmentRanges
         if let cursor, ranges.indices.contains(cursor) {
@@ -699,7 +779,7 @@ public final class CompositionSession {
     /// to the host app (preserving IDE indentation, form navigation, and Red Line B).
     public var shouldPassThroughTab: Bool {
         guard !buffer.isEmpty, cursor == nil else { return false }
-        let activeBeamTexts = (canConvertActiveTail && lastGenerated?.fixedCount == fixed.count && lastGenerated?.tailKeys == tailKeys)
+        let activeBeamTexts = (tailIsConvertible && lastGenerated?.fixedCount == fixed.count && lastGenerated?.tailKeys == tailKeys)
             ? lastGenerated?.texts
             : nil
         let hasChineseBeam = activeBeamTexts?.contains(where: Self.containsCJKOrZhuyin) ?? false
@@ -759,7 +839,7 @@ public final class CompositionSession {
         return candidates
     }
     /// Item #186 diagnostics: `currentList` with sources (segment choices while the cursor is on a segment).
-    public var currentCandidates: [Candidate] { currentList }
+    public var currentCandidates: [Candidate] { segmentRest()?.sentences.map(\.candidate) ?? currentList }
     /// The highlighted row of `currentList`: where the current text is in it.
     public var currentIndex: Int {
         guard let cursor else { return selectedIndex }
@@ -769,8 +849,8 @@ public final class CompositionSession {
         let text = pieces[cursor].text
         return segmentChoices(cursor).firstIndex { $0.candidate.text == text } ?? 0
     }
-    /// Number of rows in `currentList`.
-    public var currentCount: Int { currentList.count }
+    /// Number of rows in `currentDisplayCandidates`.
+    public var currentCount: Int { segmentRest()?.sentences.count ?? currentList.count }
     /// Spec 014: index of the first candidate on the selection's page.
     public var pageStart: Int { currentIndex / Self.pageSize * Self.pageSize }
     /// Spec 014: the candidates the window shows (the selection's page).
@@ -788,13 +868,20 @@ public final class CompositionSession {
         // through to the app. Nothing composes and nothing learns; a composition that was open when
         // Secure Input turned on is discarded without a commit (the Rust core drops it the same way).
         if secureNow {
-            if isComposing { clear() }
+            if isComposing { clear() } else { draftRankings.clear() }
             return pass()
         }
         if !isComposing {
             bufferTaintedBySecureInput = false
         }
+        if usesConfirmedDraftRail, key == .backspace, justConfirmedDraftPrefix, reopenConfirmedDraftPrefix() {
+            return Response(consumed: true, commit: nil)
+        }
+        if usesConfirmedDraftRail {
+            segmentLocks.justConfirmed = false
+        }
         let wholeSentence = usesWholeSentence
+        if draftRetype != nil { finishDraftRetype() }
         if retype != nil {
             return handleRetype(key, wholeSentence: wholeSentence, secureNow: secureNow)
         }
@@ -837,20 +924,17 @@ public final class CompositionSession {
             return Response(consumed: true, commit: nil)
         case let .char(c) where Key.isLayoutCharacter(c):
             if wholeSentence {
-                let committed = (tailKeys.utf8.count >= Self.wholeSentenceMaxKeys || buffer.utf8.count >= Self.wholeSentenceMaxKeys * 4)
-                    ? commitShown(learnLocked: false)
-                    : nil
-                appendToBuffer(c, wholeSentence: wholeSentence, secure: secureNow)
-                refresh()
+                let committed = isLongDraftFull || isLongDraftAtWordEnd ? commitLongDraft() : nil
+                typeKey(c, wholeSentence: wholeSentence, secure: secureNow)
                 return Response(consumed: true, commit: committed)
             }
-            appendToBuffer(c, wholeSentence: wholeSentence, secure: secureNow)
-            refresh()
+            typeKey(c, wholeSentence: wholeSentence, secure: secureNow)
             return Response(consumed: true, commit: autoCommit())
         case .space:
             guard !buffer.isEmpty else { return pass() }
             if let cursor {
                 commitActiveSelectionMergeIfNeeded()
+                pickAwaitsPin = true  // Space keeps this segment as shown
                 endSelecting()
                 visitedUncertainSegments.insert(cursor)
                 let stops = editableStops
@@ -875,20 +959,16 @@ public final class CompositionSession {
                 if isSelecting {
                     return Response(consumed: true, commit: commitShown(learnLocked: false, learnTail: true))
                 }
-                if tailKeys.utf8.count >= Self.wholeSentenceMaxKeys || buffer.utf8.count >= Self.wholeSentenceMaxKeys * 4 {
-                    let text = commitShown(learnLocked: false)
-                    return Response(consumed: true, commit: text + " ")
-                }
-                appendToBuffer(" ", wholeSentence: wholeSentence, secure: secureNow)
-                refresh()
-                return Response(consumed: true, commit: nil)
+                // The Space belongs to what is already typed (tone 1, or the end of an English word).
+                let isFull = isLongDraftFull
+                typeKey(" ", wholeSentence: wholeSentence, secure: secureNow)
+                return Response(consumed: true, commit: isFull ? commitLongDraft() : nil)
             }
             // Spec 036 Behavior 7: tone 1 or commit is decided on the tail's keys.
             let keys = tailKeys
             if !keys.isEmpty, let top = decoder.decode(keys + " ", previousLanguage: tailLanguage).candidates.first,
                top.language == .zh, top.edits.isEmpty, top.source != .literal {
-                appendToBuffer(" ", wholeSentence: wholeSentence, secure: secureNow)
-                refresh()
+                typeKey(" ", wholeSentence: wholeSentence, secure: secureNow)
                 return Response(consumed: true, commit: autoCommit())
             }
             // Space never commits an unfinished tail (Spec 003 X14): take the first candidate that
@@ -965,26 +1045,44 @@ public final class CompositionSession {
                 beginRetype(at: cursor)
                 return Response(consumed: true, commit: nil)
             }
-            // Spec 062 LK3: nothing typed since the last lock: take that lock back, keys and text stay.
-            if let lock = segmentLocks.stack.last, lock.before.buffer == buffer {
+            // Spec 062 LK3, Spec 069 SH16: nothing typed since the last step: take that lock or pick back. The draft is
+            // again what it was before the step, also when the model changed the rest or the lock was a homophone.
+            // A lock left the keys alone; a pick of another reading (Spec 068) brings its old keys and touches back.
+            if stepToTakeBack != nil, let step = segmentLocks.stack.last {
                 let older = segmentLocks.stack.dropLast()
-                restoreInline(lock.before)
+                restoreInline(step.before)
                 segmentLocks.stack = Array(older)
+                editedTouches = step.before.touches.map { (draftRevision, DraftTouches(keys: buffer, softKeys: $0)) }
                 return Response(consumed: true, commit: nil)
             }
+            // Spec 036 Behavior 17: after a pick only the word that loses its key is decoded again.
+            if pickAwaitsPin { pinShownTextAfterPick() }
+            if undoMarks() { return Response(consumed: true, commit: nil) }
+            let removesSpareSpace = lastPickedWordEndsWithSpareSpace
+            if !removesSpareSpace { splitLastPickedWord() }
             buffer.removeLast()
             wholeSentenceKeyFlags.removeLast()
             if buffer.isEmpty {
                 clear()  // Spec 062 SP5: also the locks, the undo and the caches
                 return Response(consumed: true, commit: nil)
             }
+            if removesSpareSpace { fixed[fixed.count - 1].end -= 1 }
             // Spec 036 Behavior 9: a locked segment that lost a key is no longer locked;
             // punctuation pieces stay fixed boundaries until backspaced themselves.
             let keys = buffer.utf8.count
+            let losesWord = fixed.contains { $0.end > keys && !$0.isPunctuation }
             fixed.removeAll { $0.end > keys }
             while let last = fixed.last, !last.isFixedBoundary { fixed.removeLast() }
-            // LK3: back at the keys of the last lock: exactly what was shown then.
-            if let lock = segmentLocks.stack.last, lock.after.buffer == buffer {
+            // Spec 068 Behavior 9: after a near reading was picked, the last character the user picked and the text before
+            // it stay; the rest of the sentence is decoded again with them in front. Picking the shown text counts too. Not with the trial on (Spec 069 SH16):
+            // everything picked or locked stays, also when its step is too old to be taken back.
+            if losesWord, segmentLocks.lastEditIsNearPick, segmentLocks.forcesPrefix, !draftStaysWhole,
+               let pick = fixed.lastIndex(where: { !$0.chosen.isEmpty || $0.isPunctuation }), !fixed[pick].isPunctuation {
+                fixed.removeSubrange((pick + 1)...)
+            }
+            // LK3: back at the keys of the last step: exactly what was shown then.
+            if let lock = segmentLocks.stack.last, lock.after.buffer == buffer,
+               !usesConfirmedDraftRail || !lock.retainsEditedSuffix {
                 let locks = segmentLocks
                 restoreInline(lock.after)
                 segmentLocks = locks
@@ -1124,6 +1222,36 @@ public final class CompositionSession {
         }
     }
 
+    /// Spec 043 Behavior 10: how many more keys the part being typed, and the whole draft, can take.
+    private var longDraftRoom: Int {
+        min(Self.wholeSentenceMaxKeys - tailKeys.utf8.count, Self.wholeSentenceMaxKeys * 4 - buffer.utf8.count)
+    }
+
+    private var isLongDraftFull: Bool { longDraftRoom <= 0 }
+
+    /// Spec 043 Behavior 10: the draft is nearly full and its last word is finished, so it can be sent
+    /// without cutting a word: after a Space, a tone key or a kept punctuation mark.
+    private var isLongDraftAtWordEnd: Bool {
+        guard longDraftRoom <= Self.wholeSentenceMaxKeys - Self.wholeSentenceSendFrom else { return false }
+        if tailKeys.isEmpty, fixed.last?.isPunctuation == true { return true }
+        guard Self.endsSyllable(buffer) else { return false }
+        let endsInChinese = markedText.last?.isASCII == false
+        // `v4` of `v4.2`: the digit is a digit, not a tone.
+        guard buffer.last == " " else { return endsInChinese }
+        // A Space after a finished Chinese word is shown only before English, and the next word is not known
+        // yet: both stay in this draft while there is room for a word of 7 letters and its Space.
+        let isSpareSpace = endsInChinese && Self.endsSyllable(String(buffer.dropLast()))
+        return !isSpareSpace || longDraftRoom <= 8
+    }
+
+    /// Sends what is shown. The Space typed after an English word is sent too, once.
+    private func commitLongDraft() -> String {
+        let endsWithSpace = buffer.last == " "
+        let text = commitShown(learnLocked: false)
+        guard endsWithSpace, let last = text.last, last.isASCII, last != " " else { return text }
+        return text + " "
+    }
+
     /// Spec 017: without ↓/↑, a digit still selects when the first candidate is an English dictionary
     /// word and the digit does not continue a Chinese reading (`Decoder.continuesChinese`).
     private func digitSelectsDirectly(_ digit: Character) -> Bool {
@@ -1243,6 +1371,7 @@ public final class CompositionSession {
             tail = savedTail
             return commitShown(learnLocked: true, blockBareASCII: blockBareASCII)
         }
+        pickAwaitsPin = true
         endSelecting()
         cursor = target
         enteredCursorViaTab = false
@@ -1272,6 +1401,12 @@ public final class CompositionSession {
     public func select(_ index: Int) -> String? {
         // Item #232 PD-04: under Secure Input nothing composes, so a click does nothing.
         guard !secureInputTouch() else { return nil }
+        if let rest = segmentRest() {
+            guard rest.sentences.indices.contains(index) else { return nil }
+            draftRevision &+= 1
+            // What is on screen goes as it is, like Enter.
+            return index == 0 ? commitShown(learnLocked: true) : commitRest(rest, index)
+        }
         guard currentList.indices.contains(index) else { return nil }
         draftRevision &+= 1
         if retype != nil {
@@ -1307,6 +1442,7 @@ public final class CompositionSession {
     /// and never learns, even after Secure Input turns off.
     private func secureInputTouch() -> Bool {
         guard isSecureInput() else { return false }
+        draftRankings.clear()
         if isComposing {
             bufferTaintedBySecureInput = true
             draftRevision &+= 1  // Spec 057: prefix words and edit targets read before this are stale
@@ -1327,7 +1463,9 @@ public final class CompositionSession {
             } else {
                 let list = segmentChoices(cursor)
                 guard list.indices.contains(index) else { return }
+                let shown = markedText
                 applySegmentChoice(at: cursor, choice: list[index], from: nil)
+                if markedText != shown { pickAwaitsPin = true }
             }
         } else {
             selectedIndex = index
@@ -1341,7 +1479,7 @@ public final class CompositionSession {
     @discardableResult
     public func promote(_ index: Int, ifBuffer expected: String, ifRevision revision: Int? = nil) -> Bool {
         guard revision == nil || revision == draftRevision,
-              !isSelecting, fixed.isEmpty, cursor == nil, buffer == expected,
+              !isSelecting, !pickAwaitsPin, fixed.isEmpty, cursor == nil, buffer == expected,
               candidates.indices.contains(index), index != 0,
               candidates[index].source != .zhuyin else { return false }
         // One assignment, so `withZhuyinLiteral` sees the finished list (Spec 052 Behavior 2).
@@ -1370,8 +1508,10 @@ public final class CompositionSession {
         unique.reserveCapacity(min(texts.count, 4))
         // Item #188: a bogus space between two CJK characters (`我 覺得`) is removed before the
         // texts are deduplicated, shown or learned; the higher-ranked copy keeps its place.
-        for text in texts.map(Key2TextOutputFilter.collapseInterCJKSpaces) where !text.isEmpty {
-            if seen.insert(text).inserted {
+        for raw in texts.map(Key2TextOutputFilter.collapseInterCJKSpaces) where !raw.isEmpty {
+            let text = spacesMixedText ? Key2TextOutputFilter.spaceMixedText(
+                raw, keys: expected, before: keysBefore(tailStart), isSyllable: decoder.isTonelessSyllable) : raw
+            if seen.insert(spacesMixedText ? Key2TextOutputFilter.withoutMixedSpaces(text) : text).inserted {
                 unique.append(text)
                 if unique.count >= 4 { break }
             }
@@ -1388,6 +1528,15 @@ public final class CompositionSession {
             onGuardFired?("patchGeneratedWithPersonalMemory")
         }
 
+        if usesConfirmedDraftRail, candidates.indices.contains(selectedIndex),
+           candidates[selectedIndex].text == expected,
+           ambiguousVerbatimCandidate(for: expected, list: candidates)?.text == expected {
+            // A visible literal such as git keeps its place ahead of model suggestions.
+            unique.removeAll { $0 == expected }
+            unique.insert(expected, at: 0)
+        }
+        // Spec 084 Behavior 9: before the texts are kept, so every reader sees the user's own spelling.
+        if spacesMixedText { unique = withoutSpacingCopies(unique, candidates).0 }
         let merged = mergeGeneratedCandidates(unique, with: candidates)
         lastGenerated = (tailKeys: expected, fixedCount: fixed.count, texts: unique, primary: merged.first?.text ?? unique[0])
         let unchanged = merged.count == candidates.count
@@ -1397,6 +1546,7 @@ public final class CompositionSession {
         selectedIndex = 0
         syncTail()
         draftRevision &+= 1
+        updateLastStep()
         return true
     }
 
@@ -1411,13 +1561,15 @@ public final class CompositionSession {
     /// Spec 036 Stage 1: also a no-op with a locked segment or with the cursor on a segment.
     @discardableResult
     public func deepen() -> Bool {
-        guard !isSelecting, fixed.isEmpty, cursor == nil, !buffer.isEmpty, buffer != deepenedBuffer,
+        guard !isSelecting, !pickAwaitsPin, fixed.isEmpty, cursor == nil, !buffer.isEmpty, buffer != deepenedBuffer,
               !hasGeneratedForCurrentBuffer, !PureDigitVerbatimGuard.isProtected(buffer),
               Decoder.canDeepen(buffer) else { return false }
         deepenedBuffer = buffer
-        let deeper = shaped(decoder.decode(buffer, previousLanguage: previousLanguage,
-                                           precedingText: compositionPrecedingText, deep: true).candidates)
+        let deeper = shaped(ruleCandidates(for: buffer, previousLanguage: previousLanguage,
+                                           precedingText: compositionPrecedingText, deep: true))
         guard deeper.map(\.text) != candidates.map(\.text) else { return false }
+        // Spec 043 Behavior 10: it still cannot read all keys, so the model's text stays.
+        if chineseAnchor != nil, !readsAll(buffer, deeper.first) { return false }
         candidates = deeper
         selectedIndex = 0
         syncTail()
@@ -1434,6 +1586,7 @@ public final class CompositionSession {
     /// Focus loss: commit what is shown (Behavior 12; Spec 048 OD-1 Red Line B blocks bare ASCII).
     public func commitComposition() -> String? {
         draftRevision &+= 1
+        if draftRetype != nil { finishDraftRetype() }
         if retype != nil { finishRetype(moveCursor: .none) }
         return isComposing ? commitShown(learnLocked: false, blockBareASCII: true) : nil
     }
@@ -1447,6 +1600,121 @@ public final class CompositionSession {
         buffer.append(key)
         wholeSentenceKeyFlags.append(wholeSentence)
         if secure { bufferTaintedBySecureInput = true }
+    }
+
+    /// A typed key or Space at the end of the composition. Spec 036 Behavior 17: after a pick, everything
+    /// shown is pinned first, so the key only changes what is typed from here on.
+    private func typeKey(_ key: Character, wholeSentence: Bool, secure: Bool) {
+        commitActiveSelectionMergeIfNeeded()
+        if pickAwaitsPin { pinShownTextAfterPick() }
+        beforeMarks = nil
+        let keepsLastWord = joinLastPickedWord(key)
+        appendToBuffer(key, wholeSentence: wholeSentence, secure: secure)
+        if keepsLastWord { fixed[fixed.count - 1].end += 1 }
+        refresh()
+    }
+
+    /// Spec 036 Behavior 17: `pinAllShownPieces()`, the step iPhone picks use, for a pick on macOS and for a
+    /// punctuation mark on every platform.
+    private func pinShownTextAfterPick() {
+        pinAllShownPieces()
+        for i in fixed.indices { fixed[i].pinnedByPick = true }
+    }
+
+    /// The last pinned word when nothing is typed after it yet, or nil.
+    private var lastPickedWord: Piece? {
+        guard let last = fixed.last, last.pinnedByPick, !last.isPunctuation, last.end > last.start,
+              tailKeys.isEmpty else { return nil }
+        return last
+    }
+
+    /// Spec 036 Behavior 17: `key` may still belong to the last shown word when the user did not change
+    /// that word: a tone (`ul` + `4`), the rest of an English word (`meet` + `i`), or a Space after a
+    /// finished word. True: the word keeps its text and takes the key. False: the key starts the new
+    /// tail, or the unfinished word went back to the tail to be decoded with it.
+    private func joinLastPickedWord(_ key: Character) -> Bool {
+        guard lastPickedWord?.isLocked == false else { return false }
+        splitLastPickedWord()
+        guard let word = lastPickedWord else { return false }
+        let keys = self.keys(of: word)
+        let finished = word.language == .en ? keys.hasSuffix(" ") : Self.endsSyllable(keys)
+        let continues: Bool
+        if word.language == .en {
+            if key == " " { return true }
+            // A letter after digits (`2026` + `s`) starts a new word.
+            continues = key.isASCII && !finished && (key.isNumber || key.isLetter && keys.last?.isLetter == true)
+        } else {
+            continues = !finished && decoder.startsChineseReading(keys + String(key))
+            if key == " ", !continues { return true }
+        }
+        guard continues else { return false }
+        if word.language == .zh, decoder.containsExactChinese(word.text, forKeys: keys + String(key)) { return true }
+        fixed.removeLast()
+        return false
+    }
+
+    /// Splits the last pinned word into characters unless the user changed it, so the next key or
+    /// Backspace reaches its last character only.
+    private func splitLastPickedWord() {
+        guard let word = lastPickedWord, let characters = characterPieces(of: word) else { return }
+        fixed.removeLast()
+        fixed += characters
+    }
+
+    /// Spec 084 Behavior 7: the two keys before the key at `offset`: enough to tell a typed gap from the first tone, no
+    /// matter which piece owns the Space.
+    private func keysBefore(_ offset: Int) -> String { String(decoding: buffer.utf8.prefix(offset).suffix(2), as: UTF8.self) }
+
+    /// Spec 084 Behavior 7: the space between `all[index]` and the Chinese piece before it, from their texts and the typed
+    /// keys. For a piece that starts what was typed after a pick, and for one with a new text.
+    private func setSpaceBefore(_ index: Int, in all: inout [Piece]) {
+        guard spacesMixedText, all.indices.contains(index) else { return }
+        all[index].spaceBefore = nil
+        guard index > 0, all[index - 1].text.last.map(SegmentCorrectionModel.isCJK) == true else { return }
+        var text = all[index].text, end = all[index].end
+        for next in index + 1 ..< max(index + 1, all.count) {
+            guard !all[next].isTail, !all[next].isPunctuation, !all[next].hasSpace(after: all[next - 1]) else { break }
+            text += all[next].text
+            end = all[next].end
+        }
+        let bytes = Array(buffer.utf8), start = min(all[index].start, bytes.count)
+        all[index].spaceBefore = Key2TextOutputFilter.spaceBefore(
+            text, keys: String(decoding: bytes[start ..< min(max(end, start), bytes.count)], as: UTF8.self), before: keysBefore(start),
+            endsDraft: end >= bytes.count, isSyllable: decoder.isTonelessSyllable)
+    }
+
+    /// True when Backspace would only remove a Space that no syllable or English word needs.
+    private var lastPickedWordEndsWithSpareSpace: Bool {
+        guard let word = lastPickedWord else { return false }
+        let keys = self.keys(of: word)
+        guard keys.hasSuffix(" "), keys.utf8.count > 1 else { return false }
+        return word.language == .en || Self.endsSyllable(String(keys.dropLast()))
+    }
+
+    /// Spec 036 Behavior 17: Backspace on the only mark typed since `beforeMarks` is an undo: the draft is what it
+    /// was before the mark, with its candidates. False: nothing changed, the mark is deleted like any key.
+    private func undoMarks() -> Bool {
+        guard let before = beforeMarks, fixed.last?.isPunctuation == true, buffer.dropLast() == before.buffer,
+              Self.join(Array(fixed.dropLast())).text == Self.join(before.fixed + before.tail).text else { return false }
+        let locks = segmentLocks
+        restoreInline(before)
+        segmentLocks = locks
+        beforeMarks = nil
+        // No new guess: the shown text counts as the answer for these keys, also when none came before the mark.
+        deepenedBuffer = buffer
+        if usesWholeSentence, !pickAwaitsPin, !tailKeys.isEmpty, !hasGeneratedForCurrentBuffer {
+            let text = Self.join(tail).text
+            lastGenerated = (tailKeys: tailKeys, fixedCount: fixed.count, texts: [text], primary: text)
+        }
+        return true
+    }
+
+    private static func endsSyllable(_ keys: String) -> Bool {
+        keys.last.map(isToneKey) ?? false
+    }
+
+    private func keys(of piece: Piece) -> String {
+        String(decoding: buffer.utf8.dropFirst(piece.start).prefix(piece.end - piece.start), as: UTF8.self)
     }
 
     /// Spec 040 Behavior 2, 3, 5, 6: commit what is shown, then the punctuation, as one string.
@@ -1464,15 +1732,27 @@ public final class CompositionSession {
     /// clause before the punctuation into editable segments preserving Key2Text Beam alternatives,
     /// freezes it + the punctuation `Piece` into `fixed`, and starts the next clause fresh in `tail`.
     private func appendPunctuationInComposition(_ key: Character, wholeSentence: Bool, secure: Bool) {
+        commitActiveSelectionMergeIfNeeded()
         let currentMarked = markedText
         let style = punctuationStyle()
         let previous: Character? = style.halfWidth || !style.halfWidthAfterASCII ? nil : currentMarked.last
         let punctText = Punctuation.output(for: key, style: style, previous: previous)
         let punctLang: Language = punctText.unicodeScalars.allSatisfy(\.isASCII) ? .en : .zh
 
+        let now = currentInlineUndo().withoutOlderLocks
+        // A pick after the last mark: that mark is no undo any more, only the new one is.
+        let undo = pickAwaitsPin ? now : beforeMarks ?? now
+        // Spec 062 LK3: the text may have changed since the lock; the mark fixes what is shown now.
+        if let last = segmentLocks.stack.indices.last, segmentLocks.stack[last].after.buffer == buffer {
+            segmentLocks.stack[last].after = now
+        }
         prepareSegmentsForReview()
+        // Spec 036 Behavior 17: a mark pins the shown text like a pick does.
+        pinShownTextAfterPick()
+        beforeMarks = undo
         let prevEnd = buffer.utf8.count
-        appendToBuffer(key, wholeSentence: wholeSentence, secure: secure)
+        // The buffer holds one byte per key, also when the key is the full-width mark itself (iPhone).
+        appendToBuffer(Punctuation.storedKey(for: key), wholeSentence: wholeSentence, secure: secure)
         let punctPiece = Piece(
             start: prevEnd,
             end: buffer.utf8.count,
@@ -1504,6 +1784,7 @@ public final class CompositionSession {
         let leading = Array(pieces.prefix { !$0.isTail && $0.end <= keys - Self.keepKeys })
         guard let last = leading.last else { return nil }
         let text = Self.join(leading).text
+        draftRankings.clear()
         buffer = String(decoding: buffer.utf8.dropFirst(last.end), as: UTF8.self)
         segmentLocks = SegmentLocks()
         previousLanguage = last.language
@@ -1523,7 +1804,7 @@ public final class CompositionSession {
 
     private var pieces: [Piece] { fixed + tail }
     /// Where the tail starts in the buffer.
-    private var tailStart: Int { fixed.last?.end ?? 0 }
+    var tailStart: Int { fixed.last?.end ?? 0 }
     private var tailKeys: String { String(decoding: buffer.utf8.dropFirst(tailStart), as: UTF8.self) }
     /// The language before the tail: the last locked segment's, or the one before the buffer.
     private var tailLanguage: Language? { fixed.last?.language ?? previousLanguage }
@@ -1542,8 +1823,7 @@ public final class CompositionSession {
         var ranges: [Range<Int>] = []
         var previous: Piece?
         for piece in pieces {
-            if let previous, !piece.isTail, !piece.isPunctuation, !previous.isPunctuation, !previous.ownsSpaceAfter,
-               piece.language == .en || previous.language == .en {
+            if let previous, piece.hasSpace(after: previous) {
                 text += " "
                 ranges[ranges.count - 1] = ranges[ranges.count - 1].lowerBound..<text.utf16.count
             }
@@ -1557,8 +1837,8 @@ public final class CompositionSession {
 
     /// The segments of a tail candidate. A candidate without segments (`.learned`, `.literal`,
     /// English, single words) is one segment over the whole tail.
-    private func pieces(of candidate: Candidate) -> [Piece] {
-        let base = tailStart, end = buffer.utf8.count
+    private func pieces(of candidate: Candidate, from start: Int? = nil) -> [Piece] {
+        let base = start ?? tailStart, end = buffer.utf8.count
         let shown = displayText(candidate)
         var result: [Piece] = []
         var start = base
@@ -1570,8 +1850,13 @@ public final class CompositionSession {
             result[0] = Piece(start: first.start, end: first.end, text: first.text.prefix(1).uppercased() + first.text.dropFirst(),
                               language: first.language, isTail: first.isTail)
         }
-        guard !result.isEmpty, result.last?.end == end, Self.join(result).text == shown else {
-            return [Piece(start: base, end: end, text: shown, language: candidate.language, isTail: false)]
+        if result.isEmpty || result.last?.end != end || Self.join(result).text != shown {
+            result = [Piece(start: base, end: end, text: shown, language: candidate.language, isTail: false)]
+        }
+        if spacesMixedText, base == tailStart, let word = fixed.last {
+            var all = [word] + result
+            setSpaceBefore(1, in: &all)
+            result[0].spaceBefore = all[1].spaceBefore
         }
         return result
     }
@@ -1798,6 +2083,7 @@ public final class CompositionSession {
         } else {
             invalidateNearbySegmentChoices(around: index, includeSelf: false)
         }
+        pickAwaitsPin = true
         endSelecting()
     }
 
@@ -1808,8 +2094,10 @@ public final class CompositionSession {
         if choice.spanCount > 1 {
             adjustIndicesForMergedSpan(at: cursor, absorbedCount: choice.spanCount - 1)
             invalidateNearbySegmentChoices(around: cursor, includeSelf: true)
+            pickAwaitsPin = true
         } else if choice.candidate.text != (snap.fixed + snap.tail)[cursor].text {
             invalidateNearbySegmentChoices(around: cursor, includeSelf: false)
+            pickAwaitsPin = true
         }
     }
 
@@ -1855,7 +2143,7 @@ public final class CompositionSession {
         }
         let first = all[index]
         let last = all[index + span - 1]
-        let merged = Piece(
+        var merged = Piece(
             start: first.start,
             end: last.end,
             text: choice.candidate.text,
@@ -1864,16 +2152,19 @@ public final class CompositionSession {
             isTail: false,
             isPunctuation: false
         )
+        merged.ownsSpaceAfter = last.ownsSpaceAfter
         all.replaceSubrange(index..<(index + span), with: [merged])
+        setSpaceBefore(index, in: &all)
         let count = all.lastIndex(where: \.isFixedBoundary).map { $0 + 1 } ?? 0
         fixed = Array(all[..<count])
-        if !canConvertActiveTail { lastGenerated = nil }
+        if !tailIsConvertible { lastGenerated = nil }
         rebuildTail(Array(all[count...]))
     }
 
     /// Changes one segment's text, then moves the tail boundary to just after the last locked segment
     /// (Spec 036 Behavior 1, 5).
     private func setText(_ index: Int, _ text: String, language: Language? = nil) {
+        let isNew = pieces[index].text != text
         if index < fixed.count {
             fixed[index].text = text
             fixed[index].language = language ?? (text == fixed[index].original ? fixed[index].originalLanguage : fixed[index].language)
@@ -1882,11 +2173,16 @@ public final class CompositionSession {
             tail[i].text = text
             tail[i].language = language ?? (text == tail[i].original ? tail[i].originalLanguage : tail[i].language)
         }
-        let all = pieces
+        var all = pieces
+        if isNew {
+            if spacesMixedText, Key2TextOutputFilter.isEnglishWord(text) { all[index].ownsSpaceAfter = false }
+            setSpaceBefore(index, in: &all)
+            if index < fixed.count { fixed[index] = all[index] } else { tail[index - fixed.count] = all[index] }
+        }
         let count = all.lastIndex(where: \.isFixedBoundary).map { $0 + 1 } ?? 0
         guard count != fixed.count else { return }
         fixed = Array(all[..<count])
-        if !canConvertActiveTail { lastGenerated = nil }
+        if !tailIsConvertible { lastGenerated = nil }
         rebuildTail(Array(all[count...]))
     }
 
@@ -1954,17 +2250,32 @@ public final class CompositionSession {
     /// The Key2Text model answered for the current tail (the shown sentence is a model sentence,
     /// even when its text equals a lexicon reading).
     private var hasModelReplyForTail: Bool {
-        canConvertActiveTail && lastGenerated?.fixedCount == fixed.count && lastGenerated?.tailKeys == tailKeys
+        tailIsConvertible && lastGenerated?.fixedCount == fixed.count && lastGenerated?.tailKeys == tailKeys
     }
 
+    /// Splits the shown sentence for review; the shown text never changes (Spec 036 Behavior 2).
     private func prepareSegmentsForReview(perCharacter: Bool = false) {
         let beamTexts = hasModelReplyForTail
             ? (lastGenerated?.texts ?? [])
             : []
-        splitMonolithicTailIfNeeded()
-        if perCharacter { splitMultiCharacterTailPieces() }
+        splitKeepingText {
+            splitChunkedFallbackPrefixForReview()
+            splitMonolithicTailIfNeeded()
+            if perCharacter { splitMultiCharacterTailPieces() }
+        }
         if !beamTexts.isEmpty {
             attachBeamAlternatives(from: beamTexts)
+        }
+    }
+
+    /// Spec 036 Behavior 2: the one check for every split (cursor keys, `Tab`, punctuation, the iPhone draft
+    /// rail and segment panel). A split that would change the text on screen is undone.
+    private func splitKeepingText(_ split: () -> Void) {
+        let shown = markedText, savedFixed = fixed, savedTail = tail
+        split()
+        if markedText != shown {
+            fixed = savedFixed
+            tail = savedTail
         }
     }
 
@@ -1982,13 +2293,10 @@ public final class CompositionSession {
             fixed = savedFixed
         }
         if cursor == nil, !isSelecting { prepareSegmentsForReview() }
-        var display = displayPieces
-        if Self.join(display).text != shown {
-            tail = savedTail
-            display = displayPieces
-        }
+        // The panel spaces its segments like `join` and cannot tell 我要2026 from 我要 2026: it gets that unsplit.
+        if tail.contains(where: \.ownsSpaceAfter) { tail = savedTail }
         let bytes = Array(buffer.utf8)
-        let pieces = display.map { piece -> SegmentEditPiece in
+        let pieces = displayPieces.map { piece -> SegmentEditPiece in
             let lo = min(max(piece.start, 0), bytes.count)
             let hi = min(max(piece.end, lo), bytes.count)
             return SegmentEditPiece(
@@ -2028,29 +2336,67 @@ public final class CompositionSession {
         let selectedIndex: Int
         let lastGenerated: (tailKeys: String, fixedCount: Int, texts: [String], primary: String)?
         let locks: SegmentLocks
+        let alternatives: RestAlternatives?
+        /// `pickAwaitsPin` at that time.
+        let awaitsPin: Bool
+        /// Spec 068 NR7: the touch of every key of `buffer`, when the edit changed keys.
+        var touches: [Key2TextSoftKey]?
 
         func with(revision: Int? = nil, locks: SegmentLocks? = nil) -> InlineUndoSnapshot {
             InlineUndoSnapshot(revision: revision ?? self.revision, buffer: buffer, wholeSentenceKeyFlags: wholeSentenceKeyFlags,
                                fixed: fixed, tail: tail, candidates: candidates, selectedIndex: selectedIndex,
-                               lastGenerated: lastGenerated, locks: locks ?? self.locks)
+                               lastGenerated: lastGenerated, locks: locks ?? self.locks, alternatives: alternatives,
+                               awaitsPin: awaitsPin, touches: touches)
         }
 
-        var withoutOlderLocks: InlineUndoSnapshot { with(locks: SegmentLocks(forcesPrefix: locks.forcesPrefix)) }
+        var withoutOlderLocks: InlineUndoSnapshot {
+            var flags = locks
+            flags.stack = []
+            return with(locks: flags)
+        }
     }
 
-    /// Spec 062 LK1/LK3: one lock, as the draft right before it and right after it. Their `locks` leave
-    /// out the older locks: the stack holds them already (SP16). The locked text itself is ordinary
-    /// pinned pieces in `fixed`.
+    /// Spec 062 LK1/LK3, Spec 069 SH16: one step, a lock on the rail or a pick with the trial on, as the draft right
+    /// before it and right after it. Their `locks` leave out the older steps: the stack holds them already (SP16).
+    /// The locked text itself is ordinary pinned pieces in `fixed`.
     private struct SegmentLock {
         let before: InlineUndoSnapshot
-        let after: InlineUndoSnapshot
+        /// With the right side as it was decoded again after a pick (LK7). Taken again by a punctuation mark at the
+        /// same keys (Spec 036 Behavior 17).
+        var after: InlineUndoSnapshot
+        /// The first character or word of the draft it covers.
+        let place: Int
+        let isPick: Bool
+        var confirmsPrefix = false
+        var retainsEditedSuffix = false
     }
 
     private struct SegmentLocks {
-        /// The locks Backspace can still take back, oldest first.
+        /// The steps Backspace can still take back, oldest first. The oldest goes when there are too many.
         var stack: [SegmentLock] = []
         /// LK2: the rest is decoded with the fixed text forced as the start of the sentence.
         var forcesPrefix = false
+        /// Spec 068 Behavior 9: the last edit picked a near reading, so Backspace decodes the rest again.
+        var lastEditIsNearPick = false
+        /// The leading grains actually locked by tapping words on the prefix rail.
+        var leadingPrefixCount = 0
+        var showsOnlyLeadingPrefix = false
+        var justConfirmed = false
+
+        mutating func keepPrefixStepsAfterCorrection() {
+            stack.removeAll { !$0.confirmsPrefix }
+            for i in stack.indices { stack[i].retainsEditedSuffix = true }
+            justConfirmed = false
+        }
+
+        mutating func extendLeadingPrefix(from start: Int, count: Int) {
+            if start == leadingPrefixCount { leadingPrefixCount += count }
+        }
+
+        mutating func push(_ step: SegmentLock) {
+            stack.append(step)
+            if stack.count > CompositionSession.maxSegmentLocks { stack.removeFirst() }
+        }
     }
 
     /// Spec 057 Behavior 2: counts every change to the composition (keys, selections, model
@@ -2066,8 +2412,18 @@ public final class CompositionSession {
     /// Spec 062 LK6: a part of this draft was locked, or picked with the trial on; stays true after
     /// Backspace, an edit or an undo took that back.
     private var draftStaysWhole = false
-    /// Spec 062 SP16: at this many locks no more prefix words are offered.
+    /// Spec 062 SP16, Spec 069 SH16: how many steps Backspace can take back. One more drops the oldest.
     public static let maxSegmentLocks = 64
+    private var segmentRestCache: (revision: Int, rest: SegmentRest?)?
+    /// Spec 069 SH18: the other results of the last recompute (LK7) for the part from `start` on. A part of the draft:
+    /// every step and the undo keep their own. They fit only the keys and the text they were made for.
+    private struct RestAlternatives {
+        let buffer: String
+        let shown: String
+        let start: Int
+        let texts: [String]
+    }
+    private var restAlternatives: RestAlternatives?
     private var segmentPrefixCache: (revision: Int, all: [SegmentPrefixCandidate], first: SegmentFirstCharacter?)?
 
     /// Spec 057 Behavior 1: the draft as grains, read-only. Nil while retyping, under Secure Input,
@@ -2090,10 +2446,29 @@ public final class CompositionSession {
     @discardableResult
     public func applyInlineEdit(_ target: InlineEditTarget, _ operation: InlineEditOperation,
                                 staysWhole: Bool = false) -> InlineEditResult {
+        edit(target, operation, near: nil, staysWhole: staysWhole)
+    }
+
+    /// Caret deletion pins the rest of the sentence.
+    public func deleteCaretGrain(at index: Int, touches: [Key2TextSoftKey]?, staysWhole: Bool = false) -> InlineEditResult {
+        guard let draft = inlineDraft(), draft.grains.indices.contains(index) else { return .stale }
+        guard index >= confirmedDraftPrefixCount else { return .invalid }
+        let grain = draft.grains[index]
+        let target = InlineEditTarget(revision: draft.revision, grainIndex: index, grain: grain)
+        return edit(target, .delete, near: nil, staysWhole: staysWhole, spacebar: true, deletionTouches: touches)
+    }
+
+    private func edit(_ target: InlineEditTarget, _ operation: InlineEditOperation, near: NearPick?,
+                      staysWhole: Bool, spacebar: Bool = false, prefixCount: Int = 0,
+                      deletionTouches: [Key2TextSoftKey]? = nil) -> InlineEditResult {
         guard target.revision == draftRevision, !buffer.isEmpty, retype == nil else { return .stale }
-        guard !isSecureInput(), !bufferTaintedBySecureInput, target.grain.isEditable else { return .invalid }
+        guard !isSecureInput(), !bufferTaintedBySecureInput else { return .invalid }
+        guard target.grainIndex >= confirmedDraftPrefixCount else { return .invalid }
+        let deletingCaretPunctuation = spacebar && operation == .delete && target.grain.isPunctuation
+        guard target.grain.isEditable || deletingCaretPunctuation else { return .invalid }
         if case let .replace(text) = operation, text.trimmingCharacters(in: .whitespaces).isEmpty { return .invalid }
-        let before = currentInlineUndo()
+        if case let .replaceRun(texts) = operation, texts.isEmpty { return .invalid }
+        var before = currentInlineUndo()
         if let cache = inlineSplitCache, cache.revision == draftRevision {
             fixed = cache.fixed
             tail = cache.tail
@@ -2105,15 +2480,26 @@ public final class CompositionSession {
             restoreInline(before)
             return .stale
         }
-        pinAllShownPieces()
         let grain = target.grain
+        pinAllShownPieces(keepsUnfinished: staysWhole && !grain.isUnfinished && draft.grains.last?.isUnfinished == true)
         var pickEnd: Int?
+        var pickPiece = grain.pieceIndex
+        var newTouches: DraftTouches?
         var all = pieces
         guard all.indices.contains(grain.pieceIndex) else {
             restoreInline(before)
             return .stale
         }
         switch operation {
+        case let .replace(text) where near != nil:
+            guard let near, let picked = writeNearPick(text, near, over: grain, in: &all, touches: &newTouches) else {
+                restoreInline(before)
+                return .stale
+            }
+            (pickPiece, pickEnd) = picked
+            if newTouches != nil { before.touches = near.touches ?? before.buffer.map { .oneHot($0) } }
+            adoptInlinePieces(all)
+            segmentLocks.forcesPrefix = true
         case let .replace(text):
             let range = grain.characterOffset..<(grain.characterOffset + grain.text.count)
             guard replaceCharacters(range, of: grain.pieceIndex, with: text, in: &all) else {
@@ -2122,6 +2508,14 @@ public final class CompositionSession {
             }
             pickEnd = grain.characterOffset + text.trimmingCharacters(in: .whitespaces).count
             adoptInlinePieces(all)
+        case let .replaceRun(texts):
+            guard let picked = writeRun(texts, from: target.grainIndex, of: draft.grains, in: &all) else {
+                restoreInline(before)
+                return .stale
+            }
+            (pickPiece, pickEnd) = picked
+            adoptInlinePieces(all)
+            segmentLocks.forcesPrefix = true
         case .delete:
             var chars = Array(all[grain.pieceIndex].text)
             let range = grain.characterOffset..<(grain.characterOffset + grain.text.count)
@@ -2129,25 +2523,328 @@ public final class CompositionSession {
             chars.removeSubrange(range)
             let rest = String(chars).trimmingCharacters(in: .whitespaces)
             if rest.isEmpty {
+                let piece = all[grain.pieceIndex]
                 removePieceAndKeys(&all, at: grain.pieceIndex)
+                if let deletionTouches, deletionTouches.count == before.buffer.utf8.count,
+                   (0...deletionTouches.count).contains(piece.start),
+                   (piece.start...deletionTouches.count).contains(piece.end) {
+                    before.touches = deletionTouches
+                    var remaining = deletionTouches
+                    remaining.removeSubrange(piece.start..<piece.end)
+                    newTouches = DraftTouches(keys: buffer, softKeys: remaining)
+                }
             } else {
                 all[grain.pieceIndex].text = rest
                 all[grain.pieceIndex].chosen = Self.offsets(all[grain.pieceIndex].chosen, replacing: range, count: 0)
                 all[grain.pieceIndex].language = Self.inferredLanguage(for: rest)
             }
             adoptInlinePieces(all)
+            if target.grainIndex < segmentLocks.leadingPrefixCount { segmentLocks.leadingPrefixCount -= 1 }
         }
         draftRevision &+= 1
-        inlineUndo = before.with(revision: draftRevision)
-        lastPick = pickEnd.map { (draftRevision, grain.pieceIndex, $0) }
+        inlineUndo = spacebar ? nil : before.with(revision: draftRevision)
+        editedTouches = newTouches.map { (draftRevision, $0) }
+        lastPick = pickEnd.map { (draftRevision, pickPiece, $0) }
         if staysWhole { draftStaysWhole = true }
-        // Spec 062 LK4: the edit pins the whole draft; Backspace deletes keys again and never takes the edit back.
-        segmentLocks.stack = []
+        segmentLocks.lastEditIsNearPick = near != nil
+        if prefixCount > 0 { segmentLocks.extendLeadingPrefix(from: target.grainIndex, count: prefixCount) }
+        if spacebar {
+            segmentLocks.showsOnlyLeadingPrefix = true
+            // Older steps contain the old sentence. Backspace must act on this draft; the edit has its own undo.
+            if usesConfirmedDraftRail { segmentLocks.keepPrefixStepsAfterCorrection() }
+            else { segmentLocks.stack = [] }
+        } else if staysWhole, pickEnd != nil {
+            let confirmsPrefix = prefixCount > 0 && segmentLocks.leadingPrefixCount > before.locks.leadingPrefixCount
+            if usesConfirmedDraftRail { segmentLocks.justConfirmed = confirmsPrefix }
+            segmentLocks.push(SegmentLock(before: before.withoutOlderLocks, after: currentInlineUndo().withoutOlderLocks,
+                                          place: target.grainIndex, isPick: true, confirmsPrefix: confirmsPrefix))
+        } else {
+            // Spec 062 LK4: the edit pins the whole draft; Backspace deletes keys again and never takes the edit back.
+            segmentLocks.stack = []
+        }
         if pieces.isEmpty {
             clear()
             return .applied(InlineDraft(revision: draftRevision, text: "", grains: [], canUndo: false))
         }
         return .applied(makeInlineDraft() ?? InlineDraft(revision: draftRevision, text: markedText, grains: [], canUndo: true))
+    }
+
+    /// Spec 072: the ASCII keys of an unfinished tail are not an editable word.
+    public var spacebarUnfinishedTokenCount: Int {
+        guard let last = tail.last, last.isTail || tailIsUnfinishedSyllable else { return 0 }
+        return InlineDraftToken.tokens(of: last.text).count
+    }
+
+    /// Spec 072: only the existing model results, with the current prefix when they cover the tail.
+    public var spacebarModelSentences: [String] {
+        guard let result = lastGenerated, result.tailKeys == tailKeys,
+              result.fixedCount == fixed.count else { return [] }
+        return candidates.filter { result.texts.contains($0.text) }.map(displayText)
+    }
+
+    public func spacebarGrainScores(from results: [Key2TextCandidate], forKeys keys: String) -> [SpacebarConfidence.GrainScore] {
+        guard let generated = lastGenerated, generated.tailKeys == keys, tailKeys == keys,
+              generated.fixedCount == fixed.count else { return [] }
+        return spacebarGrainScores(from: results, matching: Self.join(tail).text.filter { !$0.isWhitespace })
+    }
+
+    /// A validated forced-prefix result supplies margins only for the text after the prefix.
+    public func spacebarGrainScores(from results: [Key2TextCandidate], after prefix: String) -> [SpacebarConfidence.GrainScore] {
+        let prefixText = prefix.filter { !$0.isWhitespace }
+        let shown = markedText.filter { !$0.isWhitespace }
+        guard shown.hasPrefix(prefixText) else { return [] }
+        return spacebarGrainScores(from: results, matching: String(shown.dropFirst(prefixText.count)))
+    }
+
+    private func spacebarGrainScores(from results: [Key2TextCandidate], matching shownTail: String) -> [SpacebarConfidence.GrainScore] {
+        guard !shownTail.isEmpty, let draft = inlineDraft() else { return [] }
+        let scored = results.filter { $0.characterMargins.count == shownTail.count }
+        if let match = scored.first(where: { $0.text.filter { !$0.isWhitespace } == shownTail }) {
+            return SpacebarConfidence.rankedGrains(in: draft, tailMargins: match.characterMargins)
+        }
+        // The best model answer is not always the visible rule-engine text. Its margins still
+        // apply when the reading boundaries and grain kinds agree.
+        guard usesConfirmedDraftRail else { return [] }
+        var remaining = shownTail.count
+        let suffix = Array(draft.grains.reversed().prefix { grain in
+            guard remaining > 0 else { return false }
+            remaining -= grain.text.filter { !$0.isWhitespace }.count
+            return true
+        }.reversed())
+        guard remaining == 0, let first = suffix.first, first.characterOffset == 0,
+              !suffix.contains(where: \.isPunctuation),
+              let visible = alignedGrains(suffix, from: first.keyRange.lowerBound),
+              visible.allSatisfy({ !$0.keys.isEmpty }),
+              let match = scored.first(where: { answer in
+            let grains = inlineGrains(from: [Piece(start: 0, end: 0, text: answer.text, language: .zh, isTail: false)],
+                                     keyBase: 0, pieceBase: 0)
+            guard grains.count == visible.count, !grains.contains(where: \.isPunctuation),
+                  let resolved = alignedGrains(grains, from: first.keyRange.lowerBound) else { return false }
+            return zip(resolved, visible).allSatisfy { new, old in
+                !new.keys.isEmpty && new.keyRange == old.keyRange && new.isEnglish == old.isEnglish
+            }
+        }) else { return [] }
+        return SpacebarConfidence.rankedGrains(in: draft, tailMargins: match.characterMargins)
+    }
+
+    // MARK: - Spec 068: near readings
+
+    /// The touches of `draftTouches.keys` after a pick changed keys, or its undo. The keyboard gives them to
+    /// `SpatialTouchBuffer.adopt` right after `applyNearReading` and `undoInlineEdit`. They belong to that edit (and
+    /// its `applyInlineRecompute`) only: nil after any other change, also when the same keys are typed again,
+    /// after an edit that kept the keys, and under Secure Input.
+    public var draftTouches: DraftTouches? {
+        guard let edited = editedTouches, edited.revision == draftRevision,
+              !isSecureInput(), !bufferTaintedBySecureInput else { return nil }
+        return edited.touches
+    }
+    private var editedTouches: (revision: Int, touches: DraftTouches)?
+
+    /// Where the picked character's keys are, and what to type there instead (nil: they stay).
+    private struct NearPick {
+        let range: Range<Int>
+        let keys: String?
+        let touches: [Key2TextSoftKey]?
+    }
+
+    /// NR2: what is known about the character the user opened: its own keys and the sentence the model reads.
+    /// `touches`: the touch of every key of `buffer`. Changes nothing. Nil when the target is stale, under
+    /// Secure Input, or when the keys of this part of the draft cannot be told apart at all.
+    public func nearReadingRequest(for target: InlineEditTarget, touches: [Key2TextSoftKey]? = nil) -> NearReadingRequest? {
+        nearReadingRequest(for: target, touches: touches, anchorsUnmatchedGrain: false)
+    }
+
+    public func spacebarReading(for target: InlineEditTarget, touches: [Key2TextSoftKey]? = nil) -> NearReadingRequest? {
+        guard target.grain.isPickable,
+              let request = nearReadingRequest(for: target, touches: touches, anchorsUnmatchedGrain: true),
+              request.keysAreCertain else { return nil }
+        return request
+    }
+
+    private func nearReadingRequest(for target: InlineEditTarget, touches: [Key2TextSoftKey]?,
+                                    anchorsUnmatchedGrain: Bool) -> NearReadingRequest? {
+        guard target.revision == draftRevision, target.grain.isEditable, let grains = inlineDraft()?.grains,
+              grains.indices.contains(target.grainIndex), grains[target.grainIndex] == target.grain else { return nil }
+        let aligned = keyRange(of: target.grainIndex, in: grains)
+        let owned = anchorsUnmatchedGrain && aligned?.isCertain != true
+            ? spacebarAnchoredRange(at: target.grainIndex, in: grains).map { ($0, true) } : nil
+        guard let (range, isCertain) = owned ?? aligned, !range.isEmpty else { return nil }
+        let touches = touches?.count == buffer.utf8.count ? touches : nil
+        let bytes = Array(buffer.utf8)
+        func text(_ range: Range<Int>) -> String { String(decoding: bytes[range], as: UTF8.self) }
+        // The model reads one clause: up to the punctuation keys on both sides.
+        func isBoundary(_ grain: InlineDraftGrain) -> Bool { grain.isPunctuation && !grain.keys.isEmpty }
+        let first = grains[..<target.grainIndex].lastIndex(where: isBoundary).map { $0 + 1 } ?? 0
+        let start = first == 0 ? 0 : grains[first - 1].keyRange.upperBound
+        let end = grains[target.grainIndex...].first(where: isBoundary)?.keyRange.lowerBound ?? bytes.count
+        var prefix = grains[first ..< target.grainIndex].map { $0.text + $0.separatorAfter }.joined()
+        while let last = prefix.last, last.isWhitespace { prefix.removeLast() }
+        let typed = touches.map { Array($0[range]) } ?? text(range).map { .oneHot($0) }
+        return NearReadingRequest(
+            model: end - start > SegmentForcedDecodeRequest.maxKeys ? nil
+                : NearReadingModelInput(keys: text(start ..< end), softKeys: touches.map { Array($0[start ..< end]) }, prefix: prefix),
+            typedKeys: text(range), typed: typed, shown: target.grain.text, keysAreCertain: isCertain, target: target, range: range,
+            modelRange: range.lowerBound - start ..< range.upperBound - start, touches: touches)
+    }
+
+    /// The keys of grain `index`: its own, or its share of the piece it is in (Spec 062 SP13).
+    private func keyRange(of index: Int, in grains: [InlineDraftGrain]) -> (Range<Int>, isCertain: Bool)? {
+        let grain = grains[index]
+        guard grain.keys.isEmpty else { return (grain.keyRange, true) }
+        let mates = grains.indices.filter { grains[$0].pieceIndex == grain.pieceIndex }
+        let tokens = mates.map { i in
+            let isEnglish = grains[i].text.allSatisfy(\.isASCII)
+            return SegmentKeyAligner.Token(
+                spellings: isEnglish ? [Array(grains[i].text.utf8)]
+                    : (grains[i].text.first.map { decoder.zhuyinReadings(of: $0) } ?? []).map { Array($0.utf8) },
+                isEnglish: isEnglish)
+        }
+        let keys = Array(Array(buffer.utf8)[grain.keyRange])
+        guard let at = mates.firstIndex(of: index), let spans = SegmentKeyAligner.align(tokens, keys: keys) else { return nil }
+        let base = grain.keyRange.lowerBound
+        return (base + spans[at].range.lowerBound ..< base + spans[at].range.upperBound,
+                spans[at].endIsCertain && (at == 0 || spans[at - 1].endIsCertain))
+    }
+
+    /// NR5/NR6: writes one picked character (`NearCharacter`) over the character `request` was made for, in one
+    /// edit: the text, its keys when `keys` is given, and its place among the user's choices. Nothing before
+    /// or after it changes. One undo takes all of it back.
+    @discardableResult
+    public func applyNearReading(_ pick: NearCharacter, for request: NearReadingRequest, staysWhole: Bool = false) -> InlineEditResult {
+        edit(request.target, .replace(pick.text), near: NearPick(range: request.range, keys: pick.keys, touches: request.touches),
+             staysWhole: staysWhole)
+    }
+
+    /// A spacebar correction pins the user's choice without creating a prefix step on the rail.
+    @discardableResult
+    public func applySpacebarChoice(_ choice: NearCharacter, at target: InlineEditTarget,
+                                    reading: NearReadingRequest?, staysWhole: Bool = false) -> InlineEditResult {
+        let near: NearPick? = reading.flatMap { request in
+            request.target == target && request.keysAreCertain
+                ? NearPick(range: request.range, keys: choice.keys, touches: request.touches) : nil
+        }
+        return edit(target, .replace(choice.text), near: near, staysWhole: staysWhole, spacebar: true)
+    }
+
+    /// Writes the pick as a piece of its own, with exactly its keys, between the rest of the piece it was in.
+    /// So Backspace takes back the keys after it and never the pick (NR8). When the parts would be spaced
+    /// differently than before, the piece stays in one part. Returns the piece of the pick and where the pick ends in it.
+    /// `touches`: set when the keys changed.
+    private func writeNearPick(_ text: String, _ near: NearPick, over grain: InlineDraftGrain, in all: inout [Piece],
+                               touches: inout DraftTouches?) -> (Int, Int)? {
+        let index = grain.pieceIndex, piece = all[index], chars = Array(piece.text)
+        let new = Array(text.trimmingCharacters(in: .whitespaces))
+        let from = grain.characterOffset, to = from + grain.text.count
+        guard to <= chars.count, piece.start <= near.range.lowerBound, near.range.upperBound <= piece.end,
+              near.range.upperBound <= buffer.utf8.count, wholeSentenceKeyFlags.count == buffer.utf8.count else { return nil }
+        var length = near.range.count
+        if let keys = near.keys {
+            guard let swap = NearReadingKeySwap(keys: buffer, softKeys: near.touches, range: near.range, reading: keys) else { return nil }
+            let flag = wholeSentenceKeyFlags[near.range].contains(true)
+            if swap.keys != buffer { touches = DraftTouches(keys: swap.keys, softKeys: swap.softKeys) }
+            buffer = swap.keys
+            wholeSentenceKeyFlags.replaceSubrange(near.range, with: [Bool](repeating: flag, count: swap.range.count))
+            length = swap.range.count
+        }
+        let shift = length - near.range.count
+        for i in all.indices where i > index {
+            all[i].start += shift
+            all[i].end += shift
+        }
+
+        // The spaces on both sides go when a Chinese character now stands on each side of them (Item #188).
+        func kept(_ space: ArraySlice<Character>, _ a: Character?, _ b: Character?) -> [Character] {
+            guard let a, let b, SegmentCorrectionModel.isCJK(a), SegmentCorrectionModel.isCJK(b) else { return Array(space) }
+            return []
+        }
+        let leftEnd = chars[..<from].lastIndex { !$0.isWhitespace }.map { $0 + 1 } ?? 0
+        let rightStart = chars[to...].firstIndex { !$0.isWhitespace } ?? chars.count
+        let left = Array(chars[..<leftEnd]), right = Array(chars[rightStart...])
+        let before = kept(chars[leftEnd ..< from], left.last, new.first), after = kept(chars[to ..< rightStart], new.last, right.first)
+        func part(_ own: [Character], space: [Character], next: [Character], keys: Range<Int>, chosen: Set<Int>, offset: Int) -> Piece {
+            let language = Self.inferredLanguage(for: String(own))
+            let isSpaced = language == .en || Self.inferredLanguage(for: String(next)) == .en
+            let ownsSpace = !space.isEmpty && !isSpaced
+            let shown = String(own + (ownsSpace ? space : []))
+            let chosen = Set(chosen.filter { $0 >= offset && $0 < offset + own.count }.map { $0 - offset })
+            var part = Piece(start: keys.lowerBound, end: keys.upperBound, text: shown,
+                             original: piece.isLocked && !chosen.isEmpty ? "" : shown, language: language, isTail: false)
+            part.isPinned = true
+            part.isUserLocked = piece.isUserLocked && !chosen.isEmpty
+            part.ownsSpaceAfter = ownsSpace
+            part.chosen = chosen
+            return part
+        }
+        let end = near.range.lowerBound + length
+        var parts: [Piece] = []
+        if !left.isEmpty {
+            parts.append(part(left, space: before, next: new, keys: piece.start ..< near.range.lowerBound, chosen: piece.chosen, offset: 0))
+        }
+        let picked = part(new, space: right.isEmpty ? [] : after, next: right,
+                          keys: (left.isEmpty ? piece.start : near.range.lowerBound) ..< (right.isEmpty ? piece.end + shift : end), chosen: [], offset: 0)
+        var own = Piece(start: picked.start, end: picked.end, text: picked.text, original: grain.text, language: picked.language, isTail: false)
+        own.isPinned = true
+        own.isUserLocked = true
+        // The last part ends where the piece ended, so the next piece stands as close to it as before (我要2026).
+        // A space that was inside the piece is gone here; then `join` decides.
+        own.ownsSpaceAfter = right.isEmpty && to == chars.count ? piece.ownsSpaceAfter : picked.ownsSpaceAfter
+        own.chosen = Set(new.indices)
+        parts.append(own)
+        if !right.isEmpty {
+            var rest = part(right, space: [], next: [], keys: end ..< piece.end + shift, chosen: piece.chosen, offset: rightStart)
+            rest.ownsSpaceAfter = piece.ownsSpaceAfter
+            parts.append(rest)
+        }
+        let keepsStart = !left.isEmpty || new == Array(chars[from ..< to])
+        if keepsStart { parts[0].spaceBefore = piece.spaceBefore }
+        // Built step by step: Swift 6.2 cannot type-check this as one chain of `+`.
+        var whole: [Character] = left
+        whole.append(contentsOf: before)
+        whole.append(contentsOf: new)
+        if !right.isEmpty { whole.append(contentsOf: after) }
+        whole.append(contentsOf: right)
+        if Self.join(parts).text == String(whole) {
+            all.replaceSubrange(index ... index, with: parts)
+            if !keepsStart { setSpaceBefore(index, in: &all) }
+            return (index + (left.isEmpty ? 0 : 1), new.count)
+        }
+        all[index].end += shift
+        guard replaceCharacters(from ..< to, of: index, with: text, in: &all) else { return nil }
+        return (index, from + new.count)
+    }
+
+    /// Spec 069 SH7: a picked text may stand where `grain` does: the same text, or one Chinese character for another.
+    static func fits(_ text: String, over grain: InlineDraftGrain) -> Bool {
+        func isOne(_ text: String) -> Bool { text.count == 1 && text.allSatisfy(SegmentCorrectionModel.isCJK) }
+        return grain.isEditable && (text == grain.text || isOne(text) && isOne(grain.text))
+    }
+
+    /// Spec 069 SH7: writes `texts` over as many grains from `first` on. The keys stay. Each is a piece of its own
+    /// where its keys are known, as with `writeNearPick`, so Backspace takes back the keys after them and not them.
+    /// One text alone may be of another length or language (`taipo` → 台北). Returns the piece and the place in it
+    /// where the run ends; nil when it does not fit, or a character outside it or picked further right would change.
+    private func writeRun(_ texts: [String], from first: Int, of grains: [InlineDraftGrain], in all: inout [Piece]) -> (Int, Int)? {
+        let run = first ..< first + texts.count
+        func squeezed(_ text: String) -> String { text.filter { !$0.isWhitespace } }
+        guard run.upperBound <= grains.count, !texts.contains(where: { squeezed($0).isEmpty }),
+              texts.count == 1 && grains[first].isEditable || zip(texts, grains[run]).allSatisfy(Self.fits),
+              zip(texts, grains[run]).dropFirst().allSatisfy({ !$1.isChosen || $0 == $1.text }) else { return nil }
+        // From the right: the places of the grains before it stay as they are.
+        for (i, text) in zip(run, texts).reversed() {
+            let grain = grains[i]
+            var touches: DraftTouches?
+            if let (keys, _) = keyRange(of: i, in: grains), !keys.isEmpty,
+               writeNearPick(text, NearPick(range: keys, keys: nil, touches: nil), over: grain, in: &all, touches: &touches) != nil { continue }
+            guard replaceCharacters(grain.characterOffset ..< grain.characterOffset + grain.text.count, of: grain.pieceIndex, with: text, in: &all)
+            else { return nil }
+        }
+        let after = inlineGrains(from: all, keyBase: 0, pieceBase: 0)
+        let end = after.count - (grains.count - run.upperBound)
+        guard end > first, after[..<first].map(\.text) == grains[..<first].map(\.text),
+              after[end...].map(\.text) == grains[run.upperBound...].map(\.text),
+              after[first ..< end].map(\.text).joined() == squeezed(texts.joined()) else { return nil }
+        let last = after[end - 1]
+        return (last.pieceIndex, last.characterOffset + last.text.count)
     }
 
     /// Spec 061 PK1: writes `text` over the characters `range` of piece `index` (a pick). Only those
@@ -2164,6 +2861,7 @@ public final class CompositionSession {
             .union(range.lowerBound ..< range.lowerBound + new.count)
         all[index].language = Self.inferredLanguage(for: String(chars))
         all[index].isUserLocked = true
+        if range.lowerBound == 0 { setSpaceBefore(index, in: &all) }
         return true
     }
 
@@ -2194,6 +2892,14 @@ public final class CompositionSession {
     /// Where the last pick ended, valid only at that revision.
     private var lastPick: (revision: Int, piece: Int, end: Int)?
 
+    /// Spec 069 SH5: the first character or word after the last pick, as the draft is now: a pick may change how many
+    /// there are. Nil after any other change.
+    var endOfLastPick: Int? {
+        guard let pick = lastPick, pick.revision == draftRevision else { return nil }
+        let grains = inlineGrains(from: pieces, keyBase: 0, pieceBase: 0)
+        return grains.firstIndex { $0.pieceIndex > pick.piece || ($0.pieceIndex == pick.piece && $0.characterOffset >= pick.end) } ?? grains.count
+    }
+
     /// The shown grains to the right of the pick that a recompute may change, and the keys they end at.
     /// Nil when nothing was picked at this revision.
     private func grainsAfterPick() -> (left: [InlineDraftGrain], right: [InlineDraftGrain], keyEnd: Int)? {
@@ -2206,14 +2912,10 @@ public final class CompositionSession {
         return (Array(grains[..<cut]), Array(grains[cut...]), keyEnd)
     }
 
-    private func isChosen(_ grain: InlineDraftGrain) -> Bool {
-        !fixed[grain.pieceIndex].chosen.isDisjoint(with: grain.characterOffset ..< grain.characterOffset + grain.text.count)
-    }
-
     /// Spec 062 LK7: the decode to run right after a pick. Nil when nothing to the right may change, after
     /// any other change, or when the keys are too long for the model.
     public var inlineRecomputeRequest: InlineRecomputeRequest? {
-        guard let (left, right, keyEnd) = grainsAfterPick(), right.contains(where: { !$0.isPunctuation && !isChosen($0) }),
+        guard let (left, right, keyEnd) = grainsAfterPick(), right.contains(where: { !$0.isPunctuation && !$0.isChosen }),
               keyEnd <= SegmentForcedDecodeRequest.maxKeys else { return nil }
         var prefix = left.map { $0.text + $0.separatorAfter }.joined()
         while let last = prefix.last, last.isWhitespace { prefix.removeLast() }
@@ -2229,18 +2931,7 @@ public final class CompositionSession {
     public func applyInlineRecompute(_ continuation: String, for request: InlineRecomputeRequest) -> Bool {
         guard inlineRecomputeRequest == request, let (_, right, keyEnd) = grainsAfterPick(), let undo = inlineUndo else { return false }
         let text = Self.trimOuterSpaces(continuation)
-        let fresh = inlineGrains(from: [Piece(start: 0, end: 0, text: text, language: .zh, isTail: false)], keyBase: 0, pieceBase: 0)
-        func isEnglish(_ grain: InlineDraftGrain) -> Bool { grain.text.allSatisfy(\.isASCII) }
-        /// Every punctuation mark of the grain and where it stands: `a.bc` is not `ab.c`.
-        func punctuation(_ grain: InlineDraftGrain) -> [Int: Character] {
-            Dictionary(uniqueKeysWithValues: grain.text.enumerated().filter { !($1.isLetter || $1.isNumber) }.map { ($0, $1) })
-        }
-        guard fresh.count == right.count, fresh.map(\.text) != right.map(\.text),
-              zip(fresh, right).allSatisfy({ new, old in
-                  new.isPunctuation == old.isPunctuation && isEnglish(new) == isEnglish(old)
-                      && punctuation(new) == punctuation(old)
-                      && (new.text == old.text || !(old.isPunctuation || isChosen(old)))
-              }), keepsKeyBoundaries(fresh, of: right, keyEnd: keyEnd) else { return false }
+        guard let fresh = fitting(text, over: right, keyEnd: keyEnd), fresh.map(\.text) != right.map(\.text) else { return false }
 
         var all = fixed
         for (new, old) in zip(fresh, right).reversed() where new.text != old.text {
@@ -2256,13 +2947,65 @@ public final class CompositionSession {
             changed.ownsSpaceAfter = piece.ownsSpaceAfter
             changed.chosen = Self.offsets(piece.chosen, replacing: range, count: new.text.count)
             all[old.pieceIndex] = changed
+            setSpaceBefore(old.pieceIndex, in: &all)
         }
         func squeezed(_ text: String) -> String { text.filter { !$0.isWhitespace } }
         guard squeezed(Self.join(all).text) == squeezed(request.prefix + text) else { return false }
         adoptInlinePieces(all + tail)
         inlineSplitCache = nil
+        if editedTouches?.revision == draftRevision { editedTouches?.revision = draftRevision &+ 1 }
         draftRevision &+= 1
         inlineUndo = undo.with(revision: draftRevision)
+        // With the trial on the last step is this pick; without it there is none.
+        updateLastStep()
+        return true
+    }
+
+    /// The last step as Backspace brings it back once the keys typed after it are gone: with a decode that came later.
+    private func updateLastStep() {
+        guard let last = segmentLocks.stack.indices.last, segmentLocks.stack[last].after.buffer == buffer else { return }
+        segmentLocks.stack[last].after = currentInlineUndo().withoutOlderLocks
+    }
+
+    /// `text` as grains that may stand where `right` does: the same number of them, each of the same kind, the same
+    /// punctuation, every chosen character unchanged, and no certain key boundary moved. Nil when it does not fit.
+    private func fitting(_ text: String, over right: [InlineDraftGrain], keyEnd: Int) -> [InlineDraftGrain]? {
+        let fresh = inlineGrains(from: [Piece(start: 0, end: 0, text: text, language: .zh, isTail: false)], keyBase: 0, pieceBase: 0)
+        func isEnglish(_ grain: InlineDraftGrain) -> Bool { grain.text.allSatisfy(\.isASCII) }
+        /// Every punctuation mark of the grain and where it stands: `a.bc` is not `ab.c`.
+        func punctuation(_ grain: InlineDraftGrain) -> [Int: Character] {
+            Dictionary(uniqueKeysWithValues: grain.text.enumerated().filter { !($1.isLetter || $1.isNumber) }.map { ($0, $1) })
+        }
+        guard fresh.count == right.count,
+              zip(fresh, right).allSatisfy({ new, old in
+                  new.isPunctuation == old.isPunctuation && isEnglish(new) == isEnglish(old)
+                      && punctuation(new) == punctuation(old)
+                      && (new.text == old.text || !(old.isPunctuation || old.isChosen))
+              }), keepsKeyBoundaries(fresh, of: right, keyEnd: keyEnd) else { return nil }
+        return fresh
+    }
+
+    /// Spec 069 SH18: the same with every result of the decode, best first. The first one is written; the others, and the
+    /// text it replaced, become chips of the rail when nothing before the right side is left to pick. True when the
+    /// text or the chips changed.
+    @discardableResult
+    public func applyInlineRecompute(_ continuations: [String], for request: InlineRecomputeRequest) -> Bool {
+        guard inlineRecomputeRequest == request, let first = continuations.first, let (left, right, _) = grainsAfterPick() else { return false }
+        let old = Self.trimOuterSpaces(right.map { $0.text + $0.separatorAfter }.joined())
+        let chips = segmentRest()?.sentences.map(\.shown), revision = draftRevision
+        let changed = applyInlineRecompute(first, for: request)
+        guard draftStaysWhole, left.allSatisfy(\.isChosen), right.first?.isChosen == false else { return changed }
+        restAlternatives = RestAlternatives(buffer: buffer, shown: markedText, start: left.count,
+                                            texts: (continuations + [old]).map { Self.trimOuterSpaces($0) }.filter { !$0.isEmpty })
+        segmentRestCache = nil
+        guard changed || segmentRest()?.sentences.map(\.shown) != chips else { return false }
+        if !changed {
+            // Only the chips are new: the undo and the touches of the pick stay good.
+            draftRevision &+= 1
+            inlineUndo = inlineUndo?.with(revision: draftRevision)
+            if editedTouches?.revision == revision { editedTouches?.revision = draftRevision }
+        }
+        updateLastStep()
         return true
     }
 
@@ -2285,12 +3028,15 @@ public final class CompositionSession {
     }
 
     /// Spec 057 Behavior 4: reverts the last inline edit (one step), only if nothing changed since.
+    /// Under Secure Input nothing changes.
     @discardableResult
     public func undoInlineEdit() -> InlineDraft? {
-        guard let undo = inlineUndo, undo.revision == draftRevision, retype == nil else { return nil }
+        guard let undo = inlineUndo, undo.revision == draftRevision, retype == nil,
+              !isSecureInput(), !bufferTaintedBySecureInput else { return nil }
         restoreInline(undo)
         inlineUndo = nil
         draftRevision &+= 1
+        editedTouches = undo.touches.map { (draftRevision, DraftTouches(keys: undo.buffer, softKeys: $0)) }
         return inlineDraft()
     }
 
@@ -2306,6 +3052,24 @@ public final class CompositionSession {
     public func segmentPrefixCandidates() -> [SegmentPrefixCandidate] {
         let all = allSegmentPrefixes
         return all.filter { !$0.isInsideWord }.prefix(Self.offeredPrefixWords).reversed() + all.filter(\.isInsideWord)
+    }
+
+    /// The first word and character, optionally preceded by the safe cut before the least certain grain.
+    public func caretSegmentPrefixes(before doubtful: Int?) -> [SegmentPrefixCandidate] {
+        var seen: Set<String> = []
+        var selected: [SegmentPrefixCandidate] = []
+        if let doubtful, doubtful > confirmedDraftPrefixCount, let draft = inlineDraft(), let grains = prefixGrains(),
+           grains.map(\.text) == draft.grains.suffix(grains.count).map(\.text) {
+            let boundary = doubtful - (draft.grains.count - grains.count)
+            if boundary > 0, grains.indices.contains(boundary),
+               let cut = computeSegmentPrefixes(confidenceCut: boundary).all
+                   .first(where: { $0.keyCount == grains[boundary].keyRange.lowerBound }) {
+                selected.append(cut)
+            }
+        }
+        if let word = allSegmentPrefixes.first(where: { !$0.isInsideWord }) { selected.append(word) }
+        if let first = segmentPrefixes().first?.candidate, !first.tailText.isEmpty { selected.append(first) }
+        return selected.filter { seen.insert($0.text).inserted }
     }
 
     static let offeredPrefixWords = 3
@@ -2336,9 +3100,17 @@ public final class CompositionSession {
         return (all, first)
     }
 
-    private func computeSegmentPrefixes() -> (all: [SegmentPrefixCandidate], first: SegmentFirstCharacter?) {
-        guard cursor == nil, !isSelecting, !isEnglishMode, segmentLocks.stack.count < Self.maxSegmentLocks,
-              let grains = prefixGrains(), grains.count >= 2 else { return ([], nil) }
+    private func computeSegmentPrefixes(confidenceCut: Int? = nil) -> (all: [SegmentPrefixCandidate], first: SegmentFirstCharacter?) {
+        guard cursor == nil, !isSelecting, !isEnglishMode,
+              let grains = prefixGrains(), let head = grains.first else { return ([], nil) }
+        if grains.count == 1 {
+            guard usesConfirmedDraftRail, head.isEditable, !head.isEnglish, head.text.count == 1,
+                  !head.keys.isEmpty, head.keyRange.upperBound == buffer.utf8.count else { return ([], nil) }
+            let last = SegmentPrefixCandidate(text: head.text, tailText: "", keyCount: buffer.utf8.count,
+                                              replacesFirstCharacter: false, isInsideWord: false, revision: draftRevision)
+            return ([], (head, last))
+        }
+        let start = segmentRest() == nil ? tailStart : grains[0].keyRange.lowerBound
         let bytes = Array(buffer.utf8)
         let wordEnds = Self.chineseWordEnds(grains, decoder: decoder)
         var all: [SegmentPrefixCandidate] = []
@@ -2353,7 +3125,7 @@ public final class CompositionSession {
             guard !g.keys.isEmpty || g.pieceIndex != n.pieceIndex else { continue }
             var cut = g.keyRange.upperBound
             while cut < n.keyRange.lowerBound, cut < bytes.count, bytes[cut] == 0x20 { cut += 1 }
-            guard cut == n.keyRange.lowerBound, cut > tailStart, cut < bytes.count,
+            guard cut == n.keyRange.lowerBound, cut > start, cut < bytes.count,
                   bytes[cut...].contains(where: { $0 != 0x20 }) else { continue }
             // `checku下`: English glued to Chinese is ambiguous; no prefix there.
             let gCJK = g.language == .zh && !g.isEnglish, nCJK = n.language == .zh && !n.isEnglish
@@ -2361,10 +3133,11 @@ public final class CompositionSession {
             let rest = grains[(i + 1)...].map { $0.text + $0.separatorAfter }.joined()
             let isInsideWord = gCJK && nCJK && !wordEnds.contains(i)
             let isFirstCharacter = i == 0 && gCJK
-            guard isFirstCharacter || !isInsideWord else { continue }
+            let isConfidenceCut = confidenceCut == i + 1
+            guard isFirstCharacter || !isInsideWord || isConfidenceCut else { continue }
             let candidate = SegmentPrefixCandidate(
                 text: shown, tailText: String(rest.drop(while: \.isWhitespace)), keyCount: cut,
-                replacesFirstCharacter: false, isInsideWord: isInsideWord, revision: draftRevision)
+                replacesFirstCharacter: false, isInsideWord: isInsideWord && !isConfidenceCut, revision: draftRevision)
             if isFirstCharacter { first = (g, candidate) }
             all.append(candidate)
         }
@@ -2375,16 +3148,36 @@ public final class CompositionSession {
     /// is aligned with the typed keys by the readings of its characters (`SegmentKeyAligner`, SP13): a
     /// grain has keys only when its end is certain. The rule engine does not decode the sentence again
     /// (SP12), so a slipped key it cannot read does not take the prefix words away. Other tails: the
-    /// split of `inlineDraft()`.
+    /// split of `inlineDraft()`. After a pick (Spec 069 SH18): the part from the first grain nobody picked on.
     private func prefixGrains() -> [InlineDraftGrain]? {
+        if let rest = segmentRest() {
+            guard let first = rest.grains.first else { return nil }
+            if usesConfirmedDraftRail, rest.grains.allSatisfy({ !$0.keys.isEmpty }) { return rest.grains }
+            return first.characterOffset > 0 || rest.grains.contains(where: \.isPunctuation) ? rest.grains
+                : alignedGrains(rest.grains, from: first.keyRange.lowerBound)
+        }
+        return tailGrains()
+    }
+
+    private func tailGrains() -> [InlineDraftGrain]? {
         let base = tailStart
         func split() -> [InlineDraftGrain]? {
             inlineDraft().flatMap { $0.text == markedText ? $0.grains.filter { $0.keyRange.lowerBound >= base } : nil }
+        }
+        if usesConfirmedDraftRail, !tail.isEmpty {
+            let grains = inlineGrains(from: tail, keyBase: 0, pieceBase: fixed.count)
+            if grains.allSatisfy({ !$0.keys.isEmpty }) { return grains }
+            if !grains.contains(where: \.isPunctuation), let aligned = alignedGrains(grains, from: base) { return aligned }
         }
         guard tail.count == 1, let single = tail.first, !single.isTail, !single.isLocked, !single.isPunctuation,
               retype == nil, !isSecureInput(), !bufferTaintedBySecureInput else { return split() }
         let own = inlineGrains(from: tail, keyBase: 0, pieceBase: fixed.count)
         guard !own.isEmpty, own.allSatisfy({ !$0.isPunctuation }) else { return split() }
+        return alignedGrains(own, from: base)
+    }
+
+    /// `own`, the end of the draft, with the keys from `base` on shared out among them.
+    private func alignedGrains(_ own: [InlineDraftGrain], from base: Int) -> [InlineDraftGrain]? {
         let tokens = own.map { grain in
             let isEnglish = grain.text.allSatisfy(\.isASCII)
             return SegmentKeyAligner.Token(
@@ -2392,14 +3185,14 @@ public final class CompositionSession {
                     : (grain.text.first.map { decoder.zhuyinReadings(of: $0) } ?? []).map { Array($0.utf8) },
                 isEnglish: isEnglish)
         }
-        guard let spans = SegmentKeyAligner.align(tokens, keys: Array(tailKeys.utf8)) else { return nil }
+        guard let spans = SegmentKeyAligner.align(tokens, keys: Array(buffer.utf8.dropFirst(base))) else { return nil }
         return zip(own, spans).map { grain, span in
             let range = (base + span.range.lowerBound)..<(base + span.range.upperBound)
             let keys = String(decoding: buffer.utf8.dropFirst(range.lowerBound).prefix(range.count), as: UTF8.self)
             return InlineDraftGrain(
                 text: grain.text, separatorAfter: grain.separatorAfter, keys: span.endIsCertain ? keys : "",
                 lookupKeys: String(decoding: span.spelling, as: UTF8.self), language: grain.language,
-                isPunctuation: false, isEditable: grain.isEditable, isEdited: grain.isEdited, beamAlternatives: [],
+                isPunctuation: false, isEditable: grain.isEditable, isEdited: grain.isEdited, isChosen: grain.isChosen, beamAlternatives: [],
                 pieceIndex: grain.pieceIndex, characterOffset: grain.characterOffset, keyRange: range)
         }
     }
@@ -2466,8 +3259,9 @@ public final class CompositionSession {
         guard prefix.revision == draftRevision, retype == nil, cursor == nil, !isSelecting,
               !isSecureInput(), !bufferTaintedBySecureInput,
               prefix.replacesFirstCharacter ? prefix.keyCount == segmentPrefixes().first?.candidate.keyCount
-                  : allSegmentPrefixes.contains(prefix),
-              var grains = prefixGrains() else { return false }
+                  : canLockSegmentBoundary(prefix) else { return false }
+        if let rest = segmentRest() { return pickPrefix(prefix, of: rest) }
+        guard var grains = prefixGrains() else { return false }
         let all = grains.map { $0.text + $0.separatorAfter }.joined()
         guard markedText.hasSuffix(all) else { return false }
         let expected = markedText.dropLast(all.count)
@@ -2505,6 +3299,10 @@ public final class CompositionSession {
         var one = Piece(start: start, end: prefix.keyCount, text: whole, language: Self.inferredLanguage(for: whole), isTail: false)
         one.isPinned = true
         one.chosen = Set(0 ..< whole.count)
+        if let shown = tail.first {
+            split[0].spaceBefore = shown.spaceBefore
+            one.spaceBefore = shown.spaceBefore
+        }
         let before = currentInlineUndo()
         for pieces in prefix.replacesFirstCharacter ? [split] : [split, [one]] {
             for ownsSpace in last.separatorAfter.isEmpty ? [false] : [false, true] {
@@ -2516,12 +3314,18 @@ public final class CompositionSession {
                     spaced.isPinned = true
                     spaced.ownsSpaceAfter = true
                     spaced.chosen = pieces[i].chosen
+                    spaced.spaceBefore = pieces[i].spaceBefore
                     pieces[i] = spaced
                 }
                 fixed = before.fixed + pieces
                 showTail(prefix.tailText)
                 if markedText == expected {
-                    segmentLocks.stack.append(SegmentLock(before: before.withoutOlderLocks, after: currentInlineUndo().withoutOlderLocks))
+                    let place = inlineGrains(from: before.fixed, keyBase: 0, pieceBase: 0).count
+                    segmentLocks.extendLeadingPrefix(from: place, count: grains.count)
+                    let confirmsPrefix = segmentLocks.leadingPrefixCount > before.locks.leadingPrefixCount
+                    if usesConfirmedDraftRail { segmentLocks.justConfirmed = confirmsPrefix }
+                    segmentLocks.push(SegmentLock(before: before.withoutOlderLocks, after: currentInlineUndo().withoutOlderLocks,
+                                                  place: place, isPick: false, confirmsPrefix: confirmsPrefix))
                     segmentLocks.forcesPrefix = true
                     draftStaysWhole = true
                     draftRevision &+= 1
@@ -2533,18 +3337,177 @@ public final class CompositionSession {
         return false
     }
 
+    private func canLockSegmentBoundary(_ prefix: SegmentPrefixCandidate) -> Bool {
+        if allSegmentPrefixes.contains(prefix) { return true }
+        guard usesConfirmedDraftRail,
+              let boundary = prefixGrains()?.firstIndex(where: { $0.keyRange.lowerBound == prefix.keyCount }),
+              boundary > 0 else { return false }
+        return computeSegmentPrefixes(confidenceCut: boundary).all.contains(prefix)
+    }
+
+    // MARK: - Spec 069 SH18: the rail after a pick
+
+    /// A pick pins every shown piece and leaves no candidates. The rail then offers what it would after a lock of
+    /// everything before the first grain nobody picked, after the last punctuation mark if there is one. Which part that
+    /// is comes from the draft alone, never from the steps Backspace can take back. Each chip holds the sentence a tap
+    /// sends, so both come from one computation.
+    private struct SegmentRest {
+        struct Sentence {
+            let candidate: Candidate
+            /// The chip, and the whole sentence a tap on it sends.
+            let shown: String
+            let whole: String
+        }
+        /// That grain, and all grains from it on. No grains: everything is picked.
+        let start: Int
+        let grains: [InlineDraftGrain]
+        /// The first one is the text on screen.
+        let sentences: [Sentence]
+    }
+
+    /// Spec 069 SH18: the candidates and prefix words are those of the rest after a pick, so the keyboard offers the
+    /// prefix words without a Key2Text result for a tail.
+    public var offersRestAfterPick: Bool { segmentRest() != nil }
+
+    /// Nil with the trial off, when nothing is picked, and when only the tail is left to pick: its own candidates are
+    /// the rest.
+    private func segmentRest() -> SegmentRest? {
+        guard draftStaysWhole || (usesConfirmedDraftRail && segmentLocks.showsOnlyLeadingPrefix),
+              !buffer.isEmpty, retype == nil, cursor == nil, !isSelecting,
+              !isSecureInput(), !bufferTaintedBySecureInput else { return nil }
+        if let cache = segmentRestCache, cache.revision == draftRevision { return cache.rest }
+        let rest = segmentRest(of: currentInlineUndo())
+        segmentRestCache = (draftRevision, rest)
+        return rest
+    }
+
+    /// Writes nothing: `draft` is the draft as it is now.
+    private func segmentRest(of draft: InlineUndoSnapshot) -> SegmentRest? {
+        let shown = draft.fixed + draft.tail, all = Self.join(shown).text
+        let grains = inlineGrains(from: shown, keyBase: 0, pieceBase: 0)
+        guard grains.contains(where: \.isChosen) || (usesConfirmedDraftRail && draft.locks.showsOnlyLeadingPrefix)
+        else { return nil }
+        func generated(_ text: String) -> Candidate {
+            Candidate(text: text, language: Self.inferredLanguage(for: text), edits: [], score: 0, source: .generated)
+        }
+        let editable = usesConfirmedDraftRail && draft.locks.showsOnlyLeadingPrefix
+            ? grains.indices.dropFirst(draft.locks.leadingPrefixCount).first { !grains[$0].isPunctuation }
+            : grains.firstLeft()
+        guard let start = editable else {
+            return SegmentRest(start: grains.count, grains: [], sentences: [.init(candidate: generated(all), shown: all, whole: all)])
+        }
+        let right = Array(grains[start...]), first = right[0]
+        guard first.pieceIndex < draft.fixed.count else { return nil }
+        let text = Self.trimOuterSpaces(right.map { $0.text + $0.separatorAfter }.joined())
+
+        // What the model gave: the results of the recompute, or of the keys typed after the pick. The latter stand after
+        // the same pinned text, so they change no picked character.
+        var others: [String] = [], afterPinned: Set<String> = []
+        if let known = draft.alternatives, known.buffer == draft.buffer, known.shown == all, known.start == start { others = known.texts }
+        if !draft.tail.isEmpty {
+            let pinned = grains[start...].filter { $0.pieceIndex < draft.fixed.count }.map { $0.text + $0.separatorAfter }.joined()
+            others = draft.candidates.dropFirst().map { pinned + displayText($0) }
+            afterPinned = Set(others)
+        }
+        var list: [Candidate]
+        if first.characterOffset == 0 {
+            let base = draft.fixed[first.pieceIndex].start, before = Array(draft.fixed[..<first.pieceIndex])
+            list = restCandidates(text, others: others, keys: String(decoding: draft.buffer.utf8.dropFirst(base), as: UTF8.self),
+                                  previousLanguage: before.last?.language ?? previousLanguage,
+                                  precedingText: compositionPrecedingText + Self.join(before).text)
+        } else {
+            list = [generated(text)] + others.map(generated)  // inside a phrase whose keys nobody can tell apart
+        }
+        // Last of all, after everything that can add a candidate.
+        if right.contains(where: { $0.isChosen || $0.isPunctuation }) {
+            list = list.filter { candidate in
+                if afterPinned.contains(candidate.text) { return true }
+                let texts = InlineDraftToken.tokens(of: displayText(candidate)).map(\.text)
+                return texts.count == right.count
+                    && zip(texts, right).allSatisfy { !($1.isChosen || $1.isPunctuation) || $0 == $1.text }
+            }
+        }
+
+        let left = grains[..<start].map { $0.text + $0.separatorAfter }.joined()
+        let core = Self.trimOuterSpaces(left, leading: false)
+        func isASCII(_ text: String) -> Bool { text.first?.isASCII == true }
+        /// The space before the rest is the one on screen; where another kind of text starts now, the one `join` puts.
+        func whole(_ shown: String) -> String {
+            guard !core.isEmpty, isASCII(shown) != isASCII(text) else { return left + shown }
+            return core + (grains[start - 1].isPunctuation || !(isASCII(shown) || grains[start - 1].isEnglish) ? "" : " ") + shown
+        }
+        var seen: Set<String> = [text]
+        var sentences = [SegmentRest.Sentence(candidate: list.first { $0.text == text } ?? generated(text), shown: text, whole: all)]
+        for candidate in list {
+            let shown = displayText(candidate)
+            if seen.insert(shown).inserted { sentences.append(.init(candidate: candidate, shown: shown, whole: whole(shown))) }
+        }
+        return SegmentRest(start: start, grains: right, sentences: sentences)
+    }
+
+    /// The candidates of the part of the draft after picked or locked text, the same for both: `text` first, what the model
+    /// gave (`others`), then what the rule engine reads in `keys`. `top`: the candidate on screen for `text`. Writes nothing.
+    private func restCandidates(_ text: String, others: [String], keys: String, previousLanguage: Language?, precedingText: String,
+                                top: Candidate? = nil) -> [Candidate] {
+        let decoded = decodedCandidates(keys, previousLanguage: previousLanguage, precedingText: precedingText)
+        let language = Self.inferredLanguage(for: text), end = keys.utf8.count
+        let top = top ?? decoded.first { $0.text == text } ?? Candidate(
+            text: text, language: language, edits: [], score: decoded.first?.score ?? 0, source: .generated,
+            segments: [Candidate.Segment(text: text, language: language, isTail: false, end: end)])
+        func squeezed(_ text: String) -> String { text.filter { !$0.isWhitespace } }
+        var fresh: [String] = []
+        for other in others where squeezed(other) != squeezed(text) && !fresh.contains(other) { fresh.append(other) }
+        var list = decoded.filter { $0.text != text }
+        if !fresh.isEmpty { list = mergeGeneratedCandidates(fresh, with: list, keyCount: end) }
+        return [top] + shaped([top] + list, keys: keys, generated: Set([text] + fresh)).filter { $0.text != text }
+    }
+
+    /// Sends chip `index` of `rest`, and learns what a tap after a lock does.
+    private func commitRest(_ rest: SegmentRest, _ index: Int) -> String {
+        let sentence = rest.sentences[index], first = rest.grains[0]
+        if first.characterOffset == 0, mayLearn(text: sentence.whole, keys: String(decoding: buffer.utf8.dropFirst(first.keyRange.lowerBound), as: UTF8.self)) {
+            let before = Array(fixed[..<first.pieceIndex])
+            learnChangedPieces(before)
+            learnTail(sentence.candidate, top: rest.sentences[0].candidate, after: before, blockBareASCII: false)
+        }
+        previousLanguage = sentence.candidate.language
+        clear()
+        return sentence.whole
+    }
+
+    /// A prefix word or homophone of the rest is a pick of its characters: everything right of it stays pinned, so a
+    /// part picked earlier cannot change.
+    private func pickPrefix(_ prefix: SegmentPrefixCandidate, of rest: SegmentRest) -> Bool {
+        var texts: [String] = []
+        if prefix.replacesFirstCharacter {
+            texts = [prefix.text]
+        } else {
+            var shown = ""
+            guard let last = rest.grains.firstIndex(where: { grain in
+                defer { shown += grain.separatorAfter }
+                shown += grain.text
+                return shown == prefix.text
+            }) else { return false }
+            texts = rest.grains[...last].map(\.text)
+        }
+        guard let target = inlineDraft()?.target(at: rest.start),
+              case .applied = edit(target, .replaceRun(texts), near: nil, staysWhole: true, prefixCount: texts.count)
+        else { return false }
+        return true
+    }
+
     /// Decodes the tail keys and puts `text`, what the screen shows for them, first (SP3).
     private func showTail(_ text: String) {
         lastGenerated = nil
         chunkCache = nil
-        refresh()
-        guard !text.isEmpty, canConvertActiveTail else { return }
-        let language = Self.inferredLanguage(for: text)
-        let shown = candidates.first { $0.text == text } ?? Candidate(
-            text: text, language: language, edits: [], score: candidates.first?.score ?? 0, source: .generated,
-            segments: [Candidate.Segment(text: text, language: language, isTail: false, end: tailKeys.utf8.count)])
-        candidates = [shown] + candidates.filter { $0.text != text }
-        lastGenerated = (tailKeys: tailKeys, fixedCount: fixed.count, texts: [text], primary: text)
+        guard !text.isEmpty, canConvertActiveTail else { return refresh() }
+        resetSelection()
+        showTail(text, others: [])
+    }
+
+    private func showTail(_ text: String, others: [String], top: Candidate? = nil) {
+        lastGenerated = (tailKeys: tailKeys, fixedCount: fixed.count, texts: [text] + others.filter { $0 != text }, primary: text)
+        candidates = restCandidates(text, others: others, keys: tailKeys, previousLanguage: tailLanguage, precedingText: tailPrecedingText, top: top)
         selectedIndex = 0
         syncTail()
     }
@@ -2563,6 +3526,7 @@ public final class CompositionSession {
             restoreInline(edit)
             releaseLocks()
             undo = currentInlineUndo()
+            undo?.touches = edit.touches
             restoreInline(now)
         }
         releaseLocks()
@@ -2571,13 +3535,20 @@ public final class CompositionSession {
         return true
     }
 
-    /// The draft as it is shown, with no lock: the text locked since the first lock joins the tail again.
+    /// The draft as it is shown, with no lock: the text locked since the last pick joins the tail again. A pick pins
+    /// the whole draft, and what the user picked stays.
     private func releaseLocks() {
-        let first = segmentLocks.stack.first
+        let first = segmentLocks.stack.reversed().prefix { !$0.isPick }.last
         segmentLocks = SegmentLocks()
+        beforeMarks = nil
         guard let first, retype == nil, cursor == nil, !buffer.isEmpty else { return }
         let shown = markedText, locked = fixed
         fixed = first.before.fixed
+        // Spec 071 Behavior 8: a mark typed after the first lock pinned the text before it (Spec 036 Behavior 17):
+        // everything up to the last mark stays, and is no part of the tail.
+        if let mark = locked.lastIndex(where: \.isPunctuation), locked[mark].start >= fixed.last?.end ?? 0 {
+            fixed = Array(locked[...mark])
+        }
         let kept = Self.join(fixed).text
         if shown.hasPrefix(kept) { showTail(String(shown.dropFirst(kept.count).drop(while: \.isWhitespace))) }
         if markedText != shown {
@@ -2590,7 +3561,113 @@ public final class CompositionSession {
     /// now on. The draft and the locked text are unchanged.
     public func stopForcingLockedPrefix() { segmentLocks.forcesPrefix = false }
 
-    /// Spec 062 LK3: how many locks Backspace can still take back.
+    /// Spec 069 CR3: the text of the label 「✓ 之前的東西」: the run of picked or locked text around the last step, the
+    /// one Backspace takes back. Punctuation between two such parts is no gap. Nil without a step to take back and
+    /// under Secure Input.
+    public var lockedText: String? {
+        guard retype == nil, !isSecureInput(), !bufferTaintedBySecureInput else { return nil }
+        if segmentLocks.showsOnlyLeadingPrefix {
+            guard segmentLocks.leadingPrefixCount > 0 else { return nil }
+            let prefix = inlineGrains(from: fixed, keyBase: 0, pieceBase: 0)
+                .prefix(segmentLocks.leadingPrefixCount).prefix { $0.isChosen || $0.isPunctuation }
+            guard !prefix.isEmpty else { return nil }
+            return Self.trimOuterSpaces(prefix.map { $0.text + $0.separatorAfter }.joined())
+        }
+        guard let step = segmentLocks.stack.last else { return nil }
+        let grains = inlineGrains(from: fixed, keyBase: 0, pieceBase: 0)
+        guard grains.indices.contains(step.place), grains[step.place].isChosen else { return nil }
+        func isInRun(_ i: Int) -> Bool { grains[i].isChosen || grains[i].isPunctuation }
+        let left = grains[...step.place].indices.reversed().prefix(while: isInRun).last { grains[$0].isChosen }
+        let right = grains[step.place...].indices.prefix(while: isInRun).last { grains[$0].isChosen }
+        guard let left, let right else { return nil }
+        return Self.trimOuterSpaces(grains[left ... right].map { $0.text + $0.separatorAfter }.joined())
+    }
+
+    public var confirmedDraftPrefixCount: Int {
+        guard usesConfirmedDraftRail, !isSecureInput(), !bufferTaintedBySecureInput else { return 0 }
+        return segmentLocks.leadingPrefixCount
+    }
+
+    private var confirmedDraftPrefix: String {
+        guard confirmedDraftPrefixCount > 0 else { return "" }
+        return inlineGrains(from: displayPieces, keyBase: 0, pieceBase: 0).prefix(confirmedDraftPrefixCount)
+            .map { $0.text + $0.separatorAfter }.joined()
+    }
+
+    public var confirmedDraftText: String {
+        Self.trimOuterSpaces(confirmedDraftPrefix)
+    }
+
+    public var unconfirmedDraftText: String {
+        String(markedText.dropFirst(confirmedDraftPrefix.count).drop(while: \.isWhitespace))
+    }
+
+    public var justConfirmedDraftPrefix: Bool { usesConfirmedDraftRail && segmentLocks.justConfirmed }
+
+    public func movedDraftCaret() {
+        segmentLocks.justConfirmed = false
+    }
+
+    /// Take back the last confirmed prefix. A normal immediate take-back uses the old snapshot.
+    /// At the left boundary after an edit, open the prefix while keeping the current suffix.
+    @discardableResult
+    public func reopenConfirmedDraftPrefix() -> Bool {
+        guard confirmedDraftPrefixCount > 0, retype == nil,
+              let i = segmentLocks.stack.lastIndex(where: \.confirmsPrefix) else { return false }
+        let step = segmentLocks.stack[i]
+        let older = Array(segmentLocks.stack[..<i])
+        if !step.retainsEditedSuffix, step.after.buffer == buffer, i == segmentLocks.stack.count - 1 {
+            restoreInline(step.before)
+            segmentLocks.stack = older
+            if let touches = step.before.touches {
+                editedTouches = (draftRevision &+ 1, DraftTouches(keys: buffer, softKeys: touches))
+            }
+        } else {
+            let from = step.before.locks.leadingPrefixCount
+            let to = confirmedDraftPrefixCount
+            let locked = inlineGrains(from: pieces, keyBase: 0, pieceBase: 0)
+            let previous = inlineGrains(from: step.before.fixed + step.before.tail, keyBase: 0, pieceBase: 0)
+            var all = pieces
+            for index in (from..<to).reversed() where locked.indices.contains(index) && previous.indices.contains(index) {
+                let grain = locked[index], prior = previous[index]
+                let chosenPreviously = prior.isChosen
+                let range = grain.characterOffset..<(grain.characterOffset + grain.text.count)
+                if !chosenPreviously {
+                    all[grain.pieceIndex].chosen.subtract(range)
+                }
+                if prior.text != grain.text, prior.text.count == grain.text.count {
+                    let start = all[grain.pieceIndex].text.index(all[grain.pieceIndex].text.startIndex, offsetBy: range.lowerBound)
+                    let end = all[grain.pieceIndex].text.index(start, offsetBy: range.count)
+                    all[grain.pieceIndex].text.replaceSubrange(start..<end, with: prior.text)
+                    if !chosenPreviously { all[grain.pieceIndex].isUserLocked = false }
+                }
+            }
+            adoptInlinePieces(all)
+            segmentLocks.leadingPrefixCount = from
+            segmentLocks.stack = older
+            segmentLocks.forcesPrefix = step.before.locks.forcesPrefix
+            segmentLocks.showsOnlyLeadingPrefix = true
+            if editedTouches?.revision == draftRevision { editedTouches?.revision = draftRevision &+ 1 }
+        }
+        segmentLocks.justConfirmed = segmentLocks.stack.contains(where: \.confirmsPrefix)
+        inlineUndo = nil
+        lastPick = nil
+        inlineSplitCache = nil
+        closeDraftRetypeReview()
+        draftRevision &+= 1
+        return true
+    }
+
+    /// Spec 069 SH16: where the step starts that the next Backspace takes back; nil: it deletes a key.
+    var stepToTakeBack: Int? {
+        segmentLocks.stack.last.flatMap {
+            guard $0.after.buffer == buffer else { return nil }
+            if usesConfirmedDraftRail, $0.confirmsPrefix, $0.retainsEditedSuffix { return nil }
+            return $0.place
+        }
+    }
+
+    /// Spec 062 LK3: how many steps (locks, and picks with the trial on) Backspace can still take back.
     public var segmentLockCount: Int { segmentLocks.stack.count }
 
     /// True while any part is locked or forced.
@@ -2610,10 +3687,10 @@ public final class CompositionSession {
     }
 
     /// Spec 062 SP3/SP4: applies the forced decode's continuations to the draft revision the request
-    /// was made for (SP10: the same keys at a later revision are stale). Right after a lock (the shown tail is the first
-    /// candidate): the same text changes nothing; a different text is added after the shown tail,
-    /// never over it. After more keys: the continuations become the candidates like any Key2Text
-    /// result. True when the candidates changed.
+    /// was made for (SP10: the same keys at a later revision are stale). Right after a lock the first one replaces
+    /// the shown tail, as after a pick (Spec 069 SH18), and the old text is offered after them; one that does not fit
+    /// (`fitting`) is only offered. With the trial off the shown tail stays. After more keys: the continuations become
+    /// the candidates like any Key2Text result. True when the text or the candidates changed.
     @discardableResult
     public func insertForcedContinuations(_ suffixes: [String], for request: SegmentForcedDecodeRequest) -> Bool {
         guard segmentForcedDecodeRequest == request else { return false }
@@ -2623,6 +3700,17 @@ public final class CompositionSession {
             return insertGenerated(texts, ifBuffer: request.tailKeys)
         }
         func squeezed(_ text: String) -> String { text.filter { !$0.isWhitespace } }
+        if draftStaysWhole {
+            let others = texts.map { Self.trimOuterSpaces($0) }, before = candidates
+            let grains = tailGrains() ?? inlineGrains(from: tail, keyBase: 0, pieceBase: fixed.count)
+            let isNew = squeezed(others[0]) != squeezed(shown) && fitting(others[0], over: grains, keyEnd: buffer.utf8.count) != nil
+            // The same text keeps its pieces: read again, an unfinished syllable (一u) would be a word of its own (一 u).
+            showTail(isNew ? others[0] : shown, others: others + [shown], top: isNew ? nil : before[0])
+            guard candidates.map(\.text) != before.map(\.text) else { return false }
+            draftRevision &+= 1
+            updateLastStep()
+            return true
+        }
         var fresh: [String] = []
         for text in texts where squeezed(text) != squeezed(shown) && !fresh.contains(text) { fresh.append(text) }
         let rest = Array(candidates.dropFirst())
@@ -2637,7 +3725,8 @@ public final class CompositionSession {
     private func currentInlineUndo() -> InlineUndoSnapshot {
         InlineUndoSnapshot(revision: draftRevision, buffer: buffer, wholeSentenceKeyFlags: wholeSentenceKeyFlags,
                            fixed: fixed, tail: tail, candidates: candidates, selectedIndex: selectedIndex,
-                           lastGenerated: lastGenerated, locks: segmentLocks)
+                           lastGenerated: lastGenerated, locks: segmentLocks, alternatives: restAlternatives,
+                           awaitsPin: pickAwaitsPin)
     }
 
     private func restoreInline(_ s: InlineUndoSnapshot) {
@@ -2645,10 +3734,14 @@ public final class CompositionSession {
         wholeSentenceKeyFlags = s.wholeSentenceKeyFlags
         fixed = s.fixed
         tail = s.tail
+        restoresCandidates = true
         candidates = s.candidates
+        restoresCandidates = false
         selectedIndex = s.selectedIndex
         lastGenerated = s.lastGenerated
         segmentLocks = s.locks
+        restAlternatives = s.alternatives
+        pickAwaitsPin = s.awaitsPin
         chunkCache = nil
         cursor = nil
         endSelecting()
@@ -2658,28 +3751,33 @@ public final class CompositionSession {
     /// keys align (the same split `Tab` review uses). The shown text never changes; when it would,
     /// the pieces stay as they were.
     private func splitForInlineGrains() {
-        let shown = markedText
-        let savedFixed = fixed, savedTail = tail
         if cursor == nil, !isSelecting { prepareSegmentsForReview(perCharacter: true) }
-        fixed = fixed.flatMap { piece -> [Piece] in
-            guard piece.language == .zh, !piece.isTail, !piece.isPunctuation, !piece.isLocked, piece.text.count > 1 else { return [piece] }
-            let keys = String(decoding: buffer.utf8.dropFirst(piece.start).prefix(piece.end - piece.start), as: UTF8.self)
-            guard let split = splitIntoSyllablePieces(text: piece.text, keys: keys, baseOffset: piece.start) else { return [piece] }
-            return Self.carryChosen(from: piece, to: split.map { var p = $0; p.isPinned = piece.isPinned; p.isUserLocked = piece.isUserLocked; return p })
-        }
-        if markedText != shown {
-            fixed = savedFixed
-            tail = savedTail
-        }
+        splitKeepingText { fixed = fixed.flatMap { characterPieces(of: $0) ?? [$0] } }
         // A Key2Text clause that mixes English words and Chinese characters in one piece
         // (`有趣 i this is a good Exampen`) splits too, so every grain owns its keys and can retype.
-        let splitFixed = fixed, splitTail = tail
-        fixed = fixed.flatMap { splitMixedPiece($0) ?? [$0] }
-        tail = tail.flatMap { splitMixedPiece($0) ?? [$0] }
-        if markedText != shown {
-            fixed = splitFixed
-            tail = splitTail
+        splitKeepingText {
+            fixed = fixed.flatMap { splitMixedPiece($0) ?? [$0] }
+            tail = tail.flatMap { splitMixedPiece($0) ?? [$0] }
         }
+    }
+
+    /// Split unchanged Chinese text at proven key boundaries. Contextual retype can retain some
+    /// boundaries even when the keys do not align character by character.
+    private func characterPieces(of piece: Piece, keepsCertainKeyBoundaries: Bool = false) -> [Piece]? {
+        guard piece.language == .zh, !piece.isTail, !piece.isPunctuation, !piece.isLocked, piece.text.count > 1 else { return nil }
+        let keys = keys(of: piece)
+        let split = splitIntoSyllablePieces(text: piece.text, keys: keys, baseOffset: piece.start)
+            ?? (keepsCertainKeyBoundaries ? splitAtCertainKeyBoundaries(text: piece.text, keys: keys, baseOffset: piece.start) : nil)
+        guard let split else { return nil }
+        return Self.carryChosen(from: piece, to: split.map {
+            var p = $0
+            p.isPinned = piece.isPinned
+            p.pinnedByPick = piece.pinnedByPick
+            p.isUserLocked = piece.isUserLocked
+            p.ownsSpaceAfter = piece.ownsSpaceAfter && p.end == piece.end
+            p.spaceBefore = p.start == piece.start ? piece.spaceBefore : nil
+            return p
+        })
     }
 
     /// Spec 057 Behavior 1: one piece per English word and per Chinese character for a piece
@@ -2722,6 +3820,11 @@ public final class CompositionSession {
             guard p >= 0, p + word.count <= keys.count else { return false }
             return zip(word, keys[p..<(p + word.count)]).allSatisfy { lower($0) == lower($1) }
         }
+        // First every Chinese character must be read by its own keys; only when no such split exists, the syllable
+        // count is enough (the model corrected a slipped key). Last, a Chinese run whose count does not fit
+        // either stays one piece on its own keys, next to the words.
+        var needsReadings = true
+        var keepsRunsWhole = false
         var budget = 256
         func align(_ r: Int, _ k: Int) -> [Piece]? {
             budget -= 1
@@ -2753,7 +3856,7 @@ public final class CompositionSession {
             }
             for e in ends {
                 let sub = String(decoding: keys[k..<e], as: UTF8.self)
-                let split: [Piece]?
+                var split: [Piece]?
                 if chars.count == 1 {
                     let core = SegmentCorrectionModel.toneless(sub)
                     split = !core.isEmpty && decoder.zhuyinReadings(of: chars[0]).contains { SegmentCorrectionModel.toneless($0) == core }
@@ -2761,21 +3864,60 @@ public final class CompositionSession {
                 } else {
                     split = splitIntoSyllablePieces(text: run.text, keys: sub, baseOffset: base + k)
                 }
-                guard let split, let rest = align(r + 1, e) else { continue }
+                // Only when the next word's keys stand at one place: a short word may also be Zhuyin keys.
+                if split == nil, keepsRunsWhole, ends.count == 1, sub.contains(where: { $0 != " " }) {
+                    split = [Piece(start: base + k, end: base + e, text: run.text, language: .zh, isTail: false)]
+                }
+                guard let split, !needsReadings || alignedPiecesMatchReadings(split), let rest = align(r + 1, e) else { continue }
                 return split + rest
             }
             return nil
         }
-        guard var result = align(0, 0), !result.isEmpty else { return nil }
+        var found = align(0, 0)
+        if found == nil {
+            needsReadings = false
+            budget = 256
+            found = align(0, 0)
+        }
+        if found == nil {
+            keepsRunsWhole = true
+            budget = 256
+            found = align(0, 0)
+        }
+        guard let aligned = found, !aligned.isEmpty, var result = Self.spaced(aligned, like: piece.text) else { return nil }
         result[result.count - 1].end = piece.end
+        result[result.count - 1].ownsSpaceAfter = piece.ownsSpaceAfter
+        result[0].spaceBefore = piece.spaceBefore
         return Self.carryChosen(from: piece, to: result.map { var p = $0; p.isPinned = piece.isPinned; p.isUserLocked = piece.isUserLocked; return p })
     }
 
-    /// Spec 057 Behavior 3: every shown piece becomes a fixed boundary; an unfinished trailing
-    /// tail (bare Zhuyin still being typed) stays the tail.
-    private func pinAllShownPieces() {
+    /// `pieces` with the spacing of `shown`: where `join` would add a space that `shown` does not have
+    /// (我要2026), the earlier piece owns its spacing. Nil when `shown` is not these pieces in order.
+    private static func spaced(_ pieces: [Piece], like shown: String) -> [Piece]? {
+        var pieces = pieces
+        var rest = shown[...]
+        for i in pieces.indices {
+            guard rest.hasPrefix(pieces[i].text) else { return nil }
+            rest = rest.dropFirst(pieces[i].text.count)
+            guard i + 1 < pieces.count else { break }
+            if rest.first == " " {
+                rest = rest.dropFirst()
+            } else if pieces[i].language == .en || pieces[i + 1].language == .en {
+                pieces[i].ownsSpaceAfter = true
+            }
+        }
+        return join(pieces).text == shown ? pieces : nil
+    }
+
+    /// Spec 057 Behavior 3 and Spec 036 Behavior 17: every shown piece becomes a fixed boundary; an
+    /// unfinished trailing tail (bare Zhuyin still being typed) stays the tail. The one step that keeps
+    /// the shown text after a pick, for every platform.
+    /// `keepsUnfinished`: the last piece is such a tail too, read as letters (`InlineDraftGrain.isUnfinished`).
+    private func pinAllShownPieces(keepsUnfinished: Bool = false) {
+        pickAwaitsPin = false
+        beforeMarks = nil
         var all = pieces
-        let keep = all.lastIndex { !$0.isTail }.map { $0 + 1 } ?? 0
+        let keep = keepsUnfinished ? all.count - 1 : all.lastIndex { !$0.isTail }.map { $0 + 1 } ?? 0
         for i in 0..<keep { all[i].isPinned = true }
         endSelecting()
         cursor = nil
@@ -2824,9 +3966,20 @@ public final class CompositionSession {
 
     private func makeInlineDraft() -> InlineDraft? {
         let shown = displayPieces
-        let grains = inlineGrains(from: shown, keyBase: 0, pieceBase: 0)
+        var grains = inlineGrains(from: shown, keyBase: 0, pieceBase: 0)
+        for index in grains.indices.prefix(confirmedDraftPrefixCount) { grains[index].isEditable = false }
+        if tailIsUnfinishedSyllable, grains.dropLast().contains(where: \.isEditable) { grains[grains.count - 1].isUnfinished = true }
         return InlineDraft(revision: draftRevision, text: Self.join(shown).text, grains: grains,
                            canUndo: canUndoInlineEdit)
+    }
+
+    /// The whole tail is how a Chinese syllable starts, without its tone, and is shown as typed. An English word is none;
+    /// one letter is, as in `Decoder.mixedCandidates`.
+    private var tailIsUnfinishedSyllable: Bool {
+        guard tail.count == 1, !tail[0].isTail, !tail[0].isPunctuation, !tail[0].isFixedBoundary, candidates.indices.contains(selectedIndex) else { return false }
+        let keys = tailKeys
+        return tail[0].text == keys && (candidates[selectedIndex].source == .literal || keys.utf8.count == 1)
+            && startsSyllable(keys)
     }
 
     /// Grains of `pieces`, spaced exactly like `join`. A piece that is one token keeps its keys; a
@@ -2885,7 +4038,9 @@ public final class CompositionSession {
                     lookupKeys: lookup,
                     language: isCJK ? .zh : (isASCIIWord ? .en : piece.language),
                     isPunctuation: punct, isEditable: !punct && !piece.isTail,
-                    isEdited: piece.isLocked, beamAlternatives: whole ? piece.beamAlternatives : [],
+                    isEdited: piece.isLocked,
+                    isChosen: !piece.chosen.isDisjoint(with: token.offset ..< token.offset + token.text.count),
+                    beamAlternatives: whole ? piece.beamAlternatives : [],
                     pieceIndex: pieceBase + index, characterOffset: token.offset, keyRange: (keyBase + lo)..<(keyBase + hi)))
             }
         }
@@ -2989,8 +4144,7 @@ public final class CompositionSession {
         ranges.reserveCapacity(pieces.count)
         var previous: Piece?
         for piece in pieces {
-            if let previous, !piece.isTail, !piece.isPunctuation, !previous.isPunctuation, !previous.ownsSpaceAfter,
-               piece.language == .en || previous.language == .en {
+            if let previous, piece.hasSpace(after: previous) {
                 chars.append(" ")
             }
             let start = chars.count
@@ -3205,6 +4359,36 @@ public final class CompositionSession {
         }
     }
 
+    /// The protected literal already has its own span. Recover the preceding rule-engine
+    /// spans for review when they preserve the chosen text and every key boundary.
+    private func splitChunkedFallbackPrefixForReview() {
+        let keys = tailKeys
+        guard keys.utf8.count > Self.decoderMaxKeys, tail.count == 2, tail[0].language == .zh,
+              tail[1].language == .en, candidates.indices.contains(selectedIndex),
+              candidates[selectedIndex].source == .partial else { return }
+        let prefix = tail[0]
+        let prefixKeyCount = prefix.end - prefix.start
+        var modelPiece: Piece?
+        if let anchor = lastGenerated, anchor.fixedCount == fixed.count, keys.hasPrefix(anchor.tailKeys) {
+            let end = prefix.start + anchor.tailKeys.utf8.count
+            guard end < prefix.end else { return }
+            modelPiece = Piece(start: prefix.start, end: end, text: anchor.primary,
+                               language: Self.inferredLanguage(for: anchor.primary), isTail: false)
+        }
+        let start = modelPiece?.end ?? prefix.start
+        let ruleKeys = String(decoding: keys.utf8.prefix(prefixKeyCount).dropFirst(start - prefix.start), as: UTF8.self)
+        let rulePieces = decodeSegmentedPieces(ruleKeys, baseOffset: start,
+                                               previousLanguage: modelPiece?.language ?? tailLanguage,
+                                               precedingText: tailPrecedingText + (modelPiece?.text ?? ""))
+        let pieces = (modelPiece.map { [$0] } ?? []) + rulePieces
+        guard pieces.count > 1, pieces.first?.start == prefix.start, pieces.last?.end == prefix.end,
+              var aligned = Self.alignText(prefix.text, onto: pieces) else { return }
+        aligned[0].spaceBefore = prefix.spaceBefore
+        let splitTail = aligned + [tail[1]]
+        guard Self.join(fixed + splitTail).text == markedText else { return }
+        tail = splitTail
+    }
+
     /// Splits a monolithic Key2Text `.generated` (or >32-key `.partial`) tail into editable
     /// segments on `←` or `Tab` so segment editing works across the whole sentence while
     /// preserving every already-correct Key2Text character.
@@ -3213,6 +4397,7 @@ public final class CompositionSession {
               candidates.indices.contains(selectedIndex) else { return }
         let source = candidates[selectedIndex].source
         guard source == .generated || source == .partial else { return }
+        defer { tail[0].spaceBefore = single.spaceBefore }
         let keys = tailKeys
         guard !keys.isEmpty else { return }
 
@@ -3223,7 +4408,7 @@ public final class CompositionSession {
             precedingText: tailPrecedingText
         )
         if rulePieces.count > 1 {
-            if let aligned = Self.alignText(single.text, onto: rulePieces) {
+            if let aligned = Self.alignText(single.text, onto: rulePieces), alignedPiecesSpellWords(aligned, onto: rulePieces) {
                 // Spec 056 Behavior 12: the rule pieces' lengths can put a character on keys that are
                 // not its reading (以教 on `ur`|`ul4`). Then a split whose every syllable is its
                 // character's reading (`u`|`rul4`) wins; otherwise the alignment stays.
@@ -3231,6 +4416,11 @@ public final class CompositionSession {
                    let syllablePieces = splitIntoSyllablePieces(text: single.text, keys: keys, baseOffset: tailStart),
                    alignedPiecesMatchReadings(syllablePieces) {
                     tail = syllablePieces
+                    return
+                }
+                // The same for a sentence with English or digits: its words are found in the keys first.
+                if !alignedPiecesMatchReadings(aligned), let mixed = splitMixedPiece(single), alignedPiecesMatchReadings(mixed) {
+                    tail = mixed
                     return
                 }
                 tail = aligned
@@ -3243,15 +4433,12 @@ public final class CompositionSession {
                 tail = syllablePieces
                 return
             }
-            // Character count differed: fall back to rule-engine segments if they are decoded (not raw literal).
-            let hasDecodedSegment = rulePieces.contains { piece in
-                let pieceKeys = String(decoding: buffer.utf8.dropFirst(piece.start).prefix(piece.end - piece.start), as: UTF8.self)
-                return !piece.isTail && piece.text != pieceKeys
-            }
-            if hasDecodedSegment {
-                tail = rulePieces
-                return
-            }
+        }
+        // The rule engine read some keys as other words (森 for `npm`, ㄉ玵 for `2026`). Its words are
+        // never shown instead: split the shown text itself, or leave it in one piece.
+        if let pieces = splitMixedPiece(single) ?? splitAroundOtherReading(single.text, rulePieces: rulePieces) {
+            tail = pieces
+            return
         }
         // Fallback when rule engine merged a multi-char generated phrase into 1 segment:
         // split by Zhuyin tone boundaries if syllable count matches character count.
@@ -3259,6 +4446,38 @@ public final class CompositionSession {
            let syllablePieces = splitIntoSyllablePieces(text: single.text, keys: keys, baseOffset: tailStart) {
             tail = syllablePieces
         }
+    }
+
+    /// A Chinese sentence with a word that its keys do not spell (生育 on `npm`): the rule engine's words at
+    /// both ends stay where the shown characters are their keys' readings, and the rest is one piece
+    /// (先跑｜生育｜安裝). Nil when no word at either end fits.
+    private func splitAroundOtherReading(_ shown: String, rulePieces: [Piece]) -> [Piece]? {
+        let chars = Array(shown)
+        guard chars.allSatisfy(SegmentCorrectionModel.isCJK) else { return nil }
+        func word(_ range: Range<Int>, on rule: Piece) -> Piece? {
+            guard rule.language == .zh, !rule.isTail, chars[range].allSatisfy({ !decoder.zhuyinReadings(of: $0).isEmpty }) else { return nil }
+            let piece = Piece(start: rule.start, end: rule.end, text: String(chars[range]), language: .zh, isTail: false)
+            return alignedPiecesMatchReadings([piece]) ? piece : nil
+        }
+        var head: [Piece] = [], end: [Piece] = []
+        var rules = rulePieces[...]
+        var lower = 0, upper = chars.count
+        // At least one character and one rule piece stay in the middle.
+        while rules.count > 1, let rule = rules.first, lower + rule.text.count < upper,
+              let piece = word(lower..<(lower + rule.text.count), on: rule) {
+            head.append(piece)
+            lower += rule.text.count
+            rules.removeFirst()
+        }
+        while rules.count > 1, let rule = rules.last, upper - rule.text.count > lower,
+              let piece = word((upper - rule.text.count)..<upper, on: rule) {
+            end.insert(piece, at: 0)
+            upper -= rule.text.count
+            rules.removeLast()
+        }
+        guard !head.isEmpty || !end.isEmpty, let first = rules.first, let last = rules.last else { return nil }
+        let middle = Piece(start: first.start, end: last.end, text: String(chars[lower..<upper]), language: .zh, isTail: false)
+        return head + [middle] + end
     }
 
     /// TB23: splits each unlocked multi-character Chinese tail piece (any source: Key2Text,
@@ -3273,7 +4492,9 @@ public final class CompositionSession {
             let first = result.count
             if piece.language == .zh, !piece.isTail, !piece.isPunctuation, !piece.isLocked, piece.text.count > 1 {
                 let keys = String(decoding: buffer.utf8.dropFirst(piece.start).prefix(piece.end - piece.start), as: UTF8.self)
-                if let split = splitIntoSyllablePieces(text: piece.text, keys: keys, baseOffset: piece.start) {
+                if var split = splitIntoSyllablePieces(text: piece.text, keys: keys, baseOffset: piece.start) {
+                    split[split.count - 1].ownsSpaceAfter = piece.ownsSpaceAfter
+                    split[0].spaceBefore = piece.spaceBefore
                     result.append(contentsOf: split)
                     ranges.append(first...(result.count - 1))
                     continue
@@ -3350,7 +4571,7 @@ public final class CompositionSession {
             tail[i].segmentChoices = nil
             tail[i].multiBeamAlternatives = []
         }
-        if canConvertActiveTail, let anchor = lastGenerated, anchor.fixedCount == fixed.count, anchor.tailKeys == tailKeys {
+        if tailIsConvertible, let anchor = lastGenerated, anchor.fixedCount == fixed.count, anchor.tailKeys == tailKeys {
             attachBeamAlternatives(from: anchor.texts)
         }
     }
@@ -3441,7 +4662,8 @@ public final class CompositionSession {
     }
 
     private func decodeSingleChunkPieces(_ keys: String, baseOffset: Int, previousLanguage: Language?, precedingText: String) -> [Piece] {
-        let decoded = decoder.decode(keys, previousLanguage: previousLanguage, precedingText: precedingText).candidates
+        let decoded = decoder.decodeInDraft(keys, previousLanguage: previousLanguage, precedingText: precedingText,
+                                            rankings: draftRankings).candidates
         let candidate = decoded.first(where: { $0.segments.count > 1 }) ?? decoded.first
         let end = baseOffset + keys.utf8.count
         guard let candidate else {
@@ -3496,7 +4718,8 @@ public final class CompositionSession {
         var hasDecoded = false
         for (s, e) in spans {
             let subKeys = String(decoding: bytes[s..<e], as: UTF8.self)
-            let top = decoder.decode(subKeys, previousLanguage: lang, precedingText: runningPreceding).candidates.first
+            let top = decoder.decodeInDraft(subKeys, previousLanguage: lang, precedingText: runningPreceding,
+                                             rankings: draftRankings).candidates.first
             let isLit = (top == nil || top?.source == .literal || top?.source == .partial)
             if isLit {
                 // Coalesce adjacent raw literal spans (e.g. `1aul3` + `nji3` -> `1aul3nji3`) into one token.
@@ -3565,14 +4788,34 @@ public final class CompositionSession {
         }
     }
 
+    /// Spec 036 Behavior 2: false when an aligned piece with English or digits sits on other keys than its own
+    /// (2 on a Space): its keys must spell it. A word of letters may differ where the rule engine read a word
+    /// too (the model corrected a slip); a piece that mixes Chinese and English never fits.
+    private func alignedPiecesSpellWords(_ pieces: [Piece], onto rulePieces: [Piece]) -> Bool {
+        zip(pieces, rulePieces).allSatisfy { piece, rule in
+            // Chinese on a word that the rule engine reads as English: only `splitMixedPiece` can tell its keys.
+            guard Self.hasASCIIWord(piece.text) else { return rule.language == .zh || !piece.text.contains(where: SegmentCorrectionModel.isCJK) }
+            let word = piece.text.lowercased()
+            if word.filter({ $0 != " " }) == keys(of: piece).lowercased().filter({ $0 != " " }) { return true }
+            return rule.language == .en && word.allSatisfy { $0.isASCII && ($0.isLetter || $0 == "'") }
+        }
+    }
+
+    private static func hasASCIIWord(_ text: String) -> Bool {
+        text.contains { $0.isASCII && ($0.isLetter || $0.isNumber) }
+    }
+
     /// Spec 056 Behavior 12: one piece per character. Tone-key boundaries first; when they do not
     /// give one syllable per character (toneless or partly toned `urul4` for 以教), the Dachen
     /// slot-order split shared with the segment panel (`SegmentCorrectionModel.zhuyinSyllables`).
     /// The slot-order split is used only when every syllable, without its tone, is a reading of
     /// its character, so a guessed phrase (`npm` shown as 生育) stays whole and keeps the Item #179
     /// `npm` choice. Personal-memory alignment keeps the strict tone-key split only.
+    /// Nil for a text with a digit or letter: it is no syllable, and counting would put it on its neighbour's
+    /// keys (the 2 of 我要23 on the Space of `ji3ul4 23`).
     private func splitIntoSyllablePieces(text: String, keys: String, baseOffset: Int) -> [Piece]? {
-        if let strict = Self.splitByZhuyinSyllables(text: text, keys: keys, baseOffset: baseOffset) { return strict }
+        guard !Self.hasASCIIWord(text) else { return nil }
+        if let strict = splitByZhuyinSyllables(text: text, keys: keys, baseOffset: baseOffset) { return strict }
         let chars = Array(text)
         guard chars.count > 1, chars.allSatisfy(SegmentCorrectionModel.isCJK),
               let syllables = SegmentCorrectionModel.zhuyinSyllables(keys, count: chars.count, text: chars, lexicon: decoder),
@@ -3595,14 +4838,21 @@ public final class CompositionSession {
         return pieces
     }
 
-    private static func splitByZhuyinSyllables(text: String, keys: String, baseOffset: Int) -> [Piece]? {
-        let bytes = Array(keys.utf8)
+    func splitByZhuyinSyllables(text: String, keys: String, baseOffset: Int) -> [Piece]? {
+        let bytes = keys.utf8
         var spans: [(Int, Int)] = []
         var start = 0
-        for (i, b) in bytes.enumerated() {
-            if b == 0x20 || b == 0x33 || b == 0x34 || b == 0x36 || b == 0x37 {
-                spans.append((baseOffset + start, baseOffset + i + 1))
-                start = i + 1
+        if let ends = decoder.zhuyinSyllableEnds(for: keys) {
+            for end in ends {
+                spans.append((baseOffset + start, baseOffset + end))
+                start = end
+            }
+        } else {
+            for (i, b) in bytes.enumerated() {
+                if b == 0x20 || b == 0x33 || b == 0x34 || b == 0x36 || b == 0x37 {
+                    spans.append((baseOffset + start, baseOffset + i + 1))
+                    start = i + 1
+                }
             }
         }
         if start < bytes.count {
@@ -3614,8 +4864,29 @@ public final class CompositionSession {
         }
     }
 
+    /// Preserve the cuts the aligner can prove before contextual rewriting changes the readings.
+    /// Grains between uncertain cuts still share one piece and cannot acquire guessed key spans.
+    private func splitAtCertainKeyBoundaries(text: String, keys: String, baseOffset: Int) -> [Piece]? {
+        let characters = Array(text)
+        guard characters.allSatisfy(SegmentCorrectionModel.isCJK) else { return nil }
+        let tokens = characters.map {
+            SegmentKeyAligner.Token(spellings: decoder.zhuyinReadings(of: $0).map { Array($0.utf8) }, isEnglish: false)
+        }
+        guard let spans = SegmentKeyAligner.align(tokens, keys: Array(keys.utf8)) else { return nil }
+        let cuts = spans.indices.dropLast().filter { spans[$0].endIsCertain }
+        guard !cuts.isEmpty else { return nil }
+        var first = 0
+        return (cuts + [spans.count - 1]).map { last in
+            let start = baseOffset + spans[first].range.lowerBound
+            let end = baseOffset + spans[last].range.upperBound
+            let piece = Piece(start: start, end: end, text: String(characters[first...last]), language: .zh, isTail: false)
+            first = last + 1
+            return piece
+        }
+    }
+
     /// The buffer changed: decode the tail again; the cursor returns to the end (Spec 036 Behavior 2, 8).
-    private func refresh() {
+    private func resetSelection() {
         selectedIndex = 0
         endSelecting()
         cursor = nil
@@ -3623,6 +4894,10 @@ public final class CompositionSession {
         visitedUncertainSegments.removeAll()
         editJumpHistory.removeAll()
         for i in fixed.indices { fixed[i].segmentChoices = nil }
+    }
+
+    private func refresh() {
+        resetSelection()
         let wholeSentence = usesWholeSentence
         if !wholeSentence {
             lastGenerated = nil
@@ -3636,30 +4911,158 @@ public final class CompositionSession {
             syncTail()
             return
         }
-        if PureDigitVerbatimGuard.isProtected(keys) {
-            lastGenerated = nil
-            candidates = [Candidate(text: keys, language: .en, edits: [], score: -.infinity, source: .literal)]
-            syncTail()
-            return
-        }
+        if PureDigitVerbatimGuard.isProtected(keys) { lastGenerated = nil }
         if wholeSentence, canConvertActiveTail, let anchor = lastGenerated,
            keys == anchor.tailKeys || (keys.utf8.count > Self.decoderMaxKeys && keys.hasPrefix(anchor.tailKeys)) {
             candidates = anchoredCandidates(anchor: anchor)
-            syncTail()
-            return
+        } else {
+            let decoded = decodedCandidates(keys, previousLanguage: tailLanguage, precedingText: tailPrecedingText, useCache: true)
+            if let anchor = chineseAnchor, !readsAll(keys, decoded.first) {
+                candidates = anchoredCandidates(anchor: anchor, decoded: decoded)
+            } else {
+                candidates = decoded
+            }
         }
-        if wholeSentence || wholeSentenceKeyFlags.contains(true), keys.utf8.count > Self.decoderMaxKeys {
-            let fallback = decodeChunked(keys, previousLanguage: tailLanguage, useCache: true)
-            let language = Self.inferredLanguage(for: fallback)
-            candidates = [Candidate(
-                text: fallback, language: language, edits: [], score: 0, source: .partial,
-                segments: [Candidate.Segment(text: fallback, language: language, isTail: false, end: keys.utf8.count)]
-            )]
-            syncTail()
-            return
-        }
-        candidates = decoder.decode(keys, previousLanguage: tailLanguage, precedingText: tailPrecedingText).candidates
         syncTail()
+    }
+
+    /// Spec 043 Behavior 10: the last model result for the start of the tail, when it has Chinese that raw keys would hide.
+    private var chineseAnchor: (tailKeys: String, fixedCount: Int, texts: [String], primary: String)? {
+        guard usesWholeSentence, canConvertActiveTail, let anchor = lastGenerated, anchor.fixedCount == fixed.count,
+              tailKeys.hasPrefix(anchor.tailKeys), anchor.primary.contains(where: SegmentCorrectionModel.isCJK) else { return nil }
+        return anchor
+    }
+
+    /// Spec 043 Behavior 10: `top`, the first reading of `keys` by the rule engine, shows none of them as typed, but for the
+    /// start of one syllable at the end.
+    private func readsAll(_ keys: String, _ top: Candidate?) -> Bool {
+        guard let top else { return false }
+        switch top.source {
+        case .literal: return startsSyllable(keys)
+        case .partial: return top.segments.last.map { !$0.isTail || startsSyllable($0.text) } ?? true
+        default: return true
+        }
+    }
+
+    /// The start of one Chinese syllable, without its tone.
+    private func startsSyllable(_ keys: String) -> Bool {
+        !keys.contains(where: Self.isToneKey) && decoder.startsChineseReading(keys)
+    }
+
+    private static func isToneKey(_ key: Character) -> Bool { " 3467".contains(key) }
+
+    /// Spec 043 Behavior 10: the model may answer in the middle of a syllable (`su` → 你). The keys up to its tone (`3`) then
+    /// belong to that character and are no new text: 你3 never shows. The character stays when it has that reading, else
+    /// the first one that has it takes its place (`su4`). `used`: how many of the `next` keys that were.
+    private func finishSyllable(of text: String, typed: String, next: String) -> (text: String, used: Int) {
+        guard let last = text.last, SegmentCorrectionModel.isCJK(last), !Self.endsSyllable(typed),
+              let tone = next.firstIndex(where: Self.isToneKey) else { return (text, 0) }
+        let rest = String(next[...tone])
+        let open = String(typed.reversed().prefix { !Self.isToneKey($0) }.reversed()), syllable = open + rest
+        if decoder.isSingleZhuyinSyllable(syllable), !decoder.containsExactChinese(String(last), forKeys: syllable),
+           let top = decoder.exactChineseEntries(forKeys: syllable).first(where: { $0.text.count == 1 }) {
+            return (String(text.dropLast()) + top.text, rest.count)
+        }
+        // Keys typed by mistake may stand before the syllable (`5pk2tl ` is …超).
+        if open.indices.contains(where: { decoder.containsExactChinese(String(last), forKeys: String(open[$0...]) + rest) }) {
+            return (text, rest.count)
+        }
+        // A tone of no known syllable: the model reads it with the rest.
+        return (text, rest == " " || rest.count > 1 ? 0 : 1)
+    }
+
+    /// What the rule engine reads in `keys`, before shaping.
+    private func decodedCandidates(_ keys: String, previousLanguage: Language?, precedingText: String, useCache: Bool = false) -> [Candidate] {
+        if PureDigitVerbatimGuard.isProtected(keys) {
+            return [Candidate(text: keys, language: .en, edits: [], score: -.infinity, source: .literal)]
+        }
+        if usesWholeSentence || wholeSentenceKeyFlags.contains(true), keys.utf8.count > Self.decoderMaxKeys {
+            let fallback = decodeChunked(keys, previousLanguage: previousLanguage, useCache: useCache,
+                                         tailProtectionContext: precedingText)
+            return chunkedFallbackCandidates(fallback, keyCount: keys.utf8.count)
+        }
+        return ruleCandidates(for: keys, previousLanguage: previousLanguage, precedingText: precedingText)
+    }
+
+    /// Spec 043 Behavior 15: protect the typed suffix while ranking rule candidates.
+    /// Model insertion and explicit picks use their own order, including a model reply that
+    /// matches the original fuzzy candidate.
+    private func ruleCandidates(for keys: String, previousLanguage: Language?, precedingText: String,
+                                deep: Bool = false) -> [Candidate] {
+        let decoded = decoder.decodeInDraft(keys, previousLanguage: previousLanguage, precedingText: precedingText,
+                                            deep: deep, rankings: draftRankings).candidates
+        guard let first = decoded.first, let protected = macFallbackTailCandidate(
+            for: keys, replacing: first, previousLanguage: previousLanguage, precedingText: precedingText
+        ) else { return decoded }
+        return [protected] + decoded.filter { $0.text != protected.text }
+    }
+
+    private static func isExplicitTone(_ key: UInt8) -> Bool {
+        "3467 ".utf8.contains(key)
+    }
+
+    private static func isExactChinese(_ candidate: Candidate) -> Bool {
+        candidate.language == .zh && candidate.edits.isEmpty && (candidate.source == .lexicon || candidate.source == .user)
+    }
+
+    private func macFallbackTailCandidate(
+        for keys: String, replacing first: Candidate, previousLanguage: Language?, precedingText: String,
+        afterTonedChinese: Bool = false
+    ) -> Candidate? {
+        guard preferMacPhysicalKeyboardPriors(), !isEnglishMode, retype == nil,
+              first.source != .learned, !first.edits.isEmpty else { return nil }
+
+        let bytes = keys.utf8
+        let split: Int
+        if let tone = bytes.lastIndex(where: Self.isExplicitTone) {
+            split = bytes.distance(from: bytes.startIndex, to: tone) + 1
+        } else {
+            guard afterTonedChinese else { return nil }
+            split = 0
+        }
+        let suffixKeys = bytes.dropFirst(split)
+        guard !suffixKeys.isEmpty, suffixKeys.allSatisfy({ (97...122).contains($0) }),
+              first.edits.contains(where: {
+                  if case let .extra(position, _) = $0 { return position >= split }
+                  return false
+              }) else { return nil }
+
+        var segments: [Candidate.Segment] = []
+        if split > 0 {
+            let prefix = String(decoding: bytes.prefix(split), as: UTF8.self)
+            let readings = decoder.decode(prefix, previousLanguage: previousLanguage, precedingText: precedingText).candidates
+            guard let reading = exactMacFallbackPrefix(prefix, readings: readings) else { return nil }
+            segments = reading.segments.isEmpty
+                ? [.init(text: reading.text, language: .zh, isTail: false, end: split)]
+                : reading.segments
+        }
+        let literal = String(decoding: suffixKeys, as: UTF8.self)
+        segments.append(.init(text: literal, language: .en, isTail: false, end: bytes.count))
+        let protected = Candidate(text: Candidate.Segment.join(segments), language: .en, edits: [],
+                                  score: first.score, source: .mixed, segments: segments)
+        guard protected.text != first.text else { return nil }
+        onGuardFired?("withMacFallbackTail")
+        return protected
+    }
+
+    private func exactMacFallbackPrefix(_ prefix: String, readings: [Candidate]) -> Candidate? {
+        let keys = prefix.utf8
+        guard keys.last.map(Self.isExplicitTone) == true,
+              let reading = readings.first, reading.edits.isEmpty else { return nil }
+        if reading.source == .mixed {
+            guard let last = reading.segments.last, last.language == .zh, !last.isTail,
+                  last.end == keys.count else { return nil }
+        } else if reading.source == .learned {
+            // Memorized choices have no spans or edit metadata. Verify that these keys have an
+            // exact Chinese reading, then use the same choice as decoding the prefix by itself.
+            guard reading.language == .zh,
+                  decoder.containsExactChinese(reading.text, forKeys: prefix)
+                    || readings.dropFirst().contains(where: Self.isExactChinese) else { return nil }
+        } else {
+            guard Self.isExactChinese(reading) else { return nil }
+        }
+
+        return reading
     }
 
     private static func inferredLanguage(for text: String) -> Language {
@@ -3668,7 +5071,10 @@ public final class CompositionSession {
         return (isAllASCII && hasASCIIAlnum) ? .en : .zh
     }
 
-    private func mergeGeneratedCandidates(_ unique: [String], with existing: [Candidate]) -> [Candidate] {
+    /// `keyCount`: how many keys the list is for; nil: the tail's.
+    private func mergeGeneratedCandidates(_ unique: [String], with existing: [Candidate], keyCount: Int? = nil) -> [Candidate] {
+        let (unique, existing) = spacesMixedText ? withoutSpacingCopies(unique, existing) : (unique, existing)
+        let end = keyCount ?? tailKeys.utf8.count
         let baseScore = existing.first?.score ?? 0
         var existingByText: [String: Candidate] = [:]
         existingByText.reserveCapacity(existing.count)
@@ -3703,7 +5109,7 @@ public final class CompositionSession {
                 let language = Self.inferredLanguage(for: text)
                 merged.append(Candidate(
                     text: text, language: language, edits: [], score: baseScore, source: .generated,
-                    segments: [Candidate.Segment(text: text, language: language, isTail: false, end: tailKeys.utf8.count)]
+                    segments: [Candidate.Segment(text: text, language: language, isTail: false, end: end)]
                 ))
             }
         }
@@ -3713,55 +5119,117 @@ public final class CompositionSession {
         return merged
     }
 
-    private func anchoredCandidates(anchor: (tailKeys: String, fixedCount: Int, texts: [String], primary: String)) -> [Candidate] {
+    /// Spec 084 Behavior 9: texts that differ only in the spaces next to English are one candidate. The user's own
+    /// word keeps its spelling; else the model's text stays and the rule engine's copy goes.
+    private func withoutSpacingCopies(_ unique: [String], _ existing: [Candidate]) -> ([String], [Candidate]) {
+        let form = Key2TextOutputFilter.withoutMixedSpaces
+        var own: [String: String] = [:]
+        for candidate in existing where [.learned, .user].contains(candidate.source) && own[form(candidate.text)] == nil {
+            own[form(candidate.text)] = candidate.text
+        }
+        var seen: Set<String> = []
+        let texts = unique.filter { seen.insert(form($0)).inserted }.map { own[form($0)] ?? $0 }
+        let shown = Dictionary(texts.map { (form($0), $0) }, uniquingKeysWith: { first, _ in first })
+        return (texts, existing.filter { shown[form($0.text)] == nil || shown[form($0.text)] == $0.text })
+    }
+
+    /// The model's text for the first keys, then what the rule engine reads in the keys after them. `decoded`: its
+    /// reading of all keys, when it is known.
+    private func anchoredCandidates(anchor: (tailKeys: String, fixedCount: Int, texts: [String], primary: String),
+                                    decoded: [Candidate]? = nil) -> [Candidate] {
         let keys = tailKeys
-        let primaryText = anchor.primary
-        let remainder = String(keys.dropFirst(anchor.tailKeys.count))
-        if remainder.isEmpty {
+        let typed = String(keys.dropFirst(anchor.tailKeys.count))
+        let (primaryText, used) = finishSyllable(of: anchor.primary, typed: anchor.tailKeys, next: typed)
+        let remainder = String(typed.dropFirst(used))
+        if typed.isEmpty {
             let base = keys.utf8.count <= Self.decoderMaxKeys
-                ? decoder.decode(keys, previousLanguage: tailLanguage, precedingText: tailPrecedingText).candidates
+                ? ruleCandidates(for: keys, previousLanguage: tailLanguage, precedingText: tailPrecedingText)
                 : []
             return mergeGeneratedCandidates(anchor.texts, with: base)
         }
         let leadingSpaces = remainder.prefix { $0 == " " }
         let rest = String(remainder.dropFirst(leadingSpaces.count))
         let prefixLang = Self.inferredLanguage(for: primaryText)
-        let restText = rest.isEmpty ? "" : decodeChunked(rest, previousLanguage: prefixLang)
-        let hadSpace = anchor.tailKeys.hasSuffix(" ") || !leadingSpaces.isEmpty
+        let afterTonedChinese = leadingSpaces.isEmpty && (typed.prefix(used).utf8.last ?? anchor.tailKeys.utf8.last).map(Self.isExplicitTone) == true
+            && primaryText.last(where: { $0.isLetter || $0.isNumber }).map(SegmentCorrectionModel.isCJK) == true
+        let restFallback = decodeChunked(rest, previousLanguage: prefixLang,
+                                         tailProtectionContext: tailPrecedingText + primaryText,
+                                         afterTonedChinese: afterTonedChinese)
+        let hadSpace = anchor.tailKeys.hasSuffix(" ") || typed.prefix(used).hasSuffix(" ") || !leadingSpaces.isEmpty
         let anchorEndsASCII = primaryText.unicodeScalars.last?.isASCII == true
-        let restStartsASCII = restText.unicodeScalars.first?.isASCII == true
-        let separator: String
-        if restText.isEmpty {
-            separator = (!leadingSpaces.isEmpty && anchorEndsASCII) ? " " : ""
-        } else {
-            separator = (hadSpace && (anchorEndsASCII || restStartsASCII)) ? " " : ""
+        func withAnchor(_ restText: String) -> String {
+            let restStartsASCII = restText.unicodeScalars.first?.isASCII == true
+            let separator = restText.isEmpty
+                ? (!leadingSpaces.isEmpty && anchorEndsASCII)
+                : (hadSpace && (anchorEndsASCII || restStartsASCII))
+            return primaryText + (separator ? " " : "") + restText
         }
-        let text = primaryText + separator + restText
-        let language = Self.inferredLanguage(for: text)
-        let primary = Candidate(
-            text: text, language: language, edits: [], score: 0, source: .partial,
-            segments: [Candidate.Segment(text: text, language: language, isTail: false, end: keys.utf8.count)]
-        )
-        guard keys.utf8.count <= Self.decoderMaxKeys else { return [primary] }
-        let decoded = decoder.decode(keys, previousLanguage: tailLanguage, precedingText: tailPrecedingText).candidates
-        return [primary] + decoded.filter { $0.text != text }
+        let text = restFallback.text == restFallback.protectedSuffix
+            ? primaryText + (primaryText.hasSuffix(" ") ? "" : " ") + restFallback.text
+            : withAnchor(restFallback.text)
+        let fallback = chunkedFallbackCandidates(.init(text: text,
+                                                       originalText: restFallback.originalText.map(withAnchor),
+                                                       protectedSuffix: restFallback.protectedSuffix),
+                                                 keyCount: keys.utf8.count)
+        guard keys.utf8.count <= Self.decoderMaxKeys else { return fallback }
+        let decoded = decoded ?? decoder.decode(keys, previousLanguage: tailLanguage, precedingText: tailPrecedingText).candidates
+        return fallback + decoded.filter { candidate in !fallback.contains { $0.text == candidate.text } }
+    }
+
+    private struct ChunkedFallback {
+        var text: String
+        var originalText: String? = nil
+        var protectedSuffix: String? = nil
+    }
+
+    private func chunkedFallbackCandidates(_ fallback: ChunkedFallback, keyCount end: Int) -> [Candidate] {
+        let language = Self.inferredLanguage(for: fallback.text)
+        let segments: [Candidate.Segment]
+        if let suffix = fallback.protectedSuffix {
+            // Keep the chosen display prefix intact, including any model text or chunk separators.
+            // Giving the suffix its own span also prevents Tab/punctuation from re-decoding it.
+            segments = [
+                .init(text: String(fallback.text.dropLast(suffix.count + 1)), language: .zh,
+                      isTail: false, end: end - suffix.utf8.count),
+                .init(text: suffix, language: .en, isTail: false, end: end),
+            ]
+        } else {
+            segments = [.init(text: fallback.text, language: language, isTail: false, end: end)]
+        }
+        let primary = Candidate(text: fallback.text, language: fallback.protectedSuffix == nil ? language : .en,
+                                edits: [], score: 0, source: .partial, segments: segments)
+        guard let original = fallback.originalText else { return [primary] }
+        let originalLanguage = Self.inferredLanguage(for: original)
+        return [primary, Candidate(text: original, language: originalLanguage, edits: [], score: 0, source: .partial,
+                                   segments: [.init(text: original, language: originalLanguage, isTail: false, end: end)])]
     }
 
     /// Decodes a key slice of any length in ≤ 32-key chunks at tone/space boundaries so fail-open
     /// above `Decoder.maxKeys` avoids dumping raw Zhuyin keys into the document (Spec 043 Behavior 10).
-    private func decodeChunked(_ keys: String, previousLanguage: Language?, useCache: Bool = false) -> String {
+    private func decodeChunked(
+        _ keys: String, previousLanguage: Language?, useCache: Bool = false, tailProtectionContext: String? = nil,
+        afterTonedChinese: Bool = false
+    ) -> ChunkedFallback {
         let bytes = Array(keys.utf8)
-        if bytes.count <= Self.decoderMaxKeys {
-            return decodeSingleChunk(keys, previousLanguage: previousLanguage).text
-        }
         var result = ""
         var lang = previousLanguage
         var offset = 0
+        var endsInTonedChinese = afterTonedChinese
         if useCache, let cached = chunkCache, keys.hasPrefix(cached.keys), cached.keys.utf8.count < bytes.count {
             result = cached.text
             lang = cached.language
             offset = cached.keys.utf8.count
+            endsInTonedChinese = cached.endsInTonedChinese
         }
+        // Preserve each existing chunk boundary and its language-dependent spacing.
+        func joined(_ text: String, language: Language) -> String {
+            if !result.isEmpty, !text.isEmpty, !result.hasSuffix(" "), !text.hasPrefix(" "),
+               let prev = lang, prev != language {
+                return result + " " + text
+            }
+            return result + text
+        }
+
         while offset < bytes.count {
             let remaining = bytes.count - offset
             let isFinal = remaining <= Self.decoderMaxKeys
@@ -3798,38 +5266,41 @@ public final class CompositionSession {
                 }
             }
             let chunk = String(decoding: bytes[offset..<(offset + step)], as: UTF8.self)
-            let leadingSpaces = chunk.prefix { $0 == " " }
+            let leadingSpaces = bytes.count > Self.decoderMaxKeys ? String(chunk.prefix { $0 == " " }) : ""
             let trimmed = String(chunk.dropFirst(leadingSpaces.count))
             let decoded: (text: String, language: Language)
             if literalRun {
                 decoded = (chunk, .en)
+                endsInTonedChinese = false
             } else if trimmed.isEmpty {
-                decoded = (String(leadingSpaces), lang ?? .en)
+                decoded = (leadingSpaces, lang ?? .en)
+                endsInTonedChinese = false
             } else {
-                let d = decodeSingleChunk(trimmed, previousLanguage: lang)
-                decoded = (String(leadingSpaces) + d.text, d.language)
+                let readings = decoder.decodeInDraft(trimmed, previousLanguage: lang, rankings: draftRankings).candidates
+                let first = readings.first
+                if isFinal, let tailProtectionContext, let first, let protected = macFallbackTailCandidate(
+                    for: trimmed, replacing: first, previousLanguage: lang,
+                    precedingText: tailProtectionContext + result + leadingSpaces,
+                    afterTonedChinese: endsInTonedChinese && leadingSpaces.isEmpty
+                ) {
+                    return ChunkedFallback(
+                        text: joined(leadingSpaces + protected.text, language: protected.segments[0].language),
+                        originalText: joined(leadingSpaces + first.text, language: first.language),
+                        protectedSuffix: protected.segments.last?.text
+                    )
+                }
+                decoded = (leadingSpaces + (first?.text ?? trimmed), first?.language ?? .en)
+                endsInTonedChinese = tailProtectionContext != nil && preferMacPhysicalKeyboardPriors() && !isFinal
+                    && exactMacFallbackPrefix(trimmed, readings: readings) != nil
             }
-            // Only insert a separator when language flips (.en <-> .zh), never splitting one
-            // continuous ASCII/alnum run that happened to contain a digit 3/4/6/7.
-            if !result.isEmpty, !decoded.text.isEmpty, !result.hasSuffix(" "), !decoded.text.hasPrefix(" "),
-               let prev = lang, prev != decoded.language {
-                result += " "
-            }
-            result += decoded.text
+            result = joined(decoded.text, language: decoded.language)
             if !trimmed.isEmpty { lang = decoded.language }
             offset += step
             if useCache, !isFinal, offset < bytes.count {
-                chunkCache = (String(decoding: bytes[..<offset], as: UTF8.self), result, lang)
+                chunkCache = (String(decoding: bytes[..<offset], as: UTF8.self), result, lang, endsInTonedChinese)
             }
         }
-        return result
-    }
-
-    private func decodeSingleChunk(_ keys: String, previousLanguage: Language?) -> (text: String, language: Language) {
-        if let first = decoder.decode(keys, previousLanguage: previousLanguage).candidates.first {
-            return (first.text, first.language)
-        }
-        return (keys, .en)
+        return ChunkedFallback(text: result)
     }
 
     /// Drops the draft and everything kept for it, whatever is open (a list, a retype) and also when no
@@ -3840,12 +5311,18 @@ public final class CompositionSession {
     }
 
     private func clear() {
+        draftRankings.clear()
+        pickAwaitsPin = false
+        beforeMarks = nil
         inlineUndo = nil
+        editedTouches = nil
         lastPick = nil
         inlineSplitCache = nil
         segmentLocks = SegmentLocks()
         draftStaysWhole = false
         segmentPrefixCache = nil
+        segmentRestCache = nil
+        restAlternatives = nil
         buffer = ""
         candidates = []
         selectedIndex = 0
@@ -3853,6 +5330,9 @@ public final class CompositionSession {
         tail = []
         cursor = nil
         retype = nil
+        draftRetype = nil
+        draftRetypeReview = nil
+        draftRetypeResume = nil
         enteredCursorViaTab = false
         visitedUncertainSegments.removeAll()
         editJumpHistory.removeAll()
@@ -3886,9 +5366,9 @@ public final class CompositionSession {
     /// When a long non-#1 rule-engine candidate differs from #1 in a single short key-aligned
     /// segment (1–4 chars, <= 20 keys), learn only that changed segment with its local preceding
     /// context instead of dumping the full sentence into `user.json`.
-    private func learnChangedTailSegmentIfAligned(top: Candidate, chosen: Candidate, blockBareASCII: Bool) {
-        let topPieces = pieces(of: top)
-        let chosenPieces = pieces(of: chosen)
+    private func learnChangedTailSegmentIfAligned(top: Candidate, chosen: Candidate, after before: [Piece], blockBareASCII: Bool) {
+        let topPieces = pieces(of: top, from: before.last?.end ?? 0)
+        let chosenPieces = pieces(of: chosen, from: before.last?.end ?? 0)
         guard topPieces.count == chosenPieces.count, chosenPieces.count > 1 else { return }
         var diffIndex: Int?
         for i in chosenPieces.indices {
@@ -3906,9 +5386,8 @@ public final class CompositionSession {
         guard !pieceKeys.isEmpty, pieceKeys.utf8.count <= Self.maxAutoLearnTailKeys else { return }
         if blockBareASCII && Self.isBareSingleTokenASCII(piece.text) { return }
         if PureDigitVerbatimGuard.isProtected(pieceKeys) || PureDigitVerbatimGuard.isProtected(piece.text) { return }
-        let piecePreceding = i == 0
-            ? tailPrecedingText
-            : (tailPrecedingText + Self.join(Array(chosenPieces[..<i])).text)
+        let preceding = before.isEmpty ? compositionPrecedingText : compositionPrecedingText + Self.join(before).text
+        let piecePreceding = i == 0 ? preceding : (preceding + Self.join(Array(chosenPieces[..<i])).text)
         learn(pieceKeys, piece.text, precedingText: piecePreceding)
     }
 
@@ -3922,39 +5401,50 @@ public final class CompositionSession {
     /// in selection mode; digits, Space-in-selection and clicks are the explicit learning paths.
     private func commitShown(learnLocked: Bool, learnTail: Bool = true, blockBareASCII: Bool = false) -> String {
         let text = markedText
-        let blockedBySecureInput = bufferTaintedBySecureInput || isSecureInput()
-        let blockedByBareASCII = blockBareASCII && Self.isBareSingleTokenASCII(text)
-        let blockedByProtectedDigits = PureDigitVerbatimGuard.isProtected(tailKeys) || PureDigitVerbatimGuard.isProtected(text)
-        if isLearningEnabled(), !blockedBySecureInput, !blockedByBareASCII, !blockedByProtectedDigits {
-            if learnLocked {
-                for (i, piece) in fixed.enumerated() where piece.isLocked {
-                    let segKeys = String(decoding: buffer.utf8.dropFirst(piece.start).prefix(piece.end - piece.start), as: UTF8.self)
-                    guard Self.isShortAutoLearnableTail(keys: segKeys, text: piece.text),
-                          !PureDigitVerbatimGuard.isProtected(segKeys),
-                          !PureDigitVerbatimGuard.isProtected(piece.text),
-                          piece.text != Layout.bopomofoLiteral(forKeys: segKeys) else { continue }
-                    let piecePreceding = i == 0
-                        ? compositionPrecedingText
-                        : (compositionPrecedingText + Self.join(Array(fixed[..<i])).text)
-                    learn(segKeys, piece.text, precedingText: piecePreceding)
-                }
-            }
-            if learnTail, selectedIndex != 0, candidates.indices.contains(selectedIndex) {
-                let chosen = candidates[selectedIndex]
-                if chosen.source == .zhuyin {
-                    // Spec 052 Behavior 4: the literal Zhuyin candidate is never learned.
-                } else if Self.isShortAutoLearnableTail(keys: tailKeys, text: chosen.text) {
-                    // Item #179 Safeguard 1: short tails learn even when Key2Text produced them (`.generated`).
-                    learn(tailKeys, chosen.text, precedingText: tailPrecedingText)
-                } else if chosen.source != .generated, let top = candidates.first {
-                    // Long whole-sentence `.generated` strings never pollute `user.json`.
-                    learnChangedTailSegmentIfAligned(top: top, chosen: chosen, blockBareASCII: blockBareASCII)
-                }
+        if mayLearn(text: text, keys: tailKeys), !(blockBareASCII && Self.isBareSingleTokenASCII(text)) {
+            if learnLocked { learnChangedPieces(fixed) }
+            if learnTail, selectedIndex != 0, candidates.indices.contains(selectedIndex), let top = candidates.first {
+                self.learnTail(candidates[selectedIndex], top: top, after: fixed, blockBareASCII: blockBareASCII)
             }
         }
         previousLanguage = shownLanguage
         clear()
         return text
+    }
+
+    /// `text`: the whole sentence that goes; `keys`: those of its last part.
+    private func mayLearn(text: String, keys: String) -> Bool {
+        isLearningEnabled() && !bufferTaintedBySecureInput && !isSecureInput()
+            && !PureDigitVerbatimGuard.isProtected(keys) && !PureDigitVerbatimGuard.isProtected(text)
+    }
+
+    /// `pieces`: the start of the sentence.
+    private func learnChangedPieces(_ pieces: [Piece]) {
+        for (i, piece) in pieces.enumerated() where piece.isLocked {
+            let segKeys = String(decoding: buffer.utf8.dropFirst(piece.start).prefix(piece.end - piece.start), as: UTF8.self)
+            guard Self.isShortAutoLearnableTail(keys: segKeys, text: piece.text),
+                  !PureDigitVerbatimGuard.isProtected(segKeys),
+                  !PureDigitVerbatimGuard.isProtected(piece.text),
+                  piece.text != Layout.bopomofoLiteral(forKeys: segKeys) else { continue }
+            let piecePreceding = i == 0
+                ? compositionPrecedingText
+                : (compositionPrecedingText + Self.join(Array(pieces[..<i])).text)
+            learn(segKeys, piece.text, precedingText: piecePreceding)
+        }
+    }
+
+    /// `chosen`, not the first candidate, for all keys after the pieces `before`.
+    private func learnTail(_ chosen: Candidate, top: Candidate, after before: [Piece], blockBareASCII: Bool) {
+        let keys = String(decoding: buffer.utf8.dropFirst(before.last?.end ?? 0), as: UTF8.self)
+        if chosen.source == .zhuyin {
+            // Spec 052 Behavior 4: the literal Zhuyin candidate is never learned.
+        } else if Self.isShortAutoLearnableTail(keys: keys, text: chosen.text) {
+            // Item #179 Safeguard 1: short tails learn even when Key2Text produced them (`.generated`).
+            learn(keys, chosen.text, precedingText: before.isEmpty ? compositionPrecedingText : compositionPrecedingText + Self.join(before).text)
+        } else if chosen.source != .generated {
+            // Long whole-sentence `.generated` strings never pollute `user.json`.
+            learnChangedTailSegmentIfAligned(top: top, chosen: chosen, after: before, blockBareASCII: blockBareASCII)
+        }
     }
 
     // MARK: - M1-2: In-place segment retype
@@ -3969,6 +5459,401 @@ public final class CompositionSession {
     /// Deletes only the segment at `index` in place, preserving all preceding segments in `fixed`
     /// and all following segments in `retype.suffixPieces` so the user can type replacement keys
     /// directly inside the sentence without retyping the rest.
+    // MARK: - Spec 072: iOS caret replacement
+
+    private struct DraftRetypeWork {
+        let before: InlineUndoSnapshot
+        let grain: Int
+        let original: Piece?
+        let suffixCount: Int
+        var touches: [Key2TextSoftKey]
+        var acceptsFirstTone = false
+    }
+
+    private struct DraftRetypeVariant {
+        let text: String
+        let snapshot: InlineUndoSnapshot
+        let position: Int
+    }
+
+    private struct DraftRetypeReview {
+        var revision: Int
+        let variants: [DraftRetypeVariant]
+        var selected: Int
+    }
+
+    private struct DraftRetypeResume {
+        let slot: InlineUndoSnapshot
+        let state: RetypeState
+        let work: DraftRetypeWork
+    }
+
+    private var draftRetype: DraftRetypeWork?
+    private var draftRetypeReview: DraftRetypeReview?
+    private var draftRetypeResume: DraftRetypeResume?
+
+    public var isDraftRetyping: Bool { draftRetype != nil }
+    public var isReplacingDraftGrain: Bool { draftRetype?.original != nil }
+    public var draftRetypeCaretPosition: Int? {
+        guard isDraftRetyping else { return nil }
+        return InlineDraftToken.tokens(of: Self.join(fixed + visibleDraftRetypeSlot).text).count
+    }
+
+    /// The rail and the host display the same in-progress slot, including an unfinished syllable.
+    public var draftRetypeText: String? { isDraftRetyping ? Self.join(visibleDraftRetypeSlot).text : nil }
+
+    private var visibleDraftRetypeSlot: [Piece] {
+        guard let last = tail.last, selectedIndex == 0, !draftRetypeToneFinished, draftRetypeHasUnfinishedSyllable,
+              last.text.last?.isASCII == true else { return tail }
+        let keys = String(decoding: buffer.utf8.dropFirst(last.start).prefix(last.end - last.start), as: UTF8.self)
+        var shown = last
+        shown.text = Layout.bopomofoLiteral(forKeys: keys) ?? last.text
+        shown.language = .zh
+        return Array(tail.dropLast()) + [shown]
+    }
+
+    public var draftRetypeContextInput: (keys: String, touches: [Key2TextSoftKey])? {
+        guard let work = draftRetype, let retype, work.original != nil, work.suffixCount > 0,
+              InlineDraftToken.tokens(of: Self.join(tail).text).count == 1 else { return nil }
+        let keys = buffer + retype.suffixKeys
+        guard keys.utf8.count <= SegmentForcedDecodeRequest.maxKeys else { return nil }
+        return (keys, work.touches + (work.before.touches ?? []).suffix(retype.suffixKeys.utf8.count))
+    }
+
+    public var liveDraftRetypeChoices: [String] {
+        guard let shown = draftRetypeText, !shown.isEmpty else { return [] }
+        let decoded = candidates.filter { $0.source != .literal && $0.source != .partial }.map(displayText)
+        var seen = Set([shown])
+        return [shown] + decoded.filter { seen.insert($0).inserted }.prefix(8)
+    }
+
+    @discardableResult
+    public func chooseLiveDraftRetype(_ text: String) -> Int? {
+        guard isDraftRetyping, !isSecureInput() else { return nil }
+        if text != draftRetypeText {
+            guard liveDraftRetypeChoices.contains(text),
+                  let index = candidates.firstIndex(where: { displayText($0) == text }) else { return nil }
+            selectedIndex = index
+            syncTail()
+        }
+        return finishDraftRetype()
+    }
+
+    public var draftRetypeChoices: [String] {
+        guard draftRetypeReview?.revision == draftRevision else { return [] }
+        return draftRetypeReview?.variants.map(\.text) ?? []
+    }
+
+    public var draftRetypeChoiceIndex: Int? {
+        draftRetypeReview?.revision == draftRevision ? draftRetypeReview?.selected : nil
+    }
+
+    public var draftRetypeAcceptsFirstTone: Bool { draftRetype?.acceptsFirstTone == true }
+    public var draftRetypeHasUnfinishedSyllable: Bool {
+        isDraftRetyping && (draftRetypeAcceptsFirstTone || tailIsUnfinishedSyllable)
+    }
+
+    private func slotAcceptsFirstTone() -> Bool {
+        let keys = tailKeys
+        guard let last = keys.last, !" 6347".contains(last),
+              let top = decoder.decode(keys + " ", previousLanguage: tailLanguage, precedingText: tailPrecedingText).candidates.first
+        else { return false }
+        return top.language == .zh && top.edits.isEmpty && top.source != .literal
+    }
+
+    public var draftRetypeToneFinished: Bool {
+        guard isDraftRetyping, let last = tailKeys.last, " 6347".contains(last),
+              candidates.indices.contains(selectedIndex) else { return false }
+        let top = candidates[selectedIndex]
+        return top.source != .literal && top.source != .partial && tail.last?.language == .zh
+    }
+
+    /// Opens the native in-place slot on an exact grain span, or immediately before it for insertion.
+    /// An ambiguous split must never remove keys that belong to a neighbouring grain.
+    @discardableResult
+    public func beginDraftRetype(at index: Int, replacing: Bool, touches: [Key2TextSoftKey]? = nil) -> Bool {
+        guard index >= confirmedDraftPrefixCount, let draft = inlineDraft(), draft.grains.indices.contains(index),
+              let cached = inlineSplitCache, cached.revision == draftRevision,
+              wholeSentenceKeyFlags.count == buffer.utf8.count else { return false }
+        let grain = draft.grains[index]
+        guard !replacing || grain.isEditable else { return false }
+        let savedTouches = touches.flatMap { $0.count == buffer.utf8.count ? $0 : nil }
+            ?? buffer.map { Key2TextSoftKey.oneHot($0) }
+        var before = currentInlineUndo()
+        before.touches = savedTouches
+        var all = cached.fixed + cached.tail
+        var pieceIndex = grain.pieceIndex
+        let old = all[pieceIndex]
+        // Inserting before a piece uses its existing start, even if it owns several characters.
+        if old.text != grain.text && (replacing || grain.characterOffset != 0) {
+            let certain = keyRange(of: index, in: draft.grains).flatMap { $0.isCertain ? $0.0 : nil }
+                ?? spacebarAnchoredRange(at: index, in: draft.grains)
+            guard let certain else { return false }
+            var unused: DraftTouches?
+            guard let isolated = writeNearPick(grain.text, NearPick(range: certain, keys: nil, touches: nil),
+                                               over: grain, in: &all, touches: &unused),
+                  all[isolated.0].text == grain.text, Self.join(all).text == draft.text else { return false }
+            pieceIndex = isolated.0
+            var isolatedPiece = Piece(start: all[pieceIndex].start, end: all[pieceIndex].end,
+                                      text: grain.text, language: all[pieceIndex].language, isTail: false)
+            isolatedPiece.isPinned = old.isPinned
+            isolatedPiece.isUserLocked = grain.isChosen
+            isolatedPiece.ownsSpaceAfter = all[pieceIndex].ownsSpaceAfter
+            isolatedPiece.spaceBefore = all[pieceIndex].spaceBefore
+            all[pieceIndex] = isolatedPiece
+        }
+        let original = replacing ? all[pieceIndex] : nil
+        let start = all[pieceIndex].start
+        let end = original?.end ?? start
+        guard start >= 0, start <= end, end <= before.buffer.utf8.count else { return false }
+        if !replacing {
+            all.insert(Piece(start: start, end: start, text: "", language: .zh, isTail: false), at: pieceIndex)
+        }
+        fixed = all
+        tail = []
+        beginRetype(at: pieceIndex)
+        segmentLocks = before.locks
+        draftRetype = DraftRetypeWork(before: before, grain: index, original: original,
+                                     suffixCount: draft.grains.count - index - (replacing ? 1 : 0),
+                                     touches: Array(savedTouches[..<start]))
+        draftRetypeReview = nil
+        draftRetypeResume = nil
+        editedTouches = nil
+        // The suffix's touches are added back only when the slot is finished.
+        assert(retype?.suffixKeys.utf8.count == before.buffer.utf8.count - end)
+        draftRevision &+= 1
+        return true
+    }
+
+    /// Allows typing a longer replacement after the first completed Chinese syllable.
+    @discardableResult
+    public func resumeDraftRetype() -> Bool {
+        guard !isSecureInput(), draftRetypeChoiceIndex == 1, let resume = draftRetypeResume else { return false }
+        restoreInline(resume.slot)
+        retype = resume.state
+        draftRetype = resume.work
+        draftRetypeReview = nil
+        draftRetypeResume = nil
+        draftRevision &+= 1
+        return true
+    }
+
+    public func typeDraftRetype(_ key: Character, touch: Key2TextSoftKey? = nil) {
+        guard isDraftRetyping, !isSecureInput(), Key.isLayoutCharacter(key) || key == " " else { return }
+        appendToBuffer(key, wholeSentence: usesWholeSentence, secure: false)
+        draftRetype?.touches.append(touch ?? .oneHot(key))
+        refreshRetypeSlot()
+        draftRetype?.acceptsFirstTone = slotAcceptsFirstTone()
+        draftRevision &+= 1
+    }
+
+    /// Returns the restored caret boundary when Backspace emptied the slot.
+    @discardableResult
+    public func backspaceInDraftRetype() -> Int? {
+        guard isDraftRetyping, !isSecureInput(), !tailKeys.isEmpty else { return nil }
+        buffer.removeLast()
+        wholeSentenceKeyFlags.removeLast()
+        draftRetype?.touches.removeLast()
+        if tailKeys.isEmpty { return cancelDraftRetype() }
+        refreshRetypeSlot()
+        draftRetype?.acceptsFirstTone = slotAcceptsFirstTone()
+        draftRevision &+= 1
+        return nil
+    }
+
+    @discardableResult
+    public func cancelDraftRetype() -> Int? {
+        guard let work = draftRetype, !isSecureInput() else { return nil }
+        retype = nil
+        draftRetype = nil
+        restoreDraftRetypeSnapshot(work.before)
+        return work.grain + (work.original == nil ? 0 : 1)
+    }
+
+    /// Finish the native slot while preserving the exact displayed pieces and key spans outside it.
+    /// A contextual answer may revise unchosen grains on the right of a replacement only.
+    @discardableResult
+    public func finishDraftRetype(allowContinuation: Bool = false, useContext: Bool = false,
+                                  contextualAnswer: String? = nil) -> Int? {
+        guard let work = draftRetype, let state = retype, !isSecureInput() else { return nil }
+        guard !tailKeys.isEmpty else { return cancelDraftRetype() }
+        let resume = allowContinuation ? DraftRetypeResume(slot: currentInlineUndo(), state: state, work: work) : nil
+        let prefix = fixed
+        let local = visibleDraftRetypeSlot
+        let slotStart = tailStart
+        let slotEnd = buffer.utf8.count
+        let joinedKeys = buffer + state.suffixKeys
+        let oldKeys = Array(work.before.buffer.utf8)
+        let suffixStart = oldKeys.count - state.suffixKeys.utf8.count
+        let oldTouches = work.before.touches ?? []
+        let suffixTouches = Array(oldTouches.dropFirst(suffixStart))
+        let alternatives = candidates.filter { $0.source != .literal && $0.source != .partial }
+        let slotGrains = InlineDraftToken.tokens(of: Self.join(local).text).count
+
+        func shifted(_ pieces: [Piece], by offset: Int) -> [Piece] {
+            pieces.map { piece in
+                var piece = piece
+                piece.start += offset
+                piece.end += offset
+                return piece
+            }
+        }
+
+        let localFallback = useContext && work.original != nil && slotGrains == 1 && work.suffixCount > 0
+        let contextual = localFallback
+            ? contextualAnswer
+                ?? decoder.decode(tailKeys + state.suffixKeys, previousLanguage: tailLanguage,
+                                  precedingText: tailPrecedingText).candidates.first.map { Self.join(prefix).text + $0.text }
+            : nil
+        var replacement = local
+
+        retype = nil
+        draftRetype = nil
+        buffer = joinedKeys
+        let shiftedSuffix = shifted(state.suffixPieces, by: slotEnd)
+        let suffix = contextual == nil ? shiftedSuffix : shiftedSuffix.flatMap { piece in
+            guard piece.text.allSatisfy(SegmentCorrectionModel.isCJK) else { return [piece] }
+            return characterPieces(of: piece, keepsCertainKeyBoundaries: true) ?? [piece]
+        }
+        var right = suffix
+        let rightGrains = inlineGrains(from: suffix, keyBase: 0, pieceBase: 0)
+        if let contextual, let first = local.first, local.count == 1 {
+            let tokens = InlineDraftToken.tokens(of: contextual)
+            if tokens.count == work.grain + 1 + rightGrains.count {
+                let token = tokens[work.grain]
+                let keys = String(decoding: joinedKeys.utf8.dropFirst(slotStart).prefix(slotEnd - slotStart), as: UTF8.self)
+                if token.text != first.text, !token.isEnglish, let character = token.text.first,
+                   decoder.zhuyinReadings(of: character).contains(keys) {
+                    replacement = [Piece(start: slotStart, end: slotEnd, text: token.text, language: .zh, isTail: false)]
+                }
+                let proposed = zip(tokens.dropFirst(work.grain + 1), rightGrains).map { token, old in
+                    (old.isChosen || old.isPunctuation ? old.text : token.text) + old.separatorAfter
+                }.joined()
+                if let fresh = fitting(proposed, over: rightGrains, keyEnd: joinedKeys.utf8.count) {
+                    for (new, old) in zip(fresh, rightGrains).reversed() where new.text != old.text {
+                        let piece = right[old.pieceIndex]
+                        var chars = Array(piece.text)
+                        let range = old.characterOffset ..< old.characterOffset + old.text.count
+                        chars.replaceSubrange(range, with: new.text)
+                        var changed = Piece(start: piece.start, end: piece.end, text: String(chars),
+                                            original: piece.isLocked ? piece.original : nil,
+                                            language: piece.language, isTail: piece.isTail)
+                        changed.ownsSpaceAfter = piece.ownsSpaceAfter
+                        changed.isUserLocked = piece.isUserLocked
+                        changed.chosen = Self.offsets(piece.chosen, replacing: range, count: new.text.count)
+                        var pair = [old.pieceIndex == 0 ? first : right[old.pieceIndex - 1], changed]
+                        setSpaceBefore(1, in: &pair)
+                        right[old.pieceIndex] = pair[1]
+                    }
+                }
+            }
+        }
+
+        let slotFlags = wholeSentenceKeyFlags
+        func variant(_ slot: [Piece], suffix: [Piece], keepsOriginal: Bool) -> DraftRetypeVariant {
+            let count = InlineDraftToken.tokens(of: Self.join(slot).text).count
+            var keys = joinedKeys
+            var flags = slotFlags + state.suffixFlags
+            var touches = work.touches + suffixTouches
+            if keepsOriginal, let original = work.original {
+                let range = original.start..<original.end
+                var bytes = Array(keys.utf8)
+                bytes.insert(contentsOf: oldKeys[range], at: slotStart)
+                keys = String(decoding: bytes, as: UTF8.self)
+                flags.insert(contentsOf: work.before.wholeSentenceKeyFlags[range], at: slotStart)
+                touches.insert(contentsOf: oldTouches[range], at: slotStart)
+            }
+            var locks = work.before.locks
+            locks.showsOnlyLeadingPrefix = true
+            // A completed correction cannot leave a prefix undo pointing to different keys.
+            if usesConfirmedDraftRail { locks.keepPrefixStepsAfterCorrection() }
+            else { locks.stack = [] }
+            if work.grain < locks.leadingPrefixCount {
+                locks.leadingPrefixCount += count - (work.original == nil ? 0 : 1)
+            }
+            let ordered = (prefix + slot + suffix).map { piece in
+                var piece = piece
+                piece.isPinned = true
+                piece.segmentChoices = nil
+                return piece
+            }
+            let snapshot = InlineUndoSnapshot(revision: draftRevision, buffer: keys, wholeSentenceKeyFlags: flags,
+                                             fixed: ordered, tail: [], candidates: [], selectedIndex: 0,
+                                             lastGenerated: nil, locks: locks, alternatives: nil,
+                                             awaitsPin: false, touches: touches)
+            return DraftRetypeVariant(text: Self.join(slot).text, snapshot: snapshot, position: work.grain + count)
+        }
+
+        func chosen(_ pieces: [Piece]) -> [Piece] {
+            pieces.map { piece in
+                // A composition edit pins text for later model passes. It adds no learning path.
+                var pick = Piece(start: piece.start, end: piece.end, text: piece.text,
+                                 language: piece.language, isTail: false, isPunctuation: piece.isPunctuation)
+                pick.ownsSpaceAfter = piece.ownsSpaceAfter
+                pick.spaceBefore = piece.spaceBefore
+                pick.chosen = Set(0..<piece.text.count)
+                return pick
+            }
+        }
+
+        replacement = chosen(replacement)
+        let written = variant(replacement, suffix: right, keepsOriginal: false)
+        var variants: [DraftRetypeVariant] = []
+        if let original = work.original {
+            variants.append(DraftRetypeVariant(text: original.text, snapshot: work.before, position: work.grain + 1))
+        }
+        let current = variants.count
+        variants.append(written)
+        if var original = work.original {
+            let length = original.end - original.start
+            original.chosen.formUnion(0..<original.text.count)
+            variants.append(variant([original] + shifted(replacement, by: length),
+                                    suffix: shifted(suffix, by: length), keepsOriginal: true))
+        }
+        var seen = Set(variants.map(\.text))
+        if work.original != nil {
+            for candidate in alternatives where variants.count < 12 {
+                let text = displayText(candidate)
+                let tokens = InlineDraftToken.tokens(of: text)
+                guard tokens.map(\.isEnglish) == InlineDraftToken.tokens(of: written.text).map(\.isEnglish),
+                      seen.insert(text).inserted else { continue }
+                let alt = Piece(start: slotStart, end: slotEnd, text: text, language: candidate.language, isTail: false)
+                variants.append(variant(chosen([alt]), suffix: suffix, keepsOriginal: false))
+            }
+        }
+        restoreDraftRetypeSnapshot(written.snapshot)
+        draftRetypeResume = resume
+        if work.original != nil {
+            draftRetypeReview = DraftRetypeReview(revision: draftRevision, variants: variants, selected: current)
+        }
+        return written.position
+    }
+
+    @discardableResult
+    public func selectDraftRetypeChoice(_ index: Int) -> Int? {
+        guard var review = draftRetypeReview, review.revision == draftRevision,
+              review.variants.indices.contains(index), index != review.selected, !isSecureInput() else { return nil }
+        let choice = review.variants[index]
+        restoreDraftRetypeSnapshot(choice.snapshot)
+        review.selected = index
+        review.revision = draftRevision
+        draftRetypeReview = review
+        draftRetypeResume = nil
+        return choice.position
+    }
+
+    public func closeDraftRetypeReview() {
+        draftRetypeReview = nil
+        draftRetypeResume = nil
+    }
+
+    private func restoreDraftRetypeSnapshot(_ snapshot: InlineUndoSnapshot) {
+        restoreInline(snapshot)
+        draftRevision &+= 1
+        inlineSplitCache = nil
+        editedTouches = snapshot.touches.map { (draftRevision, DraftTouches(keys: snapshot.buffer, softKeys: $0)) }
+    }
+
     private func beginRetype(at index: Int) {
         let all = pieces
         guard all.indices.contains(index) else { return }
@@ -4018,7 +5903,10 @@ public final class CompositionSession {
             np.multiBeamAlternatives = p.multiBeamAlternatives
             np.minBeamDiffRank = p.minBeamDiffRank
             np.isPinned = p.isPinned
+            np.pinnedByPick = p.pinnedByPick
             np.isUserLocked = p.isUserLocked
+            np.ownsSpaceAfter = p.ownsSpaceAfter
+            np.spaceBefore = p.spaceBefore
             np.chosen = p.chosen
             return np
         }
@@ -4174,7 +6062,7 @@ public final class CompositionSession {
         // Feature 1B (以詞定字): when retyping a single-syllable Chinese segment (e.g. `g4` for 是)
         // with a multi-character word (e.g. `hk4g4` -> 測試, `dl3g4` -> 考試), extract homophone
         // character(s) matching `originalTargetKeys` and surface them right after `#1`.
-        if let state = retype, state.undo.originalTargetLanguage == .zh {
+        if draftRetype == nil, let state = retype, state.undo.originalTargetLanguage == .zh {
             let origKeys = Self.normalizedZhuyinKeys(state.undo.originalTargetKeys)
             if keys != state.undo.originalTargetKeys, keys != origKeys, decoder.isSingleZhuyinSyllable(origKeys) {
                 var pinpoints: [Candidate] = []
@@ -4260,6 +6148,7 @@ public final class CompositionSession {
         // retype and restores the original text; it never deletes the focused range.
         guard !tailKeys.isEmpty else { return cancelRetype() }
         retype = nil
+        pickAwaitsPin = true
 
         var slotPieces = tail
         let slotKeys = tailKeys
@@ -4326,12 +6215,16 @@ public final class CompositionSession {
             np.multiBeamAlternatives = p.multiBeamAlternatives
             np.minBeamDiffRank = p.minBeamDiffRank
             np.isPinned = p.isPinned
+            np.pinnedByPick = p.pinnedByPick
             np.isUserLocked = p.isUserLocked
+            np.ownsSpaceAfter = p.ownsSpaceAfter
+            np.spaceBefore = p.spaceBefore
             np.chosen = p.chosen
             return np
         }
 
-        let all = prefixPieces + slotPieces + restoredSuffix
+        var all = prefixPieces + slotPieces + restoredSuffix
+        if !slotPieces.isEmpty { setSpaceBefore(prefixPieces.count, in: &all) }
         let fixedCount = all.lastIndex(where: \.isFixedBoundary).map { $0 + 1 } ?? 0
         fixed = Array(all[..<fixedCount])
         let rest = Array(all[fixedCount...])
@@ -4442,7 +6335,7 @@ public final class CompositionSession {
     private func alignUnitsForPersonalMemory(primary: String, keys: String) -> [AlignedUnit]? {
         let keyBytes = Array(keys.utf8)
         // Fast path: pure Chinese sentence whose syllable count matches character count.
-        if let syllables = Self.splitByZhuyinSyllables(text: primary, keys: keys, baseOffset: 0) {
+        if let syllables = splitByZhuyinSyllables(text: primary, keys: keys, baseOffset: 0) {
             return syllables.map { p in
                 let k = String(decoding: keyBytes[p.start..<p.end], as: UTF8.self)
                 return AlignedUnit(keys: k, text: p.text, language: .zh, leadingSpace: false, isPunctuation: false)
@@ -4486,7 +6379,7 @@ public final class CompositionSession {
                 }
             }
             if piece.language == .zh, slice.count > 1,
-               let subSyllables = Self.splitByZhuyinSyllables(text: slice, keys: pieceKeys, baseOffset: 0) {
+               let subSyllables = splitByZhuyinSyllables(text: slice, keys: pieceKeys, baseOffset: 0) {
                 let subKeyBytes = Array(pieceKeys.utf8)
                 for (offset, sp) in subSyllables.enumerated() {
                     let sk = String(decoding: subKeyBytes[sp.start..<sp.end], as: UTF8.self)
@@ -4516,7 +6409,10 @@ public final class CompositionSession {
     private func learn(_ input: String, _ chosen: String, precedingText: String) {
         onLearn?(input, chosen)
         do {
-            if case .recorded = try decoder.learn(input: input, chosen: chosen, precedingText: precedingText) {
+            // Spec 084 Behavior 9: "never learn" for 用line also holds for 用 line.
+            let form = Key2TextOutputFilter.withoutMixedSpaces
+            let isSameWord: ((String) -> Bool)? = spacesMixedText ? { form($0) == form(chosen) } : nil
+            if case .recorded = try decoder.learn(input: input, chosen: chosen, precedingText: precedingText, isSameWord: isSameWord) {
                 onPersonalMemoryUpdated()
             }
         } catch {

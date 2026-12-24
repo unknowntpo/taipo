@@ -80,8 +80,9 @@ final class SettingsWalkTests: XCTestCase {
         try visit("settings-setup", "啟用鍵盤", shot: "setup") {
             if self.opensLinks { try self.leave("openSystemSettingsButton", to: "com.apple.Preferences") }
         }
-        try visit("settings-look", "外觀與震動", shot: "look") {
+        try visit("settings-look", "外觀與手感", shot: "look") {
             try self.visit("keycapLegendModePicker", "鍵帽顯示", shot: "look-keycaps")
+            try self.visit("keyHapticPresetPicker", "按鍵震感", shot: "look-key-haptics")
         }
         try visit("settings-slip", "手滑修正", shot: "slip") {
             try self.visit("spatialCalibrationVariantPicker", "校準方式", shot: "slip-calibration")
@@ -185,7 +186,7 @@ final class SettingsWalkTests: XCTestCase {
             return try XCTUnwrap(number.flatMap(Double.init), label)
         }
         func round() throws {
-            for (id, title) in [("settings-tryOut", "試打"), ("settings-look", "外觀與震動"), ("settings-slip", "手滑修正"),
+            for (id, title) in [("settings-tryOut", "試打"), ("settings-look", "外觀與手感"), ("settings-slip", "手滑修正"),
                                 ("settings-voice", "語音輸入"), ("settings-trial", "試用功能")] {
                 try visit(id, title, shot: nil)
             }
@@ -211,7 +212,7 @@ final class SettingsWalkTests: XCTestCase {
         try tap("settings-look")
         XCTAssertTrue(element("homingHapticsToggle").waitForExistence(timeout: 5))
         openLink("walk-model-1")
-        expectDownloadPage("from 「外觀與震動」")
+        expectDownloadPage("from 「外觀與手感」")
         shots("no-model-voice")
         app.navigationBars["語音輸入"].buttons.firstMatch.tap()
         XCTAssertTrue(element("openVoicePageButton").waitForExistence(timeout: 10), "home: no way to the download")

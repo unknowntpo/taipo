@@ -11,6 +11,12 @@ final class TouchProfilingSessionModel: ObservableObject {
     @Published private(set) var analysis = TouchProfilingAnalysis(events: [])
     @Published private(set) var stats: TouchProfilingStats = .empty
     @Published private(set) var errorMessage: String?
+    /// Files of a crash or an older version, without a result to clear them with.
+    @Published private(set) var hasLeftoverFiles = false
+    /// Why 「清除結果」 did not clear; the result is still on screen.
+    @Published private(set) var clearError: String?
+    /// The running share, until the system reports its end. Its file must stay that long.
+    @Published private(set) var share: Share?
     @Published var gripMode: TouchProfilingGripMode = .twoThumb
     /// Spec 057 Behavior 14: unset until the user picks, so nobody is labelled `blind` by default.
     @Published var typingHabit: TouchProfilingTypingHabit? = nil
@@ -30,6 +36,7 @@ final class TouchProfilingSessionModel: ObservableObject {
     private let settings: IOSKey2TextSettings
 
     private let bridge: TouchProfilingAppGroupBridge?
+    private let reportFiles: TouchProfilingReportFiles
     private let now: () -> Date
     private let makeMetadata: @MainActor (IOSKey2TextModelVariant, Date) -> TouchProfilingSessionMetadata
     private(set) var lock: TouchProfilingRecordingLock?
@@ -41,6 +48,7 @@ final class TouchProfilingSessionModel: ObservableObject {
 
     init(
         bridge: TouchProfilingAppGroupBridge? = .appGroup(),
+        reportFiles: TouchProfilingReportFiles = TouchProfilingReportFiles(),
         settings: IOSKey2TextSettings = IOSKey2TextSettings(),
         now: @escaping () -> Date = Date.init,
         makeMetadata: @escaping @MainActor (IOSKey2TextModelVariant, Date) -> TouchProfilingSessionMetadata = {
@@ -48,6 +56,7 @@ final class TouchProfilingSessionModel: ObservableObject {
         }
     ) {
         self.bridge = bridge
+        self.reportFiles = reportFiles
         self.now = now
         self.makeMetadata = makeMetadata
         self.settings = settings
@@ -97,6 +106,13 @@ final class TouchProfilingSessionModel: ObservableObject {
     /// Recording with no tap yet: the keyboard is not Taipo, or Full Access is off.
     var showsKeyboardGuidance: Bool { isRecording && liveTapCount == 0 }
     var hasResult: Bool { !isRecording && stats.tapCount > 0 }
+    var canClear: Bool { hasResult || (!isRecording && hasLeftoverFiles) }
+
+    /// What the dialog of 「清除結果」 says it deletes.
+    var clearMessage: String {
+        guard hasLeftoverFiles else { return "這次的落點和打的字會刪除，無法復原" }
+        return hasResult ? "這次的落點和打的字，還有之前留下的觸控測試檔案都會刪除，無法復原" : "之前留下的觸控測試檔案會刪除，無法復原"
+    }
 
     // MARK: Recording
 
@@ -116,6 +132,7 @@ final class TouchProfilingSessionModel: ObservableObject {
         metadata = makeMetadata(activeModelVariant, date)
         layoutAlignment = settings.zhuyinLayoutAlignment
         errorMessage = nil
+        clearError = nil
         analysis = TouchProfilingAnalysis(events: [])
         stats = .empty
         liveTapCount = 0
@@ -136,6 +153,7 @@ final class TouchProfilingSessionModel: ObservableObject {
         stats = analysis.stats()
         liveTapCount = analysis.tapCount
         self.lock = nil
+        findLeftoverFiles()
     }
 
     func toggleRecording() {
@@ -163,19 +181,75 @@ final class TouchProfilingSessionModel: ObservableObject {
         if !isActive { stopRecording() }
     }
 
-    /// Sheet closed: stop and remove every App Group file.
+    // MARK: Files (Spec 055 Behavior 12)
+
+    /// Page opened, or a recording stopped. Only looks: 「清除結果」 deletes.
+    func findLeftoverFiles() {
+        hasLeftoverFiles = !isRecording && (bridge?.hasFiles == true || reportFiles.hasFiles)
+    }
+
+    /// Page closed: stop and delete the files of this version. The file of a running share goes in
+    /// `shareFinished(_:)`. Files of an older version wait for 「清除結果」.
     func teardown() {
         stopRecording()
         stopTimers()
-        bridge?.clearLock()
-        bridge?.deleteEvents()
+        try? bridge?.deleteAllFiles()
+        if share == nil { try? reportFiles.deleteShared() }
     }
 
+    /// Deletes every file first. The result leaves the screen only when they are all gone.
     func clearResult() {
+        guard !isRecording else { return }
+        guard share == nil else {
+            clearError = "報告還在分享，分享完再清除"
+            return
+        }
+        defer { findLeftoverFiles() }
+        do {
+            try deleteFiles()
+        } catch {
+            clearError = "檔案還沒刪完，再按一次「清除結果」"
+            return
+        }
+        clearError = nil
         analysis = TouchProfilingAnalysis(events: [])
         stats = .empty
         liveTapCount = 0
         testText = ""
+        userNote = ""
+    }
+
+    /// Tries every place, also after one failed, then throws the first failure.
+    private func deleteFiles() throws {
+        var failure: Error?
+        func attempt(_ delete: () throws -> Void) {
+            do { try delete() } catch { failure = failure ?? error }
+        }
+        attempt { try bridge?.deleteAllFiles() }
+        attempt { try reportFiles.deleteShared() }
+        attempt { try reportFiles.deleteOldVersionFiles() }
+        if let failure { throw failure }
+    }
+
+    // MARK: Share
+
+    struct Share: Identifiable {
+        let id = UUID()
+        let fileURL: URL
+        let report: TouchProfilingReport
+    }
+
+    /// Writes the JSON file for the system share sheet.
+    func startSharing(_ export: Export) throws {
+        guard share == nil else { return }
+        share = Share(fileURL: try reportFiles.writeShared(export.jsonData, fileName: export.fileName), report: export.report)
+    }
+
+    /// The system is done with the file of share `id`.
+    func shareFinished(_ id: UUID) {
+        guard share?.id == id else { return }
+        share = nil
+        try? reportFiles.deleteShared()
     }
 
     // MARK: Export
@@ -184,11 +258,10 @@ final class TouchProfilingSessionModel: ObservableObject {
         let session: TouchProfilingSession
         let report: TouchProfilingReport
         let fileName: String
-        let fileURL: URL
         let jsonData: Data
     }
 
-    /// Builds the JSON session, the fixed-template report, and its temporary file.
+    /// Builds the JSON session and the fixed-template report in memory.
     func makeExport() throws -> Export {
         let meta = metadata ?? makeMetadata(activeModelVariant, now())
         let session = analysis.buildSession(
@@ -200,15 +273,12 @@ final class TouchProfilingSessionModel: ObservableObject {
             intendedText: intendedText,
             userNote: userNote
         )
-        let fileName = TouchProfilingFileExporter.fileName(for: session)
+        let fileName = TouchProfilingReportFiles.fileName(for: session)
         let data = try session.encodedJSONData(prettyPrinted: true)
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(fileName)
-        try data.write(to: url, options: .atomic)
         return Export(
             session: session,
             report: TouchProfilingReport(session: session, stats: stats, attachmentFileName: fileName),
             fileName: fileName,
-            fileURL: url,
             jsonData: data
         )
     }

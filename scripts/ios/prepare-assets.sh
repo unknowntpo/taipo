@@ -12,6 +12,7 @@
 #                          (--key2text-dir is accepted as an alias.)
 #   --shipping-only        skip the UI-test-only SenseVoice model (shipping Taipo.app downloads
 #                          Apache-2.0 Qwen3-ASR 0.6B int8 on demand and never bundles Vendor/model).
+#   For a local L2C experiment, use scripts/ios/prepare-l2c-assets.sh DIR.
 set -euo pipefail
 
 XCF_ZIP="sherpa-onnx-v2.0.3-ios-shared-onnxruntime-static.xcframework.zip"

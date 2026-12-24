@@ -121,11 +121,21 @@ impl Driver {
     }
 
     fn dict_entries(&self) -> Vec<Value> {
-        let dict = self.data.join("taipo/user.json");
-        std::fs::read_to_string(&dict)
+        std::fs::read_to_string(self.data.join("taipo/user.json"))
             .ok()
             .and_then(|t| serde_json::from_str::<Value>(&t).unwrap()["entries"].as_array().cloned())
             .unwrap_or_default()
+    }
+
+    /// Every personal-dictionary entry as `[keys, text]`, sorted.
+    fn user_dict_rows(&self) -> Value {
+        let mut rows: Vec<[String; 2]> = self
+            .dict_entries()
+            .iter()
+            .map(|e| [e["keys"].as_str().unwrap().to_string(), e["text"].as_str().unwrap().to_string()])
+            .collect();
+        rows.sort();
+        json!(rows)
     }
 
     /// Language-neutral observable state (same field names as the Swift runner's `observe`).
@@ -172,6 +182,12 @@ fn check(exp: &Value, d: &Driver) -> Vec<String> {
             "preedit" | "committed" | "candidate_window_visible" | "focus_text" | "user_dict_entries" | "handled" => {
                 if &st[k] != v {
                     fails.push(format!("{k}: expected {v}, got {}", st[k]));
+                }
+            }
+            "user_dict_rows" => {
+                let rows = d.user_dict_rows();
+                if &rows != v {
+                    fails.push(format!("user_dict_rows: expected {v}, got {rows}"));
                 }
             }
             "candidates_contain" => {
@@ -290,7 +306,17 @@ fn golden_contracts() {
     ids.dedup();
     assert_eq!(ids.len(), all.len(), "duplicate case id");
     assert!(all.len() >= 35, "only {} golden cases", all.len());
-    let fails: Vec<String> = all.iter().flat_map(|c| run_case(c, &base, |_, _| {})).collect();
+    let mut fails: Vec<String> = all.iter().flat_map(|c| run_case(c, &base, |_, _| {})).collect();
+    // The recorded Rust output of the Spec 036 Behavior 17 differences is what the core does.
+    let pending = load(&contracts().join("pending_divergences.json"));
+    let recorded: Vec<&Value> =
+        pending["divergences"].as_array().unwrap().iter().filter(|p| p["mock_model"] == "keep-after-pick").collect();
+    let recorded_ids: Vec<&str> = recorded.iter().map(|p| p["id"].as_str().unwrap()).collect();
+    assert_eq!(recorded_ids, ["PD-33", "PD-34", "PD-35", "PD-36"]);
+    for pd in recorded {
+        let case = json!({"id": pd["id"], "mock_model": pd["mock_model"], "steps": pd["steps"], "expect": pd["rust_0.2.1"]});
+        fails.extend(run_case(&case, &base, |_, _| {}));
+    }
     let _ = std::fs::remove_dir_all(&base);
     assert!(fails.is_empty(), "{} failures:\n{}", fails.len(), fails.join("\n"));
 }

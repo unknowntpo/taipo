@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 import Testing
 @testable import TaipoCore
@@ -29,21 +30,550 @@ private func key(_ code: Int, at ts: Double, composing: Bool = true) -> TypingTr
 private let ruleRows = [TypingTraceRecord.Row(text: "企鵝", source: "lexicon"), TypingTraceRecord.Row(text: "起額", source: "lexicon")]
 private let modelRows = [TypingTraceRecord.Row(text: "模型文字", source: "generated")] + ruleRows
 
+#if os(macOS)
+@MainActor
+private final class TraceRefreshHarness {
+    let permission: TypingTracePermission
+    let directory: URL
+    var recorder: TypingTraceRecorder?
+
+    init(permission: TypingTracePermission, directory: URL) {
+        self.permission = permission
+        self.directory = directory
+    }
+
+    func refresh() {
+        recorder = permission.refreshRecorder(recorder) { enabled in
+            TypingTraceRecorder(directory: directory, isSecureInput: { false }, isEnabled: enabled,
+                                onRetired: { [weak self] in self?.refresh() })
+        }
+    }
+}
+#endif
+
 @Suite struct TypingTraceTests {
     @Test("KP1: the typing trace switch defaults to off and round-trips through a preferences domain")
     func switchRoundTrip() throws {
         let (defaults, suite) = try TestDefaults.make()
         defer { TestDefaults.remove(suite) }
-        #expect(TypingTraceSettings.isEnabled(in: defaults) == false)
-        TypingTraceSettings.setEnabled(true, in: defaults)
-        #expect(TypingTraceSettings.isEnabled(in: defaults) == true)
+        let notification = Notification.Name("taipo.KP1.\(UUID().uuidString)")
+        DeveloperModeSettings.setEnabled(true, in: defaults)
+        #expect(TypingTraceSettings.isEnabled(in: defaults, developerDefaults: defaults) == false)
+        TypingTraceSettings.setEnabled(true, in: defaults, developerDefaults: defaults, notification: notification)
+        #expect(TypingTraceSettings.isEnabled(in: defaults, developerDefaults: defaults) == true)
         #expect(defaults.object(forKey: "typingTraceEnabled") as? Bool == true)
-        TypingTraceSettings.setEnabled(false, in: defaults)
-        #expect(TypingTraceSettings.isEnabled(in: defaults) == false)
+        TypingTraceSettings.setEnabled(false, in: defaults, developerDefaults: defaults, notification: notification)
+        #expect(TypingTraceSettings.isEnabled(in: defaults, developerDefaults: defaults) == false)
         defaults.set("yes", forKey: TypingTraceSettings.enabledKey)
-        #expect(TypingTraceSettings.isEnabled(in: defaults) == false)
+        #expect(TypingTraceSettings.isEnabled(in: defaults, developerDefaults: defaults) == false)
         #expect(TypingTraceSettings.defaultDirectory(home: URL(fileURLWithPath: "/tmp/home")).path
             == "/tmp/home/Library/Application Support/Taipo/traces")
+    }
+
+    @Test("KP27: both switches accept only CFBoolean true, and Settings writes CFBoolean values")
+    func strictSwitchTypes() throws {
+        let (trace, traceSuite) = try TestDefaults.make()
+        let (developer, developerSuite) = try TestDefaults.make()
+        defer {
+            TestDefaults.remove(traceSuite)
+            TestDefaults.remove(developerSuite)
+        }
+        let notification = Notification.Name("taipo.KP27.\(UUID().uuidString)")
+        func seed(_ value: Any?, key: String, in defaults: UserDefaults) {
+            // Replacing a true with a numerically equal 1 can be a no-op in UserDefaults.
+            defaults.removeObject(forKey: key)
+            defaults.set(value, forKey: key)
+            let actual = defaults.object(forKey: key).map { CFGetTypeID($0 as AnyObject) }
+            #expect(actual == value.map { CFGetTypeID($0 as AnyObject) })
+        }
+        let cases: [(Any?, Bool)] = [(true, true), (false, false), (1, false), (1.0, false), ("1", false), (nil, false)]
+        for (value, expected) in cases {
+            seed(true, key: TypingTraceSettings.enabledKey, in: trace)
+            seed(value, key: DeveloperModeSettings.enabledKey, in: developer)
+            #expect(DeveloperModeSettings.isEnabled(in: developer) == expected)
+            #expect(TypingTraceSettings.isEnabled(in: trace, developerDefaults: developer) == expected)
+
+            seed(true, key: DeveloperModeSettings.enabledKey, in: developer)
+            seed(value, key: TypingTraceSettings.enabledKey, in: trace)
+            #expect(TypingTraceSettings.isEnabled(in: trace, developerDefaults: developer) == expected)
+        }
+        for value in [false, true] {
+            seed(value ? 1 : 0, key: DeveloperModeSettings.enabledKey, in: developer)
+            _ = TypingTraceSettings.setDeveloperMode(value, in: trace, developerDefaults: developer,
+                                                    notification: notification, postNotification: false)
+            let developerValue = try #require(developer.object(forKey: DeveloperModeSettings.enabledKey) as? NSNumber)
+            #expect(CFGetTypeID(developerValue) == CFBooleanGetTypeID())
+            #expect(developerValue.boolValue == value)
+        }
+        for value in [false, true] {
+            seed(value ? 1 : 0, key: TypingTraceSettings.enabledKey, in: trace)
+            TypingTraceSettings.setEnabled(value, in: trace, developerDefaults: developer,
+                                           notification: notification, postNotification: false)
+            let traceValue = try #require(trace.object(forKey: TypingTraceSettings.enabledKey) as? NSNumber)
+            #expect(CFGetTypeID(traceValue) == CFBooleanGetTypeID())
+            #expect(traceValue.boolValue == value)
+        }
+    }
+
+    #if os(macOS)
+    @Test("KP31: an observed Developer Mode shutdown clears the old opt-in unless a new grant arrives",
+          arguments: [false, true])
+    @MainActor
+    func observedShutdownCannotRestoreOldOptIn(newGrant: Bool) async throws {
+        let (trace, traceSuite) = try TestDefaults.make()
+        let (developer, developerSuite) = try TestDefaults.make()
+        let dir = tempDirectory()
+        defer {
+            TestDefaults.remove(traceSuite)
+            TestDefaults.remove(developerSuite)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        let name = Notification.Name("taipo.KP31.\(UUID())")
+        func makePermission() throws -> TypingTracePermission {
+            TypingTracePermission(in: try #require(UserDefaults(suiteName: traceSuite)),
+                                  developerDefaults: try #require(UserDefaults(suiteName: developerSuite)),
+                                  notification: name)
+        }
+        trace.set(true, forKey: TypingTraceSettings.enabledKey)
+        developer.set(true, forKey: DeveloperModeSettings.enabledKey)
+        _ = trace.synchronize()
+        _ = developer.synchronize()
+        let harness = TraceRefreshHarness(permission: try makePermission(), directory: dir)
+        harness.refresh()
+        let original = try #require(harness.recorder)
+        func writeLegacyDeveloperMode(_ enabled: Bool) throws {
+            let writer = Process()
+            writer.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
+            writer.arguments = ["write", developerSuite, DeveloperModeSettings.enabledKey, "-bool", enabled ? "true" : "false"]
+            try writer.run()
+            writer.waitUntilExit()
+            try #require(writer.terminationStatus == 0)
+            _ = developer.synchronize()
+            try #require(DeveloperModeSettings.isEnabled(in: developer) == enabled)
+        }
+
+        try writeLegacyDeveloperMode(false)
+        #expect(!original.record(.key(code: 1, mods: 0, composing: false)))
+        // Keep the main queue occupied until the legacy reopen or the explicit Settings opt-in.
+        try writeLegacyDeveloperMode(true)
+        if newGrant {
+            TypingTraceSettings.setEnabled(true, in: trace, developerDefaults: developer,
+                                           notification: name, postNotification: false)
+        }
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async { done.resume() }
+        }
+
+        // A restarted IME must decide from persisted settings, without the old recorder.
+        harness.recorder?.close()
+        let restarted = TraceRefreshHarness(permission: try makePermission(), directory: dir)
+        restarted.refresh()
+        #expect((restarted.recorder != nil) == newGrant)
+        #expect((restarted.recorder?.record(.key(code: 2, mods: 0, composing: false)) ?? false) == newGrant)
+        restarted.recorder?.close()
+        #expect(TypingTraceReader.records(in: dir).compactMap(\.code) == (newGrant ? [2] : []))
+    }
+
+    @Test("KP26: an independent process can revoke via notifyd without writing preferences or posting a notification")
+    func notifyStateAloneRevokesRecorder() throws {
+        let (defaults, suite) = try TestDefaults.make()
+        let dir = tempDirectory()
+        defer {
+            TestDefaults.remove(suite)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        let name = Notification.Name("taipo.KP26.\(UUID())")
+        defaults.set(true, forKey: TypingTraceSettings.enabledKey)
+        defaults.set(true, forKey: DeveloperModeSettings.enabledKey)
+        let permission = TypingTracePermission(in: defaults, developerDefaults: defaults, notification: name)
+        let recorder = try #require(permission.refreshRecorder(nil) { enabled in
+            TypingTraceRecorder(directory: dir, isSecureInput: { false }, isEnabled: enabled)
+        })
+        #expect(recorder.record(.key(code: 1, mods: 0, composing: false)))
+        let writer = Process()
+        writer.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        writer.arguments = ["python3", "-I", "-c", """
+            import ctypes
+            import sys
+            lib = ctypes.CDLL(None)
+            token = ctypes.c_int()
+            assert lib.notify_register_check(sys.argv[1].encode(), ctypes.byref(token)) == 0
+            assert lib.notify_set_state(token, ctypes.c_uint64(2)) == 0
+            assert lib.notify_cancel(token) == 0
+            """, TypingTracePermission.stateName(for: name)]
+        try writer.run()
+        writer.waitUntilExit()
+        try #require(writer.terminationStatus == 0)
+        #expect(TypingTraceSettings.isEnabled(in: defaults, developerDefaults: defaults))
+        #expect(!recorder.record(.key(code: 2, mods: 0, composing: true)))
+        recorder.close()
+        #expect(TypingTraceReader.records(in: dir).compactMap(\.code) == [1])
+    }
+
+    @Test("KP26: preference-only writes revoke the recorder before a refresh", arguments: [false, true])
+    func recorderRevocationAcrossProcesses(opensFile: Bool) async throws {
+        let (trace, traceSuite) = try TestDefaults.make()
+        let (developer, developerSuite) = try TestDefaults.make()
+        let dir = tempDirectory()
+        defer {
+            TestDefaults.remove(traceSuite)
+            TestDefaults.remove(developerSuite)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        let notification = Notification.Name("taipo.KP26.\(UUID().uuidString)")
+        let readTrace = try #require(UserDefaults(suiteName: traceSuite))
+        let readDeveloper = try #require(UserDefaults(suiteName: developerSuite))
+        let permission = TypingTracePermission(in: readTrace, developerDefaults: readDeveloper, notification: notification)
+        trace.set(true, forKey: TypingTraceSettings.enabledKey)
+        developer.set(true, forKey: DeveloperModeSettings.enabledKey)
+        _ = trace.synchronize()
+        _ = developer.synchronize()
+        func makeRecorder(_ enabled: @escaping @Sendable () -> Bool) -> TypingTraceRecorder {
+            TypingTraceRecorder(directory: dir, isSecureInput: { false }, isEnabled: enabled)
+        }
+        let original = try #require(permission.refreshRecorder(nil, makeRecorder: makeRecorder))
+        #expect(!original.bufferIsClean())
+        if opensFile {
+            #expect(original.record(.key(code: 1, mods: 0, composing: false)))
+            original.flush()
+            #expect(TypingTraceReader.records(in: dir).compactMap(\.code) == [1])
+            #expect(original.record(.key(code: 2, mods: 0, composing: true)))
+        }
+
+        // The child writes only a preference. It neither posts a notification nor changes notifyd.
+        let suite = opensFile ? developerSuite : traceSuite
+        let key = opensFile ? DeveloperModeSettings.enabledKey : TypingTraceSettings.enabledKey
+        func writePreference(_ enabled: Bool) async throws {
+            let writer = Process()
+            writer.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
+            writer.arguments = ["write", suite, key, "-bool", enabled ? "true" : "false"]
+            try writer.run()
+            writer.waitUntilExit()
+            try #require(writer.terminationStatus == 0)
+            let deadline = ContinuousClock.now + .seconds(2)
+            while TypingTraceSettings.isEnabled(in: readTrace, developerDefaults: readDeveloper) != enabled,
+                  ContinuousClock.now < deadline {
+                await Task.yield()
+            }
+            try #require(TypingTraceSettings.isEnabled(in: readTrace, developerDefaults: readDeveloper) == enabled)
+        }
+
+        try await writePreference(false)
+        #expect(!original.record(.key(code: 3, mods: 0, composing: false)))
+        original.flush()
+        if opensFile {
+            #expect(TypingTraceReader.records(in: dir).compactMap(\.code) == [1, 2])
+        } else {
+            #expect(!FileManager.default.fileExists(atPath: dir.path))
+        }
+        try await writePreference(true)
+        #expect(!original.record(.key(code: 4, mods: 0, composing: false)))
+
+        // A delayed refresh while Developer Mode is off clears the old opt-in.
+        developer.set(false, forKey: DeveloperModeSettings.enabledKey)
+        _ = developer.synchronize()
+        #expect(permission.refreshRecorder(original, makeRecorder: makeRecorder) == nil)
+        #expect(!trace.bool(forKey: TypingTraceSettings.enabledKey))
+        developer.set(true, forKey: DeveloperModeSettings.enabledKey)
+        _ = developer.synchronize()
+        #expect(permission.refreshRecorder(nil, makeRecorder: makeRecorder) == nil)
+
+        TypingTraceSettings.setEnabled(true, in: trace, developerDefaults: developer,
+                                       notification: notification, postNotification: false)
+        let refreshed = try #require(permission.refreshRecorder(nil, makeRecorder: makeRecorder))
+        #expect(refreshed !== original)
+        #expect(refreshed.record(.key(code: 5, mods: 0, composing: false)))
+        refreshed.close()
+        #expect(TypingTraceReader.records(in: dir).compactMap(\.code) == (opensFile ? [1, 2, 5] : [5]))
+    }
+
+    @Test("KP29: a state registration, read or write failure cannot confirm that stopping succeeded",
+          arguments: ["register", "read", "write", "none"])
+    func revocationFailure(stage: String) throws {
+        let (trace, traceSuite) = try TestDefaults.make()
+        let (developer, developerSuite) = try TestDefaults.make()
+        defer {
+            TestDefaults.remove(traceSuite)
+            TestDefaults.remove(developerSuite)
+        }
+        trace.set(true, forKey: TypingTraceSettings.enabledKey)
+        developer.set(true, forKey: DeveloperModeSettings.enabledKey)
+        let notification = Notification.Name("taipo.KP29.\(UUID().uuidString)")
+        let access = TypingTracePermission.StateAccess(
+            register: { _ in stage == "register" ? nil : 123 },
+            read: { _ in stage == "read" ? nil : 1 },
+            setState: { _, _ in stage != "write" },
+            cancel: { _ in })
+        let permission = TypingTracePermission(in: trace, developerDefaults: developer,
+                                               notification: notification, access: access)
+        let result = TypingTraceSettings.setDeveloperMode(false, in: trace, developerDefaults: developer,
+                                                          notification: notification, postNotification: false) {
+            permission.update(allowed: false)
+        }
+        #expect(result == (stage == "none" ? .stopped : .unconfirmed))
+        let savedTrace = try #require(UserDefaults(suiteName: traceSuite)).persistentDomain(forName: traceSuite)
+        let savedDeveloper = try #require(UserDefaults(suiteName: developerSuite)).persistentDomain(forName: developerSuite)
+        #expect(savedTrace?[TypingTraceSettings.enabledKey] as? Bool == false)
+        #expect(savedDeveloper?[DeveloperModeSettings.enabledKey] as? Bool == false)
+    }
+
+    @Test("KP26: a changed or unreadable state retires the recorder even if the original state returns",
+          arguments: [false, true])
+    func stateLossPermanentlyRevokesRecorder(unreadable: Bool) throws {
+        let (defaults, suite) = try TestDefaults.make()
+        let dir = tempDirectory()
+        defer {
+            TestDefaults.remove(suite)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        defaults.set(true, forKey: DeveloperModeSettings.enabledKey)
+        defaults.set(true, forKey: TypingTraceSettings.enabledKey)
+        let unchanged = Flag(true)
+        let access = TypingTracePermission.StateAccess(
+            register: { _ in 1 }, read: { _ in unchanged.get() ? 1 : (unreadable ? nil : 3) },
+            setState: { _, _ in true }, cancel: { _ in })
+        let permission = TypingTracePermission(in: defaults, developerDefaults: defaults,
+                                               notification: Notification.Name("taipo.KP26.\(UUID().uuidString)"), access: access)
+        func makeRecorder(_ enabled: @escaping @Sendable () -> Bool) -> TypingTraceRecorder {
+            TypingTraceRecorder(directory: dir, isSecureInput: { false }, isEnabled: enabled)
+        }
+        let recorder = try #require(permission.refreshRecorder(nil, makeRecorder: makeRecorder))
+        #expect(recorder.record(.key(code: 1, mods: 0, composing: false)))
+        unchanged.set(false)
+        #expect(!recorder.bufferIsClean())
+        unchanged.set(true)
+        #expect(!recorder.record(.key(code: 2, mods: 0, composing: false)))
+        let replacement = try #require(permission.refreshRecorder(recorder, makeRecorder: makeRecorder))
+        #expect(replacement !== recorder)
+        #expect(replacement.record(.key(code: 3, mods: 0, composing: false)))
+        replacement.close()
+        #expect(TypingTraceReader.records(in: dir).compactMap(\.code) == [1, 3])
+    }
+
+    @Test("KP24: the recorder requires both switches, closes on the distributed notification, and stays off when Developer Mode returns")
+    @MainActor
+    func developerModeRecorderLifecycle() async throws {
+        let (defaults, suite) = try TestDefaults.make()
+        let (developerDefaults, developerSuite) = try TestDefaults.make()
+        let dir = tempDirectory()
+        defer {
+            TestDefaults.remove(suite)
+            TestDefaults.remove(developerSuite)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        let notification = Notification.Name("taipo.KP24.\(UUID().uuidString)")
+
+        @MainActor final class Receiver {
+            let permission: TypingTracePermission
+            let directory: URL
+            var recorder: TypingTraceRecorder?
+            var changes = 0
+
+            init(permission: TypingTracePermission, directory: URL) {
+                self.permission = permission
+                self.directory = directory
+            }
+
+            func refresh() {
+                recorder = permission.refreshRecorder(recorder) { enabled in
+                    TypingTraceRecorder(directory: directory, isSecureInput: { false }, isEnabled: enabled)
+                }
+            }
+
+            func waitForChange(_ expected: Int) async throws {
+                for _ in 0..<50 {
+                    if changes >= expected { break }
+                    try await Task.sleep(for: .milliseconds(100))
+                }
+                try #require(changes == expected, "Expected the typing trace change notification")
+            }
+        }
+
+        let permission = TypingTracePermission(in: try #require(UserDefaults(suiteName: suite)),
+                                               developerDefaults: try #require(UserDefaults(suiteName: developerSuite)),
+                                               notification: notification)
+        let receiver = Receiver(permission: permission, directory: dir)
+        // The IME starts before Settings opens. Preserve both opt-ins from the old app.
+        defaults.set(true, forKey: TypingTraceSettings.enabledKey)
+        DeveloperModeSettings.setEnabled(true, in: developerDefaults)
+        #expect(!TypingTraceSettings.isEnabled(in: defaults, developerDefaults: nil))
+        receiver.refresh()
+        #expect(receiver.recorder != nil)
+
+        // The old app could also leave just the typing trace switch on.
+        DeveloperModeSettings.setEnabled(false, in: developerDefaults)
+        receiver.refresh()
+        #expect(receiver.recorder == nil)
+        #expect(!FileManager.default.fileExists(atPath: dir.path))
+
+        let center = DistributedNotificationCenter.default()
+        let observer = center.addObserver(forName: notification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                receiver.refresh()
+                receiver.changes += 1
+            }
+        }
+        defer { center.removeObserver(observer) }
+
+        #expect(TypingTraceSettings.setDeveloperMode(true, in: defaults, developerDefaults: developerDefaults,
+                                                    notification: notification) == .unchanged)
+        try await receiver.waitForChange(1)
+        #expect(receiver.recorder == nil)
+        #expect(!defaults.bool(forKey: TypingTraceSettings.enabledKey))
+
+        TypingTraceSettings.setEnabled(true, in: defaults, developerDefaults: developerDefaults, notification: notification)
+        try await receiver.waitForChange(2)
+        let active = try #require(receiver.recorder)
+        #expect(active.record(.key(code: 1, mods: 0, composing: false)))
+        active.flush()
+        #expect(TypingTraceReader.records(in: dir).compactMap(\.code) == [1])
+
+        #expect(TypingTraceSettings.setDeveloperMode(false, in: defaults, developerDefaults: developerDefaults,
+                                                    notification: notification) == .stopped)
+        try await receiver.waitForChange(3)
+        #expect(receiver.recorder == nil)
+        #expect(!active.record(.key(code: 2, mods: 0, composing: false)))
+        active.flush()
+        #expect(TypingTraceReader.records(in: dir).compactMap(\.code) == [1])
+
+        #expect(TypingTraceSettings.setDeveloperMode(true, in: defaults, developerDefaults: developerDefaults,
+                                                    notification: notification) == .unchanged)
+        try await receiver.waitForChange(4)
+        #expect(receiver.recorder == nil)
+        #expect(!defaults.bool(forKey: TypingTraceSettings.enabledKey))
+        #expect(TypingTraceSettings.setDeveloperMode(false, in: defaults, developerDefaults: developerDefaults,
+                                                    notification: notification) == .unchanged)
+        try await receiver.waitForChange(5)
+        #expect(TypingTraceReader.records(in: dir).compactMap(\.code) == [1])
+    }
+    #endif
+
+    @Test("KP30: an empty retype slot is still part of the existing composition", arguments: [false, true])
+    func emptyRetypeDoesNotRecordOldSentence(escape: Bool) throws {
+        let dir = tempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let decoder = try Decoder(lexicon: spec049MinimalLexicon.get(), userDictionaryURL: dir.appendingPathComponent("user.json"))
+        let session = CompositionSession(decoder: decoder, isLearningEnabled: { false }, punctuationStyle: { .defaults },
+                                         wholeSentenceKey2Text: { true })
+        for input in parseKeys("5;{Space}ji45/454fm06x4") { _ = session.handle(input) }
+        let sentence = "蟑握政治權利"
+        try #require(session.insertGenerated([sentence], ifBuffer: session.buffer))
+
+        let recorder = TypingTraceRecorder(directory: dir, isSecureInput: { false })
+        func press(_ input: Key) -> Response {
+            let keys = session.buffer
+            let rows = TypingTraceRecord.rows(session.candidates)
+            recorder.record(.key(code: 1, mods: 0, session: session), for: session)
+            let response = session.handle(input)
+            if let text = response.commit {
+                recorder.record(.commit(keys: keys, text: text, rows: rows, how: "key", rest: session.buffer), for: session)
+            }
+            return response
+        }
+        _ = press(.left)
+        for _ in session.segmentTexts where session.segmentCursor != 0 { _ = press(.left) }
+        try #require(session.segmentCursor == 0)
+        _ = press(.backspace)
+        try #require(session.buffer.isEmpty && session.isRetyping)
+        if escape {
+            #expect(press(.escape).commit == nil)
+            #expect(session.markedText == sentence)
+            #expect(!recorder.record(.flag(keys: session.buffer, marked: session.markedText,
+                                           rows: TypingTraceRecord.rows(session.candidates)), for: session))
+        } else {
+            #expect(press(.enter).commit == sentence)
+        }
+        recorder.close()
+        #expect(TypingTraceReader.records(in: dir).isEmpty)
+    }
+
+    @Test("KP32: late activity from the first controller cannot interrupt the second controller")
+    func staleControllerCannotInterruptCurrentComposition() {
+        let dir = tempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let first = NSObject(), second = NSObject()
+        let recorder = TypingTraceRecorder(directory: dir, isSecureInput: { false })
+        #expect(recorder.record(.key(code: 1, mods: 0, composing: false), for: first))
+        #expect(recorder.bufferIsClean(for: first))
+        #expect(recorder.record(.key(code: 2, mods: 0, composing: false), for: second))
+        #expect(!recorder.bufferIsClean(for: first))
+        #expect(!recorder.record(.key2text(keys: "old", text: "甲", helperMs: 1, inserted: false), for: first))
+        #expect(!recorder.record(.flag(keys: "old", marked: "甲", rows: []), for: first))
+        #expect(!recorder.record(.commit(keys: "old", text: "甲", rows: [], how: "mouse"), for: first))
+        #expect(recorder.record(.key(code: 3, mods: 0, composing: true), for: second))
+        #expect(recorder.record(.commit(keys: "new", text: "乙", rows: [], how: "key"), for: second))
+        recorder.close()
+        let records = TypingTraceReader.records(in: dir)
+        #expect(records.compactMap(\.code) == [1, 2, 3])
+        #expect(records.compactMap(\.text) == ["乙"])
+    }
+
+    @Test("KP28: the first new composition after enabling is recorded from its first key through commit")
+    func firstNewCompositionRecordsFromKeyToCommit() throws {
+        let dir = tempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let decoder = try Decoder(lexicon: sharedLexicon.get(), userDictionaryURL: dir.appendingPathComponent("user.json"))
+        let session = CompositionSession(decoder: decoder, isLearningEnabled: { false }, punctuationStyle: { .defaults })
+        let recorder = TypingTraceRecorder(directory: dir, isSecureInput: { false })
+        let inputs = parseKeys("fu4{Enter}")
+        var committed: String?
+        for (index, input) in inputs.enumerated() {
+            let rows = TypingTraceRecord.rows(session.candidates)
+            let keys = session.buffer
+            #expect(recorder.record(.key(code: index, mods: 0, session: session), for: session))
+            if let text = session.handle(input).commit {
+                committed = text
+                #expect(recorder.record(.commit(keys: keys, text: text, rows: rows, how: "key"), for: session))
+            }
+        }
+        recorder.close()
+        let records = TypingTraceReader.records(in: dir)
+        #expect(records.compactMap(\.code) == Array(inputs.indices))
+        #expect(records.compactMap(\.composing) == [false, true, true, true])
+        #expect(records.last?.keys == "fu4")
+        #expect(records.last?.text == (try #require(committed)))
+    }
+
+    @Test("KP28: a new recorder skips existing composition data while the first fresh composition records")
+    func freshRecorderWaitsForNewComposition() throws {
+        let dir = tempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let decoder = try Decoder(lexicon: sharedLexicon.get(), userDictionaryURL: dir.appendingPathComponent("user.json"))
+        let session = CompositionSession(decoder: decoder, isLearningEnabled: { false }, punctuationStyle: { .defaults })
+        let otherClient = NSObject()
+        let allowed = Flag(true)
+        let original = TypingTraceRecorder(directory: dir, isSecureInput: { false }, isEnabled: { allowed.get() })
+        #expect(original.record(.key(code: 1, mods: 0, composing: false), for: session))
+        allowed.set(false)
+        for input in parseKeys("fu4") {
+            #expect(!original.record(.key(code: 2, mods: 0, session: session), for: session))
+            _ = session.handle(input)
+        }
+        original.close()
+        let replacement = TypingTraceRecorder(directory: dir, isSecureInput: { false })
+        let keys = session.buffer
+        let marked = session.markedText
+        let rows = TypingTraceRecord.rows(session.candidates)
+        #expect(!keys.isEmpty && !marked.isEmpty)
+        #expect(!replacement.record(.key(code: 3, mods: 0, composing: true), for: session))
+        #expect(!replacement.record(.flag(keys: keys, marked: marked, rows: rows), for: session))
+        #expect(replacement.record(.key(code: 4, mods: 0, composing: false), for: otherClient))
+        #expect(!replacement.bufferIsClean(for: session))
+        #expect(!replacement.record(.key2text(keys: keys, text: marked, helperMs: 3, inserted: true), for: session))
+        for how in ["mouse", "shift"] {
+            #expect(!replacement.record(.commit(keys: keys, text: marked, rows: rows, how: how), for: session))
+        }
+        #expect(session.buffer == keys)
+        let committed = try #require(session.handle(.enter).commit)
+        #expect(!replacement.record(.commit(keys: keys, text: committed, rows: rows, how: "key"), for: session))
+        #expect(session.buffer.isEmpty)
+        #expect(replacement.record(.key(code: 5, mods: 0, composing: false), for: session))
+        #expect(replacement.bufferIsClean(for: session))
+        #expect(replacement.record(.flag(keys: "", marked: "", rows: []), for: session))
+        replacement.close()
+        let records = TypingTraceReader.records(in: dir)
+        #expect(records.compactMap(\.code) == [1, 4, 5])
+        #expect(records.compactMap(\.keys) == [""])
     }
 
     @Test("KP2: a key record holds the key code, modifier bits, the composing flag and a millisecond time, and no text")
@@ -52,11 +582,14 @@ private let modelRows = [TypingTraceRecord.Row(text: "模型文字", source: "ge
         defer { try? FileManager.default.removeItem(at: dir) }
         let date = Date(timeIntervalSince1970: 1_800_000_000.25)
         let recorder = TypingTraceRecorder(directory: dir, isSecureInput: { false }, now: { date })
-        recorder.record(.key(code: 38, mods: TypingTraceModifiers.shift, composing: true))
+        #expect(recorder.record(.key(code: 10, mods: 0, composing: false)))
+        #expect(recorder.record(.key(code: 38, mods: TypingTraceModifiers.shift, composing: true)))
         recorder.flush()
         let url = dir.appendingPathComponent(TypingTraceRecorder.fileName(for: date))
-        let line = try String(contentsOf: url, encoding: .utf8)
-        #expect(line.hasSuffix("\n") && line.split(separator: "\n").count == 1)
+        let text = try String(contentsOf: url, encoding: .utf8)
+        let lines = text.split(separator: "\n")
+        #expect(text.hasSuffix("\n") && lines.count == 2)
+        let line = try #require(lines.last)
         let object = try #require(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
         #expect(Set(object.keys) == ["v", "kind", "ts", "code", "mods", "composing"])
         #expect(object["v"] as? Int == 1)
@@ -254,42 +787,42 @@ private let modelRows = [TypingTraceRecord.Row(text: "模型文字", source: "ge
         #expect(TypingTraceReader.records(in: dir.appendingPathComponent("missing")).isEmpty)
     }
 
-    @Test("KP13: the IME records only through the recorder, which exists only while the switch is on, and asks macOS about secure input")
+    @Test("KP13: the IME uses the shared recorder lifecycle and asks macOS about secure input")
     func imeWiring() throws {
         let main = try String(contentsOf: traceRepoRoot.appendingPathComponent("Sources/TaipoIMEApp/main.swift"), encoding: .utf8)
         let state = try #require(main.range(of: "enum TypingTraceState {"))
         let stateEnd = try #require(main.range(of: "/// Spec 012: the microphone", range: state.upperBound ..< main.endIndex))
         let body = main[state.upperBound ..< stateEnd.lowerBound]
-        #expect(body.contains("if TypingTraceSettings.isEnabled() {"))
-        #expect(body.contains("isSecureInput: { IsSecureEventInputEnabled() }"))
-        #expect(body.contains("current.close()\n            recorder = nil"))
+        #expect(body.contains("recorder = permission.refreshRecorder(recorder) { isEnabled in"))
+        #expect(body.contains("isSecureInput: { IsSecureEventInputEnabled() }, isEnabled: isEnabled"))
         // The recorder is created in one place only.
         #expect(main.components(separatedBy: "TypingTraceRecorder(").count == 2)
         // Top level, like the Key2Text observer (Spec 043 KX27).
         #expect(main.contains("\nDistributedNotificationCenter.default().addObserver(forName: TypingTraceSettings.changed, object: nil, queue: .main) { _ in\n    MainActor.assumeIsolated { TypingTraceState.refresh() }\n}\nMainActor.assumeIsolated { TypingTraceState.refresh() }\n"))
         // The key is recorded before the router handles it; the commit uses the state from before the key
         // (refreshed if commit-wait Key2Text inserted a candidate before routing).
-        let keyRecord = try #require(main.range(of: "trace.record(.key(code: Int(event.keyCode), mods: mods, composing: !traceKeys.isEmpty))"))
+        let keyRecord = try #require(main.range(of: "trace.record(.key(code: Int(event.keyCode), mods: mods, session: router.session), for: self)"))
         let commitWaitRefresh = try #require(main.range(of: "if finishKey2TextBeforeCommitIfNeeded(for: key), trace != nil {"))
         let route = try #require(main.range(of: "let response = router.handle(key)"))
-        let commit = try #require(main.range(of: "trace.record(.commit(keys: traceKeys, text: text, rows: traceRows, how: \"key\", rest: router.session?.buffer ?? \"\"))"))
+        let commit = try #require(main.range(of: "trace.record(.commit(keys: traceKeys, text: text, rows: traceRows, how: \"key\", rest: router.session?.buffer ?? \"\"), for: self)"))
         #expect(keyRecord.lowerBound < commitWaitRefresh.lowerBound && commitWaitRefresh.lowerBound < route.lowerBound && route.lowerBound < commit.lowerBound)
-        #expect(main.contains("TypingTraceState.recorder?.record(.key2text(keys: buffer, text: answer.text,"))
-        #expect(main.contains("helperMs: answer.helperMs, inserted: inserted))"))
-        // Behavior 4, 6 on commit-wait path (Spec 043 Behavior 10): clean check before finishBeforeCommit, record guarded by traceClean.
-        let commitWaitClean = try #require(main.range(of: "let traceClean = MainActor.assumeIsolated { TypingTraceState.recorder?.bufferIsClean ?? false }"))
+        #expect(main.contains("trace?.record(.key2text(keys: buffer, text: answer.text,"))
+        #expect(main.contains("helperMs: answer.helperMs, inserted: inserted), for: self)"))
+        // Behavior 4, 6 on commit-wait path (Spec 043 Behavior 10): check only when convertSync is called, before sending the model request.
+        let commitWaitClean = try #require(main.range(of: "traceClean = trace?.bufferIsClean(for: self) ?? false"))
         let commitWaitCall = try #require(main.range(of: "Key2TextPolicy.finishBeforeCommit("))
-        let commitWaitRecord = try #require(main.range(of: "if traceClean {\n                    TypingTraceState.recorder?.record(.key2text("))
-        #expect(commitWaitClean.lowerBound < commitWaitCall.lowerBound && commitWaitCall.lowerBound < commitWaitRecord.lowerBound)
+        let commitWaitRecord = try #require(main.range(of: "if traceClean {\n                    trace?.record(.key2text("))
+        let syncSend = try #require(main.range(of: "return helper.convertSync", range: commitWaitCall.upperBound ..< main.endIndex))
+        #expect(commitWaitCall.lowerBound < commitWaitClean.lowerBound && commitWaitClean.lowerBound < syncSend.lowerBound && syncSend.lowerBound < commitWaitRecord.lowerBound)
         // Behavior 6: whether the Key2Text answer may be recorded is decided when the keys are sent.
-        let clean = try #require(main.range(of: "let traceClean = TypingTraceState.recorder?.bufferIsClean ?? false"))
+        let clean = try #require(main.range(of: "let traceClean = trace?.bufferIsClean(for: self) ?? false", range: commitWaitRecord.upperBound ..< main.endIndex))
         let send = try #require(main.range(of: "helper.convert(buffer, maxCandidates: Key2TextPolicy.pauseMaxCandidates) {"))
-        let guarded = try #require(main.range(of: "if traceClean {\n                                        TypingTraceState.recorder?.record(.key2text("))
+        let guarded = try #require(main.range(of: "if traceClean {\n                                        trace?.record(.key2text("))
         #expect(clean.lowerBound < send.lowerBound && send.lowerBound < guarded.lowerBound)
         // Behavior 5: the flag key is taken only when the flag was written, and it carries the candidates.
-        #expect(main.contains("if trace.record(.flag(keys: traceKeys, marked: router.session?.markedText ?? \"\", rows: traceRows)) {\n                    MainActor.assumeIsolated { ModeHUD.show(\"記\", near: client) }\n                    return true\n                }"))
+        #expect(main.contains("if trace.record(.flag(keys: traceKeys, marked: router.session?.markedText ?? \"\", rows: traceRows), for: self) {\n                    MainActor.assumeIsolated { ModeHUD.show(\"記\", near: client) }\n                    return true\n                }"))
         // Behavior 3: the Shift tap that switches to English also commits.
-        #expect(main.contains("trace?.record(.commit(keys: traceKeys, text: text, rows: traceRows, how: \"shift\", rest: session.buffer))"))
+        #expect(main.contains("trace?.record(.commit(keys: traceKeys, text: text, rows: traceRows, how: \"shift\", rest: session.buffer), for: self)"))
         #expect(main.contains("(flags.contains(.shift) ? TypingTraceModifiers.shift : 0) | (flags.contains(.control) ? TypingTraceModifiers.control : 0)\n            | (flags.contains(.option) ? TypingTraceModifiers.option : 0) | (flags.contains(.command) ? TypingTraceModifiers.command : 0)"))
         // Behavior 10: the only log lines about the trace are the two fixed ones.
         let logLines = main.split(separator: "\n").filter { $0.contains("log.") && ($0.contains("trace") || $0.contains("Trace")) }
@@ -308,10 +841,10 @@ private let modelRows = [TypingTraceRecord.Row(text: "模型文字", source: "ge
         let secure = Flag(true)
         let recorder = TypingTraceRecorder(directory: dir, isSecureInput: { secure.get() })
         #expect(!recorder.record(.key(code: 1, mods: 0, composing: false)))
-        #expect(!recorder.bufferIsClean)
+        #expect(!recorder.bufferIsClean())
         secure.set(false)
         // Secure input ended, but the buffer still holds the key typed under it.
-        #expect(!recorder.bufferIsClean)
+        #expect(!recorder.bufferIsClean())
         #expect(!recorder.record(.key(code: 2, mods: 0, composing: true)))
         #expect(!recorder.record(.key2text(keys: "ab", text: "企鵝", helperMs: 1, inserted: true)))
         #expect(!recorder.record(.flag(keys: "ab", marked: "企鵝", rows: ruleRows)))
@@ -320,7 +853,7 @@ private let modelRows = [TypingTraceRecord.Row(text: "模型文字", source: "ge
         #expect(TypingTraceReader.records(in: dir).isEmpty)
         // A key that starts a new buffer outside secure input clears it.
         #expect(recorder.record(.key(code: 3, mods: 0, composing: false)))
-        #expect(recorder.bufferIsClean)
+        #expect(recorder.bufferIsClean())
         #expect(recorder.record(.commit(keys: "c", text: "企鵝", rows: ruleRows, how: "key")))
         // Secure input in the middle of a buffer taints the rest of it.
         #expect(recorder.record(.key(code: 4, mods: 0, composing: false)))
@@ -359,9 +892,11 @@ private let modelRows = [TypingTraceRecord.Row(text: "模型文字", source: "ge
         let recorder = TypingTraceRecorder(directory: dir, isSecureInput: { secure.get() })
         #expect(!recorder.record(.flag(keys: "", marked: "", rows: [])))
         secure.set(false)
+        #expect(!recorder.record(.flag(keys: "", marked: "", rows: [])))
+        #expect(recorder.record(.key(code: 1, mods: 0, composing: false)))
         #expect(recorder.record(.flag(keys: "", marked: "", rows: [])))
         recorder.flush()
-        #expect(TypingTraceReader.records(in: dir).map(\.kind) == [.flag])
+        #expect(TypingTraceReader.records(in: dir).map(\.kind) == [.key, .flag])
     }
 
     @Test("KP22: after close, records are dropped and the file does not grow; before close they are written (positive control)")
@@ -371,7 +906,7 @@ private let modelRows = [TypingTraceRecord.Row(text: "模型文字", source: "ge
         let recorder = TypingTraceRecorder(directory: dir, isSecureInput: { false })
         #expect(recorder.record(.key(code: 1, mods: 0, composing: false)))
         recorder.close()
-        #expect(!recorder.bufferIsClean)
+        #expect(!recorder.bufferIsClean())
         #expect(!recorder.record(.key(code: 2, mods: 0, composing: false)))
         recorder.flush()
         #expect(TypingTraceReader.records(in: dir).compactMap(\.code) == [1])
@@ -386,7 +921,7 @@ private let modelRows = [TypingTraceRecord.Row(text: "模型文字", source: "ge
         // One notification only: the switch change, with no payload.
         let posts = source.split(separator: "\n").filter { $0.contains("NotificationCenter") }
         #expect(posts.map { $0.trimmingCharacters(in: .whitespaces) }
-            == ["DistributedNotificationCenter.default().postNotificationName(changed, object: nil, deliverImmediately: true)"])
+            == ["DistributedNotificationCenter.default().postNotificationName(notification, object: nil, deliverImmediately: true)"])
         // One write call only.
         #expect(source.components(separatedBy: ".write(").count == 2)
         #expect(source.contains("handle.write(contentsOf: line)"))

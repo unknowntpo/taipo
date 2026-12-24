@@ -1,0 +1,53 @@
+[
+  {
+    "id": "slide-hua-model-alternative",
+    "keys": "rup wu0 cj86threads d042l4u ek4wu, jp6vul4n3",
+    "profile": "ios",
+    "actions": ["pause", "enter"],
+    "expectCommit": "今天滑 threads 看到一個貼文笑死"
+  },
+  {
+    "id": "slide-e-complete-reading",
+    "keys": "rup wu0 5p 2k7tl chill vu8410 56ru, fm4ck d8 zo ",
+    "profile": "ios",
+    "actions": ["pause", "enter"],
+    "expectCommit": "今天真的超 chill 下班直接去喝咖啡"
+  },
+  {
+    "id": "caret-retype-rain-with-context",
+    "keys": "au/6wu0 ru42k6m3n03",
+    "profile": "ios",
+    "mode": "fast-enter",
+    "actions": ["pause", "enter"],
+    "expectCommit": "明天記得雨傘"
+  },
+  {
+    "id": "caret-retype-right-context",
+    "keys": "su3gk6ak7g6c.4cjo6ru8 ",
+    "profile": "ios",
+    "mode": "fast-enter",
+    "actions": ["pause", "enter"],
+    "expectCommit": "你什麼時候回家"
+  },
+  {
+    "id": "caret-pause-converts-long-draft",
+    "keys": "rup wu0 wu0 fu4cp3cl3ji3ap7vu84j3ul41j6ul4u fu3fm4ej/ m06y.3y.3",
+    "profile": "ios",
+    "actions": ["pause", "enter"],
+    "expectCommit": "今天天氣很好我們下午要不要一起去公園走走"
+  },
+  {
+    "id": "caret-mixed-picks-keep-literal-space",
+    "keys": "taipo u vu84",
+    "profile": "ios",
+    "actions": ["pause", "pick:1:tail", "pick:3:與", "space", "pause", "enter"],
+    "expectCommit": "tail 一與  "
+  },
+  {
+    "id": "caret-mixed-draft-before-two-replacements",
+    "keys": "fu/3el4nj4ji3ep rm4uix 2k7qup3jo4ji3u djp4xk7n dl35k45j/3gk42u/4u,3g. s842k7jp4wu6",
+    "profile": "ios",
+    "actions": ["pause", "enter"],
+    "expectCommit": "請告訴我根據 uix 的品味我一困了思考這種設定也收納的問題"
+  }
+]

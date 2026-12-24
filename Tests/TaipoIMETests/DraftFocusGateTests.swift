@@ -85,6 +85,9 @@ private final class World: DraftFocusOwner {
     var hostField: HostFieldSnapshot {
         HostFieldSnapshot(document: hostDocument, before: isAway ? nil : String(field.past[field.seen].suffix(host.window)))
     }
+    var isFieldSecure: Bool { false }
+    func fieldBecameSecure() { fail("no field here is a password field") }
+    func fieldBecameOrdinary() {}
     private func changed(_ field: Field) {
         field.past.append(host.countsMarked ? field.now : field.text)
         field.seen = max(field.seen, field.past.count - 1 - Self.mostLate)
@@ -270,7 +273,11 @@ private final class World: DraftFocusOwner {
 private final class Typist: DraftFocusOwner {
     var hostDocument: UUID?
     var before: String?
-    var hostField: HostFieldSnapshot { HostFieldSnapshot(document: hostDocument, before: before) }
+    /// How often the field became a password field, and an ordinary one again.
+    private(set) var secured = 0, ordinary = 0
+    /// Like the keyboard: of a secure field only the identifier is told.
+    var hostField: HostFieldSnapshot { HostFieldSnapshot(document: hostDocument, before: isFieldSecure ? nil : before) }
+    var isFieldSecure = false
     private(set) var buffer = ""
     private(set) var writes: [String] = []
     var isDraftOpen: Bool { !buffer.isEmpty }
@@ -285,6 +292,8 @@ private final class Typist: DraftFocusOwner {
         gate.match()
     }
     func dropDraft() { buffer = ""; gate.wrote("") }
+    func fieldBecameSecure() { secured += 1; dropDraft() }
+    func fieldBecameOrdinary() { ordinary += 1 }
     func resumeDraft() { show() }
     private func show() {
         gate.willWrite()
@@ -296,6 +305,12 @@ private final class Typist: DraftFocusOwner {
             if gate.waits({ [unowned self] in type(String(key)) }) { continue }
             gate.match()
             gate.match()
+            if isFieldSecure {  // directly, as it is
+                gate.willWrite()
+                writes.append(String(key))
+                gate.edited()
+                continue
+            }
             buffer.append(key)
             show()
         }
@@ -402,6 +417,105 @@ struct DraftFocusGateTests {
         t.focus(UUID(), told: true)
         #expect(t.buffer == "u")
         #expect(t.writes == ["u"])
+    }
+
+    /// Every field here shows the same text as the draft's own, so only the identifier can tell them apart.
+    @Test("NR14: a late result that changes the draft by itself needs the identifier of the first key, before and now")
+    func lateResultNeedsTheIdentifier() {
+        let a = UUID()
+        func typed(_ document: UUID?, _ before: String?) -> Typist {
+            let t = Typist(document, before: before)
+            t.type("ji3ji3")
+            return t
+        }
+        for before in [nil, "前文"] {
+            let t = typed(a, before)
+            #expect(t.gate.mayWriteLate(startedIn: a))
+            #expect(!t.gate.mayWriteLate(startedIn: nil))
+            for other in [UUID(), nil] {
+                let moved = typed(a, before)
+                (moved.hostDocument, moved.before) = (other, before)
+                #expect(!moved.gate.mayWriteLate(startedIn: a))
+            }
+            // No identifier at the first key. An empty field that has one, or another one without, looks the same.
+            for now in [UUID(), nil] {
+                let unknown = typed(nil, before)
+                unknown.hostDocument = now
+                #expect(!unknown.gate.mayWriteLate(startedIn: nil))
+                #expect(unknown.buffer == "ji3ji3")
+            }
+        }
+        let caret = typed(a, "前文")
+        caret.before = "別的字"
+        #expect(!caret.gate.mayWriteLate(startedIn: a), "the caret went elsewhere in the same field")
+    }
+
+    /// Every way to a write, and whether it needs the identifier of the first key.
+    private static let ways: [(name: String, needsStart: Bool, mayWrite: @MainActor (DraftFocusGate, UUID?) -> Bool)] = [
+        ("an edit", false, { gate, _ in gate.mayWriteNow() }),
+        ("a tap", false, { gate, _ in gate.mayTap() }),
+        ("a change of the draft itself", false, { gate, _ in gate.mayEdit() }),
+        ("a late answer", false, { gate, _ in gate.mayWriteLate() }),
+        ("a reading or the text to the right", true, { $0.mayWriteLate(startedIn: $1) }),
+        ("closing", false, { gate, _ in gate.mayWriteOnClose() }),
+    ]
+    private static let fields: [(id: UUID?, before: String?)] = [(UUID(), nil), (UUID(), "前文"), (nil, nil), (nil, "前文")]
+
+    @Test("NR14: the field became a password field and the keyboard was not told yet: nothing of the draft is written in any way; the draft ends, once")
+    func noDraftGoesIntoASecureField() {
+        for way in Self.ways {
+            for (id, before) in Self.fields {
+                let what = "\(way.name), identifier \(id != nil), text \(before ?? "none")"
+                let t = Typist(id, before: before)
+                t.type("ji3ji3")
+                let writes = t.writes, epoch = t.railEpoch
+                t.isFieldSecure = true
+                #expect(!way.mayWrite(t.gate, id), "\(what)")
+                #expect(t.buffer == "" && t.secured == 1, "\(what)")
+                #expect(t.writes == writes, "\(what)")
+                #expect(t.railEpoch > epoch, "\(what): a tap that began before is void")
+                #expect(!t.gate.mayWriteNow(), "\(what): no draft is written there, a new one neither")
+                t.type("a")
+                #expect(t.writes == writes + ["a"] && t.secured == 1 && t.buffer == "", "\(what)")
+                t.isFieldSecure = false
+                t.type("u")
+                #expect(t.buffer == "u", "\(what): an ordinary field again")
+            }
+        }
+    }
+
+    @Test("NR14: the first key after the field became a password field goes in alone, and the draft before it does not")
+    func aKeyEndsTheDraftInASecureField() {
+        for (id, before) in Self.fields {
+            let t = Typist(id, before: before)
+            t.type("ji3")
+            let writes = t.writes
+            t.isFieldSecure = true
+            t.type("a")
+            #expect(t.writes == writes + ["a"] && t.buffer == "" && t.secured == 1)
+        }
+    }
+
+    @Test("NR14: an ordinary field keeps its draft, with an identifier or without one")
+    func anOrdinaryFieldIsAsBefore() {
+        for way in Self.ways {
+            for (id, before) in Self.fields {
+                let t = Typist(id, before: before)
+                t.type("ji3ji3")
+                #expect(way.mayWrite(t.gate, id) == (id != nil || !way.needsStart), "\(way.name), identifier \(id != nil), text \(before ?? "none")")
+                #expect(t.buffer == "ji3ji3" && t.secured == 0)
+            }
+        }
+    }
+
+    @Test("NR14, DF9: the draft is in another field, which is a password field: it is dropped, and the keyboard knows what field it is in")
+    func anotherFieldThatIsSecure() {
+        let t = Typist(UUID(), before: "前文")
+        t.type("ji3")
+        let writes = t.writes
+        (t.hostDocument, t.before, t.isFieldSecure) = (UUID(), nil, true)
+        #expect(t.gate.match() == .moved)
+        #expect(t.buffer == "" && t.secured == 1 && t.writes == writes)
     }
 
     @Test("DF8: a key waits as soon as the identifier is gone, also when the host did not report it")

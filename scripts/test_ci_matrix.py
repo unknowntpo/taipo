@@ -979,12 +979,39 @@ class IosOverlayTests(unittest.TestCase):
                 return WP.standard_tree(f.read(), parsers[0])
         cls.ship = load_yaml("iOS", "project.yml")
         cls.overlay = load_yaml("scripts", "ci-ios-sim", "project.yml")
+        cls.rust_overlay = load_yaml("scripts", "taipo-core-ffi", "ios-project.yml")
 
     def test_G42_overlay_includes_the_shipping_spec(self):
         self.assertEqual(self.overlay["include"], [{"path": "../../iOS/project.yml", "relativePaths": "true"}])
         self.assertEqual(set(self.overlay), {"include", "targetTemplates", "targets"})
-        self.assertEqual(set(self.overlay["targets"]), {"SherpaOnnxC", "TaipoKey2TextCoreML", "TaipoUITestApp"})
+        self.assertEqual(
+            set(self.overlay["targets"]),
+            {"SherpaOnnxC", "TaipoKey2TextCoreML", "TaipoRustCore", "TaipoUITestApp", "TaipoIOSUnitTests"},
+        )
+        self.assertEqual(
+            self.overlay["targets"]["TaipoIOSUnitTests"],
+            {"sources": [{"path": "NoRustCompositionSurfaceTests.swift"}]},
+        )
         self.assertEqual(set(self.overlay["targetTemplates"]), {"VoiceApp"})
+
+    def test_G42_rust_overlay_excludes_no_rust_surface_tests_and_preserves_shipping_unit_test_sources(self):
+        def normalize(base, entries):
+            out = []
+            for e in entries:
+                if isinstance(e, dict):
+                    item = dict(e)
+                    item["path"] = os.path.normpath(os.path.join(base, item["path"]))
+                    out.append(item)
+                else:
+                    out.append({"path": os.path.normpath(os.path.join(base, e))})
+            return out
+
+        rust_unit = self.rust_overlay["targets"]["TaipoIOSUnitTests"]
+        self.assertIn("sources:REPLACE", rust_unit)
+        rust_sources = normalize("scripts/taipo-core-ffi", rust_unit["sources:REPLACE"])
+        ship_sources = normalize("iOS", self.ship["targets"]["TaipoIOSUnitTests"]["sources"])
+        self.assertEqual(rust_sources, ship_sources)
+        self.assertFalse(any("NoRustCompositionSurfaceTests.swift" in s["path"] for s in rust_sources))
 
     def test_G42_overlay_only_swaps_the_vendor_framework(self):
         ship = self.ship["targetTemplates"]["VoiceApp"]["dependencies"]
@@ -993,6 +1020,14 @@ class IosOverlayTests(unittest.TestCase):
         self.assertEqual(vendor, [{"framework": "Vendor/SherpaOnnxC.xcframework", "embed": "true"}])
         self.assertEqual([d for d in ship if "framework" not in d], ci[:-1])
         self.assertEqual(ci[-1], {"target": "SherpaOnnxC", "embed": "true"})
+
+    def test_UF28_overlay_builds_the_rust_core_target_without_rust(self):
+        ship, ci = self.ship["targets"]["TaipoRustCore"], self.overlay["targets"]["TaipoRustCore"]
+        self.assertEqual(ship["sources"], [{"path": "../Packages/TaipoCoreFFI/Sources/TaipoRustCore"}])
+        self.assertEqual(ci["sources:REPLACE"], [{"path": "../../Packages/TaipoCoreFFI/Sources/TaipoRustCore", "excludes": ["Generated"]}])
+        rust = [d for d in ship["dependencies"] if "framework" in d]
+        self.assertEqual(rust, [{"framework": "../Packages/TaipoCoreFFI/Artifacts/TaipoCoreFFI.xcframework", "embed": "false"}])
+        self.assertEqual([d for d in ship["dependencies"] if "framework" not in d], ci["dependencies:REPLACE"])
 
     def test_G42_overlay_drops_only_vendor_sources(self):
         def rebased(entry):
@@ -1075,6 +1110,29 @@ class WorkflowAlignmentTests(unittest.TestCase):
         self.assertIn("scripts/test_ci_matrix.py", run_text)
         self.assertIn("scripts/test_workflow_policy.py", run_text)
         self.assertIn("scripts/test_public_docs.py", run_text)
+
+    def test_G67_every_listed_file_runs_once_on_linux(self):
+        run = "python3 -I scripts/python_test_manifest.py run "
+        with open(os.path.join(HERE, "python-test-manifest.json"), encoding="utf-8") as f:
+            listed = set(json.load(f))
+        ran = []
+        for job_id, job in self.jobs.items():
+            for step in job["steps"]:
+                lines = [line for line in step.get("run", "").splitlines() if "python_test_manifest.py" in line and " run " in line]
+                if lines:
+                    self.assertIn(job_id, ("site-checks", "public-boundary"))
+                    self.assertEqual(set(step), {"name", "run"})  # no if, no env, no other shell
+                    self.assertFalse(set(job) & {"if", "needs", "strategy", "env", "defaults"})
+                    self.assertTrue(all(line.startswith(run) for line in lines), lines)
+                    ran += [line[len(run):] for line in lines]
+        self.assertEqual(sorted(ran), sorted(listed))  # an extra word such as `|| true` is a difference too
+        self.assertEqual(self.jobs["core"]["steps"][-1], {"name": "Python test results of this Mac", "if": "${{ !cancelled() }}",
+                                                          "run": 'cat "$RUNNER_TEMP/python-suites.log"'})
+        boundary = self.jobs["public-boundary"]
+        self.assertEqual((boundary["runs-on"], boundary["timeout-minutes"], len(boundary["steps"])), ("ubuntu-latest", "15", 3))
+        self.assertEqual([s["run"] for s in boundary["steps"][1:]],
+                         [run + "scripts/test_public_test_branch.py", run + "scripts/test_public_scan.py"])
+        self.assertIn("python3 -I scripts/test_python_test_manifest.py\n", "".join(s.get("run", "") for s in self.jobs["site-checks"]["steps"]))
 
     def test_G37_core_packs_only_the_cli_and_its_bundle(self):
         pack = [s for s in self.jobs["core"]["steps"] if "ci_matrix.py pack" in s.get("run", "")]

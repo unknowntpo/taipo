@@ -169,6 +169,11 @@ final class GoldenSwiftDriver {
         ]
     }
 
+    /// Every personal-dictionary entry as `[keys, text]`, sorted.
+    func userDictRows() -> [[String]] {
+        decoder.listPersonalEntries().map { [$0.keys, $0.text] }.sorted { $0.lexicographicallyPrecedes($1) }
+    }
+
     func learned(_ keys: String) -> String? { decoder.learnedMatch(for: keys)?.text }
 }
 
@@ -190,6 +195,9 @@ func goldenCheck(_ expect: [String: Any], _ d: GoldenSwiftDriver) -> [String] {
         switch k {
         case "preedit", "committed", "candidate_window_visible", "focus_text", "user_dict_entries", "handled":
             if !eq(st[k], v) { fails.append("\(k): expected \(v), got \(st[k] ?? "nil")") }
+        case "user_dict_rows":
+            let rows = d.userDictRows()
+            if rows != v as? [[String]] { fails.append("user_dict_rows: expected \(v), got \(rows)") }
         case "candidates_contain":
             for t in v as! [String] where !cands.contains(t) { fails.append("candidates lack \(t): \(cands)") }
         case "candidates_not_contain":
@@ -261,6 +269,22 @@ struct GoldenCompositionContractTests {
         var failures: [String] = []
         for c in cases { failures += try goldenRun(c, mocks: &mocks) }
         #expect(failures.isEmpty, "\(failures.count) failures:\n\(failures.joined(separator: "\n"))")
+    }
+
+    @Test("GC-SWIFT-PENDING: the recorded Swift output of the Spec 036 Behavior 17 differences (PD-33 to PD-36) is what the session does")
+    func recordedDifferencesHold() throws {
+        let file = "pending_divergences.json"
+        let root = try JSONSerialization.jsonObject(with: Data(contentsOf: goldenContractsDir.appendingPathComponent(file))) as! [String: Any]
+        let recorded = (root["divergences"] as! [[String: Any]]).filter { $0["mock_model"] as? String == "keep-after-pick" }
+        #expect(recorded.compactMap { $0["id"] as? String } == ["PD-33", "PD-34", "PD-35", "PD-36"])
+        var mocks: [String: GoldenMock] = [:]
+        var failures: [String] = []
+        for pd in recorded {
+            let id = pd["id"] as! String
+            let obj: [String: Any] = ["id": id, "mock_model": "keep-after-pick", "steps": pd["steps"]!, "expect": pd["swift_v0.1.3"]!]
+            failures += try goldenRun(GoldenCase(file: file, id: id, obj: obj), mocks: &mocks)
+        }
+        #expect(failures.isEmpty, "\(failures.joined(separator: "\n"))")
     }
 
     /// Differential miner input: TAIPO_GOLDEN_MINE=<corpus.json> TAIPO_GOLDEN_TRACE=<out.jsonl>.

@@ -1,21 +1,98 @@
 import Foundation
 import TaipoCore
+#if os(macOS)
+import Darwin
+import notify
+#endif
 
-/// Spec 044 Behavior 1: the switch, in the shared preferences domain. Off unless the user turns it on:
-/// a trace can be turned back into what the user typed.
+/// Spec 044 Behavior 1: the shared typing trace switch requires Developer Mode.
 public enum TypingTraceSettings {
     public static let enabledKey = "typingTraceEnabled"
     public static let changed = Notification.Name("com.unknowntpo.inputmethod.Taipo.typingTraceSettingsChanged")
     public static let folderName = "traces"
 
-    public static func isEnabled(in defaults: UserDefaults? = DecisionSettings.sharedDefaults) -> Bool {
-        defaults?.object(forKey: enabledKey) as? Bool ?? false
+    public enum StopResult: Equatable, Sendable {
+        case unchanged, stopped, unconfirmed
     }
 
-    public static func setEnabled(_ enabled: Bool, in defaults: UserDefaults? = DecisionSettings.sharedDefaults) {
-        defaults?.set(enabled, forKey: enabledKey)
+    public static func isEnabled(in defaults: UserDefaults? = DecisionSettings.sharedDefaults,
+                                 developerDefaults: UserDefaults? = DeveloperModeSettings.defaults) -> Bool {
+        DeveloperModeSettings.isEnabled(in: developerDefaults) && storedEnabled(in: defaults)
+    }
+
+    @discardableResult
+    public static func setEnabled(_ enabled: Bool, in defaults: UserDefaults? = DecisionSettings.sharedDefaults,
+                                  developerDefaults: UserDefaults? = DeveloperModeSettings.defaults,
+                                  notification: Notification.Name = TypingTraceSettings.changed,
+                                  postNotification: Bool = true) -> StopResult {
+        let wasRecording = isEnabled(in: defaults, developerDefaults: developerDefaults)
         #if os(macOS)
-        DistributedNotificationCenter.default().postNotificationName(changed, object: nil, deliverImmediately: true)
+        let permission = TypingTracePermission(in: defaults, developerDefaults: developerDefaults, notification: notification)
+        defer { withExtendedLifetime(permission) {} }
+        let revoked = permission.update(allowed: false)
+        #else
+        let revoked = true
+        #endif
+        let allowed = enabled && DeveloperModeSettings.isEnabled(in: developerDefaults)
+        writeEnabledBoolean(allowed, forKey: enabledKey, in: defaults)
+        let saved = defaults?.synchronize() == true
+        var developerSaved = true
+        if !enabled && (!revoked || !saved) {
+            DeveloperModeSettings.setEnabled(false, in: developerDefaults)
+            developerSaved = developerDefaults?.synchronize() == true
+        }
+        #if os(macOS)
+        if saved, allowed { permission.update(allowed: true) }
+        #endif
+        if postNotification { postChange(notification) }
+        guard !enabled && wasRecording else { return .unchanged }
+        return revoked && saved && developerSaved ? .stopped : .unconfirmed
+    }
+
+    public static func setDeveloperMode(_ enabled: Bool, in defaults: UserDefaults? = DecisionSettings.sharedDefaults,
+                                        developerDefaults: UserDefaults? = DeveloperModeSettings.defaults,
+                                        notification: Notification.Name = TypingTraceSettings.changed,
+                                        postNotification: Bool = true) -> StopResult {
+        #if os(macOS)
+        let permission = TypingTracePermission(in: defaults, developerDefaults: developerDefaults, notification: notification)
+        defer { withExtendedLifetime(permission) {} }
+        return setDeveloperMode(enabled, in: defaults, developerDefaults: developerDefaults,
+                                notification: notification, postNotification: postNotification) {
+            permission.update(allowed: false)
+        }
+        #else
+        return setDeveloperMode(enabled, in: defaults, developerDefaults: developerDefaults,
+                                notification: notification, postNotification: postNotification, revoke: { true })
+        #endif
+    }
+
+    static func setDeveloperMode(_ enabled: Bool, in defaults: UserDefaults?, developerDefaults: UserDefaults?,
+                                 notification: Notification.Name, postNotification: Bool,
+                                 revoke: () -> Bool) -> StopResult {
+        let wasEnabled = DeveloperModeSettings.isEnabled(in: developerDefaults)
+        let stoppedTrace = !enabled && wasEnabled && storedEnabled(in: defaults)
+        var revoked = true
+        var traceSaved = true
+        if !enabled || !wasEnabled {
+            revoked = revoke()
+            // Clear an old hidden opt-in before making Developer Mode visible again.
+            writeEnabledBoolean(false, forKey: enabledKey, in: defaults)
+            traceSaved = defaults?.synchronize() == true
+        }
+        DeveloperModeSettings.setEnabled(enabled, in: developerDefaults)
+        let developerSaved = developerDefaults?.synchronize() == true
+        if postNotification { postChange(notification) }
+        guard stoppedTrace else { return .unchanged }
+        return revoked && traceSaved && developerSaved ? .stopped : .unconfirmed
+    }
+
+    fileprivate static func storedEnabled(in defaults: UserDefaults?) -> Bool {
+        readsEnabledBoolean(enabledKey, in: defaults)
+    }
+
+    private static func postChange(_ notification: Notification.Name) {
+        #if os(macOS)
+        DistributedNotificationCenter.default().postNotificationName(notification, object: nil, deliverImmediately: true)
         #endif
     }
 
@@ -35,6 +112,114 @@ public enum TypingTraceSettings {
             .appendingPathComponent(folderName, isDirectory: true)
     }
 }
+
+#if os(macOS)
+/// An IPC read of state in notifyd gives a revocation checkpoint even when preferences are
+/// cached and the distributed notification is delayed or lost. Only the switches write state.
+public final class TypingTracePermission: @unchecked Sendable {
+    struct StateAccess: Sendable {
+        let register: @Sendable (String) -> Int32?
+        let read: @Sendable (Int32) -> UInt64?
+        let setState: @Sendable (Int32, UInt64) -> Bool
+        let cancel: @Sendable (Int32) -> Void
+
+        static let system = StateAccess(
+            register: { name in
+                var token: Int32 = 0
+                return notify_register_check(name, &token) == NOTIFY_STATUS_OK ? token : nil
+            },
+            read: { token in
+                var value: UInt64 = 0
+                return notify_get_state(token, &value) == NOTIFY_STATUS_OK ? value : nil
+            },
+            setState: { notify_set_state($0, $1) == NOTIFY_STATUS_OK },
+            cancel: { _ = notify_cancel($0) })
+    }
+
+    // UserDefaults is thread safe. The token is fixed for the lifetime of this object.
+    private let defaults: UserDefaults?
+    private let developerDefaults: UserDefaults?
+    private let access: StateAccess
+    private let token: Int32?
+    private let revocationLock = NSLock()
+    private var developerRevokedGeneration: UInt64?
+
+    public convenience init(in defaults: UserDefaults? = DecisionSettings.sharedDefaults,
+                            developerDefaults: UserDefaults? = DeveloperModeSettings.defaults,
+                            notification: Notification.Name = TypingTraceSettings.changed) {
+        self.init(in: defaults, developerDefaults: developerDefaults, notification: notification, access: .system)
+    }
+
+    init(in defaults: UserDefaults?, developerDefaults: UserDefaults?, notification: Notification.Name, access: StateAccess) {
+        self.defaults = defaults
+        self.developerDefaults = developerDefaults
+        self.access = access
+        token = access.register(Self.stateName(for: notification))
+    }
+
+    static func stateName(for notification: Notification.Name) -> String {
+        "\(notification.rawValue).permission.\(getuid())"
+    }
+
+    deinit {
+        if let token { access.cancel(token) }
+    }
+
+    private var state: UInt64? {
+        guard let token else { return nil }
+        return access.read(token)
+    }
+
+    @discardableResult
+    func update(allowed: Bool) -> Bool {
+        guard let token, let state else { return false }
+        // Zero is the initial state. Once written, the low bit is the permission and the
+        // remaining bits distinguish sessions, including an off/on cycle between two keys.
+        let generation = (state & ~1) &+ 2
+        return access.setState(token, generation | (allowed ? 1 : 0))
+    }
+
+    private var allowedGeneration: UInt64? {
+        guard TypingTraceSettings.isEnabled(in: defaults, developerDefaults: developerDefaults),
+              let state, state == 0 || state & 1 == 1 else { return nil }
+        return state
+    }
+
+    private func allowsRecording(generation: UInt64) -> Bool {
+        guard DeveloperModeSettings.isEnabled(in: developerDefaults) else {
+            revocationLock.withLock { developerRevokedGeneration = generation }
+            return false
+        }
+        return TypingTraceSettings.storedEnabled(in: defaults) && state == generation
+    }
+
+    public func refreshRecorder(_ recorder: TypingTraceRecorder?,
+                                makeRecorder: (_ isEnabled: @escaping @Sendable () -> Bool) -> TypingTraceRecorder)
+        -> TypingTraceRecorder? {
+        // Startup and refresh synchronize preferences outside the key path.
+        _ = defaults?.synchronize()
+        _ = developerDefaults?.synchronize()
+        let revoked = revocationLock.withLock {
+            defer { developerRevokedGeneration = nil }
+            return developerRevokedGeneration
+        }
+        if TypingTraceSettings.storedEnabled(in: defaults) {
+            let developerEnabled = DeveloperModeSettings.isEnabled(in: developerDefaults)
+            // Legacy Settings can be back on. Check for a new explicit grant before clearing.
+            let current = revoked != nil ? state : nil
+            let newerGrant = current != revoked && (current.map { $0 & 1 == 1 } == true)
+            if !newerGrant && (!developerEnabled || (revoked != nil && revoked == current)) {
+                writeEnabledBoolean(false, forKey: TypingTraceSettings.enabledKey, in: defaults)
+                _ = defaults?.synchronize()
+            }
+        }
+        if recorder?.hasPermission == true { return recorder }
+        recorder?.close()
+        guard let generation = allowedGeneration else { return nil }
+        return makeRecorder { self.allowsRecording(generation: generation) }
+    }
+}
+#endif
 
 /// Spec 044 Behavior 2–5: one line of a trace file.
 public struct TypingTraceRecord: Codable, Equatable, Sendable {
@@ -84,6 +269,10 @@ public struct TypingTraceRecord: Codable, Equatable, Sendable {
 
     public static func rows(_ candidates: [Candidate]) -> [Row] {
         candidates.prefix(maxRows).map { Row(text: $0.text, source: $0.source.rawValue) }
+    }
+
+    public static func key(code: Int, mods: Int, session: CompositionSession?) -> TypingTraceRecord {
+        key(code: code, mods: mods, composing: session?.isComposing ?? false)
     }
 
     public static func key(code: Int, mods: Int, composing: Bool) -> TypingTraceRecord {
@@ -146,12 +335,15 @@ public final class TypingTraceRecorder: @unchecked Sendable {
     private let directory: URL
     private let maxBytes: Int
     private let isSecureInput: @Sendable () -> Bool
+    private let isEnabled: @Sendable () -> Bool
+    private let onRetired: (@MainActor @Sendable () -> Void)?
     private let now: @Sendable () -> Date
     private let queue = DispatchQueue(label: "com.unknowntpo.inputmethod.Taipo.typing-trace", qos: .utility)
     private let lock = NSLock()
     // Lock-guarded.
-    /// True from a key typed under secure input until a key starts a new buffer outside it.
-    private var tainted = false
+    /// A new recorder or controller must see a fresh buffer before recording it.
+    private weak var bufferOwner: AnyObject?
+    private var tainted = true
     private var closed = false
     // Queue-confined.
     private var handle: FileHandle?
@@ -160,11 +352,23 @@ public final class TypingTraceRecorder: @unchecked Sendable {
 
     public init(directory: URL, maxBytes: Int = TypingTraceRecorder.defaultMaxBytes,
                 isSecureInput: @escaping @Sendable () -> Bool,
+                isEnabled: @escaping @Sendable () -> Bool,
+                onRetired: (@MainActor @Sendable () -> Void)? = nil,
                 now: @escaping @Sendable () -> Date = { Date() }) {
         self.directory = directory
         self.maxBytes = maxBytes
         self.isSecureInput = isSecureInput
+        self.isEnabled = isEnabled
+        self.onRetired = onRetired
         self.now = now
+    }
+
+    /// In-memory permission for recorder unit tests. The application supplies its live permission.
+    convenience init(directory: URL, maxBytes: Int = TypingTraceRecorder.defaultMaxBytes,
+                     isSecureInput: @escaping @Sendable () -> Bool,
+                     now: @escaping @Sendable () -> Date = { Date() }) {
+        self.init(directory: directory, maxBytes: maxBytes, isSecureInput: isSecureInput,
+                  isEnabled: { true }, now: now)
     }
 
     public static func fileName(for date: Date, calendar: Calendar = .current) -> String {
@@ -172,32 +376,55 @@ public final class TypingTraceRecorder: @unchecked Sendable {
         return String(format: "typing-%04d-%02d-%02d.jsonl", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 
-    /// True when a record about the current buffer may be written. Read it when a Key2Text request
-    /// is sent: the answer comes back later, and must not be recorded for a buffer that was not clean.
-    public var bufferIsClean: Bool {
+    fileprivate var hasPermission: Bool {
+        lock.withLock { checkPermission() }
+    }
+
+    /// Called with the lock held. A failed check retires this recorder even if settings later recover.
+    private func checkPermission() -> Bool {
+        guard !closed else { return false }
+        if isEnabled() { return true }
+        closed = true
+        if let onRetired { DispatchQueue.main.async { onRetired() } }
+        return false
+    }
+
+    private func selectBuffer(of owner: AnyObject?) {
+        if bufferOwner !== owner {
+            bufferOwner = owner
+            tainted = true
+        }
+    }
+
+    /// Read at the Key2Text request. A reply must not record a buffer that was not clean at the request.
+    public func bufferIsClean(for owner: AnyObject? = nil) -> Bool {
         let secure = isSecureInput()
         lock.lock()
         defer { lock.unlock() }
-        return !secure && !tainted && !closed
+        guard checkPermission(), bufferOwner === owner else { return false }
+        return !secure && !tainted
     }
 
     /// Returns false when the record was dropped. Pass every key through here, in order: a `key`
     /// record also tells the recorder where a buffer starts.
     @discardableResult
-    public func record(_ record: TypingTraceRecord) -> Bool {
+    public func record(_ record: TypingTraceRecord, for owner: AnyObject? = nil) -> Bool {
         // Checked on the caller's thread: it must describe the moment of the key, not of the write.
         let secure = isSecureInput()
         lock.lock()
+        defer { lock.unlock() }
+        guard checkPermission() else { return false }
         if record.kind == .key {
+            selectBuffer(of: owner)
             if secure {
                 tainted = true
             } else if record.composing == false {
                 tainted = false
             }
+        } else if bufferOwner !== owner {
+            return false
         }
-        let drop = secure || tainted || closed
-        lock.unlock()
-        guard !drop else { return false }
+        guard !secure, !tainted else { return false }
         let date = now()
         var copy = record
         copy.ts = (date.timeIntervalSince1970 * 1000).rounded()

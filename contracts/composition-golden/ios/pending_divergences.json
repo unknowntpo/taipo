@@ -1,0 +1,655 @@
+{
+ "schema": 1,
+ "informational": true,
+ "doc": "Spec 078: where the shipped Swift session (recorded 2026-12-21 with mock/ios.json) differs from the iPhone golden cases in cases.json. This file explains Swift results only. No entry exempts CompositionCore v2: every entry has rust_v2 = \"must-pass\", and the Rust runner reads cases.json without this file. Fields: `case` = the case id. `kind` = why Swift differs: \"test-scope\" (Swift does this in iOS/Keyboard, which swift test cannot build, or the session has no matching adapter step; `covered_by` names the xcodebuild test when one exists, and says \"none\" or which part no Swift test covers otherwise), \"swift-defect\" (the shipped Swift behavior is wrong; the Swift fix is a separate item), \"new-behavior\" (Spec 078 adds behavior that Swift never had), \"dependent-gap\" (the case cannot run on Swift because of the entry named in `depends_on`). `swift_current` = the exact Swift observable state for the listed fields (Tests/TaipoIMETests/GoldenIOSCompositionContractTests.swift CC20 checks that it stays true), or \"unreachable\" when the step lives in iOS/Keyboard. `failing_steps` = the 0-based indices of every step where Swift fails (the case's own `expect` is the index after its last step); CC20 requires it to equal the failing steps of the run, so a failure in an earlier step cannot hide behind fields that only the end shows. `step_failures` = every failure message of the run by step (the failing field with the expected and observed value, JSON with sorted keys); CC20 compares them step by step, so a new failure in a step that already failed is refused. `unreachable_at` = `{step, op}` of the first step or expectation Swift cannot run; CC20 requires it to equal the run, and refuses any failure in the steps before it. `depends_on`, when present, must be a non-empty string naming another entry. One entry per case and per id; an empty `swift_current` object is refused. `spec_078` = the expected state from cases.json, for reading only. `covered_by` = the test that covers the shipped behavior, when one exists. No Swift behavior was changed.",
+ "divergences": [
+  {
+   "id": "IPD-01",
+   "case": "IOS-11",
+   "kind": "test-scope",
+   "rust_v2": "must-pass",
+   "description": "Picking the last character (髮 for 法) sends the whole draft (Spec 062 CX3). In Swift the send is done by iOS/Keyboard KeyboardModel after the pick; CompositionSession alone keeps composing with 髮, and swift test cannot build iOS/Keyboard.",
+   "swift_current": {
+    "preedit": "沒辦髮",
+    "committed": [],
+    "keys": "ao6204z83"
+   },
+   "spec_078": {
+    "preedit": "",
+    "committed": [
+     "沒辦髮"
+    ],
+    "keys": ""
+   },
+   "covered_by": "iOS/UnitTests/IOSSegmentPrefixKeyboardTests.swift CX3 (xcodebuild)",
+   "note": "No Swift change. Spec 078 moves the send into the core (one rule for every adapter); the xcodebuild test IOSSegmentPrefixKeyboardTests CX3 keeps covering the shipped keyboard.",
+   "failing_steps": [
+    4
+   ],
+   "step_failures": {
+    "4": [
+     "committed: expected [\"沒辦髮\"], got []",
+     "keys: expected \"\", got \"ao6204z83\"",
+     "preedit: expected \"\", got \"沒辦髮\""
+    ]
+   }
+  },
+  {
+   "id": "IPD-02",
+   "case": "IOS-15",
+   "kind": "test-scope",
+   "rust_v2": "must-pass",
+   "description": "Spacebar swipe (Spec 072) lives in iOS/Keyboard/SpacebarCorrection.swift and KeyboardModel; swift test cannot build it.",
+   "swift_current": "unreachable",
+   "covered_by": "Spec 072 SC6, SC20 (xcodebuild)",
+   "note": "No Swift change. The xcodebuild tests SC6, SC20 cover the shipped keyboard.",
+   "unreachable_at": {
+    "op": "flick",
+    "step": 2
+   }
+  },
+  {
+   "id": "IPD-03",
+   "case": "IOS-16",
+   "kind": "test-scope",
+   "rust_v2": "must-pass",
+   "description": "As IPD-02 (swipes stop at the locked prefix, Spec 072 SC20).",
+   "swift_current": "unreachable",
+   "covered_by": "Spec 072 SC20 (xcodebuild)",
+   "note": "As IPD-02.",
+   "unreachable_at": {
+    "op": "flick",
+    "step": 4
+   }
+  },
+  {
+   "id": "IPD-04",
+   "case": "IOS-17",
+   "kind": "test-scope",
+   "rust_v2": "must-pass",
+   "description": "As IPD-02 (a Space tap goes back to the end, Spec 072 invariant 4).",
+   "swift_current": "unreachable",
+   "covered_by": "Spec 072 invariant 4 (xcodebuild)",
+   "note": "As IPD-02.",
+   "unreachable_at": {
+    "op": "flick",
+    "step": 2
+   }
+  },
+  {
+   "id": "IPD-05",
+   "case": "CASE-01",
+   "kind": "swift-defect",
+   "rust_v2": "must-pass",
+   "description": "Model gives no answer: Shift-typed LINE commits as Line. The rule engine lowercases the keys before the lookup and restores only the first capital (letter-case-assessment 2026-12-18 §1). PDF and GitHub survive here only because the mock English lexicon does not have them.",
+   "swift_current": {
+    "committed": [
+     "Line"
+    ]
+   },
+   "spec_078": {
+    "committed": [
+     "LINE"
+    ]
+   },
+   "note": "Fix in CompositionCore v2 (typed capitals are verbatim). The Swift fix is a separate item (report recommendation 1).",
+   "failing_steps": [
+    2
+   ],
+   "step_failures": {
+    "2": [
+     "committed: expected [\"LINE\"], got [\"Line\"]"
+    ]
+   }
+  },
+  {
+   "id": "IPD-06",
+   "case": "CASE-05",
+   "kind": "new-behavior",
+   "rust_v2": "must-pass",
+   "description": "Typed lowercase line: Swift offers no case candidates (LINE, Line).",
+   "swift_current": {
+    "candidates": [
+     "line",
+     "lien"
+    ]
+   },
+   "spec_078": {
+    "candidates_contain": [
+     "LINE",
+     "Line"
+    ]
+   },
+   "note": "New behavior of Spec 078 (owner requirement, Item 340).",
+   "failing_steps": [
+    2
+   ],
+   "step_failures": {
+    "2": [
+     "candidates lack LINE: [\"line\",\"lien\"]",
+     "candidates lack Line: [\"line\",\"lien\"]"
+    ]
+   }
+  },
+  {
+   "id": "IPD-07",
+   "case": "CASE-06",
+   "kind": "new-behavior",
+   "rust_v2": "must-pass",
+   "description": "Mixed su3line: Swift offers no case candidates after the Chinese rows.",
+   "swift_current": {
+    "candidates": [
+     "你line",
+     "妳line",
+     "你 line",
+     "ㄋㄧˇㄠㄛㄙㄍ",
+     "法 line",
+     "su3line"
+    ]
+   },
+   "spec_078": {
+    "candidates_prefix": [
+     "你line",
+     "妳line"
+    ],
+    "candidates_contain": [
+     "你LINE",
+     "你Line"
+    ]
+   },
+   "note": "As IPD-06.",
+   "failing_steps": [
+    2
+   ],
+   "step_failures": {
+    "2": [
+     "candidates lack 你LINE: [\"你line\",\"妳line\",\"你 line\",\"ㄋㄧˇㄠㄛㄙㄍ\",\"法 line\",\"su3line\"]",
+     "candidates lack 你Line: [\"你line\",\"妳line\",\"你 line\",\"ㄋㄧˇㄠㄛㄙㄍ\",\"法 line\",\"su3line\"]"
+    ]
+   }
+  },
+  {
+   "id": "IPD-08",
+   "case": "CASE-07",
+   "kind": "dependent-gap",
+   "depends_on": "IPD-06",
+   "rust_v2": "must-pass",
+   "description": "Depends on IPD-06: Swift offers no LINE candidate to pick, so the no-learn rule for a case-variant pick cannot run on Swift.",
+   "swift_current": {
+    "candidates": [
+     "line",
+     "lien"
+    ],
+    "committed": []
+   },
+   "spec_078": {
+    "committed": [
+     "LINE"
+    ],
+    "user_dict_entries": 0
+   },
+   "note": "As IPD-06.",
+   "failing_steps": [
+    2
+   ],
+   "step_failures": {
+    "2": [
+     "no candidate LINE: [\"line\", \"lien\"]"
+    ]
+   }
+  },
+  {
+   "id": "IPD-09",
+   "case": "IOS-20",
+   "kind": "test-scope",
+   "rust_v2": "must-pass",
+   "description": "Backspace on a framed character (Spec 072 delete row) needs a frame, which only the spacebar swipe in iOS/Keyboard makes.",
+   "swift_current": "unreachable",
+   "covered_by": "Spec 072 SC8 (xcodebuild)",
+   "unreachable_at": {
+    "op": "flick",
+    "step": 2
+   }
+  },
+  {
+   "id": "IPD-10",
+   "case": "IOS-22",
+   "kind": "test-scope",
+   "rust_v2": "must-pass",
+   "description": "The swipe that jumps between suspicious characters lives in iOS/Keyboard/SpacebarCorrection.swift.",
+   "swift_current": "unreachable",
+   "covered_by": "Spec 072 SC6, SC9 (xcodebuild)",
+   "unreachable_at": {
+    "op": "flick",
+    "step": 2
+   }
+  },
+  {
+   "id": "IPD-11",
+   "case": "IOS-23",
+   "kind": "test-scope",
+   "rust_v2": "must-pass",
+   "description": "The one-character step (hold 0.3 s and slide) lives in iOS/Keyboard/SpacebarCorrection.swift.",
+   "swift_current": "unreachable",
+   "covered_by": "Spec 072 SC14 (xcodebuild)",
+   "unreachable_at": {
+    "op": "step",
+    "step": 2
+   }
+  },
+  {
+   "id": "IPD-12",
+   "case": "CASE-09",
+   "kind": "swift-defect",
+   "rust_v2": "must-pass",
+   "description": "The model answers LINE in the wrong case; Swift shows and sends Line instead of the typed LINE (same root cause as IPD-05).",
+   "swift_current": {
+    "committed": [
+     "Line"
+    ]
+   },
+   "spec_078": {
+    "committed": [
+     "LINE"
+    ]
+   },
+   "note": "Fix in CompositionCore v2. The Swift fix is the same separate item as IPD-05.",
+   "failing_steps": [
+    2,
+    4
+   ],
+   "step_failures": {
+    "2": [
+     "candidates_first \"LINE\", got \"Line\"",
+     "preedit: expected \"LINE\", got \"Line\""
+    ],
+    "4": [
+     "committed: expected [\"LINE\"], got [\"Line\"]"
+    ]
+   }
+  },
+  {
+   "id": "IPD-13",
+   "case": "CASE-10",
+   "kind": "swift-defect",
+   "rust_v2": "must-pass",
+   "description": "The model answers su3LINE as 你line; Swift keeps the model case for the English grain.",
+   "swift_current": {
+    "committed": [
+     "你line"
+    ]
+   },
+   "spec_078": {
+    "committed": [
+     "你LINE"
+    ]
+   },
+   "note": "As IPD-12.",
+   "failing_steps": [
+    2,
+    4
+   ],
+   "step_failures": {
+    "2": [
+     "preedit: expected \"你LINE\", got \"你line\""
+    ],
+    "4": [
+     "committed: expected [\"你LINE\"], got [\"你line\"]"
+    ]
+   }
+  },
+  {
+   "id": "IPD-14",
+   "case": "SHELL-07",
+   "kind": "test-scope",
+   "rust_v2": "must-pass",
+   "description": "swift test drives CompositionSession only, and the session has no entry point for a field that becomes secure: the draft and its lock stay, and the next keys join them. Spec 062 SP5 and Spec 065 第 10 點 (fieldBecameSecure) put the drop in iOS/Keyboard, which swift test cannot build.",
+   "swift_current": {
+    "keys": "ji3ao6204z83ji3",
+    "locked_text": "我",
+    "committed": []
+   },
+   "spec_078": {
+    "keys": "",
+    "locked_text": "",
+    "committed": [
+     "握"
+    ]
+   },
+   "note": "No Swift change. The xcodebuild test starts from a non-empty draft (a reading picked in the middle or at the end, trial on and off) in a field that becomes a password field before the host tells the keyboard; no change or send writes any of the draft, and the keyboard goes into Secure Input. In CompositionCore v2, SetSecure(true) drops the draft (Spec 078 外殼 1).",
+   "covered_by": "iOS/UnitTests/IOSNearReadingKeyboardTests.swift:255–309 testNR14NothingOfTheDraftGoesIntoAFieldThatBecameSecure (xcodebuild)",
+   "failing_steps": [
+    4,
+    8
+   ],
+   "step_failures": {
+    "4": [
+     "keys: expected \"\", got \"ji3ao6204z83\"",
+     "preedit: expected \"\", got \"我沒辦法\""
+    ],
+    "8": [
+     "no candidate 握: [\"沒辦法我\", \"ㄇㄟˊㄉㄢˋㄈㄚˇㄨㄛˇ\"]"
+    ]
+   }
+  },
+  {
+   "id": "IPD-15",
+   "case": "IOS-24",
+   "kind": "test-scope",
+   "rust_v2": "must-pass",
+   "description": "End-of-draft send after the last homophone (Spec 072, SC25). CompositionSession replaces 法 with 髮 and locks the whole draft; the send is done by iOS/Keyboard KeyboardModel, which swift test cannot build.",
+   "swift_current": {
+    "preedit": "我沒辦髮",
+    "locked_text": "我沒辦髮",
+    "committed": []
+   },
+   "spec_078": {
+    "preedit": "",
+    "committed": [
+     "我沒辦髮"
+    ],
+    "locked_text": ""
+   },
+   "covered_by": "iOS/UnitTests/IOSSegmentPrefixKeyboardTests.swift testSC25FinalSegmentHomophoneSendsWithoutMarking (xcodebuild)",
+   "note": "No Swift change. Spec 078 moves the send into the core (TapHomophone on the last grain sends once, like Confirm).",
+   "failing_steps": [
+    7
+   ],
+   "step_failures": {
+    "7": [
+     "committed: expected [\"我沒辦髮\"], got []",
+     "locked_text: expected \"\", got \"我沒辦髮\"",
+     "preedit: expected \"\", got \"我沒辦髮\""
+    ]
+   }
+  },
+  {
+   "id": "IPD-16",
+   "case": "IOS-25",
+   "kind": "test-scope",
+   "rust_v2": "must-pass",
+   "description": "The one-character step (hold 0.3 s and slide) lives in iOS/Keyboard/SpacebarCorrection.swift; the frame that stays on the last grain at the end is a keyboard behavior.",
+   "swift_current": "unreachable",
+   "covered_by": "Spec 072 SC14: iOS/UnitTests/IOSTrialDraftRailTests.swift:871–888 testSC14HoldAndSlidingToEndKeepTheLastGrainSelected (xcodebuild; sliding to the end keeps the last grain framed); Tests/TaipoIMETests/SpacebarCorrectionTests.swift:883–897 slideSelectsAndKeepsTheTail (DraftCaret: at :891–894 the slide by 6 from position 2 of 8 grains ends exactly at the end, 2 + 6 = 8, and stays framed on the last grain; it does not slide past the end)",
+   "note": "No Swift change. Neither test steps or flicks right when the last grain is already framed; that the frame stays then is asserted only by IOS-25 (Spec 078 第 3 節 Step/Flick(Right); Spec 072 SC14 回句尾保留最後一格; Spec 072 SC3 is about candidates up and down, not left and right).",
+   "unreachable_at": {
+    "op": "step",
+    "step": 2
+   }
+  },
+  {
+   "id": "IPD-17",
+   "case": "IOS-26",
+   "kind": "new-behavior",
+   "rust_v2": "must-pass",
+   "description": "Switching 分段上字 off while a forced-prefix pause decode is on its way (Spec 062 TG5). Swift refuses the late answer like Spec 078: the runner's setSegmentPrefix(false) calls CompositionSession.endSegmentLocks (CompositionSession.swift:3461–3472), which ends the locks and adds a revision, so the request built from the new state (segmentForcedDecodeRequest, :3609–3615) is no longer equal to the old SegmentForcedDecodeRequest and insertForcedContinuations refuses it (:3624–3625); the keyboard reaches the same method through KeyboardBridge.swift:146–149 (KeyboardViewController.swift:1548–1562). Steps 5–10 pass: the held request had the prefix 我沒, it is no longer current after the switch, and the late answer changes nothing. Swift differs at step 11: releaseLocks (:3482) calls showTail (:3429–3441), which records the tail shown when the lock ended (the rule engine's 好 for cl3) as the result for the current keys (hasGeneratedForCurrentBuffer), so the next pause sends no decode and the screen stays 我沒辦法好.",
+   "swift_current": {
+    "preedit": "我沒辦法好",
+    "locked_text": "",
+    "candidates": [
+     "我沒辦法好",
+     "ㄨㄛˇㄇㄟˊㄉㄢˋㄈㄚˇㄏㄠˇ"
+    ],
+    "committed": []
+   },
+   "spec_078": {
+    "held": {
+     "purpose": "Pause",
+     "forced_prefix": null
+    },
+    "preedit": "握沒辦法好",
+    "locked_text": "",
+    "committed": []
+   },
+   "covered_by": "iOS/UnitTests/IOSSegmentPrefixKeyboardTests.swift:407–430 testTG5SwitchingTheTrialOffEndsPrefixWordsAndForcedDecodes (xcodebuild; the old forced answer 錯的 is not taken; the test types u4 before it waits for an ordinary result, so it does not show whether the same keys are decoded again)",
+   "note": "No Swift change. Spec 078: the keys of the cancelled request have no model result, so the next Pause sends Decode{forced_prefix: None, beam: 4} for the whole keys (第 3 節 SetSegmentPrefix(false)). Spec 062 TG5 does not say whether those keys are decoded again; Spec 078 decides it.",
+   "failing_steps": [
+    11
+   ],
+   "step_failures": {
+    "11": [
+     "pause: no decode to hold"
+    ]
+   }
+  },
+  {
+   "id": "IPD-18",
+   "case": "IOS-27",
+   "kind": "test-scope",
+   "rust_v2": "must-pass",
+   "description": "A recompute that fails, then its late answer. CompositionSession has no failure entry for a recompute: on a failed or dropped answer the keyboard only forgets the request (KeyboardViewController.finishInlineRecompute: recompute = nil), and refuses a later answer because no request runs (guard running.request == request). The runner drives the session alone, so the request stays current (held_stale is false at step 5) and the late answer 但髮 is applied at step 8.",
+   "swift_current": {
+    "preedit": "我每但髮",
+    "candidates": [
+     "我每但髮"
+    ],
+    "segments": [
+     "我每但",
+     "我每",
+     "我"
+    ],
+    "keys": "ji3ao6204z83",
+    "committed": []
+   },
+   "failing_steps": [
+    5,
+    8
+   ],
+   "spec_078": {
+    "held_stale": true,
+    "preedit": "我每辦法",
+    "committed": [],
+    "keys": "ji3ao6204z83"
+   },
+   "covered_by": "iOS/UnitTests/IOSSegmentPrefixKeyboardTests.swift:1390–1401 testLK7WithoutAResultOnlyThePickStays, :1319 testLK7ARecomputeWithoutAReplyIsForgotten, :1083 testLK7ALateResultIsDropped (xcodebuild)",
+   "note": "No Swift change. In CompositionCore v2 the adapter sends DecodeFailed{id}; the core clears the request, so the late DecodeReply with that id is stale (第 3 節 DecodeFailed, A8).",
+   "step_failures": {
+    "5": [
+     "held_stale: expected true, got false"
+    ],
+    "8": [
+     "preedit: expected \"我每辦法\", got \"我每但髮\"",
+     "same_as failed: candidates was [\"我每辦法\"], now [\"我每但髮\"]",
+     "same_as failed: preedit was \"我每辦法\", now \"我每但髮\"",
+     "same_as failed: segments was [\"我每\",\"我\"], now [\"我每但\",\"我每\",\"我\"]"
+    ]
+   }
+  },
+  {
+   "id": "IPD-19",
+   "case": "IOS-31",
+   "kind": "test-scope",
+   "rust_v2": "must-pass",
+   "description": "The commit wait before Confirm (a CommitWait with the locked prefix) is run by iOS/Keyboard KeyboardModel.finishKey2TextBeforeCommitIfNeeded before Enter reaches the session; swift test cannot build it, so the switch during that wait cannot be driven.",
+   "swift_current": "unreachable",
+   "covered_by": "none in Swift: no test switches 分段上字 off during the commit wait",
+   "note": "No Swift change. New rule of Spec 078 第 3 節 SetSegmentPrefix(false): a forced-prefix CommitWait is cancelled like every forced request (Spec 062 TG5) and the core answers SendReady{kind: Confirm}, and the screen is sent once only after the send check passes (SendPicked).",
+   "unreachable_at": {
+    "op": "confirm_hold",
+    "step": 4
+   }
+  },
+  {
+   "id": "IPD-20",
+   "case": "IOS-32",
+   "kind": "test-scope",
+   "rust_v2": "must-pass",
+   "description": "A frame needs the one-character step (hold 0.3 s and slide), which lives in iOS/Keyboard/SpacebarCorrection.swift.",
+   "swift_current": "unreachable",
+   "covered_by": "iOS/UnitTests/IOSTrialDraftRailTests.swift:782 testSC7LightSpaceReturnsHomeAndTheNextLetterTypesAtTheEnd, :975 testSC13TypingReplacesInsideTheMarkedDraftAndLosesTheFrame (xcodebuild)",
+   "note": "No Swift change. Swift replaces in place while framed (Spec 072 正在取代), a Spec 078 non-goal; both drop the frame.",
+   "unreachable_at": {
+    "op": "step",
+    "step": 2
+   }
+  },
+  {
+   "id": "IPD-21",
+   "case": "IOS-33",
+   "kind": "test-scope",
+   "rust_v2": "must-pass",
+   "description": "As IPD-20: the frame needs the step in iOS/Keyboard. The drop on a field that becomes secure is in iOS/Keyboard too (Spec 065 第 10 點).",
+   "swift_current": "unreachable",
+   "covered_by": "iOS/UnitTests/IOSTrialDraftRailTests.swift:1102 testSC1SecureAndOtherPagesDoNotShowTheCaret, iOS/UnitTests/IOSNearReadingKeyboardTests.swift:255–309 testNR14NothingOfTheDraftGoesIntoAFieldThatBecameSecure (xcodebuild)",
+   "note": "No Swift change.",
+   "unreachable_at": {
+    "op": "step",
+    "step": 2
+   }
+  },
+  {
+   "id": "IPD-22",
+   "case": "IOS-34",
+   "kind": "test-scope",
+   "rust_v2": "must-pass",
+   "description": "As IPD-20: the frame needs the step in iOS/Keyboard. The field check that finds another field is wired in iOS/Keyboard KeyboardModel (DraftFocusGate.match).",
+   "swift_current": "unreachable",
+   "covered_by": "iOS/UnitTests/IOSKeyboardDraftFieldTests.swift:108 testDF1NothingOfTheOldDraftIsWrittenInAnotherField (xcodebuild)",
+   "note": "No Swift change.",
+   "unreachable_at": {
+    "op": "step",
+    "step": 2
+   }
+  },
+  {
+   "id": "IPD-23",
+   "case": "IOS-36",
+   "kind": "test-scope",
+   "rust_v2": "must-pass",
+   "description": "The two field checks of an end-of-draft pick (Spec 062 CX3: before the pick and before the send) are the adapter's: InlineDraftCoordinator.swift:480 checks maySendPick before the pick reaches the session, and KeyboardViewController.swift:1744–1757 (maySendPickedSentence, sendPickedSentence) checks again before the write. swift test cannot build iOS/Keyboard, so the first refused check cannot be driven.",
+   "swift_current": "unreachable",
+   "covered_by": "iOS/UnitTests/IOSSegmentPrefixKeyboardTests.swift:773–806 testCX3NothingIsSentWhenTheDraftBeganWithoutAnIdentifier (xcodebuild; first check refused: the pick of 髮 changes nothing, :793 the draft stays 每但法, other grains can still be picked). No Swift test refuses only the second check of a pick.",
+   "note": "No Swift change. Spec 078 第 3 節 末格自動送出: the first check runs before PickCharacter enters the core; a refused second check is answered with SendRejected{token}.",
+   "unreachable_at": {
+    "op": "end_check",
+    "step": 4
+   }
+  },
+  {
+   "id": "IPD-24",
+   "case": "IOS-37",
+   "kind": "test-scope",
+   "rust_v2": "must-pass",
+   "description": "The two field checks of an end-of-draft homophone tap are the adapter's: KeyboardViewController.swift:1505 checks maySendPickedSentence before the lock, :1744–1757 again before the write. swift test cannot build iOS/Keyboard; the step and the flick of a fully locked draft also live there (SpacebarCorrection.swift).",
+   "swift_current": "unreachable",
+   "covered_by": "iOS/UnitTests/IOSSegmentPrefixKeyboardTests.swift testSC25FinalSegmentHomophoneSendsWithoutMarking (xcodebuild; the send that passes). No Swift test refuses either check of a homophone tap, or moves in a fully locked draft.",
+   "note": "No Swift change. Spec 078 第 3 節: TapHomophone of the last grain is checked before it enters the core; with locked = grains, Step and Flick do nothing.",
+   "unreachable_at": {
+    "op": "end_check",
+    "step": 6
+   }
+  },
+  {
+   "id": "IPD-25",
+   "case": "IOS-38",
+   "kind": "test-scope",
+   "rust_v2": "must-pass",
+   "description": "The one-character step that frames cl3 lives in iOS/Keyboard/SpacebarCorrection.swift, and the commit wait before Confirm in KeyboardModel.finishKey2TextBeforeCommitIfNeeded; swift test cannot build either.",
+   "swift_current": "unreachable",
+   "covered_by": "none in Swift: no test switches 分段上字 off during the commit wait with a frame",
+   "note": "No Swift change. Spec 078 第 3 節: a send clears the draft and the frame; keeping the frame applies only to moves.",
+   "unreachable_at": {
+    "op": "step",
+    "step": 4
+   }
+  },
+  {
+   "id": "IPD-26",
+   "case": "IOS-39",
+   "kind": "test-scope",
+   "rust_v2": "must-pass",
+   "description": "The one-character step (hold 0.3 s and slide) and the spacebar flick live in iOS/Keyboard/SpacebarCorrection.swift; swift test cannot build it, so the caret at the edge of a partial lock cannot be driven.",
+   "swift_current": "unreachable",
+   "covered_by": "none in Swift: no test moves the caret at caret = locked after deleting the framed character",
+   "note": "No Swift change. New rule of Spec 078 第 3 節: with no editable grain left of the caret, moves left and up or down do nothing.",
+   "unreachable_at": {
+    "op": "step",
+    "step": 4
+   }
+  },
+  {
+   "id": "IPD-27",
+   "case": "IOS-40",
+   "kind": "test-scope",
+   "rust_v2": "must-pass",
+   "description": "The one-character step (hold 0.3 s and slide) and the spacebar flick live in iOS/Keyboard/SpacebarCorrection.swift; swift test cannot build it, so the framed 辦 cannot be reached and deleted.",
+   "swift_current": "unreachable",
+   "covered_by": "none in Swift: no test deletes the framed character after a partial lock and then presses Backspace at the end",
+   "note": "No Swift change. Spec 078 第 2 節: a deletion that edits keys makes every after stale; Backspace at the end deletes the editable tail key first.",
+   "unreachable_at": {
+    "op": "step",
+    "step": 4
+   }
+  },
+  {
+   "id": "IPD-28",
+   "case": "IOS-41",
+   "kind": "test-scope",
+   "rust_v2": "must-pass",
+   "description": "The one-character step (hold 0.3 s and slide) and the spacebar flick live in iOS/Keyboard/SpacebarCorrection.swift; swift test cannot build it, so the framed 辦 cannot be reached and deleted.",
+   "swift_current": "unreachable",
+   "covered_by": "none in Swift: no test deletes the framed character after a partial lock and then presses Backspace at the end",
+   "note": "No Swift change. Spec 078 第 2 節: a deletion that edits keys makes every after stale; Backspace at the end deletes the editable tail key first.",
+   "unreachable_at": {
+    "op": "step",
+    "step": 4
+   }
+  },
+  {
+   "id": "IPD-29",
+   "case": "IOS-42",
+   "kind": "test-scope",
+   "rust_v2": "must-pass",
+   "description": "The one-character step (hold 0.3 s and slide) and the spacebar flick live in iOS/Keyboard/SpacebarCorrection.swift; swift test cannot build it, so the framed 但 cannot be reached and deleted.",
+   "swift_current": "unreachable",
+   "covered_by": "none in Swift: no test deletes a framed picked character after a partial lock and then presses Backspace at the edge",
+   "note": "No Swift change. Spec 078 第 2 節: a deletion removes every Pick step (Swift keepPrefixStepsAfterCorrection), so the edge Backspace takes back the nearest lock.",
+   "unreachable_at": {
+    "op": "step",
+    "step": 6
+   }
+  },
+  {
+   "id": "IPD-30",
+   "case": "IOS-43",
+   "kind": "test-scope",
+   "rust_v2": "must-pass",
+   "description": "The one-character step (hold 0.3 s and slide) and the spacebar flick live in iOS/Keyboard/SpacebarCorrection.swift; swift test cannot build it, so the framed 但 cannot be reached and deleted.",
+   "swift_current": "unreachable",
+   "covered_by": "none in Swift: no test deletes a framed picked character after a partial lock and then presses Backspace at the end",
+   "note": "No Swift change. Spec 078 第 3 節: the editable tail is counted from the key end of the locked prefix, not from the top of the stack.",
+   "unreachable_at": {
+    "op": "step",
+    "step": 6
+   }
+  },
+  {
+   "id": "IPD-31",
+   "case": "IOS-44",
+   "kind": "test-scope",
+   "rust_v2": "must-pass",
+   "description": "The one-character step (hold 0.3 s and slide) and the spacebar flick live in iOS/Keyboard/SpacebarCorrection.swift; swift test cannot build it, so the framed 但 cannot be reached and deleted.",
+   "swift_current": "unreachable",
+   "covered_by": "none in Swift: no test deletes a framed picked character with no lock and then presses Backspace at the end",
+   "note": "No Swift change. Spec 078 第 3 節: with nothing locked the editable tail is counted from key 0.",
+   "unreachable_at": {
+    "op": "step",
+    "step": 4
+   }
+  },
+  {
+   "id": "IPD-32",
+   "case": "IOS-45",
+   "kind": "test-scope",
+   "rust_v2": "must-pass",
+   "description": "The one-character step (hold 0.3 s and slide) and the spacebar flick live in iOS/Keyboard/SpacebarCorrection.swift; swift test cannot build it, so the framed 辦 cannot be reached and deleted after the 64 picks.",
+   "swift_current": "unreachable",
+   "covered_by": "none in Swift: no test deletes a framed character after the lock steps were pushed out by 64 picks and then presses Backspace at the edge or at the end",
+   "note": "No Swift change. Spec 078 第 3 節: the editable tail starts at the key end of the locked prefix whenever locked > 0; with no lock step left, Backspace at the edge does nothing (CompositionSession.swift reopenConfirmedDraftPrefix returns false).",
+   "unreachable_at": {
+    "op": "step",
+    "step": 69
+   }
+  }
+ ]
+}

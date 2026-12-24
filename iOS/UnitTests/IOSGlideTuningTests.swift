@@ -1,5 +1,6 @@
 import Foundation
 @testable import Taipo
+import TaipoIME
 import TaipoIOSShared
 import XCTest
 
@@ -66,6 +67,20 @@ final class IOSGlideTuningTests: XCTestCase {
         var fixed = SpacebarGlideStepper(mode: .fixed9)
         _ = fixed.update(translation: 20, time: 0.1)
         XCTAssertEqual(fixed.edgeDirection(fingerX: 5, keyboardWidth: 402), 0)
+    }
+
+    func testSC20CorrectionSettingsLeaveCursorGlideModeIntact() throws {
+        let (settings, defaults, suite) = try isolatedSettings()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        settings.glideSpeedMode = .accelerated
+        let before = steps(settings.glideSpeedMode, distance: 60, duration: 0.1)
+        settings.spacebarFlickDistance = try XCTUnwrap(SpacebarFlickDistance(rawValue: 20))
+        let after = steps(settings.glideSpeedMode, distance: 60, duration: 0.1)
+        var cursor = SpacebarGlideStepper(mode: settings.glideSpeedMode)
+        _ = cursor.update(translation: 60, time: 0.1)
+        XCTAssertEqual(settings.glideSpeedMode, .accelerated)
+        XCTAssertEqual(after, before)
+        XCTAssertEqual(cursor.edgeDirection(fingerX: 10, keyboardWidth: 390), -1)
     }
 
     /// GL2 + GL4: defaults, titles, persistence, unknown values fall back.

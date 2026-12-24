@@ -390,7 +390,7 @@ public extension VoiceSettings {
         case .qwen3ASR1p7B:
             let readiness = qwen1p7BReadiness ?? qwenReadiness
             return readiness == .ready
-                ? "Qwen3-ASR-1.7B（MLX 4-bit，支援個人熱詞，按需啟動）"
+                ? "Qwen3-ASR-1.7B（MLX 4-bit，支援語音熱詞，按需啟動）"
                 : "Qwen3-ASR-1.7B（\(qwenStatusText(readiness))）"
         case .senseVoice:
             return senseVoiceMissing.isEmpty

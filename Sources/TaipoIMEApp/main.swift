@@ -6,6 +6,18 @@ import TaipoCore
 import TaipoIME
 import TaipoKey2Text
 import TaipoVoice
+#if TAIPO_RUST_CORE
+import TaipoRustCore
+#endif
+
+/// Spec 062: the Rust store only in a TAIPO_RUST_CORE=1 build, and only while the developer switch is on.
+let personalMemory: PersonalMemoryProvider = {
+    #if TAIPO_RUST_CORE
+    .rust(isEnabled: { RustPersonalMemorySettings.isEnabled() }, isSecureInput: { IsSecureEventInputEnabled() })
+    #else
+    .swift
+    #endif
+}()
 
 let log = Logger(subsystem: "com.unknowntpo.inputmethod.Taipo", category: "app")
 /// Spec 012 Behavior 9: non-content voice diagnostics only; never recognized text or audio.
@@ -25,7 +37,8 @@ enum AppState {
             guard let zh = Bundle.main.url(forResource: "zh", withExtension: "tsv"),
                   let en = Bundle.main.url(forResource: "en", withExtension: "tsv")
             else { throw LexiconError.unreadable(Bundle.main.bundleURL) }
-            return try Decoder(lexicon: Lexicon(zhURL: zh, enURL: en), userDictionaryURL: UserDictionaryStore.defaultURL)
+            return try Decoder(lexicon: Lexicon(zhURL: zh, enURL: en), userDictionaryURL: UserDictionaryStore.defaultURL,
+                               sharedUserDictionary: true, personalMemory: personalMemory)
         }
         switch result {
         case let .success(decoder):
@@ -43,6 +56,8 @@ enum AppState {
 @MainActor
 enum Key2TextState {
     static var client: Key2TextHelperClient?
+    private static var currentSelection: Key2TextModelSelection?
+    private static var currentDirectory: URL?
     /// The last failure logged; a repeat is not logged again until a success (KX24: one line per change).
     static var lastFailure: String?
 
@@ -60,11 +75,26 @@ enum Key2TextState {
 
     static func refresh() {
         if Key2TextSettings.isEnabled() {
-            guard client == nil else { return }
-            client = Key2TextHelperClient(configuration: .init(
-                executableURL: Key2TextSettings.bundledExecutableURL(appBundle: Bundle.main.bundleURL),
-                modelDirectory: Key2TextModelFiles.resolveDirectory(appBundle: Bundle.main.bundleURL)))
-            log.notice("key2text on")
+            let appBundle = Bundle.main.bundleURL
+            let requested = Key2TextSettings.modelSelection()
+            let model = requested.resolve(appBundles: [appBundle])
+            let selection = model.fellBack ? .auto : requested
+            let current = client
+            if current != nil, currentSelection == selection, currentDirectory == model.directory { return }
+            current?.shutdown()
+            let next = Key2TextHelperClient(configuration: .init(
+                executableURL: Key2TextSettings.bundledExecutableURL(appBundle: appBundle),
+                modelDirectory: model.directory))
+            client = next
+            currentSelection = selection
+            currentDirectory = model.directory
+            lastFailure = nil
+            if current != nil {
+                next.start()
+                log.notice("key2text model switched")
+            } else {
+                log.notice("key2text on")
+            }
         } else if let current = client {
             current.shutdown()
             client = nil
@@ -73,21 +103,23 @@ enum Key2TextState {
     }
 }
 
-/// Spec 044 Behavior 1, 6: the recorder exists only while the typing trace switch is on. It never
+/// Spec 044 Behavior 1, 6: the recorder requires Developer Mode and typing trace. It never
 /// records while secure input (a password field) is on.
 @MainActor
 enum TypingTraceState {
     static var recorder: TypingTraceRecorder?
+    private static let permission = TypingTracePermission()
 
     static func refresh() {
-        if TypingTraceSettings.isEnabled() {
-            guard recorder == nil else { return }
-            recorder = TypingTraceRecorder(directory: TypingTraceSettings.defaultDirectory(),
-                                           isSecureInput: { IsSecureEventInputEnabled() })
+        let wasRecording = recorder != nil
+        recorder = permission.refreshRecorder(recorder) { isEnabled in
+            TypingTraceRecorder(directory: TypingTraceSettings.defaultDirectory(),
+                                isSecureInput: { IsSecureEventInputEnabled() }, isEnabled: isEnabled,
+                                onRetired: { TypingTraceState.refresh() })
+        }
+        if !wasRecording && recorder != nil {
             log.notice("typing trace on")
-        } else if let current = recorder {
-            current.close()
-            recorder = nil
+        } else if wasRecording && recorder == nil {
             log.notice("typing trace off")
         }
     }
@@ -205,7 +237,8 @@ final class TaipoInputController: IMKInputController {
             vimEditNavigation: { ReviewSettings.isVimEditNavigationEnabled() },
             keepPunctuationInComposition: { ReviewSettings.isKeepPunctuationInCompositionEnabled() },
             // Item #179: physical-keyboard priors (Safeguards 2 & 3) are macOS-only; iOS keeps `false`.
-            preferMacPhysicalKeyboardPriors: { true }
+            preferMacPhysicalKeyboardPriors: { true },
+            spacesMixedText: true
         )
         // Spec 040 Behavior 6: the character before the cursor; nil when the client does not report text.
         session.precedingCharacter = { [weak self] in self?.client().flatMap { Self.textBeforeCursor($0).last } }
@@ -229,6 +262,7 @@ final class TaipoInputController: IMKInputController {
         let session = VoiceSession(
             recorder: VoiceState.recorder, recognizer: VoiceState.recognizer,
             isAvailable: { VoiceState.isSessionAvailable },
+            isSecureInput: { IsSecureEventInputEnabled() },
             schedule: { delay, work in
                 DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated { work() } }
             },
@@ -249,11 +283,6 @@ final class TaipoInputController: IMKInputController {
                 audio \(report.audioSeconds, format: .fixed(precision: 1), privacy: .public) s, \
                 \(report.text?.count ?? 0, privacy: .public) chars, error \(report.error != nil ? "failed" : "none", privacy: .public)
                 """)
-            guard InspectorFeed.isEnabled() else { return }
-            let note = String(format: "音長 %.1f 秒，辨識 %.2f 秒：", report.audioSeconds, report.recognitionSeconds)
-                + (report.error.map { "失敗（\($0)）" } ?? (report.text?.isEmpty == false ? report.text! : "（空）"))
-            InspectorFeed.publish(InspectorEvent(kind: .voice, keys: "", rows: [], chosen: nil,
-                                                 millis: report.recognitionSeconds * 1000, note: note))
         }
         voiceSession = session
         voiceBridge = bridge
@@ -271,8 +300,7 @@ final class TaipoInputController: IMKInputController {
             guard mapped != .otherKey else { return }
             voiceLog.notice("""
                 trigger \(mapped == .triggerDown ? "down" : "up", privacy: .public), handled \(handled, privacy: .public), \
-                state \(String(describing: voice.state), privacy: .public), \
-                client \(client?.bundleIdentifier() ?? "nil", privacy: .public)
+                state \(String(describing: voice.state), privacy: .public)
                 """)
         }
     }
@@ -289,7 +317,6 @@ final class TaipoInputController: IMKInputController {
         let target = current ?? voiceClient
         voiceLog.notice("""
             insert called, client() nil \(current == nil, privacy: .public), \
-            client \(target?.bundleIdentifier() ?? "nil", privacy: .public), \
             marked text shown \(self.showsMarkedText, privacy: .public), \(text.count, privacy: .public) chars
             """)
         guard let target else { return }
@@ -319,12 +346,12 @@ final class TaipoInputController: IMKInputController {
             let mods = TypingTraceState.modifiers(event.modifierFlags)
             if TypingTraceHotkey.isFlag(code: Int(event.keyCode), mods: mods) {
                 // Behavior 5: the key is taken, and 「記」 shown, only when the flag was written.
-                if trace.record(.flag(keys: traceKeys, marked: router.session?.markedText ?? "", rows: traceRows)) {
+                if trace.record(.flag(keys: traceKeys, marked: router.session?.markedText ?? "", rows: traceRows), for: self) {
                     MainActor.assumeIsolated { ModeHUD.show("記", near: client) }
                     return true
                 }
             }
-            trace.record(.key(code: Int(event.keyCode), mods: mods, composing: !traceKeys.isEmpty))
+            trace.record(.key(code: Int(event.keyCode), mods: mods, session: router.session), for: self)
         }
         let key = Self.key(for: event)
         if finishKey2TextBeforeCommitIfNeeded(for: key), trace != nil {
@@ -332,15 +359,11 @@ final class TaipoInputController: IMKInputController {
             // inserts a Key2Text answer so `rows` and `chosen` reflect what was actually committed.
             traceRows = TypingTraceRecord.rows(router.session?.candidates ?? [])
         }
-        let started = Date()
         let response = router.handle(key)
-        let millis = Date().timeIntervalSince(started) * 1000
         if let trace, let text = response.commit {
-            trace.record(.commit(keys: traceKeys, text: text, rows: traceRows, how: "key", rest: router.session?.buffer ?? ""))
+            trace.record(.commit(keys: traceKeys, text: text, rows: traceRows, how: "key", rest: router.session?.buffer ?? ""), for: self)
         }
         apply(response, client: client)
-        Self.inspect(.decode, session: router.session, millis: millis)
-        if let text = response.commit { Self.inspect(.commit, session: router.session, millis: 0, note: text) }
         schedulePause(client: client)
         return response.consumed
     }
@@ -353,13 +376,16 @@ final class TaipoInputController: IMKInputController {
               let helper = MainActor.assumeIsolated({ Key2TextState.client }) else { return false }
         let buffer = session.key2TextInput
         let prevFirst = session.candidates.first?.text
-        // Spec 044 Behavior 6: decided now, when the keys are sent, not when the answer arrives.
-        let traceClean = MainActor.assumeIsolated { TypingTraceState.recorder?.bufferIsClean ?? false }
+        var trace: TypingTraceRecorder?
+        var traceClean = false
         let outcome = Key2TextPolicy.finishBeforeCommit(
             for: key,
             session: session,
             cancelPause: { pauseWork?.cancel() },
             convertSync: {
+                // Spec 044 Behavior 6: decide at the request, before the helper can return text.
+                trace = MainActor.assumeIsolated { TypingTraceState.recorder }
+                traceClean = trace?.bufferIsClean(for: self) ?? false
                 if key == .tab || (key == .enter && session.willEnterReviewOnEnter) {
                     return helper.convertSync($0, maxCandidates: Key2TextPolicy.pauseMaxCandidates, timeout: $1)
                 }
@@ -375,10 +401,10 @@ final class TaipoInputController: IMKInputController {
                 Key2TextState.lastFailure = nil
                 let inserted = !answer.text.isEmpty && prevFirst != answer.text && session.candidates.first?.text == answer.text
                 if traceClean {
-                    TypingTraceState.recorder?.record(.key2text(keys: buffer, text: answer.text,
-                                                                helperMs: answer.helperMs, inserted: inserted))
+                    trace?.record(.key2text(keys: buffer, text: answer.text,
+                                            helperMs: answer.helperMs, inserted: inserted), for: self)
                 }
-                log.notice("key2text commit-wait inserted \(session.markedText, privacy: .private) helper \(answer.helperMs, format: .fixed(precision: 1)) ms round trip \(answer.roundTripMs, format: .fixed(precision: 1)) ms")
+                log.notice("key2text commit-wait (\(answer.candidates.count, privacy: .public) candidates) helper \(answer.helperMs, format: .fixed(precision: 1)) ms round trip \(answer.roundTripMs, format: .fixed(precision: 1)) ms")
                 return true
             case .failed(.displayTimeout):
                 log.notice("key2text commit-wait timed out after 200 ms; failing open")
@@ -406,7 +432,7 @@ final class TaipoInputController: IMKInputController {
         let traceRows = trace == nil ? [] : TypingTraceRecord.rows(session.candidates)
         let text = session.toggleEnglishMode()
         if let text {
-            trace?.record(.commit(keys: traceKeys, text: text, rows: traceRows, how: "shift", rest: session.buffer))
+            trace?.record(.commit(keys: traceKeys, text: text, rows: traceRows, how: "shift", rest: session.buffer), for: self)
         }
         AppState.englishMode = session.isEnglishMode
         apply(Response(consumed: true, commit: text), client: client)
@@ -445,11 +471,9 @@ final class TaipoInputController: IMKInputController {
         let traceRows = trace == nil ? [] : TypingTraceRecord.rows(session.candidates)
         let commit = session.selectInCandidateWindow(index)
         if let text = commit {
-            trace?.record(.commit(keys: traceKeys, text: text, rows: traceRows, how: "mouse", rest: session.buffer))
+            trace?.record(.commit(keys: traceKeys, text: text, rows: traceRows, how: "mouse", rest: session.buffer), for: self)
         }
         apply(Response(consumed: true, commit: commit), client: client)
-        Self.inspect(.decode, session: router.session, millis: 0)
-        if let text = commit { Self.inspect(.commit, session: router.session, millis: 0, note: text) }
     }
 
     private func apply(_ response: Response, client: IMKTextInput) {
@@ -504,11 +528,8 @@ final class TaipoInputController: IMKInputController {
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             MainActor.assumeIsolated {
-                let started = Date()
                 let changed = session.deepen()
                 if changed { self.apply(Response(consumed: true, commit: nil), client: client) }
-                Self.inspect(.deepen, session: session, millis: Date().timeIntervalSince(started) * 1000,
-                             note: changed ? "候選已更新" : "沒有變化")
                 // Spec 043 Behavior 9–11 & Spec 046 Behavior 7: with Key2Text on, ask the
                 // out-of-process CoreML helper for Beam=4 Top-4 candidates on pause.
                 if let helper = Key2TextState.client {
@@ -516,7 +537,8 @@ final class TaipoInputController: IMKInputController {
                     guard Key2TextPolicy.shouldConvert(session) else { return }
                     let buffer = session.key2TextInput
                     // Spec 044 Behavior 6: decided now, when the keys are sent, not when the answer arrives.
-                    let traceClean = TypingTraceState.recorder?.bufferIsClean ?? false
+                    let trace = TypingTraceState.recorder
+                    let traceClean = trace?.bufferIsClean(for: self) ?? false
                     helper.convert(buffer, maxCandidates: Key2TextPolicy.pauseMaxCandidates) { [weak self] result in
                         DispatchQueue.main.async {
                             MainActor.assumeIsolated {
@@ -527,11 +549,11 @@ final class TaipoInputController: IMKInputController {
                                     Key2TextState.lastFailure = nil
                                     let inserted = session.insertGenerated(answer.candidateTexts, ifBuffer: buffer)
                                     if traceClean {
-                                        TypingTraceState.recorder?.record(.key2text(keys: buffer, text: answer.text,
-                                                                                    helperMs: answer.helperMs, inserted: inserted))
+                                        trace?.record(.key2text(keys: buffer, text: answer.text,
+                                                                helperMs: answer.helperMs, inserted: inserted), for: self)
                                     }
                                     guard inserted else { return }
-                                    log.notice("key2text inserted \(session.markedText, privacy: .private) (\(answer.candidates.count, privacy: .public) candidates) helper \(answer.helperMs, format: .fixed(precision: 1)) ms round trip \(answer.roundTripMs, format: .fixed(precision: 1)) ms")
+                                    log.notice("key2text inserted (\(answer.candidates.count, privacy: .public) candidates) helper \(answer.helperMs, format: .fixed(precision: 1)) ms round trip \(answer.roundTripMs, format: .fixed(precision: 1)) ms")
                                     self.apply(Response(consumed: true, commit: nil), client: client)
                                 case .failure(.superseded):
                                     break
@@ -547,16 +569,6 @@ final class TaipoInputController: IMKInputController {
         }
         pauseWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
-    }
-
-    /// Spec 007: send one step to the Taipo app's live inspector (no-op while it is off).
-    static func inspect(_ kind: InspectorEvent.Kind, session: CompositionSession?, millis: Double,
-                        note: String? = nil, chosen: Int? = nil) {
-        guard InspectorFeed.isEnabled(), let session else { return }
-        InspectorFeed.publish(InspectorEvent(kind: kind, keys: session.buffer,
-                                             rows: InspectorEvent.rows(from: session.candidates),
-                                             chosen: chosen ?? (session.candidates.isEmpty ? nil : session.selectedIndex),
-                                             millis: millis, note: note))
     }
 
     private static func textBeforeCursor(_ client: IMKTextInput) -> String {
@@ -1020,11 +1032,15 @@ enum ModeHUD {
     }
 }
 
+DecisionSettings.removeRetiredInspectorPreference()
 let server = IMKServer(name: "com.unknowntpo.inputmethod.Taipo_Connection", bundleIdentifier: Bundle.main.bundleIdentifier)
 _ = AppState.decoder
-// Spec 043 Behavior 12: start or end the Key2Text helper client when the switch changes.
+// Spec 043 Behavior 12: update the helper client when the engine or model selection changes.
 DistributedNotificationCenter.default().addObserver(forName: Key2TextSettings.changed, object: nil, queue: .main) { _ in
-    MainActor.assumeIsolated { Key2TextState.refresh() }
+    MainActor.assumeIsolated {
+        DecisionSettings.sharedDefaults?.synchronize()
+        Key2TextState.refresh()
+    }
 }
 MainActor.assumeIsolated { Key2TextState.refresh() }
 // Spec 044 Behavior 1: start or end the typing trace recorder when the switch changes.
@@ -1053,23 +1069,12 @@ MainActor.assumeIsolated {
         DispatchQueue.main.async { MainActor.assumeIsolated { VoiceBarPanel.session?.microphoneFailed(message) } }
     }
 }
-// Spec 010 / Spec 048 SL12 & SL15: apply ID/opcode-only personal memory sync events in memory
-// and rewrite/trash user.json so stale in-memory writes cannot resurrect deleted entries.
+// Spec 010 / Spec 048 SL12 & SL15: apply ID/opcode-only personal memory sync events.
+// The rules, and the test of them, are in `UserDictionaryStore.receive` (this target is an executable).
 func applyPersonalMemoryNotification(_ event: PersonalMemorySyncEvent) {
     guard let decoder = try? AppState.decoder.get() else { return }
     do {
-        switch event.opcode {
-        case .clearAuto:
-            try decoder.applySyncEvent(event, persist: true)
-            if !decoder.hasPreservedPersonalData {
-                try UserDictionaryStore.clear(notify: {})
-            }
-        case .resetAll:
-            decoder.resetAllUserDictionary()
-            try UserDictionaryStore.resetAll(notify: {})
-        case .forget, .forgetWithTombstone, .removeTombstone, .addManual:
-            try decoder.applySyncEvent(event, persist: true)
-        }
+        try UserDictionaryStore.receive(event, decoder: decoder, memory: personalMemory)
         log.notice("personal memory synced: \(event.opcode.rawValue, privacy: .public)")
     } catch {
         log.error("personal memory sync failed (\(event.opcode.rawValue, privacy: .public)): \(String(describing: error), privacy: .public)")

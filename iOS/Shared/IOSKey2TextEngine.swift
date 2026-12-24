@@ -58,10 +58,30 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
     public static func bundledModelDirectory(for variant: IOSKey2TextModelVariant) -> URL? {
         let bundle = Bundle(for: CoreMLKey2TextNetwork.self)
         guard let url = bundle.resourceURL?.appendingPathComponent(variant.bundledFolderName, isDirectory: true),
-              Key2TextModelFiles.missing(in: url).isEmpty else {
+              isPackagedModelValid(variant, directory: url) else {
             return nil
         }
         return url
+    }
+
+    /// Reject an incomplete or unnormalized L2C bundle before exposing it in Settings.
+    public static func isPackagedModelValid(_ variant: IOSKey2TextModelVariant, directory: URL) -> Bool {
+        guard Key2TextModelFiles.missing(in: directory).isEmpty else { return false }
+        guard variant == .l2c else { return true }
+        struct DecoderConfig: Decodable {
+            let hasDecoderB4: Bool
+            let decoderB4File: String?
+
+            enum CodingKeys: String, CodingKey {
+                case hasDecoderB4 = "has_decoder_b4"
+                case decoderB4File = "decoder_b4_file"
+            }
+        }
+        let configURL = directory.appendingPathComponent(Key2TextModelFiles.config)
+        guard let data = try? Data(contentsOf: configURL),
+              let config = try? JSONDecoder().decode(DecoderConfig.self, from: data),
+              !config.hasDecoderB4, config.decoderB4File == nil else { return false }
+        return !FileManager.default.fileExists(atPath: directory.appendingPathComponent(Key2TextModelFiles.decoderB4).path)
     }
 
     /// Every bundled model folder (sole shipped `v4` in iOS 1.0.0).
@@ -138,9 +158,15 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
     private var secureInputActive = true
     /// Spec 058 SB27 test seam: runs after a publish read its snapshot and before the gated write.
     public var beforeTelemetryWriteForTesting: (() -> Void)?
+    /// Spec 065 Behavior 10: asked on the main thread right before the worker counts or writes anything about a decode or
+    /// the model. False: a password field, perhaps not reported yet. Set before the first use; nil: nobody to ask.
+    public var mayRecordDiagnostics: (@MainActor @Sendable () -> Bool)?
 
     // Guarded by `lock`.
     private var generation: UInt64 = 0
+    /// Spec 068 NR16: the latest question for the next character. A new one replaces only an older one, so it and the
+    /// decode of the text to the right of a pick never cancel each other; whatever ends all work ends it too.
+    private var nextGeneration: UInt64 = 0
     private var idleGeneration: UInt64 = 0
     private var idleUnloadTimeout: TimeInterval
     private var idleUnloadWorkItem: DispatchWorkItem?
@@ -152,16 +178,18 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
     private var lastCandidateCount: Int = 0
     private var lastSoftKeyCount: Int = 0
     private var memoryWarningHold = false
-    private var cached: (keys: String, softKeys: [Key2TextSoftKey]?, beamSize: Int, result: IOSKey2TextConversion)?
+    private var cached: (keys: String, softKeys: [Key2TextSoftKey]?, beamSize: Int, collectsCharacterMargins: Bool, result: IOSKey2TextConversion)?
     private var modelLoaded = false
     private var softKeyMixSupported = false
     /// Spec 054 Behavior 1–2: the variant the next load uses, and the variant actually loaded.
     private var selectedVariant: IOSKey2TextModelVariant?
     private var loadedVariant: IOSKey2TextModelVariant?
+    private var variantRevision: UInt64 = 0
 
     // Accessed strictly on `worker`.
     private var converter: Key2TextConverter?
     private var converterVariant: IOSKey2TextModelVariant?
+    private var releasedVariantRevision: UInt64 = 0
 
     /// Spec 054: `modelDirectories` lists every loadable model; `initialVariant` (or the stored
     /// settings choice) picks the first one. Only one converter is ever resident.
@@ -233,11 +261,11 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
     /// runs there, so two CoreML models are never resident. Returns `true` when it switched.
     @discardableResult
     public func selectModelVariant(_ variant: IOSKey2TextModelVariant) -> Bool {
-        let changed: Bool = lock.withLock {
+        lock.withLock {
             guard modelDirectories[variant] != nil, selectedVariant != variant else { return false }
             selectedVariant = variant
             cancelIdleUnloadLocked()
-            generation &+= 1
+            endAllWorkLocked()
             cached = nil
             modelLoaded = false
             softKeyMixSupported = false
@@ -247,17 +275,16 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
             if state != .disabled, state != .memoryWarning {
                 state = isModelBundledLocked ? .unloaded : .missingModel
             }
+            variantRevision &+= 1
+            let revision = variantRevision
+            worker.async { [weak self] in
+                guard let self else { return }
+                self.releaseConverterOnWorker()
+                self.releasedVariantRevision = revision
+                self.diagnose { self.publishTelemetry() }
+            }
             return true
         }
-        guard changed else { return false }
-        worker.async { [weak self] in
-            guard let self else { return }
-            autoreleasepool {
-                self.releaseConverterOnWorker()
-                self.publishTelemetry()
-            }
-        }
-        return true
     }
 
     public var isLoaded: Bool {
@@ -352,9 +379,34 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
     @discardableResult
     public func cancelPending() -> UInt64 {
         lock.withLock {
-            generation &+= 1
+            endAllWorkLocked()
             return generation
         }
+    }
+
+    /// Spec 065 Behavior 10: the field became a password field. Ends all work and forgets the keys, the touches and the
+    /// answers of the last decodes; the model stays loaded. A decode on its way stores nothing: its number is old, and
+    /// what it left in the converter is cleared after it on the same queue.
+    public func forgetText() {
+        lock.withLock {
+            endAllWorkLocked()
+            cached = nil
+        }
+        worker.async { [weak self] in self?.converter?.forgetLastKeys() }
+    }
+
+    /// The worker's only way to the flight recorder and the telemetry.
+    private func diagnose(_ write: @escaping @Sendable () -> Void) {
+        guard let mayRecordDiagnostics else { return write() }
+        DispatchQueue.main.async {
+            if MainActor.assumeIsolated({ mayRecordDiagnostics() }) { write() }
+        }
+    }
+
+    /// Caller holds `lock`.
+    private func endAllWorkLocked() {
+        generation &+= 1
+        nextGeneration &+= 1
     }
 
     /// Called when starting a fresh composition after the previous one finished: allows lazy reload
@@ -375,7 +427,7 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
     public func setDisabledState(_ disabled: Bool) {
         let changed: Bool = lock.withLock {
             if disabled {
-                generation &+= 1
+                endAllWorkLocked()
                 cached = nil
                 guard state != .disabled else { return false }
                 state = .disabled
@@ -392,18 +444,18 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
     /// Lazily preloads the CoreML model on the background queue (e.g. on the first keystroke of a
     /// composition) so it is warm by the time the user pauses or taps Return.
     public func prewarmIfNeeded() {
-        let shouldLoad: Bool = lock.withLock {
+        let revision: UInt64? = lock.withLock {
             cancelIdleUnloadLocked()
-            guard !modelLoaded, !memoryWarningHold, isModelBundledLocked, state != .loading else { return false }
+            guard !modelLoaded, !memoryWarningHold, isModelBundledLocked, state != .loading else { return nil }
             state = .loading
-            return true
+            return variantRevision
         }
-        guard shouldLoad else { return }
+        guard let revision else { return }
         publishTelemetry()
         worker.async { [weak self] in
             guard let self else { return }
             autoreleasepool {
-                _ = self.ensureLoadedOnWorker()
+                _ = self.ensureLoadedOnWorker(expectedVariantRevision: revision)
             }
         }
     }
@@ -414,6 +466,7 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
         keys: String,
         softKeys: [Key2TextSoftKey]? = nil,
         beamSize: Int,
+        collectsCharacterMargins: Bool = false,
         completion: @escaping @Sendable (Result<IOSKey2TextConversion, Key2TextError>) -> Void
     ) {
         let clampedBeam = min(max(beamSize, 1), 2)
@@ -433,7 +486,8 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
             if let cached,
                cached.keys == keys,
                cached.softKeys == softKeys,
-               cached.beamSize >= clampedBeam {
+               cached.beamSize >= clampedBeam,
+               !collectsCharacterMargins || cached.collectsCharacterMargins {
                 return (token, cached.result, false)
             }
             return (token, nil, false)
@@ -458,6 +512,7 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
                     keys: keys,
                     softKeys: softKeys,
                     beamSize: clampedBeam,
+                    collectsCharacterMargins: collectsCharacterMargins,
                     generation: token
                 )
             }
@@ -602,7 +657,7 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
             lock.withLock {
                 if self.generation == token, sentence != nil { self.lastLatencyMs = elapsedMs }
             }
-            if sentence != nil { IOSMemoryFlightRecorder.shared.decodeDidFinish() }
+            if sentence != nil { diagnose { IOSMemoryFlightRecorder.shared.decodeDidFinish() } }
             guard self.isLatest(token) else { return }
             DispatchQueue.main.async {
                 guard self.isLatest(token) else { return }
@@ -623,6 +678,15 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
         beamSize: Int,
         isSecureInput: Bool,
         completion: @escaping @Sendable ([String]?) -> Void
+    ) {
+        decodeWithForcedPrefixResultAsync(keys: keys, softKeys: softKeys, forcedPrefix: forcedPrefix, beamSize: beamSize,
+                                          isSecureInput: isSecureInput, collectsCharacterMargins: false) { completion($0?.suffixes) }
+    }
+
+    public func decodeWithForcedPrefixResultAsync(
+        keys: String, softKeys: [Key2TextSoftKey]?, forcedPrefix: String, beamSize: Int, isSecureInput: Bool,
+        collectsCharacterMargins: Bool,
+        completion: @escaping @Sendable (Key2TextForcedPrefixResult?) -> Void
     ) {
         guard !isSecureInput, !keys.isEmpty, !forcedPrefix.isEmpty,
               keys.utf8.count <= Key2TextFrame.maxKeysBytes else {
@@ -648,6 +712,7 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
                     softKeys: converter.supportsSoftKeyMix ? softKeys : nil,
                     forcedPrefixText: forcedPrefix,
                     beamSize: beam,
+                    collectsCharacterMargins: collectsCharacterMargins,
                     shouldCancel: { [weak self] in
                         guard let self else { return true }
                         return !self.isLatest(token)
@@ -658,14 +723,59 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
             lock.withLock {
                 if self.generation == token, result != nil { self.lastLatencyMs = elapsedMs }
             }
-            if result != nil { IOSMemoryFlightRecorder.shared.decodeDidFinish() }
+            if result != nil { diagnose { IOSMemoryFlightRecorder.shared.decodeDidFinish() } }
             guard self.isLatest(token) else { return }
-            let suffixes = result?.suffixes
             DispatchQueue.main.async {
                 guard self.isLatest(token) else { return }
-                completion(suffixes)
+                completion(result)
             }
         }
+    }
+
+    /// Spec 068 NR16: how likely each character is to come next after `prefix` (empty at the start of a sentence), on
+    /// the same serial queue as every other decode. Latest wins among these questions. `completion` runs on the main
+    /// queue; nil: no answer (Secure Input, a memory-warning hold, no model, a failure). A replaced or cancelled
+    /// question never calls it.
+    public func nextCharactersAsync(
+        keys: String,
+        softKeys: [Key2TextSoftKey]?,
+        prefix: String,
+        isSecureInput: Bool,
+        completion: @escaping @Sendable (Key2TextNextCharacters?) -> Void
+    ) {
+        let (token, mayRun): (UInt64, Bool) = lock.withLock {
+            nextGeneration &+= 1
+            let mayRun = !isSecureInput && !keys.isEmpty && keys.utf8.count <= Key2TextFrame.maxKeysBytes
+                && !memoryWarningHold && state != .disabled && isModelBundledLocked
+            if mayRun { cancelIdleUnloadLocked() }
+            return (nextGeneration, mayRun)
+        }
+        func reply(_ next: Key2TextNextCharacters?) {
+            DispatchQueue.main.async { [weak self] in
+                guard self?.isLatestNext(token) == true else { return }
+                completion(next)
+            }
+        }
+        guard mayRun else { return reply(nil) }
+        worker.async { [weak self] in
+            guard let self, self.isLatestNext(token) else { return }
+            guard let converter = self.ensureLoadedOnWorker() else { return reply(nil) }
+            let next: Key2TextNextCharacters? = autoreleasepool {
+                (try? converter.nextCharacters(
+                    keys: keys,
+                    softKeys: converter.supportsSoftKeyMix ? softKeys : nil,
+                    forcedPrefixText: prefix,
+                    shouldCancel: { [weak self] in self?.isLatestNext(token) != true }
+                )) ?? nil
+            }
+            if next != nil { diagnose { IOSMemoryFlightRecorder.shared.decodeDidFinish() } }
+            reply(next)
+        }
+    }
+
+    /// Spec 068 NR16: the picker closed: its question needs no answer. Other work goes on.
+    public func cancelNextCharacters() {
+        lock.withLock { nextGeneration &+= 1 }
     }
 
     /// Spec 062 SP4: the Enter / punctuation commit wait with a hidden context: Beam 1 forced decode,
@@ -703,7 +813,7 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
                         return !self.isLatest(token)
                     })
             }
-            if result != nil { IOSMemoryFlightRecorder.shared.decodeDidFinish() }
+            if result != nil { diagnose { IOSMemoryFlightRecorder.shared.decodeDidFinish() } }
             box.set(result?.suffixes)
         }
         let waitNs = max(0, Int64((timeout * 1e9).rounded()))
@@ -719,7 +829,7 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
     public func unload(dueToMemoryWarning: Bool = false) {
         lock.withLock {
             cancelIdleUnloadLocked()
-            generation &+= 1
+            endAllWorkLocked()
             cached = nil
             modelLoaded = false
             softKeyMixSupported = false
@@ -739,8 +849,10 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
             }
             self.converterVariant = nil
             malloc_zone_pressure_relief(nil, 0)
-            self.publishTelemetry()
-            IOSMemoryFlightRecorder.shared.record(.modelUnload)
+            diagnose {
+                self.publishTelemetry()
+                IOSMemoryFlightRecorder.shared.record(.modelUnload)
+            }
         }
     }
 
@@ -751,7 +863,7 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
             guard idleGeneration == idleToken, generation == decodeGeneration else { return false }
             idleUnloadWorkItem = nil
             guard modelLoaded || converter != nil else { return false }
-            generation &+= 1
+            endAllWorkLocked()
             cached = nil
             modelLoaded = false
             softKeyMixSupported = false
@@ -768,8 +880,10 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
         }
         converterVariant = nil
         malloc_zone_pressure_relief(nil, 0)
-        publishTelemetry()
-        IOSMemoryFlightRecorder.shared.record(.modelUnload)
+        diagnose {
+            self.publishTelemetry()
+            IOSMemoryFlightRecorder.shared.record(.modelUnload)
+        }
     }
 
     /// Spec 054 Behavior 2: drops the resident converter and returns its pages before a load.
@@ -780,7 +894,7 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
         }
         converterVariant = nil
         malloc_zone_pressure_relief(nil, 0)
-        IOSMemoryFlightRecorder.shared.record(.modelUnload)
+        diagnose { IOSMemoryFlightRecorder.shared.record(.modelUnload) }
     }
 
     // MARK: - Worker Internals
@@ -789,36 +903,47 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
         lock.withLock { generation == token }
     }
 
-    private func ensureLoadedOnWorker() -> Key2TextConverter? {
-        let wanted: (variant: IOSKey2TextModelVariant?, directory: URL?) = lock.withLock {
-            (selectedVariant, selectedVariant.flatMap { modelDirectories[$0] })
+    private func isLatestNext(_ token: UInt64) -> Bool {
+        lock.withLock { nextGeneration == token }
+    }
+
+    private func ensureLoadedOnWorker(expectedVariantRevision: UInt64? = nil) -> Key2TextConverter? {
+        let selection = lock.withLock {
+            (variant: selectedVariant, directory: selectedVariant.flatMap { modelDirectories[$0] }, revision: variantRevision)
         }
-        if let converter, converterVariant == wanted.variant { return converter }
+        // Work queued before a switch can reach this point before the switch's release runs.
+        guard releasedVariantRevision == selection.revision,
+              expectedVariantRevision == nil || expectedVariantRevision == selection.revision else { return nil }
+        if let converter, converterVariant == selection.variant { return converter }
         // Spec 054 Behavior 2: a converter of another variant goes before the new one loads.
         releaseConverterOnWorker()
-        guard let directory = wanted.directory, Key2TextModelFiles.missing(in: directory).isEmpty else {
+        guard let directory = selection.directory, Key2TextModelFiles.missing(in: directory).isEmpty else {
             lock.withLock {
+                guard variantRevision == selection.revision else { return }
                 modelLoaded = false
                 softKeyMixSupported = false
                 loadedVariant = nil
                 state = .missingModel
             }
-            publishTelemetry()
+            diagnose { self.publishTelemetry() }
             return nil
         }
 
-        lock.withLock {
+        let mayLoad = lock.withLock {
+            guard variantRevision == selection.revision, !memoryWarningHold else { return false }
             if state != .memoryWarning { state = .loading }
+            return true
         }
-        publishTelemetry()
+        guard mayLoad else { return nil }
+        diagnose { self.publishTelemetry() }
 
         do {
             let loaded = try autoreleasepool {
                 try converterLoader(directory, computeUnits)
             }
-            let cancelledByWarning: Bool = lock.withLock {
+            let loadCancelled: Bool = lock.withLock {
                 // A memory warning or a variant switch during the load discards the result.
-                if memoryWarningHold || selectedVariant != wanted.variant {
+                if memoryWarningHold || variantRevision != selection.revision {
                     modelLoaded = false
                     softKeyMixSupported = false
                     loadedVariant = nil
@@ -826,28 +951,31 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
                 }
                 modelLoaded = true
                 softKeyMixSupported = loaded.supportsSoftKeyMix
-                loadedVariant = wanted.variant
+                loadedVariant = selection.variant
                 state = .ready
                 return false
             }
-            if cancelledByWarning {
+            if loadCancelled {
                 malloc_zone_pressure_relief(nil, 0)
-                publishTelemetry()
+                diagnose { self.publishTelemetry() }
                 return nil
             }
             converter = loaded
-            converterVariant = wanted.variant
-            publishTelemetry()
-            IOSMemoryFlightRecorder.shared.record(.modelLoad)
+            converterVariant = selection.variant
+            diagnose {
+                self.publishTelemetry()
+                IOSMemoryFlightRecorder.shared.record(.modelLoad)
+            }
             return loaded
         } catch {
             lock.withLock {
+                guard variantRevision == selection.revision, !memoryWarningHold else { return }
                 modelLoaded = false
                 softKeyMixSupported = false
                 loadedVariant = nil
                 state = .fallback
             }
-            publishTelemetry()
+            diagnose { self.publishTelemetry() }
             return nil
         }
     }
@@ -856,6 +984,7 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
         keys: String,
         softKeys: [Key2TextSoftKey]?,
         beamSize: Int,
+        collectsCharacterMargins: Bool = false,
         generation token: UInt64
     ) -> Result<IOSKey2TextConversion, Key2TextError> {
         guard isLatest(token) else { return .failure(.cancelled) }
@@ -871,7 +1000,8 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
             let options = Key2TextBeamOptions(
                 beamSize: beamSize,
                 maxCandidates: beamSize,
-                restoreASCIISpaces: true
+                restoreASCIISpaces: true,
+                collectsCharacterMargins: collectsCharacterMargins
             )
             let candidates = try autoreleasepool {
                 try activeConverter.convertTopK(
@@ -900,6 +1030,7 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
                         keys: keys,
                         softKeys: softKeys,
                         beamSize: beamSize,
+                        collectsCharacterMargins: collectsCharacterMargins,
                         result: result
                     )
                     self.state = .ready
@@ -909,8 +1040,10 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
                     self.lastSoftKeyCount = sentSoftKeyCount
                 }
             }
-            publishTelemetry(isDecodeUpdate: true)
-            IOSMemoryFlightRecorder.shared.decodeDidFinish()
+            diagnose {
+                self.publishTelemetry(isDecodeUpdate: true)
+                IOSMemoryFlightRecorder.shared.decodeDidFinish()
+            }
             return .success(result)
         } catch let error as Key2TextError {
             if error != .cancelled {
@@ -919,14 +1052,14 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
                         state = .fallback
                     }
                 }
-                publishTelemetry()
+                diagnose { self.publishTelemetry() }
             }
             return .failure(error)
         } catch {
             lock.withLock {
                 if state != .memoryWarning { state = .fallback }
             }
-            publishTelemetry()
+            diagnose { self.publishTelemetry() }
             return .failure(.inferenceFailed)
         }
     }

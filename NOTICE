@@ -18,3 +18,12 @@ The Apache License 2.0 does NOT apply to:
   sherpa-onnx (Apache-2.0), and ONNX Runtime (MIT). They keep their own licenses.
   See THIRD_PARTY_NOTICES.md for their copyright notices and license terms.
 - Sentences from Tatoeba, https://tatoeba.org (CC BY 2.0 FR).
+- Data used to develop the Key2Text model: FineWeb2 (ODC-By-1.0), press releases of
+  the government of Taiwan (Open Government Data License, version 1.0, and CC0 1.0),
+  CNS11643 and the Laws & Regulations Database of Taiwan (Open Government Data License,
+  version 1.0), the Legislative Yuan Gazette, Common Voice (CC0 1.0), the React
+  documentation in Traditional Chinese and the Cloud Native Glossary (CC BY 4.0), the
+  Hugging Face Course (Apache-2.0), the Astro, Node.js and FastAPI documentation (MIT),
+  the Python documentation in Traditional Chinese (PSF License Version 2 and CC0 1.0),
+  and the Unicode Unihan Database (Unicode License v3). See THIRD_PARTY_NOTICES.md for
+  the names of the providers, their copyright notices and license terms.

@@ -199,7 +199,15 @@ impl UserDict {
     }
 }
 
-fn new_temp(dir: &Path) -> std::io::Result<(PathBuf, fs::File)> {
+/// Whether `name` is one that `new_temp` makes.
+#[cfg(feature = "apple-modules")]
+pub(crate) fn is_temp_name(name: &str) -> bool {
+    let hex = name.strip_prefix(".user.json.").and_then(|n| n.strip_suffix(".tmp"));
+    hex.is_some_and(|h| h.len() == 16 && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+}
+
+/// Also used by `personal_memory` (Apple user.json v2): the same 0600, O_EXCL, rename-into-place write.
+pub(crate) fn new_temp(dir: &Path) -> std::io::Result<(PathBuf, fs::File)> {
     use std::time::{SystemTime, UNIX_EPOCH};
     let seed = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     for i in 0..16u32 {

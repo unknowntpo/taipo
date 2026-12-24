@@ -323,7 +323,7 @@ public enum QwenDownloadOutcome {
         switch result {
         case .success:
             reload(enabled)
-            return "下載完成，已通過檔案校驗。按住右 Shift 即可開始說話。"
+            return "下載完成，已通過檔案校驗。按住右 Shift 說話，或輕按一下開始、再按一下結束。"
         case let .failure(error) where error is CancellationError:
             return "已取消下載"
         case let .failure(error):

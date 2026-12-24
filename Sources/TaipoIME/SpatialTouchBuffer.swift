@@ -231,6 +231,17 @@ public enum SpatialTouchNormalizer {
     }
 }
 
+/// Spec 068 NR7: the whole draft's keys and the touch of each, one by one.
+public struct DraftTouches: Equatable, Sendable {
+    public let keys: String
+    public let softKeys: [Key2TextSoftKey]
+
+    public init(keys: String, softKeys: [Key2TextSoftKey]) {
+        self.keys = keys
+        self.softKeys = softKeys
+    }
+}
+
 /// Pure-Swift tracker keeping per-keystroke Top-3 `Key2TextSoftKey` distributions strictly 1:1
 /// synchronized with the composing key buffer across touch insertions, Space/non-touch insertions,
 /// Backspace deletions, explicit candidate prefix commits, resets, and Secure Input bypass.
@@ -281,6 +292,22 @@ public struct SpatialTouchBuffer: Equatable, Sendable {
     /// Clears all stored soft keys (called on Commit, Reset, Mode switch, or Secure Input).
     public mutating func clear() {
         entries.removeAll(keepingCapacity: true)
+    }
+
+    /// Spec 068 NR7: takes the touches that belong to the draft after keys in the middle changed
+    /// (a picked reading, or its undo). `reconcile` would count every touch as unknown there.
+    /// False, and nothing changes, when there is not one touch per key.
+    @discardableResult
+    public mutating func adopt(_ touches: DraftTouches, isSecureInput: Bool = false) -> Bool {
+        if isSecureInput {
+            clear()
+            return false
+        }
+        guard touches.keys.count == touches.softKeys.count else { return false }
+        entries = zip(touches.keys, touches.softKeys).map { key, softKey in
+            Entry(key: key, softKey: Self.validatedSoftKey(softKey, for: key))
+        }
+        return true
     }
 
     /// Validates that `candidate` actually includes `char` among its Top-K keys; otherwise falls back to `.oneHot(char)`.
@@ -423,6 +450,30 @@ public struct SpatialTouchBuffer: Equatable, Sendable {
             entryIndex += 1
         }
         return slice
+    }
+}
+
+/// Spec 068 NR7: the two readers of the draft's touches. They differ in one thing: whether a model has to run.
+public struct DraftTouchReader: Sendable {
+    private let touches: SpatialTouchBuffer
+    private let modelReadsTouches: Bool
+    private let isSecureInput: Bool
+
+    /// `modelReadsTouches`: a model runs now and takes touches as input.
+    public init(_ touches: SpatialTouchBuffer, modelReadsTouches: Bool, isSecureInput: Bool) {
+        self.touches = touches
+        self.modelReadsTouches = modelReadsTouches
+        self.isSecureInput = isSecureInput
+    }
+
+    /// For an edit and its undo. The touches belong to the draft: they stay when the model is gone.
+    public func forDraft(_ buffer: String) -> [Key2TextSoftKey]? {
+        touches.softKeys(forKey2TextInput: buffer, isSecureInput: isSecureInput)
+    }
+
+    /// What the model reads.
+    public func forModel(_ keys: String) -> [Key2TextSoftKey]? {
+        modelReadsTouches ? forDraft(keys) : nil
     }
 }
 

@@ -30,11 +30,10 @@ public enum VoiceSettings {
         defaults?.bool(forKey: enabledKey) ?? false
     }
 
-    public static func setEnabled(_ value: Bool, in defaults: UserDefaults? = DecisionSettings.sharedDefaults) {
+    public static func setEnabled(_ value: Bool, in defaults: UserDefaults? = DecisionSettings.sharedDefaults,
+                                  notify: () -> Void = postVoiceSettingsChanged) {
         defaults?.set(value, forKey: enabledKey)
-        #if os(macOS)
-        DistributedNotificationCenter.default().postNotificationName(changed, object: nil, deliverImmediately: true)
-        #endif
+        notify()
     }
 
     public static func isModelInstalled(at url: URL = modelURL) -> Bool {
@@ -447,7 +446,7 @@ public struct LevelThrottle: Sendable {
     func insertVoiceText(_ text: String)
 }
 
-/// One finished voice input, for the live inspector (W10).
+/// One finished voice input, used to summarize recognition in the IME log (W10).
 public struct VoiceReport: Sendable, Equatable {
     public let audioSeconds: Double
     public let recognitionSeconds: Double
@@ -463,6 +462,8 @@ public struct VoiceReport: Sendable, Equatable {
     public static let maximumRecording = 60.0
     nonisolated public static let recognitionTimeout = 10.0
     public static let errorDuration = 2.0
+    /// Spec 012 Behavior 10.
+    public static let secureInputMessage = "安全輸入開啟中，不能使用語音"
     /// Spec 031 OD2: the preview interval I.
     nonisolated public static let previewInterval = 0.4
     /// Spec 031 OD3: the preview tail window W.
@@ -478,6 +479,7 @@ public struct VoiceReport: Sendable, Equatable {
     private let recorder: VoiceRecorder
     private let recognizer: SpeechRecognizer
     private let isAvailable: () -> Bool
+    private let isSecureInput: () -> Bool
     private let schedule: (Double, @escaping @MainActor () -> Void) -> Void
     private let now: () -> Double
     /// Bumped on every transition out of a timed state, so stale timers and late results are ignored.
@@ -520,6 +522,7 @@ public struct VoiceReport: Sendable, Equatable {
     /// defaults (OD2, OD3). Without `previewInterval`, each recording uses the recognizer's
     /// `previewInterval` (Spec 034 Behavior 11).
     public init(recorder: VoiceRecorder, recognizer: SpeechRecognizer, isAvailable: @escaping () -> Bool,
+                isSecureInput: @escaping () -> Bool = { false },
                 schedule: @escaping (Double, @escaping @MainActor () -> Void) -> Void, now: @escaping () -> Double,
                 previewInterval: Double? = nil, previewWindow: Double = VoiceSession.previewWindow) {
         self.fixedInterval = previewInterval
@@ -528,6 +531,7 @@ public struct VoiceReport: Sendable, Equatable {
         self.recorder = recorder
         self.recognizer = recognizer
         self.isAvailable = isAvailable
+        self.isSecureInput = isSecureInput
         self.schedule = schedule
         self.now = now
     }
@@ -535,6 +539,11 @@ public struct VoiceReport: Sendable, Equatable {
     /// Returns true when voice input took the event. For a keyDown that means the app must not
     /// receive it; for right Shift it means voice input acted (W3).
     @discardableResult public func handle(_ event: VoiceEvent) -> Bool {
+        if state == .recording || state == .recognizing, event == .escape || event == .otherKey {
+            // Spec 012 Behavior 10: the key goes where it would go without Secure Input.
+            let consumed = state == .recording && event == .escape
+            if stopForSecureInput() { return consumed }
+        }
         switch (state, event) {
         case (.idle, .triggerDown):
             guard isAvailable() else { return false }
@@ -612,6 +621,7 @@ public struct VoiceReport: Sendable, Equatable {
     /// recording (W11). The first update ends arming (W16).
     public func updateLevels(_ levels: [Float]) {
         guard state == .recording else { return }
+        if stopForSecureInput() { return }
         let smoothed = smoother.smooth(levels)
         lastLevels = smoothed
         host?.showVoiceBar(.listening(levels: smoothed, text: barText()))
@@ -645,7 +655,9 @@ public struct VoiceReport: Sendable, Equatable {
     }
 
     private func beginRecording() {
+        if stopForSecureInput() { return }  // before the composition is sent
         host?.commitComposition()
+        if stopForSecureInput() { return }  // it may have turned on inside that call
         do {
             try recorder.start()
         } catch {
@@ -688,6 +700,7 @@ public struct VoiceReport: Sendable, Equatable {
     /// Behavior 3, 4: skip while a preview is in flight; otherwise run one on the tail window.
     private func previewTick(recording: Int) {
         guard let previewer = recognizer as? VoicePreviewRecognizer else { return }
+        if stopForSecureInput() { return }
         if previewInFlight == recording {
             previewSummary?.skips += 1
             return
@@ -715,6 +728,7 @@ public struct VoiceReport: Sendable, Equatable {
                                  started: Double) {
         if previewInFlight == recording { previewInFlight = nil }
         guard state == .recording, generation == recording else { return }
+        if stopForSecureInput() { return }
         switch result {
         case let .success(.text(text)):
             previewSummary?.runs += 1
@@ -743,6 +757,7 @@ public struct VoiceReport: Sendable, Equatable {
     }
 
     private func finishRecording() {
+        if stopForSecureInput() { return }
         let samples = recorder.stop()
         endPreview()
         state = .recognizing
@@ -778,21 +793,43 @@ public struct VoiceReport: Sendable, Equatable {
     }
 
     private func deliver(_ text: String, audioSeconds: Double, seconds: Double) {
+        if stopForSecureInput() { return }
         reset()
+        let delivering = generation
         let cleaned = FillerFilter.clean(text)
         host?.showVoiceBar(.hidden)
         if !cleaned.isEmpty {
+            // Each host call can cancel this voice input (focus loss) or see Secure Input turn on.
+            guard generation == delivering else { return }
+            if stopForSecureInput() { return }
             host?.commitComposition()
+            guard generation == delivering else { return }
+            if stopForSecureInput() { return }
             host?.insertVoiceText(cleaned)
         }
         onReport?(VoiceReport(audioSeconds: audioSeconds, recognitionSeconds: seconds, text: cleaned, error: nil))
     }
 
-    /// Behavior 7: one line for 2 s, nothing sent, keys keep working.
+    /// Spec 012 Behavior 10: a checkpoint. If macOS Secure Input is on now, discards whatever is in
+    /// progress and says why; true when it did.
+    private func stopForSecureInput() -> Bool {
+        guard isSecureInput() else { return false }
+        if state == .recording {
+            recorder.cancel()
+            endPreview()
+        }
+        task?.cancel()
+        previewText = ""
+        fail(Self.secureInputMessage)
+        return true
+    }
+
+    /// Behavior 7: one line for 2 s, nothing sent, keys keep working. Under Secure Input every
+    /// failure shows the Secure Input message (Behavior 10).
     private func fail(_ message: String) {
         reset()
         showsError = true
-        host?.showVoiceBar(.error(message))
+        host?.showVoiceBar(.error(isSecureInput() ? Self.secureInputMessage : message))
         let shown = generation
         schedule(Self.errorDuration) { [weak self] in
             guard let self, self.showsError, self.generation == shown else { return }

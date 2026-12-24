@@ -331,6 +331,16 @@ func g54DocsChecks() throws {
     }
 }
 
+@Test("G91: an @allow line approves one whole line of one attribution file and nothing else; the rules and the release check agree")
+func g91AllowedNames() throws {
+    for (file, testClass) in [("test_public_leak_gate.py", "AllowedNameTests"), ("test_public_rules.py", "AllowedNameTests"),
+                              ("test_public_leak_gate.py", "ApprovedLineTests"), ("test_public_rules.py", "ApprovedLineTests"),
+                              ("test_check_release_consistency.py", "PrivatePhraseListTests")] {
+        let suite = try pythonSuite(file, testClass)
+        #expect(suite.status == 0, "\(file): \(suite.all)")
+    }
+}
+
 // MARK: Failure and retry
 
 @Test("G8: a full private sentence (other spacing and case) fails as path:line private-sentence without printing it")
@@ -711,18 +721,37 @@ func g21DryRunSummary() throws {
 // Spec 050 Behavior 14: scripts/update-appcast.py unit tests (fake sign_update; no Keychain, no network).
 @Test("MB29: scripts/test_update_appcast.py passes (valid feed, all Sparkle fields, escaping, replacement, --output, bad input)")
 func updateAppcastUnitTests() throws {
-    let result = try run(python, ["-I", repoRoot.appendingPathComponent("scripts/test_update_appcast.py").path], cwd: repoRoot)
+    let result = try pythonSuite("test_update_appcast.py")
+    #expect(result.status == 0, "\(result.all)")
+    #expect(result.err.contains("OK"))
+}
+
+// Spec 050 Behavior 7: scripts/release_model.py unit tests (made-up model files).
+@Test("MB38: scripts/test_release_model.py passes (pinned model, whole-folder list, the copy in the app)")
+func releaseModelUnitTests() throws {
+    let result = try pythonSuite("test_release_model.py")
     #expect(result.status == 0, "\(result.all)")
     #expect(result.err.contains("OK"))
 }
 
 // MARK: Export gate hardening (Behaviors 3, 5, 7, 14, 15; revision 2026-12-16)
 
-/// Runs one Python unittest suite (or one class of it) from scripts/ with the uv-managed interpreter.
-func pythonSuite(_ file: String, _ testClass: String? = nil) throws -> Run {
-    var args = ["-I", repoRoot.appendingPathComponent("scripts/\(file)").path]
-    if let testClass { args.append(testClass) }
-    return try run(python, args, cwd: repoRoot)
+/// Runs one Python unittest suite (or one class of it) from scripts/ with the uv-managed interpreter, and checks that
+/// every listed case ran (Spec 019 G67). On GitHub Actions its record, the only output on stdout, goes to a file that the
+/// last step of core prints for `scripts/python_test_manifest.py compare`. `caller` tells two runs of one class apart.
+func pythonSuite(_ file: String, _ testClass: String? = nil, caller: String = #function) throws -> Run {
+    var args = ["-I", repoRoot.appendingPathComponent("scripts/python_test_manifest.py").path, "run", "scripts/\(file)", "--caller", caller]
+    if let testClass { args += ["--class", testClass] }
+    let suite = try run(python, args, cwd: repoRoot)
+    if let folder = ProcessInfo.processInfo.environment["RUNNER_TEMP"], !folder.isEmpty {
+        let log = URL(fileURLWithPath: folder).appendingPathComponent("python-suites.log")
+        if !FileManager.default.fileExists(atPath: log.path) { FileManager.default.createFile(atPath: log.path, contents: nil) }
+        let handle = try FileHandle(forWritingTo: log)
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(suite.out.utf8))
+    }
+    return suite
 }
 
 @Test("G26: the sync and the gate fail closed when .public-exclude drops a required entry")

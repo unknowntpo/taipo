@@ -208,37 +208,27 @@ public final class CoreMLKey2TextNetwork: Key2TextNetwork {
         let position: MLMultiArray
 
         mutating func next(token id: Int, position pos: Int) throws -> Int {
-            guard pos >= 0, pos < network.config.cacheLen else { throw Key2TextError.inferenceFailed }
-            token.dataPointer.assumingMemoryBound(to: Int32.self)[0] = Int32(id)
-            position.dataPointer.assumingMemoryBound(to: Int32.self)[0] = Int32(pos)
-            let (best, k, v): (Int, MLMultiArray, MLMultiArray) = try autoreleasepool {
-                let input = try MLDictionaryFeatureProvider(dictionary: [
-                    "token_id": MLFeatureValue(multiArray: token),
-                    "pos_idx": MLFeatureValue(multiArray: position),
-                    "self_k_in": MLFeatureValue(multiArray: selfK),
-                    "self_v_in": MLFeatureValue(multiArray: selfV),
-                    "write_mask": MLFeatureValue(multiArray: network.writeMasks[pos]),
-                    "self_attn_bias": MLFeatureValue(multiArray: network.selfBiases[pos]),
-                    "cross_k": MLFeatureValue(multiArray: crossK),
-                    "cross_v": MLFeatureValue(multiArray: crossV),
-                    "cross_attn_bias": MLFeatureValue(multiArray: crossBias),
-                ])
-                let out = try CoreMLKey2TextNetwork.predict(network.decoder, input)
-                guard let logits = out.featureValue(for: "logits")?.multiArrayValue,
-                      let k = out.featureValue(for: "self_k_out")?.multiArrayValue,
-                      let v = out.featureValue(for: "self_v_out")?.multiArrayValue else { throw Key2TextError.inferenceFailed }
-                return (CoreMLKey2TextNetwork.argmax(logits, vocab: network.config.outVocabSize), k, v)
-            }
-            selfK = k
-            selfV = v
-            return best
+            try step(token: id, position: pos) { CoreMLKey2TextNetwork.argmax($0, vocab: $1) }
         }
 
         mutating func nextTopK(token id: Int, position pos: Int, topK: Int) throws -> [Key2TextTokenScore] {
+            try step(token: id, position: pos) { CoreMLKey2TextNetwork.topK($0, vocab: $1, k: topK) }
+        }
+
+        mutating func feed(token id: Int, position pos: Int) throws {
+            try step(token: id, position: pos) { try CoreMLKey2TextNetwork.checkRow($0, vocab: $1) }
+        }
+
+        mutating func nextLogProbabilities(token id: Int, position pos: Int) throws -> [Float] {
+            try step(token: id, position: pos) { try CoreMLKey2TextNetwork.logSoftmax($0, vocab: $1) }
+        }
+
+        /// One decoder step; `read` takes what the caller needs from the logits before they are freed.
+        private mutating func step<T>(token id: Int, position pos: Int, read: (MLMultiArray, Int) throws -> T) throws -> T {
             guard pos >= 0, pos < network.config.cacheLen else { throw Key2TextError.inferenceFailed }
             token.dataPointer.assumingMemoryBound(to: Int32.self)[0] = Int32(id)
             position.dataPointer.assumingMemoryBound(to: Int32.self)[0] = Int32(pos)
-            let (scores, k, v): ([Key2TextTokenScore], MLMultiArray, MLMultiArray) = try autoreleasepool {
+            let (result, k, v): (T, MLMultiArray, MLMultiArray) = try autoreleasepool {
                 let input = try MLDictionaryFeatureProvider(dictionary: [
                     "token_id": MLFeatureValue(multiArray: token),
                     "pos_idx": MLFeatureValue(multiArray: position),
@@ -254,11 +244,11 @@ public final class CoreMLKey2TextNetwork: Key2TextNetwork {
                 guard let logits = out.featureValue(for: "logits")?.multiArrayValue,
                       let k = out.featureValue(for: "self_k_out")?.multiArrayValue,
                       let v = out.featureValue(for: "self_v_out")?.multiArrayValue else { throw Key2TextError.inferenceFailed }
-                return (CoreMLKey2TextNetwork.topK(logits, vocab: network.config.outVocabSize, k: topK), k, v)
+                return (try read(logits, network.config.outVocabSize), k, v)
             }
             selfK = k
             selfV = v
-            return scores
+            return result
         }
     }
 
@@ -530,6 +520,26 @@ public final class CoreMLKey2TextNetwork: Key2TextNetwork {
         default:
             let p = logits.dataPointer.assumingMemoryBound(to: Float.self)
             return Key2TextLogitScoring.best(UnsafeBufferPointer(start: p, count: count))
+        }
+    }
+
+    /// Spec 068 NR3: throws unless `logits` is one row of exactly `vocab` float16 or float32 numbers without gaps.
+    static func checkRow(_ logits: MLMultiArray, vocab: Int) throws {
+        guard vocab > 0, logits.count == vocab, logits.shape.last?.intValue == vocab, logits.strides.last?.intValue == 1,
+              logits.dataType == .float16 || logits.dataType == .float32 else { throw Key2TextError.inferenceFailed }
+    }
+
+    static func logSoftmax(_ logits: MLMultiArray, vocab: Int) throws -> [Float] {
+        try checkRow(logits, vocab: vocab)
+        switch logits.dataType {
+        case .float16:
+            let p = logits.dataPointer.assumingMemoryBound(to: Float16.self)
+            return Key2TextArgmax.logSoftmax(UnsafeBufferPointer(start: p, count: vocab))
+        case .float32:
+            let p = logits.dataPointer.assumingMemoryBound(to: Float.self)
+            return Key2TextArgmax.logSoftmax(UnsafeBufferPointer(start: p, count: vocab))
+        default:
+            throw Key2TextError.inferenceFailed
         }
     }
 

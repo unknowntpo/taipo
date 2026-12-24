@@ -3,6 +3,7 @@ import Foundation
 import TaipoIME
 import TaipoIOSShared
 import TaipoKey2Text
+import UIKit
 import XCTest
 @testable import Taipo
 
@@ -257,7 +258,7 @@ final class IOSTouchProfilingTests: XCTestCase {
         XCTAssertTrue(json.contains(#""user_note" : "走路中""#))
         XCTAssertEqual(try TouchProfilingSession.decode(from: session.encodedJSONData()), session)
 
-        let fileName = TouchProfilingFileExporter.fileName(for: session)
+        let fileName = TouchProfilingReportFiles.fileName(for: session)
         XCTAssertEqual(fileName, "taipo-touch-profile-20261215T044500.json")
         let report = TouchProfilingReport(session: session, stats: analysis.stats(), attachmentFileName: fileName)
         XCTAssertEqual(report.subject, "[Taipo Touch Profile] 402pt / one_hand_right / 未記錄 / 3 taps")
@@ -286,10 +287,10 @@ final class IOSTouchProfilingTests: XCTestCase {
         XCTAssertEqual(TouchProfilingGripMode.allCases.map(\.rawValue), ["two_thumb", "one_hand_right", "one_hand_left"])
     }
 
-    // MARK: - TP12 Calibration mode
+    // MARK: - TP18 Calibration mode
 
     @MainActor
-    func testTP12CalibrationModeOffOverridesHierarchicalSetting() throws {
+    func testTP18CalibrationModeOffOverridesHierarchicalSetting() throws {
         try assertCalibrationReport(
             appliedVariants: [nil], expectedEventModes: ["off"],
             subjectMode: "off", label: "關閉（未啟用握姿校準）"
@@ -297,7 +298,7 @@ final class IOSTouchProfilingTests: XCTestCase {
     }
 
     @MainActor
-    func testTP12CalibrationModeTwoZoneSurvivesSettingsChangeAfterRecording() throws {
+    func testTP18CalibrationModeTwoZoneSurvivesSettingsChangeAfterRecording() throws {
         try assertCalibrationReport(
             appliedVariants: [.twoZone, .twoZone], expectedEventModes: ["two_zone", "two_zone"],
             subjectMode: "two_zone", label: "標準（2 區）"
@@ -305,7 +306,7 @@ final class IOSTouchProfilingTests: XCTestCase {
     }
 
     @MainActor
-    func testTP12CalibrationModeHierarchical() throws {
+    func testTP18CalibrationModeHierarchical() throws {
         try assertCalibrationReport(
             appliedVariants: [.hierarchical], expectedEventModes: ["hierarchical"],
             subjectMode: "hierarchical", label: "進階分層（3 層，試用）"
@@ -313,7 +314,7 @@ final class IOSTouchProfilingTests: XCTestCase {
     }
 
     @MainActor
-    func testTP12CalibrationModeMixed() throws {
+    func testTP18CalibrationModeMixed() throws {
         try assertCalibrationReport(
             appliedVariants: [.twoZone, .hierarchical], expectedEventModes: ["two_zone", "hierarchical"],
             subjectMode: "mixed", label: "混用（錄製途中曾切換）"
@@ -348,7 +349,6 @@ final class IOSTouchProfilingTests: XCTestCase {
         settings.gripCalibrationEnabled = true
         settings.spatialCalibrationVariant = .hierarchical
         let export = try model.makeExport()
-        defer { try? FileManager.default.removeItem(at: export.fileURL) }
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: export.jsonData) as? [String: Any])
         XCTAssertEqual(json["calibration_mode"] as? String, subjectMode)
         let events = try XCTUnwrap(json["events"] as? [[String: Any]])
@@ -359,7 +359,7 @@ final class IOSTouchProfilingTests: XCTestCase {
     }
 
     @MainActor
-    func testTP12LegacyTapAndReportDecodeWithoutCalibrationMode() throws {
+    func testTP18LegacyTapAndReportDecodeWithoutCalibrationMode() throws {
         let suite = "tp-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -371,7 +371,6 @@ final class IOSTouchProfilingTests: XCTestCase {
         try Data((legacyLine + "\n").utf8).write(to: bridge.directory.appendingPathComponent("events.jsonl"))
         model.stopRecording()
         let export = try model.makeExport()
-        defer { try? FileManager.default.removeItem(at: export.fileURL) }
         XCTAssertFalse(String(decoding: export.jsonData, as: UTF8.self).contains("calibration_mode"))
         let decoded = try TouchProfilingSession.decode(from: export.jsonData)
         XCTAssertNil(decoded.calibrationMode)
@@ -496,6 +495,260 @@ final class IOSTouchProfilingTests: XCTestCase {
         model.setTextMode(.preset)
         XCTAssertEqual(model.intendedText, presets[1])
         XCTAssertEqual(try model.makeExport().session.intendedText, presets[1])
+    }
+
+    // MARK: - TP12 to TP14 Deleting files
+
+    private var reportFiles: TouchProfilingReportFiles {
+        TouchProfilingReportFiles(temporaryDirectory: tempDir.appendingPathComponent("tmp", isDirectory: true),
+                                  documentsDirectory: tempDir.appendingPathComponent("Documents", isDirectory: true))
+    }
+
+    private var groupBridge: TouchProfilingAppGroupBridge {
+        TouchProfilingAppGroupBridge(directory: tempDir.appendingPathComponent("group/touch-profiling", isDirectory: true))
+    }
+
+    private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
+
+    /// Files as a crash, an interrupted atomic write and an older version leave them, and one of somebody else.
+    private func leaveFilesBehind() throws -> (ours: [URL], oldPreview: URL, other: URL) {
+        try groupBridge.startSession(now: 1, sessionID: "crashed")
+        XCTAssertTrue(try keyboardTap(groupBridge, now: 2))
+        let shared = try reportFiles.writeShared(Data("{}".utf8), fileName: "taipo-touch-profile-20261201T010203.json")
+        let old = reportFiles.temporaryDirectory.appendingPathComponent("taipo-touch-profile-20261130T010203.json")
+        let partGroup = groupBridge.directory.appendingPathComponent(".dat.nosync0001")
+        let partShared = reportFiles.sharedFolder.appendingPathComponent(".dat.nosync0002")
+        let other = reportFiles.temporaryDirectory.appendingPathComponent("other.json")
+        for url in [old, partGroup, partShared, other] { try Data("{}".utf8).write(to: url) }
+        let ours = [groupBridge.directory.appendingPathComponent("lock.json"),
+                    groupBridge.directory.appendingPathComponent("events.jsonl"), shared, old, partGroup, partShared]
+        for url in ours + [other] { XCTAssertTrue(exists(url), "setup: \(url.lastPathComponent)") }
+        return (ours, old, other)
+    }
+
+    /// The temporary folder exists, as on a device.
+    @MainActor
+    private func makeModel() throws -> TouchProfilingSessionModel {
+        try FileManager.default.createDirectory(at: reportFiles.temporaryDirectory, withIntermediateDirectories: true)
+        return TouchProfilingSessionModel(
+            bridge: groupBridge,
+            reportFiles: reportFiles,
+            settings: IOSKey2TextSettings(defaults: try XCTUnwrap(UserDefaults(suiteName: "tp-\(UUID().uuidString)"))),
+            now: { Date(timeIntervalSince1970: 1000) },
+            makeMetadata: { _, _ in self.sampleMetadata() }
+        )
+    }
+
+    /// A model with one recorded tap on screen.
+    @MainActor
+    private func modelWithResult() throws -> TouchProfilingSessionModel {
+        let model = try makeModel()
+        model.startRecording()
+        XCTAssertTrue(try keyboardTap(groupBridge, now: 1001))
+        model.stopRecording()
+        XCTAssertTrue(model.hasResult)
+        model.testText = "我"
+        model.userNote = "走路中"
+        return model
+    }
+
+    @MainActor
+    func testTP12ClearDeletesEveryFileAndNothingElse() throws {
+        let model = try modelWithResult()
+        _ = try model.makeExport()
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: reportFiles.temporaryDirectory.path), [],
+                       "the preview writes no file")
+        let files = try leaveFilesBehind()
+        model.clearResult()
+        for url in files.ours { XCTAssertFalse(exists(url), url.lastPathComponent) }
+        XCTAssertTrue(exists(files.other), "a file of somebody else")
+        XCTAssertFalse(model.hasResult)
+        XCTAssertNil(model.clearError)
+        XCTAssertEqual(model.testText, "")
+        XCTAssertEqual(model.userNote, "")
+        model.startRecording()
+        XCTAssertTrue(model.isRecording, "recording works again without the folder")
+        model.teardown()
+    }
+
+    /// After a crash there is no result: the page offers 「清除結果」 and deletes nothing by itself. Closing it deletes
+    /// the files of this version only.
+    @MainActor
+    func testTP12OpeningOnlyLooksAndClosingKeepsOldVersionFiles() throws {
+        let files = try leaveFilesBehind()
+        let model = try makeModel()
+        XCTAssertFalse(model.canClear)
+        model.findLeftoverFiles()
+        XCTAssertTrue(model.canClear)
+        XCTAssertFalse(model.hasResult)
+        for url in files.ours { XCTAssertTrue(exists(url), "opening deleted \(url.lastPathComponent)") }
+
+        model.teardown()
+        XCTAssertFalse(exists(groupBridge.directory))
+        XCTAssertFalse(exists(reportFiles.sharedFolder))
+        XCTAssertTrue(exists(files.oldPreview), "an older version's file waits for 「清除結果」")
+        model.findLeftoverFiles()
+        model.clearResult()
+        XCTAssertFalse(exists(files.oldPreview))
+        XCTAssertFalse(model.canClear)
+    }
+
+    // MARK: - TP17 The samples of 1.0.0 and 1.0.1
+
+    /// One line as 1.0.0 wrote it, and a file of somebody else next to it.
+    private func leaveOldSamples() throws -> URL {
+        let line = #"{"dxRel":0.1,"dyRel":-0.2,"intendedKey":"j","normX":0.5,"normY":0.4,"thumbZone":"right"}"# + "\n"
+        let documents = reportFiles.documentsDirectory
+        try FileManager.default.createDirectory(at: documents, withIntermediateDirectories: true)
+        try Data(line.utf8).write(to: documents.appendingPathComponent("other.jsonl"))
+        let url = documents.appendingPathComponent("touch_cov_samples.jsonl")
+        try Data(line.utf8).write(to: url)
+        return url
+    }
+
+    @MainActor
+    func testTP17OldSamplesAloneCanBeCleared() throws {
+        let old = try leaveOldSamples()
+        let model = try makeModel()
+        model.findLeftoverFiles()
+        XCTAssertTrue(model.canClear)
+        XCTAssertEqual(model.clearMessage, "之前留下的觸控測試檔案會刪除，無法復原")
+        model.teardown()
+        XCTAssertTrue(exists(old), "only 「清除結果」 deletes it")
+        model.clearResult()
+        XCTAssertFalse(exists(old))
+        XCTAssertTrue(exists(reportFiles.documentsDirectory.appendingPathComponent("other.jsonl")), "the rest of Documents stays")
+        XCTAssertFalse(model.canClear)
+        XCTAssertNil(model.clearError)
+    }
+
+    @MainActor
+    func testTP17OldSamplesGoWithANewResult() throws {
+        let old = try leaveOldSamples()
+        let model = try modelWithResult()
+        XCTAssertEqual(model.clearMessage, "這次的落點和打的字，還有之前留下的觸控測試檔案都會刪除，無法復原")
+        model.clearResult()
+        XCTAssertFalse(exists(old))
+        XCTAssertFalse(model.canClear)
+    }
+
+    @MainActor
+    func testTP17NothingToClear() throws {
+        let model = try makeModel()
+        model.findLeftoverFiles()
+        XCTAssertFalse(model.canClear)
+        model.clearResult()
+        XCTAssertNil(model.clearError, "missing files are not an error")
+        XCTAssertEqual(try modelWithResult().clearMessage, "這次的落點和打的字會刪除，無法復原", "a result without old files")
+    }
+
+    @MainActor
+    func testTP17FailedDeleteOfOldSamplesSaysSo() throws {
+        let old = try leaveOldSamples()
+        let documents = reportFiles.documentsDirectory.path
+        for model in [try makeModel(), try modelWithResult()] {
+            model.findLeftoverFiles()
+            let hadResult = model.hasResult
+            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: documents)
+            model.clearResult()
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: documents)
+            XCTAssertTrue(exists(old), "setup: Documents was writable")
+            XCTAssertEqual(model.clearError, "檔案還沒刪完，再按一次「清除結果」")
+            XCTAssertTrue(model.canClear, "the button stays")
+            XCTAssertEqual(model.hasResult, hadResult, "looks cleared")
+        }
+    }
+
+    @MainActor
+    func testTP13RunningShareKeepsItsFile() throws {
+        let model = try modelWithResult()
+        let export = try model.makeExport()
+        try model.startSharing(export)
+        let share = try XCTUnwrap(model.share)
+        XCTAssertEqual(share.fileURL.lastPathComponent, export.fileName)
+        XCTAssertEqual(try Data(contentsOf: share.fileURL), export.jsonData)
+
+        model.clearResult()
+        XCTAssertTrue(exists(share.fileURL), "cleared under a running share")
+        XCTAssertTrue(model.hasResult, "nothing looks cleared")
+        XCTAssertEqual(model.clearError, "報告還在分享，分享完再清除")
+        model.teardown()
+        XCTAssertTrue(exists(share.fileURL), "the page closed under a running share")
+
+        model.shareFinished(UUID())
+        XCTAssertTrue(exists(share.fileURL), "another share ended")
+        model.shareFinished(share.id)
+        XCTAssertNil(model.share)
+        XCTAssertFalse(exists(reportFiles.sharedFolder))
+        model.clearResult()
+        XCTAssertFalse(model.hasResult)
+        XCTAssertNil(model.clearError)
+
+        XCTAssertTrue(TouchProfilingSharePresenter.isOver(activity: nil, completed: false), "closed without a choice")
+        XCTAssertTrue(TouchProfilingSharePresenter.isOver(activity: .airDrop, completed: true))
+        XCTAssertFalse(TouchProfilingSharePresenter.isOver(activity: .message, completed: false), "back on the share sheet")
+    }
+
+    /// A folder without write permission keeps its files: the taps, the shared report, or an old preview.
+    @MainActor
+    func testTP14FailedDeleteKeepsTheResultAndSaysSo() throws {
+        for folder in [groupBridge.directory, reportFiles.sharedFolder, reportFiles.temporaryDirectory] {
+            let name = folder.lastPathComponent
+            let model = try modelWithResult()
+            let files = try leaveFilesBehind()
+            let inside = files.ours.filter { $0.deletingLastPathComponent().path == folder.path }
+            XCTAssertFalse(inside.isEmpty, name)
+            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+            model.clearResult()
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+            for url in inside { XCTAssertTrue(exists(url), "setup: \(name) was writable") }
+            XCTAssertTrue(model.hasResult, "\(name): looks cleared")
+            XCTAssertEqual(model.testText, "我")
+            XCTAssertEqual(model.userNote, "走路中")
+            XCTAssertEqual(model.clearError, "檔案還沒刪完，再按一次「清除結果」")
+
+            model.clearResult()
+            for url in files.ours { XCTAssertFalse(exists(url), "\(name): \(url.lastPathComponent)") }
+            XCTAssertFalse(model.hasResult)
+            XCTAssertNil(model.clearError)
+        }
+    }
+
+    // MARK: - TP15 The notes name what the files hold
+
+    /// Every key of `value`, at any depth.
+    private static func keys(_ value: Any) -> Set<String> {
+        if let object = value as? [String: Any] { return object.reduce(into: Set(object.keys)) { $0.formUnion(keys($1.value)) } }
+        return (value as? [Any])?.reduce(into: Set<String>()) { $0.formUnion(keys($1)) } ?? []
+    }
+
+    /// A new field fails here: add it to both tables of Spec 055 and to the note on screen first.
+    @MainActor
+    func testTP15NotesNameTheRecordedFields() throws {
+        try groupBridge.startSession(now: 100, sessionID: "s1")
+        XCTAssertTrue(try keyboardTap(groupBridge, now: 101))
+        func fileKeys(_ name: String) throws -> Set<String> {
+            Self.keys(try JSONSerialization.jsonObject(with: Data(contentsOf: groupBridge.directory.appendingPathComponent(name))))
+        }
+        XCTAssertEqual(try fileKeys("events.jsonl"), ["sid", "t", "mode", "key", "x", "y", "cx", "cy", "kw", "calibration_mode"])
+        XCTAssertEqual(try fileKeys("lock.json"), ["session_id", "started_at", "heartbeat_at", "expires_at"])
+        for words in ["按了哪個鍵", "按的位置", "時間", "注音或英文鍵盤", "鍵盤寬度", "觸控校準方式"] {
+            XCTAssertTrue(TouchProfilingSandboxSheet.recordingNote.contains(words), words)
+        }
+
+        let session = TouchProfilingAnalysis(taps: groupBridge.readTaps(sessionID: "s1"), startedAt: 100).buildSession(
+            metadata: sampleMetadata(), gripMode: .twoThumb, typingHabit: .custom, typingHabitCustom: "看鍵",
+            layoutAlignment: .standard, intendedText: "我", userNote: "走路中")
+        XCTAssertEqual(Self.keys(try JSONSerialization.jsonObject(with: session.encodedJSONData())), [
+            "schema_version", "source", "recorded_at_iso", "app_version", "build_number", "device_model", "screen_size_pt",
+            "screen_scale", "orientation", "keyboard_size_pt", "active_model", "grip_mode", "typing_habit",
+            "typing_habit_custom", "layout_alignment", "calibration_mode", "intended_text", "user_note", "events",
+            "seq", "t_ms", "dt_ms", "event_type", "keyboard_mode", "touch_pt", "touch_norm", "primary_key", "key_center_pt",
+            "offset_pt", "distance_pt", "keyboard_width_pt", "width", "height", "x", "y", "dx", "dy",
+        ])
+        for words in ["按了哪個鍵", "按的位置", "時間", "觸控校準方式", "開始時間", "裝置與螢幕", "版本", "握法", "打字習慣", "注音鍵排列", "原意", "備註"] {
+            XCTAssertTrue(TouchProfilingReportPreviewSheet.attachmentNote.contains(words), words)
+        }
     }
 
     // MARK: - TP11 Main-page entry

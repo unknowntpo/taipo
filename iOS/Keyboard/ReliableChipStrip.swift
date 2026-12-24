@@ -4,8 +4,8 @@ import UIKit
 
 /// One tappable chip in a `ReliableChipStrip`.
 struct ChipItem: Equatable {
-    /// `prefix`: Spec 062 TG2 prefix word — no fill, the normal border and text.
-    enum Style: Equatable { case accent, normal, subtle, prefix }
+    /// Spec 069 CR1: on the candidate rail only the first sentence is `accent`; all others are `normal`.
+    enum Style: Equatable { case accent, normal, subtle }
     let text: String
     let style: Style
     let accessibilityID: String?
@@ -13,17 +13,20 @@ struct ChipItem: Equatable {
     var accessibilityLabel: String? = nil
     /// Spec 062 TG8 (the first chip of a `.row` strip): how many of the next chips, at most 2, it makes room for.
     /// Too long for that, it is drawn as the tag 「整句」 and the end of the sentence. `text` stays complete for taps, comparison and
-    /// VoiceOver.
-    var yieldsToNext = 0
+    /// VoiceOver. 0: it makes room for none, but is no wider than the strip. Nil: always drawn whole.
+    var yieldsToNext: Int?
+    /// Spec 069 CR2: 「整句」 in small letters beside the whole text: a tap sends. Not the tag of a shortened first chip.
+    var tag: String?
+    var accessibilityValue: String? = nil
 }
 
 struct ChipColors: Equatable {
-    let accentBackground: UIColor
-    let accentForeground: UIColor
+    var accentBackground: UIColor
+    var accentForeground: UIColor
     /// The 「整句」 tag (Spec 062 TG8).
     let tagBackground: UIColor
     let tagForeground: UIColor
-    let accentBorder: UIColor
+    var accentBorder: UIColor
     let normalBackground: UIColor
     let normalForeground: UIColor
     let normalBorder: UIColor
@@ -52,8 +55,10 @@ struct ReliableChipStrip: UIViewRepresentable {
     var onScrub: ((Int, String) -> Void)? = nil
     /// The chip to keep on screen (the selected segment); nil leaves the offset alone.
     var revealIndex: Int? = nil
+    var draftRevealEpoch: Int? = nil
     /// Spec 062 TG4: a tap runs the `onTap` of the list the finger landed on, not of a list that
     /// arrived while it was down (the same index may be another kind of chip there).
+    var updatesInPlace = false
     var bindsTapAtPress = false
     /// Spec 062 TG7: the epoch `items` were built in, and the epoch now. A tap whose press saw an older
     /// epoch is dropped. No check without `currentEpoch`.
@@ -67,12 +72,14 @@ struct ReliableChipStrip: UIViewRepresentable {
 
     func updateUIView(_ view: ChipStripScrollView, context: Context) {
         view.onTap = onTap
+        view.updatesInPlace = updatesInPlace
         view.bindsTapAtPress = bindsTapAtPress
         view.epoch = epoch
         view.currentEpoch = currentEpoch
         view.configure(layout: layout, fontSize: fontSize, colors: colors)
         view.setScrub(onScrub)
         view.offer(items)
+        view.revealDraft(when: draftRevealEpoch)
         view.reveal(revealIndex)
     }
 }
@@ -81,6 +88,7 @@ final class ChipStripScrollView: UIScrollView, UIScrollViewDelegate {
     /// While a finger is down with `bindsTapAtPress`, the chip keeps the handler it was pressed with.
     var onTap: ((Int, String) -> Void)?
     var bindsTapAtPress = false
+    var updatesInPlace = false
     var epoch = 0
     var currentEpoch: (() -> Int?)?
     private var pressedEpoch = 0
@@ -100,6 +108,8 @@ final class ChipStripScrollView: UIScrollView, UIScrollViewDelegate {
     private var scrubTracker = SegmentScrubTracker()
     private var revealIndex: Int?
     private var needsReveal = false
+    private var draftRevealEpoch: Int?
+    private var needsDraftReveal = false
 
     private static let horizontalPadding: CGFloat = 12
     private static let spacing: CGFloat = 6
@@ -142,6 +152,17 @@ final class ChipStripScrollView: UIScrollView, UIScrollViewDelegate {
 
     private func show(_ items: [ChipItem]) {
         guard items != shown else { return }
+        if updatesInPlace {
+            shown = items
+            for (chip, item) in zip(chips, items) {
+                chip.restyle(item)
+                if let colors { chip.apply(colors: colors, fontSize: fontSize) }
+            }
+            while chips.count > items.count { chips.removeLast().removeFromSuperview() }
+            while chips.count < items.count { chips.append(makeChip(items[chips.count], index: chips.count)) }
+            setNeedsLayout()
+            return
+        }
         let resetOffset = items.map(\.text) != shown.map(\.text)
         if !resetOffset, items.count == chips.count {
             // Only styles changed (e.g. the selected segment moved during a scrub): restyle in place,
@@ -155,13 +176,7 @@ final class ChipStripScrollView: UIScrollView, UIScrollViewDelegate {
         }
         shown = items
         chips.forEach { $0.removeFromSuperview() }
-        chips = items.enumerated().map { index, item in
-            let chip = ChipControl(item: item, index: index)
-            chip.owner = self
-            if let colors { chip.apply(colors: colors, fontSize: fontSize) }
-            addSubview(chip)
-            return chip
-        }
+        chips = items.enumerated().map { makeChip($0.element, index: $0.offset) }
         if resetOffset {
             contentOffset = .zero
             needsReveal = true
@@ -169,29 +184,39 @@ final class ChipStripScrollView: UIScrollView, UIScrollViewDelegate {
         setNeedsLayout()
     }
 
+    private func makeChip(_ item: ChipItem, index: Int) -> ChipControl {
+        let chip = ChipControl(item: item, index: index)
+        chip.owner = self
+        if let colors { chip.apply(colors: colors, fontSize: fontSize) }
+        addSubview(chip)
+        return chip
+    }
+
     // MARK: - Shortened first chip (Spec 062 TG8)
 
     /// The width of the first chip before chips of `next` points: its own `full` width when the second chip fits
     /// whole and the third shows enough to be tapped. Otherwise at most half of `visible`, and down to a third of
-    /// it to show more of the third chip. The second chip must fit whole: for it the first one gives up to the
-    /// smallest tap width.
-    static func firstChipWidth(full: CGFloat, next: [CGFloat], visible: CGFloat) -> CGFloat {
-        guard let second = next.first else { return full }
+    /// it to show more of the third chip, or less for the second chip to fit whole. Never under `least`, which shows the
+    /// last two characters (Spec 069 CR6): the second chip gives way before that.
+    static func firstChipWidth(full: CGFloat, least: CGFloat, next: [CGFloat], visible: CGFloat) -> CGFloat {
+        guard let second = next.first else { return min(full, visible) }
         let room = visible - spacing - second
         let third = next.dropFirst().first
         if full + (third.map { spacing + min($0, minChipWidth) } ?? 0) <= room { return full }
         let target = third.map { max(visible / 3, room - spacing - $0) } ?? visible / 2
-        return max(minChipWidth, min(full, visible / 2, target, room))
+        return min(full, visible, max(minChipWidth, least, min(visible / 2, target, room)))
     }
 
     static let tag = "整句"
     static let tagFont = UIFont.systemFont(ofSize: 12, weight: .bold)
     static let tagWidth = ceil((tag as NSString).size(withAttributes: [.font: tagFont]).width) + 8
     static let tagGap: CGFloat = 3
-    /// The part of the third chip that shows at least, when the end of the sentence takes its place.
-    static let smallestPeek: CGFloat = 20
-    /// What a shortened chip needs around its tag and the end of the sentence; with the tag alone, 6 on each side.
+    /// The part of the third chip the 「✓」 label makes room for (Spec 069 CR6).
+    private static let smallestPeek: CGFloat = 20
+    /// On each side of a tagged chip; with the tag alone, 6.
     static let taggedPadding: CGFloat = 9
+    /// What a tagged chip needs beside its text.
+    private static let aroundTagged = 2 * taggedPadding + tagWidth + tagGap
 
     /// 「…」 and the end of `text`, at most `width` points wide; empty when nothing fits. Whole Chinese characters,
     /// emoji and English words only.
@@ -201,13 +226,56 @@ final class ChipStripScrollView: UIScrollView, UIScrollViewDelegate {
         for ch in text {
             if let last = words.last?.last, isWordPart(last), isWordPart(ch) { words[words.count - 1].append(ch) } else { words.append(String(ch)) }
         }
-        var best = ""
-        for count in 1 ..< max(min(words.count, limit == .max ? limit : limit + 1), 1) {
-            let drawn = "…" + words.suffix(count).joined().trimmingCharacters(in: .whitespaces)
-            guard (drawn as NSString).size(withAttributes: [.font: font]).width <= width else { break }
-            if drawn != "…" { best = drawn }
+        var best = "", count = 0
+        for i in words.indices.dropFirst().reversed() where !words[i].allSatisfy(\.isWhitespace) {
+            let drawn = "…" + words[i...].joined().trimmingCharacters(in: .whitespaces)
+            count += 1
+            guard count <= limit, textWidth(drawn, font) <= width else { break }
+            best = drawn
         }
         return best
+    }
+
+    private static func textWidth(_ text: String, _ font: UIFont) -> CGFloat {
+        ceil((text as NSString).size(withAttributes: [.font: font]).width)
+    }
+
+    /// Spec 069 CR6: the least a sentence shows that is too long for `visible` points: its last two characters or words.
+    /// One word when two would leave less than 44 pt for the next chip; the last letters of a word that is too long
+    /// alone. Two Chinese characters always show while the strip has the place for them.
+    static func leastEnding(of text: String, visible: CGFloat, font: UIFont) -> String {
+        let all = visible - aroundTagged
+        let room = min(all, max(textWidth("…" + tag, font), all - spacing - minChipWidth))
+        var end = ending(of: text, toWidth: room, font: font, atMostWords: 2)
+        guard end.isEmpty else { return end }
+        for count in stride(from: 1, to: text.count, by: 1) {
+            let drawn = "…" + text.suffix(count)
+            guard textWidth(drawn, font) <= room else { break }
+            end = drawn
+        }
+        return end
+    }
+
+    /// The `least` of `firstChipWidth` for `text`, which is `full` points wide when it is drawn whole.
+    private static func leastWidth(of text: String, full: CGFloat, visible: CGFloat, font: UIFont) -> CGFloat {
+        let end = leastEnding(of: text, visible: visible, font: font)
+        return end.isEmpty ? min(full, minChipWidth) : min(full, aroundTagged + textWidth(end, font))
+    }
+
+    /// Spec 069 CR6: what the 「✓」 label leaves for `items`, when `visible` is their room beside the shortest label.
+    /// `sentence`: the first one with its last two characters. `candidates`: the first one, whole if it can be, the second
+    /// one whole and a part of the third one.
+    static func roomNeeded(for items: [ChipItem], visible: CGFloat, fontSize: CGFloat = 17.5) -> (sentence: CGFloat, candidates: CGFloat) {
+        guard let first = items.first, let count = first.yieldsToNext else { return (0, 0) }
+        let font = UIFont.systemFont(ofSize: fontSize, weight: .semibold)
+        let full = chipWidth(for: first.text, fontSize: fontSize)
+        let next = items.dropFirst().prefix(count).map { chipWidth(for: $0.text, fontSize: fontSize) }
+        let least = leastWidth(of: first.text, full: full, visible: visible, font: font)
+        let isWhole = firstChipWidth(full: full, least: least, next: next, visible: visible) == full
+        var candidates = isWhole ? full : least
+        if let second = next.first { candidates += spacing + second }
+        if let third = next.dropFirst().first { candidates += spacing + (isWhole ? min(third, minChipWidth) : smallestPeek) }
+        return (min(full, aroundTagged + textWidth("…" + tag, font)), candidates)
     }
 
     // MARK: - Scrub (Spec 051 Behavior 11)
@@ -284,32 +352,37 @@ final class ChipStripScrollView: UIScrollView, UIScrollViewDelegate {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        func width(_ chip: ChipControl) -> CGFloat { Self.chipWidth(for: chip.item.text, fontSize: fontSize) }
+        func width(_ chip: ChipControl) -> CGFloat {
+            let text = Self.textWidth(chip.item.text, chip.font)
+            if chip.item.tag != nil { return Self.aroundTagged + text }
+            return max(Self.minChipWidth, text + 2 * Self.horizontalPadding)
+        }
         switch layoutMode {
         case .row:
             var x: CGFloat = 0
             for (i, chip) in chips.enumerated() {
                 var w = width(chip)
-                if chip.item.yieldsToNext > 0, bounds.width > 0 {
-                    let next = chips.dropFirst(i + 1).prefix(chip.item.yieldsToNext).map(width)
-                    let room = Self.firstChipWidth(full: w, next: next, visible: bounds.width)
+                if let count = chip.item.yieldsToNext, bounds.width > 0 {
+                    let next = chips.dropFirst(i + 1).prefix(count).map(width), visible = bounds.width
+                    let least = Self.leastWidth(of: chip.item.text, full: w, visible: visible, font: chip.font)
+                    let room = Self.firstChipWidth(full: w, least: least, next: next, visible: visible)
                     if room < w {
-                        let around = 2 * Self.taggedPadding + Self.tagWidth + Self.tagGap
-                        var end = Self.ending(of: chip.item.text, toWidth: room - around, font: chip.font), room = room
-                        if end.isEmpty, let second = next.first {
-                            // The last word may take some of the third chip's place: that one still shows.
-                            let most = min(bounds.width / 2, bounds.width - second - 2 * Self.spacing - Self.smallestPeek)
-                            end = Self.ending(of: chip.item.text, toWidth: most - around, font: chip.font, atMostWords: 1)
-                            if !end.isEmpty { room = most }
-                        }
-                        let endWidth = ceil((end as NSString).size(withAttributes: [.font: chip.font]).width)
-                        w = end.isEmpty ? Self.minChipWidth : max(Self.minChipWidth, min(room, around + endWidth))
+                        var end = Self.ending(of: chip.item.text, toWidth: room - Self.aroundTagged, font: chip.font)
+                        if end.isEmpty { end = Self.leastEnding(of: chip.item.text, visible: visible, font: chip.font) }
+                        w = end.isEmpty ? min(room, Self.minChipWidth)
+                            : min(room, max(Self.minChipWidth, Self.aroundTagged + Self.textWidth(end, chip.font)))
                         chip.draw(end, isTagged: true)
                     } else {
                         chip.draw(chip.item.text)
                     }
+                } else if i == 1, (chips[0].item.yieldsToNext ?? 0) > 0, x + w > bounds.width {
+                    // Spec 069 CR6: the longest prefix word gives way to the sentence: it shows its end too. With no place
+                    // for that it is whole, and the strip scrolls to it.
+                    let end = Self.ending(of: chip.item.text, toWidth: bounds.width - x - 2 * Self.horizontalPadding, font: chip.font)
+                    if !end.isEmpty { w = max(Self.minChipWidth, Self.textWidth(end, chip.font) + 2 * Self.horizontalPadding) }
+                    chip.draw(end.isEmpty ? chip.item.text : end)
                 } else {
-                    chip.draw(chip.item.text)
+                    chip.draw(chip.item.text, isTagged: chip.item.tag != nil)
                 }
                 chip.frame = CGRect(x: x, y: 0, width: w, height: bounds.height)
                 x += w + Self.spacing
@@ -330,6 +403,22 @@ final class ChipStripScrollView: UIScrollView, UIScrollViewDelegate {
             contentSize = CGSize(width: maxWidth, height: chips.isEmpty ? 0 : y + rowHeight)
         }
         revealIfNeeded()
+        revealDraftIfNeeded()
+    }
+
+    func revealDraft(when epoch: Int?) {
+        guard epoch != draftRevealEpoch else { return }
+        draftRevealEpoch = epoch
+        needsDraftReveal = epoch != nil
+        if needsDraftReveal { setNeedsLayout() }
+    }
+
+    private func revealDraftIfNeeded() {
+        guard needsDraftReveal, !gate.isTouching, !isDragging, bounds.width > 0, let first = chips.first else { return }
+        needsDraftReveal = false
+        let offset = CGFloat(DraftRailReveal.offset(endOfDraft: Double(first.frame.maxX), viewport: Double(bounds.width),
+                                                    content: Double(contentSize.width)))
+        if contentOffset.x != offset { setContentOffset(CGPoint(x: offset, y: contentOffset.y), animated: false) }
     }
 
     // MARK: - Touch arbitration
@@ -348,8 +437,9 @@ final class ChipStripScrollView: UIScrollView, UIScrollViewDelegate {
     }
 
     func chipTouchEnded(_ chip: ChipControl, travel: CGFloat) {
+        let text = chip.item.text
         finishTouch()
-        if ChipTapTolerance.isTap(travel: Double(travel)) { fire(chip) }
+        if ChipTapTolerance.isTap(travel: Double(travel)) { fire(chip, text: text) }
     }
 
     fileprivate func chipTouchCancelled(_ chip: ChipControl) {
@@ -362,34 +452,38 @@ final class ChipStripScrollView: UIScrollView, UIScrollViewDelegate {
         }
     }
 
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { gate.beginTouch() }
+
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-        guard let chip = pendingChip else { return }
+        guard let chip = pendingChip else { finishTouch(); return }
         pendingChip = nil
         // The finger's travel, not the content's: at an edge the content cannot follow a long swipe.
         let moved = panGestureRecognizer.translation(in: self)
         let travel = (moved.x * moved.x + moved.y * moved.y).squareRoot()
+        let text = chip.item.text
         finishTouch()
         if ChipTapTolerance.isTap(travel: Double(travel)) {
             setContentOffset(touchStartOffset, animated: false)
-            fire(chip)
+            fire(chip, text: text)
         }
     }
 
     private func finishTouch() {
         if let held = gate.endTouch() { show(held) }
+        if needsDraftReveal { setNeedsLayout() }
     }
 
-    private func fire(_ chip: ChipControl) {
+    private func fire(_ chip: ChipControl, text: String) {
         let tap = chip.pressedTap ?? onTap
         chip.pressedTap = nil
         if let currentEpoch, currentEpoch() != chip.pressedEpoch { return }
-        tap?(chip.index, chip.item.text)
+        tap?(chip.index, text)
     }
 
     fileprivate func activate(_ chip: ChipControl) {
         chip.pressedTap = nil
         chip.pressedEpoch = epoch
-        fire(chip)
+        fire(chip, text: chip.item.text)
     }
 }
 
@@ -426,6 +520,7 @@ final class ChipControl: UIControl {
         addSubview(tagLabel)
         isAccessibilityElement = true
         accessibilityLabel = item.accessibilityLabel ?? item.text
+        accessibilityValue = item.accessibilityValue
         accessibilityTraits = .button
         accessibilityIdentifier = item.accessibilityID
     }
@@ -433,11 +528,13 @@ final class ChipControl: UIControl {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    /// The same text in another style; the caller lays out again when the width may change (TG8).
+    /// The same text in another style or with another meaning; it is laid out again when the width may change.
     func restyle(_ item: ChipItem) {
-        if item.yieldsToNext != self.item.yieldsToNext { owner?.setNeedsLayout() }
-        self.item = ChipItem(text: self.item.text, style: item.style, accessibilityID: self.item.accessibilityID,
-                             accessibilityLabel: self.item.accessibilityLabel, yieldsToNext: item.yieldsToNext)
+        if item.yieldsToNext != self.item.yieldsToNext || item.tag != self.item.tag { owner?.setNeedsLayout() }
+        self.item = item
+        accessibilityLabel = item.accessibilityLabel ?? item.text
+        accessibilityValue = item.accessibilityValue
+        accessibilityIdentifier = item.accessibilityID
     }
 
     /// Spec 062 TG8: what the chip shows; `item.text` stays the complete text.
@@ -456,8 +553,9 @@ final class ChipControl: UIControl {
     var font: UIFont { label.font }
 
     func apply(colors: ChipColors, fontSize: CGFloat) {
-        tagLabel.textColor = colors.tagForeground
-        tagLabel.backgroundColor = colors.tagBackground
+        // Only the first sentence is blue, its tag too.
+        tagLabel.textColor = item.tag == nil ? colors.tagForeground : colors.normalForeground
+        tagLabel.backgroundColor = item.tag == nil ? colors.tagBackground : .clear
         switch item.style {
         case .accent:
             capsule.backgroundColor = colors.accentBackground.cgColor
@@ -473,11 +571,6 @@ final class ChipControl: UIControl {
             capsule.backgroundColor = UIColor.clear.cgColor
             capsule.borderColor = colors.normalBorder.cgColor
             label.textColor = colors.subtleForeground
-            label.font = .systemFont(ofSize: fontSize, weight: .regular)
-        case .prefix:
-            capsule.backgroundColor = UIColor.clear.cgColor
-            capsule.borderColor = colors.accentBorder.cgColor
-            label.textColor = colors.normalForeground
             label.font = .systemFont(ofSize: fontSize, weight: .regular)
         }
         capsule.borderWidth = 0.75

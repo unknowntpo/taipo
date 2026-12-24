@@ -33,11 +33,10 @@ struct DeveloperPage: View {
                     options: [(1, "1：只出 1 句（對照）"), (2, "2：停頓出前 2 句（預設）")])
                     .accessibilityIdentifier("beamSizePicker")
                     .disabled(!model.key2TextEnabled)
-                // Only in a build that bundles more than one model (TAIPO_BUNDLE_V5_EXP=1).
                 if model.bundledModelVariants.count > 1 {
                     SettingsChoiceRow(
                         title: "整句模型版本", value: model.modelVariant.displayTag,
-                        note: "鍵盤先釋放目前的模型再載入另一個，兩個模型不會同時在記憶體",
+                        note: "鍵盤先釋放目前的模型，下次開始輸入時載入選用的模型",
                         selection: $model.modelVariant,
                         options: model.bundledModelVariants.map {
                             ($0, $0 == .defaultVariant ? "\($0.displayTag)（預設）" : "\($0.displayTag)（實驗）")
@@ -51,6 +50,7 @@ struct DeveloperPage: View {
                 page("引擎狀態") { EngineStatusPage(model: model) }
                 page("校準統計") { CalibrationStatsPage(model: model) }
                 page("記憶體取樣紀錄") { MemoryFlightRecorderPage() }
+                page("Rust 個人詞庫底層") { RustCoreDiagnosticSection() }
             } header: {
                 SettingsCaption("診斷")
             }

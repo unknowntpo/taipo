@@ -21,6 +21,25 @@ public enum Key2TextSettings {
         #endif
     }
 
+    #if os(macOS)
+    public static let modelSelectionKey = "key2textModelSelection"
+
+    public static func modelSelection(in defaults: UserDefaults? = DecisionSettings.sharedDefaults) -> Key2TextModelSelection {
+        Key2TextModelSelection(storedValue: defaults?.string(forKey: modelSelectionKey))
+    }
+
+    public static func selectModel(_ selection: Key2TextModelSelection,
+                                   in defaults: UserDefaults? = DecisionSettings.sharedDefaults) {
+        defaults?.set(selection.storedValue, forKey: modelSelectionKey)
+        defaults?.synchronize()
+        refreshModel()
+    }
+
+    public static func refreshModel() {
+        DistributedNotificationCenter.default().postNotificationName(changed, object: nil, deliverImmediately: true)
+    }
+    #endif
+
     /// v0.1.1-beta: the default Settings view no longer has a Key2Text switch, so outside Developer
     /// Mode an earlier "off" would be stuck with no way back. Turns Key2Text back on in that case.
     /// Returns true when it changed the stored value.
@@ -50,6 +69,113 @@ public enum Key2TextSettings {
     }
 }
 
+#if os(macOS)
+public enum Key2TextModelSelection: Hashable, Sendable {
+    case auto
+    case bundled
+    case folder(String)
+
+    public init(storedValue: String?) {
+        if storedValue == "bundled" {
+            self = .bundled
+        } else if let storedValue, storedValue.hasPrefix("folder:") {
+            self = .folder(String(storedValue.dropFirst("folder:".count)))
+        } else {
+            self = .auto
+        }
+    }
+
+    public var storedValue: String {
+        switch self {
+        case .auto: "auto"
+        case .bundled: "bundled"
+        case let .folder(name): "folder:\(name)"
+        }
+    }
+
+    /// The first bundle is the IME that will run the helper. Settings may also supply the
+    /// embedded copy for the existing automatic preview.
+    public func resolve(home: URL? = nil, appBundles: [URL]) -> (directory: URL, fellBack: Bool) {
+        switch self {
+        case .auto:
+            break
+        case .bundled:
+            if let appBundle = appBundles.first {
+                return (Key2TextModelFiles.bundledDirectory(appBundle: appBundle), false)
+            }
+        case let .folder(name):
+            if Self.isFolderName(name) {
+                let directory = Self.modelsDirectory(home: home).appendingPathComponent(name, isDirectory: true)
+                if Self.isCompleteDirectory(directory) { return (directory, false) }
+            }
+        }
+        return (Key2TextModelFiles.resolveDirectory(home: home, appBundles: appBundles), self != .auto)
+    }
+
+    /// Effective modification timestamp for sorting discovered model folders newest-first:
+    /// uses `coreml_config.json`'s modification date (so Finder metadata touches on the folder
+    /// do not bump old models to the top), falling back to the folder's own modification date.
+    public static func modificationDate(for directory: URL) -> Date? {
+        let configPath = directory.appendingPathComponent(Key2TextModelFiles.config).resolvingSymlinksInPath().path
+        if let date = (try? FileManager.default.attributesOfItem(atPath: configPath))?[.modificationDate] as? Date {
+            return date
+        }
+        return (try? FileManager.default.attributesOfItem(atPath: directory.path))?[.modificationDate] as? Date
+    }
+
+    /// Strict weak ordering for discovered model folders: newest modification date first
+    /// (`nil` sorts after any known date), breaking ties by natural folder-name order.
+    public static func isOrderedBefore(
+        lhs: (name: String, modifiedAt: Date?),
+        rhs: (name: String, modifiedAt: Date?)
+    ) -> Bool {
+        switch (lhs.modifiedAt, rhs.modifiedAt) {
+        case let (l?, r?) where l != r:
+            return l > r
+        case (_?, nil):
+            return true
+        case (nil, _?):
+            return false
+        default:
+            return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+        }
+    }
+
+    /// Discovered complete local model folders sorted newest modification date first,
+    /// with deterministic alphabetical tie-breaking when timestamps are equal.
+    public static func availableFolders(home: URL? = nil) -> [URL] {
+        let children = try? FileManager.default.contentsOfDirectory(
+            at: modelsDirectory(home: home), includingPropertiesForKeys: nil
+        )
+        return (children ?? [])
+            .filter { isFolderName($0.lastPathComponent) && isCompleteDirectory($0) }
+            .map { (url: $0, modifiedAt: modificationDate(for: $0)) }
+            .sorted { lhs, rhs in
+                isOrderedBefore(
+                    lhs: (name: lhs.url.lastPathComponent, modifiedAt: lhs.modifiedAt),
+                    rhs: (name: rhs.url.lastPathComponent, modifiedAt: rhs.modifiedAt)
+                )
+            }
+            .map(\.url)
+    }
+
+    private static func modelsDirectory(home: URL?) -> URL {
+        Key2TextModelFiles.defaultDirectory(home: home).deletingLastPathComponent()
+    }
+
+    private static func isFolderName(_ name: String) -> Bool {
+        !name.isEmpty && name != "." && name != ".." && !name.utf8.contains(0x2F) && !name.utf8.contains(0)
+    }
+
+    private static func isCompleteDirectory(_ directory: URL) -> Bool {
+        // Reject folder symlinks so an explicit choice cannot point outside the models directory.
+        guard let properties = try? directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+              properties.isDirectory == true, properties.isSymbolicLink == false else { return false }
+        return Key2TextModelFiles.missing(in: directory).isEmpty
+    }
+}
+#endif
+
 /// Outcome of `Key2TextPolicy.finishBeforeCommit` (Spec 043 Behavior 10, FK3 exception).
 public enum Key2TextCommitWaitOutcome: Equatable, Sendable {
     case skipped
@@ -68,8 +194,8 @@ public enum Key2TextPolicy {
     public static let commitWaitMaxCandidates: UInt8 = 1
 
     /// True when a pause (or commit-wait on Enter/punctuation) should send the active clause to the
-    /// helper: active tail is non-empty with no locked segments in it (either `fixed` is empty or
-    /// ends at a punctuation clause boundary), not selecting, and no segment cursor.
+    /// helper: the active tail contains a key other than whitespace and does not extend a locked segment.
+    /// Selecting a candidate or moving the segment cursor also disables conversion.
     public static func shouldConvert(_ session: CompositionSession) -> Bool {
         session.canConvertActiveTail
             && !session.isSelecting
@@ -214,6 +340,13 @@ public final class Key2TextHelperClient: @unchecked Sendable {
     /// The helper's pid while one runs (tests).
     public var helperPID: pid_t? { lock.withLock { runningPID } }
 
+    #if os(macOS)
+    /// The helper loads the model at launch, so switching can start that load before the first key.
+    public func start() {
+        worker.async { _ = self.startIfNeeded() }
+    }
+    #endif
+
     public func convert(_ keys: String, maxCandidates: UInt8 = 1, completion: @escaping Completion) {
         let clamped = min(max(maxCandidates, 1), Key2TextFrame.maxCandidates)
         enum Decision { case run, queued(cancel: (pipe: HelperPipe, id: UInt32)?), closed }
@@ -330,28 +463,7 @@ public final class Key2TextHelperClient: @unchecked Sendable {
         // Over the frame limit: answer here. Sending would throw inside the I/O block, which would
         // end a healthy helper and close the restart gate for 120 s.
         guard keys.utf8.count <= Key2TextFrame.maxKeysBytes else { return .failure(.model(.tooManyKeys)) }
-        if process == nil {
-            if let failedAtNs, now() - failedAtNs < UInt64(configuration.restartGate * 1e9) {
-                return .failure(.restartGate)
-            }
-            do {
-                let spawned = try VoiceHelperSpawn.spawn(
-                    executablePath: configuration.executableURL.path,
-                    arguments: configuration.helperArguments,
-                    environment: VoiceHelperSpawn.environment(adding: [:])
-                )
-                process = HelperPipe(spawned)
-                answeredSinceStart = 0
-                let closedNow: Bool = lock.withLock {
-                    runningPID = spawned.pid
-                    return closed
-                }
-                if closedNow { kill(spawned.pid, SIGKILL) }
-            } catch {
-                failedAtNs = now()
-                return .failure(.spawnFailed(error.code))
-            }
-        }
+        if process == nil, let error = startIfNeeded() { return .failure(error) }
         guard let process else { return .failure(.closed) }
         nextID &+= 1
         let id = nextID
@@ -402,6 +514,36 @@ public final class Key2TextHelperClient: @unchecked Sendable {
             failedAtNs = now()
             return .failure(.helperFailed(String(describing: error)))
         }
+    }
+
+    /// Runs only on `worker`.
+    private func startIfNeeded() -> Key2TextClientError? {
+        guard !lock.withLock({ closed }) else { return .closed }
+        guard process == nil else { return nil }
+        if let failedAtNs, now() - failedAtNs < UInt64(configuration.restartGate * 1e9) {
+            return .restartGate
+        }
+        do {
+            let spawned = try VoiceHelperSpawn.spawn(
+                executablePath: configuration.executableURL.path,
+                arguments: configuration.helperArguments,
+                environment: VoiceHelperSpawn.environment(adding: [:])
+            )
+            process = HelperPipe(spawned)
+            answeredSinceStart = 0
+            let closedNow = lock.withLock {
+                runningPID = spawned.pid
+                return closed
+            }
+            if closedNow {
+                kill(spawned.pid, SIGKILL)
+                return .closed
+            }
+        } catch {
+            failedAtNs = now()
+            return .spawnFailed(error.code)
+        }
+        return nil
     }
 }
 

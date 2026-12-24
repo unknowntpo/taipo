@@ -1,0 +1,112 @@
+{
+ "doc": "Spec 078 mock model for the iPhone golden cases in contracts/composition-golden/ios/. `beam` answers the pause request (whole keys), `sync` the commit wait, `forced` the forced-prefix decode: the key is `<prefix>|<keys>` (keys = every key the decode reads, from the first key) and the answer lists continuations after the prefix, best first. Traps: the whole-keys answer for ji3ao6204z83 has 握 in row 2 and the forced answers never repeat the prefix, so a lock that is ignored or a prefix that is decoded again is visible. `ao6204z83` answers 每但法 so a pick of 沒 is a real change (Spec 062 LK7). Row cl3 樂 is U+6A02; SHELL-05 forgets the compatibility ideograph U+F914, whose NFC form is U+6A02. `scores` gives the confidence margin of each grain (first minus second score, Spec 072) for one answer, keyed `<keys>|<text>`; an answer without an entry has no scores. `LINE` and `su3LINE` answer in the wrong case only in `beam` (CASE-09, CASE-10 pause first); `sync` has no entry for them, so CASE-01 (Confirm with no pause) sees no model answer. `sync` must never hold `LINE`. `我沒但|ji3ao6204z83` keeps 法 after 但 is picked (IOS-10). Lock answers (Spec 069 SH18): `我|ji3204z83` answers 但髮, a different tail that fits 辦法 (same count, kinds and key boundaries), so the draft must change (IOS-28); `我|ji3ao6z83` answers 沒辦法, three characters over the two of 沒法, so it is only offered (IOS-29). `我沒|ji3ao6204z83cl3` answers 辦法樂, a text no other answer gives, so a late answer that is wrongly taken shows 我沒辦法樂 (IOS-26). `我每|ji3ao6204z83` answers 但髮, a recompute that would change the draft, so a late answer after DecodeFailed that is wrongly taken shows 我每但髮 (IOS-27). `u4`×66 answers 義×66 for the 65 picks of IOS-30 (Spec 069 SH16); no recompute answer exists for them. `握每|ji3ao6204z83` answers 但法子, three grains over the two of 辦法, so the recompute after the consecutive picks of IOS-35 does not fit and is only offered.",
+ "beam": {
+  "ji3ao6204z83": [
+   "我沒辦法",
+   "握沒辦法"
+  ],
+  "ji3ao6204z83cl3": [
+   "握沒辦法好"
+  ],
+  "ji3": [
+   "我",
+   "握"
+  ],
+  "ao6204z83": [
+   "每但法",
+   "沒辦法"
+  ],
+  "line": [
+   "line",
+   "lien"
+  ],
+  "su3line": [
+   "你line",
+   "妳line"
+  ],
+  "cat": [
+   "cat",
+   "cart"
+  ],
+  "0912345678": [
+   "零九一二"
+  ],
+  "LINE": [
+   "line",
+   "Line"
+  ],
+  "su3LINE": [
+   "你line"
+  ],
+  "ji3204z83": [
+   "我辦法"
+  ],
+  "ji3ao6z83": [
+   "我沒法"
+  ],
+  "u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4": [
+   "義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義"
+  ]
+ },
+ "sync": {
+  "ji3ao6204z83": "我沒辦法",
+  "ji3ao6204z83cl3": "握沒辦法好",
+  "ji3": "我",
+  "ao6204z83": "每但法",
+  "line": "line",
+  "su3line": "你line",
+  "cat": "cat",
+  "ji3204z83": "我辦法",
+  "ji3ao6z83": "我沒法",
+  "u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4u4": "義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義義"
+ },
+ "forced": {
+  "我|ji3ao6204z83": [
+   "沒辦法"
+  ],
+  "我沒|ji3ao6204z83": [
+   "辦法"
+  ],
+  "握|ji3ao6204z83": [
+   "沒辦法"
+  ],
+  "我|ji3ao6204z83cl3": [
+   "沒辦法好"
+  ],
+  "我沒|ji3ao6204z83cl3": [
+   "辦法樂"
+  ],
+  "沒|ao6204z83": [
+   "辦法"
+  ],
+  "沒但|ao6204z83": [
+   "法"
+  ],
+  "我沒但|ji3ao6204z83": [
+   "法"
+  ],
+  "我|ji3204z83": [
+   "但髮"
+  ],
+  "我|ji3ao6z83": [
+   "沒辦法"
+  ],
+  "我每|ji3ao6204z83": [
+   "但髮"
+  ],
+  "握每|ji3ao6204z83": [
+   "但法子"
+  ]
+ },
+ "lexicon_zh": "ji3\t我\t900\nji3\t握\t50\nji3\t捰\t1\nji3\t婐\t0\nao6\t沒\t900\nao6\t每\t300\nao6\t煤\t50\n204\t辦\t900\n204\t但\t300\nz83\t法\t900\nz83\t髮\t50\n204z83\t辦法\t900\ncl3\t好\t900\ncl3\t郝\t10\ncl3\t樂\t5\nsu3\t你\t900\nsu3\t妳\t300\nu4\t義\t900\nu4\t意\t300\n",
+ "lexicon_en": "line\t35\ncat\t35\nlien\t10\n",
+ "scores": {
+  "ji3ao6204z83cl3|握沒辦法好": [
+   0.9,
+   0.3,
+   0.8,
+   0.1,
+   0.7
+  ]
+ }
+}

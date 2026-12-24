@@ -95,15 +95,101 @@ public final class Decoder {
     }
 
     private let lexicon: Lexicon
-    private var user: UserDictionary
+    private var user: any PersonalMemoryStore
+    private let personalMemory: PersonalMemoryProvider
+    private let userDictionaryURL: URL
+    private let now: () -> Date
+    /// Spec 062: the Rust store holds personal memory (`false` = `UserDictionary`, the default).
+    public private(set) var usesRustPersonalMemory: Bool
     private var userZh = Trie()
     private var userEn = Trie()
 
+    fileprivate struct RankingKey: Hashable {
+        let input: String
+        let language: Language
+        let budget: Int
+        let maxMissing: Int
+    }
+
+    /// Lets independent test fixtures share pure rule work over the same immutable lexicon.
+    final class FixtureRankings: @unchecked Sendable {
+        let lexicon: Lexicon
+        private let lock = NSLock()
+        private var entries: [RankingKey: [Candidate]] = [:]
+
+        init(lexicon: Lexicon) { self.lexicon = lexicon }
+
+        fileprivate func candidates(for key: RankingKey, compute: () -> [Candidate]) -> [Candidate] {
+            if let hit = lock.withLock({ entries[key] }) { return hit }
+            let result = compute()
+            lock.withLock {
+                if entries.count == 4_096 { entries.removeAll(keepingCapacity: true) }
+                entries[key] = result
+            }
+            return result
+        }
+    }
+
+    var fixtureRankings: FixtureRankings?
+    fileprivate final class RankingVersion {}
+    private var rankingVersion = RankingVersion()
+
+    /// Bounded rule results owned by one composition, even when sessions share the decoder.
+    public final class DraftRankings {
+        private var version: RankingVersion?
+        private var entries: [RankingKey: [Candidate]] = [:]
+        private var order: [RankingKey] = []
+
+        public init() {}
+
+        public func clear() {
+            version = nil
+            entries.removeAll()
+            order.removeAll()
+        }
+
+        fileprivate func candidates(for key: RankingKey, version: RankingVersion,
+                                    compute: () -> [Candidate]) -> [Candidate] {
+            if self.version !== version {
+                clear()
+                self.version = version
+            }
+            if let hit = entries[key] { return hit }
+            let result = compute()
+            // Evict the oldest ranking without discarding unchanged chunks.
+            if order.count == 96 { entries.removeValue(forKey: order.removeFirst()) }
+            order.append(key)
+            entries[key] = result
+            return result
+        }
+    }
+
     public var diagnostics: [String] { user.diagnostics }
 
-    public init(lexicon: Lexicon, userDictionaryURL: URL, now: @escaping () -> Date = Date.init) throws {
+    public let zhuyinLexicon: ZhuyinLexiconProvider?
+    public let sharedUserDictionary: Bool
+
+    public init(lexicon: Lexicon, userDictionaryURL: URL, sharedUserDictionary: Bool = false,
+                now: @escaping () -> Date = Date.init,
+                personalMemory: PersonalMemoryProvider = .swift,
+                zhuyinLexicon: ZhuyinLexiconProvider? = nil) throws {
+        self.zhuyinLexicon = zhuyinLexicon
+        self.sharedUserDictionary = sharedUserDictionary
         self.lexicon = lexicon
-        user = UserDictionary(url: userDictionaryURL, now: now)
+        self.userDictionaryURL = userDictionaryURL
+        self.now = now
+        self.personalMemory = personalMemory
+        usesRustPersonalMemory = personalMemory.isRustEnabled()
+        user = personalMemory.open(url: userDictionaryURL, now: now)
+        rebuildUserTries()
+    }
+
+    /// Spec 062: follows the developer switch before every write. Every change is already on disk, so the
+    /// other store opens the same file.
+    private func followPersonalMemorySwitch() {
+        guard personalMemory.isRustEnabled() != usesRustPersonalMemory else { return }
+        usesRustPersonalMemory.toggle()
+        user = personalMemory.open(url: userDictionaryURL, now: now)
         rebuildUserTries()
     }
 
@@ -127,6 +213,17 @@ public final class Decoder {
     /// `deep: true` (Spec 006) may retry with one more edit; it is meant for a pause in typing,
     /// not for every keystroke (a 6–24-key retry costs tens of milliseconds).
     public func decode(_ input: String, previousLanguage: Language?, precedingText: String = "", deep: Bool = false) -> DecodeResult {
+        decode(input, previousLanguage: previousLanguage, precedingText: precedingText, deep: deep, draftRankings: nil)
+    }
+
+    /// Reuses rule work for repeated key slices in the active draft. Personal context still runs on each call.
+    public func decodeInDraft(_ input: String, previousLanguage: Language?, precedingText: String = "",
+                              deep: Bool = false, rankings: DraftRankings) -> DecodeResult {
+        decode(input, previousLanguage: previousLanguage, precedingText: precedingText, deep: deep, draftRankings: rankings)
+    }
+
+    private func decode(_ input: String, previousLanguage: Language?, precedingText: String, deep: Bool,
+                        draftRankings: DraftRankings?) -> DecodeResult {
         if input.isEmpty { return DecodeResult(candidates: [], fuzzyEnabled: false, maxEdits: 0) }
         let literal = Candidate(text: input, language: .en, edits: [], score: -.infinity, source: .literal)
         guard input.count <= Decoder.maxKeys else {
@@ -138,12 +235,25 @@ public final class Decoder {
         // Spec 006: if every real candidate used up the whole budget (or there is none), the typing
         // was messier than the budget allows — a deep pass retries once with one more edit.
         var budget = Decoder.editBudget(keyCount: input.count)
-        var ordered = ranked(input, previousLanguage: previousLanguage, budget: budget, maxMissing: budget)
+        func rank(maxMissing: Int) -> [Candidate] {
+            func compute() -> [Candidate] {
+                ranked(input, previousLanguage: previousLanguage, budget: budget, maxMissing: maxMissing)
+            }
+            guard (draftRankings != nil || fixtureRankings != nil), input.utf8.allSatisfy({ $0 < 128 }) else {
+                return compute()
+            }
+            let key = RankingKey(input: input, language: previousLanguage ?? .zh, budget: budget, maxMissing: maxMissing)
+            if let fixtureRankings, fixtureRankings.lexicon === lexicon, user.words.isEmpty {
+                return fixtureRankings.candidates(for: key, compute: compute)
+            }
+            return draftRankings?.candidates(for: key, version: rankingVersion, compute: compute) ?? compute()
+        }
+        var ordered = rank(maxMissing: budget)
         let real = ordered.filter { $0.source != .literal && $0.source != .partial }
         if deep, Decoder.canDeepen(input), budget < Decoder.maxRetryBudget,
            real.allSatisfy({ $0.edits.count >= budget }) {
             budget += 1
-            ordered = ranked(input, previousLanguage: previousLanguage, budget: budget, maxMissing: 1)
+            ordered = rank(maxMissing: 1)
         }
         appendRemainingExactSingleSyllableHomophones(for: input, into: &ordered)
         if Self.shouldPreserveShortPureASCIILiteral(input, candidates: ordered) {
@@ -220,44 +330,85 @@ public final class Decoder {
         let keys = Array(buffer.utf8)
         let start = keys.lastIndex(where: Decoder.toneKeys.contains).map { $0 + 1 } ?? 0
         let syllable = keys[start...] + Array(String(key).utf8)
-        if [lexicon.zh, .trie(userZh)].contains(where: { $0.node(for: syllable) != nil }) { return true }
+        if isReadingStart(syllable) { return true }
         guard let top = decode(buffer + String(key), previousLanguage: previousLanguage).candidates.first else { return false }
         return top.language == .zh && top.edits.isEmpty && top.source != .literal
     }
 
+    /// Whether `keys` is a Chinese reading in the lexicon or the personal words, or the start of one.
+    /// Every reading has its tone keys, so keys without a tone only match inside one syllable.
+    public func startsChineseReading(_ keys: String) -> Bool {
+        isReadingStart(keys.utf8)
+    }
+
+    /// Whether `keys` is one whole syllable of the bundled lexicon that only misses its tone (`vu`, `go`), or one
+    /// lowercase initial (`v`). Personal words do not count, and neither does any other start of a syllable.
+    public func isTonelessSyllable(_ keys: String) -> Bool {
+        if keys.utf8.count == 1, "qazwsxedcrfvtgbyhn".contains(keys) { return true }
+        return !keys.isEmpty && !keys.utf8.contains(where: " 3467".utf8.contains)
+            && " 3467".utf8.contains { lexicon.zh.node(for: Array(keys.utf8) + [$0]) != nil }
+    }
+
+    private func isReadingStart(_ keys: some Sequence<UInt8>) -> Bool {
+        [lexicon.zh, .trie(userZh)].contains { $0.node(for: keys) != nil }
+    }
+
+    /// `isSameWord` (Spec 084 Behavior 9): a "never learn" word of these keys also blocks `chosen` when this is true
+    /// for its text. Nil: only the exact text does.
     @discardableResult
-    public func learn(input: String, chosen: String, precedingText: String = "") throws -> PersonalMemoryRecordResult {
+    public func learn(input: String, chosen: String, precedingText: String = "",
+                      isSameWord: ((String) -> Bool)? = nil) throws -> PersonalMemoryRecordResult {
+        followPersonalMemorySwitch()
         defer { rebuildUserTries() }
+        if let isSameWord {
+            // Settings may have written the word a moment ago. When the file cannot be read, memory decides.
+            if sharedUserDictionary, var dictionary = user as? UserDictionary {
+                try? dictionary.refreshFromDisk()
+                user = dictionary
+            }
+            if user.listTombstones().contains(where: { $0.keys == input && isSameWord($0.text) }) { return .blockedByTombstone }
+        }
+        if sharedUserDictionary, var dictionary = user as? UserDictionary {
+            defer { user = dictionary }
+            return try dictionary.recordOnDisk(keys: input, text: chosen, precedingText: precedingText,
+                                         language: Self.language(of: chosen),
+                                         newWord: newUserWord(input: input, chosen: chosen))
+        }
         return try user.record(
             keys: input,
             text: chosen,
             precedingText: precedingText,
             language: Decoder.language(of: chosen),
-            newWord: newUserWord(input: input, chosen: chosen)
+            newWord: newUserWord(input: input, chosen: chosen),
+            persist: true
         )
     }
 
     @discardableResult
     public func addManualEntry(keys: String, contextPrefix: String = "", text: String, language: Language) throws -> PersonalEntry {
+        followPersonalMemorySwitch()
         defer { rebuildUserTries() }
         return try user.addManualEntry(
             keys: keys,
             contextPrefix: contextPrefix,
             text: text,
             language: language,
-            newWord: newUserWord(input: keys, chosen: text)
+            newWord: newUserWord(input: keys, chosen: text),
+            persist: true
         )
     }
 
     @discardableResult
     public func forget(entryID: UUID, addTombstone: Bool = false) throws -> Bool {
+        followPersonalMemorySwitch()
         defer { rebuildUserTries() }
-        return try user.forget(entryID: entryID, addTombstone: addTombstone)
+        return try user.forget(entryID: entryID, addTombstone: addTombstone, tombstoneID: nil, persist: true)
     }
 
     @discardableResult
     public func removeTombstone(id: UUID) throws -> Bool {
-        try user.removeTombstone(id: id)
+        followPersonalMemorySwitch()
+        return try user.removeTombstone(id: id, persist: true)
     }
 
     public func listPersonalEntries() -> [PersonalEntry] {
@@ -360,19 +511,25 @@ public final class Decoder {
                 if out.count >= limit { return out }
             }
         }
-        if let node = lexicon.zh.node(for: bytes) {
-            for entry in lexicon.zh.entries(at: node) {
-                guard seen.insert(entry.text).inserted else { continue }
-                out.append(Candidate(
-                    text: entry.text,
-                    language: .zh,
-                    edits: [],
-                    score: Double(entry.logp),
-                    source: .lexicon,
-                    segments: [.init(text: entry.text, language: .zh, isTail: false, end: bytes.count)]
-                ))
-                if out.count >= limit { return out }
-            }
+        let entries: [Entry]
+        if let homophones = zhuyinLexicon?.homophones(keys), !homophones.isEmpty {
+            entries = homophones.map { Entry(text: $0.text, logp: $0.logp) }
+        } else if let node = lexicon.zh.node(for: bytes) {
+            entries = lexicon.zh.entries(at: node)
+        } else {
+            return out
+        }
+        for entry in entries {
+            guard seen.insert(entry.text).inserted else { continue }
+            out.append(Candidate(
+                text: entry.text,
+                language: .zh,
+                edits: [],
+                score: Double(entry.logp),
+                source: .lexicon,
+                segments: [.init(text: entry.text, language: .zh, isTail: false, end: bytes.count)]
+            ))
+            if out.count >= limit { return out }
         }
         return out
     }
@@ -381,25 +538,38 @@ public final class Decoder {
     /// Spec 051 Behavior 3a: built on first use (the segment panel), not at launch; Spec 053 MF1:
     /// built once per lexicon and shared, not once per `Decoder`.
     public func zhuyinReadings(of character: Character) -> [String] {
-        lexicon.sharedCharacterReadings()[character] ?? []
+        zhuyinLexicon?.readings(character) ?? (lexicon.sharedCharacterReadings()[character] ?? [])
     }
+
+    public func zhuyinSyllableEnds(for keys: String) -> [Int]? { zhuyinLexicon?.syllableEnds(keys) }
+
+    /// Spec 068 NR1: every legal syllable of the bundled lexicon with its characters. Not cached.
+    public func singleCharacterSyllables() -> [LexiconSyllable] { lexicon.singleCharacterSyllables() }
 
     /// Spec 010 / Spec 048 OD-3: clears auto-learned choices and words in memory while preserving manual entries and tombstones.
     public func clearUserDictionary() {
+        followPersonalMemorySwitch()
         try? user.clearAutoEntries(persist: false)
         rebuildUserTries()
     }
 
     /// Spec 048 OD-3 secondary reset: clears all personal entries (auto + manual), words, and tombstones in memory.
     public func resetAllUserDictionary() {
+        followPersonalMemorySwitch()
         try? user.resetAll(persist: false)
         rebuildUserTries()
     }
 
     /// Spec 048 SL12: applies an ID/opcode-only cross-process sync event to memory and rewrites disk atomically.
     public func applySyncEvent(_ event: PersonalMemorySyncEvent, persist: Bool = true) throws {
+        followPersonalMemorySwitch()
         defer { rebuildUserTries() }
-        try user.applySyncEvent(event, persist: persist)
+        if sharedUserDictionary, var dictionary = user as? UserDictionary {
+            defer { user = dictionary }
+            try dictionary.refreshFromDisk(discardingPending: event.opcode == .clearAuto || event.opcode == .resetAll)
+        } else {
+            try user.applySyncEvent(event, persist: persist)
+        }
     }
 
     public func explain(_ input: String, previousLanguage: Language?) -> String {
@@ -674,6 +844,7 @@ public final class Decoder {
     }
 
     private func rebuildUserTries() {
+        rankingVersion = RankingVersion()
         func trie(_ language: Language) -> Trie {
             Trie(rows: user.words.filter { $0.language == language }
                 .map { (Array($0.keys.utf8), Entry(text: $0.text, logp: Decoder.userWordLogp)) })

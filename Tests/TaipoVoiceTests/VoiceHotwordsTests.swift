@@ -476,8 +476,8 @@ struct VoiceHotwordsTests {
         let voice = try String(contentsOf: repoRoot.appendingPathComponent("Sources/TaipoSettingsApp/VoiceSection.swift"),
                                encoding: .utf8)
         for expected in [
-            "VoiceHotwordsStore.loadRaw()",
-            "VoiceHotwordsStore.save(raw: hotwordsRaw)",
+            "VoiceHotwordsStore.loadRaw(at: hotwordsURL)",
+            "VoiceHotwordsStore.save(raw: hotwordsRaw, at: hotwordsURL)",
             "VoiceHotwordsStore.summaryText(for: hotwordsFormatted)",
             "TextEditor(text: $model.hotwordsRaw)",
             #"Button("套用熱詞")"#,

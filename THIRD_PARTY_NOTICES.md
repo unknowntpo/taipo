@@ -578,6 +578,210 @@ Sentences from Tatoeba, https://tatoeba.org (CC BY 2.0 FR)
 
 License: Creative Commons Attribution 2.0 France, https://creativecommons.org/licenses/by/2.0/fr/
 
+## Data sources of the Key2Text model
+
+The Key2Text model in Taipo was developed with data from the sources below. Taipo changed the data. No source endorses Taipo. Each source keeps its own license. Data from Tatoeba and OpenCC has its own section in this file.
+
+### FineWeb2 (ODC-By-1.0)
+
+Contains information from FineWeb2 (https://huggingface.co/datasets/HuggingFaceFW/fineweb-2), which is made available under the ODC Attribution License (https://opendatacommons.org/licenses/by/1-0/).
+
+The dataset comes from Common Crawl and is also subject to the Common Crawl Terms of Use (https://commoncrawl.org/terms-of-use).
+
+### Government press releases of Taiwan (Open Government Data License, version 1.0)
+
+- 文化部 (Ministry of Culture) [2026] [文化新聞稿], https://data.gov.tw/dataset/7404
+- 國史館 (Academia Historica) [2026] [國史館新聞稿], https://data.gov.tw/dataset/178815
+- 農業部 (Ministry of Agriculture) [2026] [漁業署新聞稿], https://data.gov.tw/dataset/25848
+- 財政部關務署 (Customs Administration, Ministry of Finance) [2026] [財政部關務署新聞稿], https://data.gov.tw/dataset/95226
+- 中央研究院 (Academia Sinica) [2026] [中央研究院院新聞稿], https://data.gov.tw/dataset/94024
+- 國家發展委員會 (National Development Council) [2026] [國家發展委員會新聞稿], https://data.gov.tw/dataset/22927
+- 客家委員會 (Hakka Affairs Council) [2026] [客家委員會新聞稿(語料庫)], https://data.gov.tw/dataset/178226
+- 國家通訊傳播委員會 (National Communications Commission) [2026] [國家通訊傳播委員會之新聞稿], https://data.gov.tw/dataset/11128
+- 新北市政府研究發展考核委員會 (Research, Development and Evaluation Commission, New Taipei City Government) [2026] [新北市政府新聞稿_下載附件版], https://data.gov.tw/dataset/139722
+- 外交部 (Ministry of Foreign Affairs) [2026] [外交部全球資訊網-中文版-新聞稿], https://data.gov.tw/dataset/30143
+- 文化部影視及流行音樂產業局 (Bureau of Audiovisual and Music Industry Development, Ministry of Culture) [2026] [文化部影視及流行音樂產業局新聞稿], https://data.gov.tw/dataset/55065
+- 行政院 (Executive Yuan) [2026] [行政院消費者保護會-消費者保護新聞稿], https://data.gov.tw/dataset/6421
+- 行政院 (Executive Yuan) [2026] [行政院即時新聞], https://data.gov.tw/dataset/6420
+
+The Open Data is made available to the public under the Open Government Data License, User can make use of it when complying to the condition and obligation of its terms.
+
+Open Government Data License: https://data.gov.tw/license
+
+### Press releases of the Administration for Cyber Security (CC0 1.0)
+
+- 數位發展部 (Ministry of Digital Affairs) [2026] [數位發展部資通安全署新聞稿], https://data.gov.tw/dataset/175337
+- CC0 1.0 Universal, https://creativecommons.org/publicdomain/zero/1.0/
+
+### Laws & Regulations Database (Open Government Data License, version 1.0)
+
+- 法務部 (Ministry of Justice) [2026] [全國法規資料庫], https://law.moj.gov.tw/
+
+The Open Data is made available to the public under the Open Government Data License, User can make use of it when complying to the condition and obligation of its terms.
+
+Open Government Data License: https://data.gov.tw/license
+
+### CNS11643 (Open Government Data License, version 1.0)
+
+- 數位發展部 (Ministry of Digital Affairs) [2026] [CNS11643中文標準交換碼全字庫(簡稱全字庫)], https://data.gov.tw/dataset/5961
+- Source: 數位發展部，CNS11643中文標準交換碼全字庫網站，https://www.cns11643.gov.tw
+
+The Open Data is made available to the public under the Open Government Data License, User can make use of it when complying to the condition and obligation of its terms.
+
+Open Government Data License: https://data.gov.tw/license
+
+### Legislative Yuan Gazette
+
+Source: 立法院 (Legislative Yuan, Taiwan), 立法院公報, https://www.ly.gov.tw
+
+Open data declaration of the Legislative Yuan website: https://www.ly.gov.tw/Pages/List.aspx?nodeid=10772
+
+### Common Voice (CC0 1.0)
+
+- Common Voice Scripted Speech 25.0 - Chinese (Taiwan), Mozilla Common Voice, https://mozilladatacollective.com/datasets/cmn2g7eaj01fio10769r1m96n
+- CC0 1.0 Universal, https://creativecommons.org/publicdomain/zero/1.0/
+
+### React documentation in Traditional Chinese (CC BY 4.0)
+
+"React" documentation, Traditional Chinese translation, by Meta Platforms, Inc. and the contributors of https://github.com/reactjs/zh-hant.react.dev. Copyright © Meta Platforms, Inc. Licensed under Creative Commons Attribution 4.0 International, https://creativecommons.org/licenses/by/4.0/. Taipo changed the material.
+
+### Cloud Native Glossary (CC BY 4.0)
+
+"Cloud Native Glossary", Traditional Chinese translation, by the Cloud Native Glossary Authors, https://github.com/cncf/glossary. Copyright © 2026 Cloud Native Glossary Authors. The documentation is licensed under Creative Commons Attribution 4.0 International, https://creativecommons.org/licenses/by/4.0/. Taipo changed the material.
+
+### Hugging Face Course (Apache-2.0)
+
+"The Hugging Face Course", by Hugging Face, 2022, https://github.com/huggingface/course. Licensed under the Apache License, Version 2.0, https://www.apache.org/licenses/LICENSE-2.0. Taipo changed the material.
+
+### Astro, Node.js and FastAPI documentation (MIT)
+
+- Astro documentation, https://github.com/withastro/docs: Copyright (c) 2022 withastro
+- Node.js website, https://github.com/nodejs/nodejs.org: Copyright Node.js Website WG contributors. All rights reserved.
+- FastAPI documentation, https://github.com/fastapi/fastapi: Copyright (c) 2018 Sebastián Ramírez
+
+```
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to
+deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+sell copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+IN THE SOFTWARE.
+```
+
+### Python documentation in Traditional Chinese (PSF License Version 2 and CC0 1.0)
+
+Python documentation, https://docs.python.org/zh-tw/3/. Copyright (c) 2001 Python Software Foundation; All Rights Reserved. Taipo changed the material.
+
+The translation is from https://github.com/python/python-docs-zh-tw. Its contributors provide their translations under CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/legalcode.
+
+```
+PYTHON SOFTWARE FOUNDATION LICENSE VERSION 2
+--------------------------------------------
+
+1. This LICENSE AGREEMENT is between the Python Software Foundation
+("PSF"), and the Individual or Organization ("Licensee") accessing and
+otherwise using this software ("Python") in source or binary form and
+its associated documentation.
+
+2. Subject to the terms and conditions of this License Agreement, PSF hereby
+grants Licensee a nonexclusive, royalty-free, world-wide license to reproduce,
+analyze, test, perform and/or display publicly, prepare derivative works,
+distribute, and otherwise use Python alone or in any derivative version,
+provided, however, that PSF's License Agreement and PSF's notice of copyright,
+i.e., "Copyright (c) 2001 Python Software Foundation; All Rights Reserved"
+are retained in Python alone or in any derivative version prepared by Licensee.
+
+3. In the event Licensee prepares a derivative work that is based on
+or incorporates Python or any part thereof, and wants to make
+the derivative work available to others as provided herein, then
+Licensee hereby agrees to include in any such work a brief summary of
+the changes made to Python.
+
+4. PSF is making Python available to Licensee on an "AS IS"
+basis.  PSF MAKES NO REPRESENTATIONS OR WARRANTIES, EXPRESS OR
+IMPLIED.  BY WAY OF EXAMPLE, BUT NOT LIMITATION, PSF MAKES NO AND
+DISCLAIMS ANY REPRESENTATION OR WARRANTY OF MERCHANTABILITY OR FITNESS
+FOR ANY PARTICULAR PURPOSE OR THAT THE USE OF PYTHON WILL NOT
+INFRINGE ANY THIRD PARTY RIGHTS.
+
+5. PSF SHALL NOT BE LIABLE TO LICENSEE OR ANY OTHER USERS OF PYTHON
+FOR ANY INCIDENTAL, SPECIAL, OR CONSEQUENTIAL DAMAGES OR LOSS AS
+A RESULT OF MODIFYING, DISTRIBUTING, OR OTHERWISE USING PYTHON,
+OR ANY DERIVATIVE THEREOF, EVEN IF ADVISED OF THE POSSIBILITY THEREOF.
+
+6. This License Agreement will automatically terminate upon a material
+breach of its terms and conditions.
+
+7. Nothing in this License Agreement shall be deemed to create any
+relationship of agency, partnership, or joint venture between PSF and
+Licensee.  This License Agreement does not grant permission to use PSF
+trademarks or trade name in a trademark sense to endorse or promote
+products or services of Licensee, or any third party.
+
+8. By copying, installing or otherwise using Python, Licensee
+agrees to be bound by the terms and conditions of this License
+Agreement.
+```
+
+### Unicode Unihan Database (Unicode License v3)
+
+Data from the Unicode Han Database (Unihan), https://www.unicode.org/charts/unihan.html.
+
+```
+UNICODE LICENSE V3
+
+COPYRIGHT AND PERMISSION NOTICE
+
+Copyright © 1991-2026 Unicode, Inc.
+
+NOTICE TO USER: Carefully read the following legal agreement. BY
+DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of data files and any associated documentation (the "Data Files") or
+software and any associated documentation (the "Software") to deal in the
+Data Files or Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, and/or sell
+copies of the Data Files or Software, and to permit persons to whom the
+Data Files or Software are furnished to do so, provided that either (a)
+this copyright and permission notice appear with all copies of the Data
+Files or Software, or (b) this copyright and permission notice appear in
+associated Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+THIRD PARTY RIGHTS.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall
+not be used in advertising or otherwise to promote the sale, use or other
+dealings in these Data Files or Software without prior written
+authorization of the copyright holder.
+```
+
 ## sherpa-onnx (Apache-2.0)
 
 The iOS app embeds `SherpaOnnxC.xcframework` (`Taipo.app/Frameworks/SherpaOnnxC.framework`, release `v2.0.3`, https://github.com/k2-fsa/sherpa-onnx) to run optional on-device speech recognition.

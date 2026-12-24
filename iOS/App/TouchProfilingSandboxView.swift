@@ -16,6 +16,10 @@ struct TouchProfilingSandboxSheet: View {
     @FocusState private var focusedField: Field?
     @State private var showReportPreview = false
 
+    /// What `TouchProfilingKeyboardTap` writes, in plain words (Spec 055 Behavior 13, TP15).
+    static let recordingNote = "按「開始錄製」後，Taipo 鍵盤會記錄按了哪個鍵、按的位置、時間、注音或英文鍵盤，鍵盤寬度，以及觸控校準方式。"
+        + "只在這個畫面記錄，密碼欄和其他 App 一律不記錄。資料只留在這支手機，由自己決定寄不寄。"
+
     private enum Field: Hashable {
         case habit
         case intended
@@ -30,6 +34,8 @@ struct TouchProfilingSandboxSheet: View {
                 recordingSection
                 if session.hasResult {
                     resultSection
+                } else if session.canClear {
+                    leftoverSection
                 }
             }
             .scrollDismissesKeyboard(.interactively)
@@ -57,6 +63,7 @@ struct TouchProfilingSandboxSheet: View {
             .onChange(of: scenePhase) { _, phase in
                 session.handleScenePhase(isActive: phase == .active)
             }
+            .onAppear { session.findLeftoverFiles() }
             .onDisappear {
                 session.teardown()
             }
@@ -201,7 +208,7 @@ struct TouchProfilingSandboxSheet: View {
         } header: {
             SettingsCaption("測試")
         } footer: {
-            SettingsCaption("只有在你按下「開始錄製」、而且停留在這個畫面時，Taipo 鍵盤才記錄按鍵位置。密碼欄和其他 App 一律不記錄。資料只存在這支手機，由你決定是否寄出。")
+            SettingsCaption(Self.recordingNote)
         }
     }
 
@@ -242,12 +249,38 @@ struct TouchProfilingSandboxSheet: View {
             .fullWidthRowDivider()
             .accessibilityIdentifier("profilingPreviewReportButton")
 
-            ConfirmedButton(
-                title: "清除結果", question: "清除結果？", verb: "清除", message: "這次的落點和打的字會刪除，無法復原",
-                id: "profilingClearButton") { session.clearResult() }
+            clearRows
         } header: {
             SettingsCaption("結果")
+        } footer: {
+            if session.hasLeftoverFiles { SettingsCaption(Self.leftoverNote) }
         }
+    }
+
+    // MARK: Clear
+
+    static let leftoverNote = "這支手機還有之前留下的觸控測試檔案，按「清除結果」刪除"
+
+    /// No new result, but files of a crash or an older version.
+    private var leftoverSection: some View {
+        Section {
+            clearRows
+        } footer: {
+            SettingsCaption(Self.leftoverNote)
+        }
+    }
+
+    @ViewBuilder
+    private var clearRows: some View {
+        if let clearError = session.clearError {
+            Text(clearError)
+                .font(.footnote)
+                .foregroundStyle(.settingsDestructive)
+                .accessibilityIdentifier("profilingClearError")
+        }
+        ConfirmedButton(
+            title: "清除結果", question: "清除結果？", verb: "清除", message: session.clearMessage,
+            id: "profilingClearButton") { session.clearResult() }
     }
 }
 
@@ -373,6 +406,10 @@ struct TouchProfilingReportPreviewSheet: View {
     @State private var exportError: String?
     @State private var mail = TouchProfilingMailState()
     @State private var copied = false
+    @State private var shareError: String?
+
+    /// What `TouchProfilingSession` writes, in plain words (Spec 055 Behavior 13, TP15).
+    static let attachmentNote = "附檔有每次按了哪個鍵、按的位置和時間，也有觸控校準方式、開始時間、裝置與螢幕、版本、握法、打字習慣、注音鍵排列、原意和備註。"
 
     var body: some View {
         NavigationStack {
@@ -419,6 +456,8 @@ struct TouchProfilingReportPreviewSheet: View {
                             .font(.footnote)
                     } header: {
                         SettingsCaption("附檔")
+                    } footer: {
+                        SettingsCaption(Self.attachmentNote)
                     }
                     Section {
                         actionButtons(export)
@@ -436,6 +475,7 @@ struct TouchProfilingReportPreviewSheet: View {
                     Button("關閉") { dismiss() }
                 }
             }
+            .background(TouchProfilingSharePresenter(share: session.share) { session.shareFinished($0) })
             .onAppear(perform: rebuild)
             .onChange(of: session.userNote) { _, _ in rebuild() }
             .sheet(isPresented: $mail.isPresented) {
@@ -471,11 +511,14 @@ struct TouchProfilingReportPreviewSheet: View {
             Text("這支手機沒有設定郵件帳號，可以改用分享或複製。")
                 .font(.footnote)
                 .foregroundStyle(.settingsSecondaryText)
-            ShareLink(
-                item: export.fileURL,
-                subject: Text(export.report.subject),
-                message: Text(export.report.body)
-            ) {
+            Button {
+                do {
+                    try session.startSharing(export)
+                    shareError = nil
+                } catch {
+                    shareError = "無法分享：\(error.localizedDescription)"
+                }
+            } label: {
                 Label("分享 JSON 與報告", systemImage: "square.and.arrow.up")
                     .labelStyle(.titleAndIcon)
                     .frame(maxWidth: .infinity)
@@ -483,6 +526,11 @@ struct TouchProfilingReportPreviewSheet: View {
             .buttonStyle(.borderedProminent)
             .tint(Color.settingsPrimaryButton)
             .accessibilityIdentifier("profilingShareReportButton")
+            if let shareError {
+                Text(shareError)
+                    .font(.footnote)
+                    .foregroundStyle(.settingsDestructive)
+            }
         }
         Button {
             UIPasteboard.general.string = "收件人：\(TouchProfilingReport.recipient)\n主旨：\(export.report.subject)\n\n\(export.report.body)"
@@ -503,6 +551,48 @@ struct TouchProfilingReportPreviewSheet: View {
         } catch {
             exportError = "無法產生報告：\(error.localizedDescription)"
         }
+    }
+}
+
+/// Presents the system share sheet. `ShareLink` does not say when a share ends, and its file must not be deleted
+/// before that. The sheet is presented by UIKit itself, so a swipe down is reported too.
+struct TouchProfilingSharePresenter: UIViewControllerRepresentable {
+    let share: TouchProfilingSessionModel.Share?
+    let onFinish: (UUID) -> Void
+
+    final class Coordinator {
+        var presented: UUID?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIViewController(context: Context) -> UIViewController { UIViewController() }
+
+    func updateUIViewController(_ host: UIViewController, context: Context) {
+        guard let share, context.coordinator.presented != share.id else { return }
+        context.coordinator.presented = share.id
+        let sheet = UIActivityViewController(activityItems: [share.fileURL, ReportText(share.report)], applicationActivities: nil)
+        sheet.completionWithItemsHandler = { [onFinish] activity, completed, _, _ in
+            if Self.isOver(activity: activity, completed: completed) { onFinish(share.id) }
+        }
+        host.present(sheet, animated: true)
+    }
+
+    /// Cancelling inside one app goes back to the share sheet, where another app can still take the file.
+    static func isOver(activity: UIActivity.ActivityType?, completed: Bool) -> Bool {
+        completed || activity == nil
+    }
+
+    /// The report as text, with the subject for apps that have one.
+    private final class ReportText: NSObject, UIActivityItemSource {
+        private let report: TouchProfilingReport
+        init(_ report: TouchProfilingReport) { self.report = report }
+
+        func activityViewControllerPlaceholderItem(_ controller: UIActivityViewController) -> Any { report.body }
+        func activityViewController(_ controller: UIActivityViewController,
+                                    itemForActivityType type: UIActivity.ActivityType?) -> Any? { report.body }
+        func activityViewController(_ controller: UIActivityViewController,
+                                    subjectForActivityType type: UIActivity.ActivityType?) -> String { report.subject }
     }
 }
 

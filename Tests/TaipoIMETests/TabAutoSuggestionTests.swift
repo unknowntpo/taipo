@@ -485,9 +485,10 @@ struct TabAutoSuggestionTests {
         #expect(main.contains("vimEditNavigation: { ReviewSettings.isVimEditNavigationEnabled() }"))
 
         let settings = try String(contentsOf: tabRepoRoot.appendingPathComponent("Sources/TaipoSettingsApp/TaipoSettingsApp.swift"), encoding: .utf8)
-        #expect(settings.contains("改字模式啟用 Vim 鍵位（Normal h/l 切詞、選單 j/k 選字、h/l 換字、-/= 翻頁）"))
-        #expect(settings.contains("ReviewSettings.isVimEditNavigationEnabled()"))
-        #expect(settings.contains("ReviewSettings.setVimEditNavigation(vimEditNavigation)"))
+        #expect(settings.contains(#"FullRowDisclosureGroup("Vim 鍵位")"#))
+        #expect(settings.contains(#"Toggle("改字時使用 Vim 鍵位", isOn: $model.vimEditNavigation)"#))
+        #expect(settings.contains("ReviewSettings.isVimEditNavigationEnabled(in: preferences)"))
+        #expect(settings.contains("ReviewSettings.setVimEditNavigation(vimEditNavigation, in: preferences)"))
 
         for relPath in ["Sources/TaipoIME/CompositionSession.swift", "Sources/TaipoIME/KeyboardBridge.swift", "Sources/TaipoIME/ReviewSettings.swift"] {
             let source = try String(contentsOf: tabRepoRoot.appendingPathComponent(relPath), encoding: .utf8)

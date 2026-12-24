@@ -1,0 +1,46 @@
+{
+ "doc": "Mock model for Spec 036 Behavior 17 (NAV-19 to NAV-29, PD-33 to PD-36). The lexicon prefers 但 for `204`, so a re-decode of the shown 我沒辦法 gives 我沒但法. `beam` answers both the whole keys (Rust asks for them) and the newly typed keys alone (Swift asks for those). The answer for `...cl3` changes 辦 to 但 on purpose (PD-33, PD-36).",
+ "beam": {
+  "ji3ao6204z83": [
+   "我沒辦法",
+   "我沒但法"
+  ],
+  "ji3ao6204z83ji3": [
+   "我沒辦法我"
+  ],
+  "ji3ao6204z83<ji3": [
+   "我沒辦法，我"
+  ],
+  "ji3ao6204z83<ji3cl3": [
+   "我沒辦法，我好"
+  ],
+  "ji3ao6204z83cl3": [
+   "我沒但法好"
+  ],
+  "ji3ao6204z8": [
+   "我沒辦法"
+  ],
+  "ji3ao6204": [
+   "我沒辦",
+   "我沒但"
+  ],
+  "z8": [
+   "法"
+  ],
+  "ji3": [
+   "我",
+   "握"
+  ],
+  "cl3": [
+   "好"
+  ]
+ },
+ "sync": {
+  "ji3ao6204z83": "我沒辦法",
+  "ji3ao6204z83ji3": "我沒辦法我",
+  "ji3": "我",
+  "cl3": "好"
+ },
+ "lexicon_zh": "204\t但\t900\n204\t辦\t300\nao6\t沒\t900\nao6\t煤\t50\ncl3\t好\t900\ncl3\t郝\t10\nji3\t我\t900\nji3\t握\t50\nz83\t法\t900\nz83\t髮\t50\n",
+ "lexicon_en": "hello\t35\nthe\t35\n"
+}

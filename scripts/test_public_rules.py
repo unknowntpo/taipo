@@ -7,11 +7,13 @@ docs/process/public-boundary.md names the tests of each rule, and scripts/mutate
 """
 import concurrent.futures
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -130,6 +132,10 @@ class Case(unittest.TestCase):
         self.dir = tempfile.mkdtemp(prefix="taipo-rules-")
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         self.priv, self.pub = os.path.join(self.dir, "priv"), os.path.join(self.dir, "pub")
+        # The other rules are tested without leak check records; ScanRecordTests uses the real function.
+        patch = mock.patch.object(R, "scanned_commits", lambda data: {})
+        patch.start()
+        self.addCleanup(patch.stop)
         shutil.copytree(os.path.join(self.base, "priv"), self.priv)
         shutil.copytree(os.path.join(self.base, "pub"), self.pub)
 
@@ -172,6 +178,263 @@ class Case(unittest.TestCase):
     def relist(self, old, new):
         self.assertIn(old, LIST)
         write(self.priv, {".public-exclude": LIST.replace(old, new, 1)})
+
+
+class PublishTagTests(Case):
+    def setUp(self):
+        super().setUp()
+        self.origin, self.public = (os.path.join(self.dir, name) for name in ("origin.git", "public.git"))
+        git(self.dir, "clone", "-q", "--bare", self.priv, self.origin)
+        git(self.dir, "clone", "-q", "--bare", self.pub, self.public)
+        git(self.priv, "remote", "add", "origin", self.origin)
+        git(self.pub, "remote", "add", "origin", self.public)
+        self.previous = git(self.public, "rev-parse", "main")
+
+    def tag(self, name, source="HEAD", annotated=False):
+        args = ["-a", "-m", "Publish a fixture"] if annotated else []
+        git(self.priv, "tag", *args, name, source)
+        ref = f"refs/tags/{name}"
+        git(self.priv, "push", "-q", "origin", ref)
+        return ref
+
+    def release(self, ref=None, sha=None, dry_run=False, **overrides):
+        runner = os.path.join(self.dir, "runner")
+        if os.path.isdir(runner):
+            git(runner, "fetch", "-q", "--tags", "origin")
+            git(runner, "switch", "-q", "--detach", "origin/main")
+        else:
+            git(self.dir, "clone", "-q", self.origin, runner)
+        if sha is None:
+            sha = git(runner, "rev-parse", ref)
+        args = ["--dry-run", "--release"] if dry_run else ["--tag-ref", ref]
+        env = dict(ENV, PUBLIC_SYNC_TEST_MODE="1", GITHUB_EVENT_NAME="workflow_dispatch" if dry_run else "push",
+                   GITHUB_REF=ref or "refs/heads/main", GITHUB_SHA=sha, GITHUB_RUN_ATTEMPT="1")
+        env.update(overrides)
+        return subprocess.run(["bash", SYNC, "--repo", runner, "--public", self.public, "--source", sha, *args],
+                              env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+    def test_G65_a_failed_tag_run_cannot_publish_on_retry(self):
+        for number in range(35):
+            source = commit(self.priv, {"README.md": f"change {number}\n"})
+        git(self.priv, "push", "-q", "origin", "main")
+        ref = self.tag("public-1")
+        revoked = LIST.replace("!README.md\n", "").replace("docs/\n", "docs/\nREADME.md\n")
+        commit(self.priv, {".public-exclude": revoked})
+        git(self.priv, "push", "-q", "origin", "main")
+        first = self.release(ref, sha=source)
+        self.assertNotEqual(first.returncode, 0, first.stdout)
+        self.assertIn("leak gate", first.stdout)
+        commit(self.priv, {".public-exclude": LIST, "README.md": "restored\n"})
+        git(self.priv, "push", "-q", "origin", "main")
+        for attempt in ("2", ""):
+            with self.subTest(attempt=attempt):
+                result = self.release(ref, sha=source, GITHUB_RUN_ATTEMPT=attempt)
+                self.assertEqual(git(self.public, "rev-parse", "main"), self.previous, result.stdout)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("first run attempt", result.stdout)
+
+    def reject_release_race(self, change):
+        source = commit(self.priv, {"README.md": "from old tag\n"})
+        git(self.priv, "push", "-q", "origin", "main")
+        ref = self.tag("public-1", annotated=True)
+        hook = shlex.join(change(ref, source))
+        result = self.release(ref, sha=source, PUBLIC_SYNC_BEFORE_PUSH=hook)
+        self.assertEqual(git(self.public, "rev-parse", "main"), self.previous, result.stdout)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("private main or publish tag", result.stdout)
+
+    def test_G65_release_stops_when_the_tag_moves(self):
+        self.reject_release_race(lambda ref, sha: ["git", "-C", self.origin, "update-ref", ref, f"{sha}^"])
+
+    def test_G65_release_stops_when_the_tag_is_deleted(self):
+        self.reject_release_race(lambda ref, _: ["git", "-C", self.origin, "update-ref", "-d", ref])
+
+    def test_G65_release_stops_when_main_revokes_a_path(self):
+        def revoke(ref, sha):
+            rules = LIST.replace("!README.md\n", "").replace("docs/\n", "docs/\nREADME.md\n")
+            new_tip = commit(self.priv, {".public-exclude": rules})
+            return ["git", "-C", self.priv, "push", "-q", "origin", f"{new_tip}:refs/heads/main"]
+
+        self.reject_release_race(revoke)
+
+    def test_G65_release_checks_the_raw_annotated_tag_id(self):
+        self.reject_release_race(lambda ref, sha: ["git", "-C", self.origin, "update-ref", ref, sha])
+
+    def test_G65_release_stops_when_the_private_remote_is_unreadable(self):
+        self.reject_release_race(lambda ref, sha: ["mv", self.origin, self.origin + ".offline"])
+
+    def test_G65_three_merges_then_an_annotated_tag_publishes_one_commit(self):
+        for number in range(1, 4):
+            git(self.priv, "switch", "-qc", f"topic-{number}", "main")
+            commit(self.priv, {"README.md": f"public change {number}\n", "docs/plan.md": "draft only\n"})
+            git(self.priv, "switch", "-q", "main")
+            git(self.priv, "merge", "-q", "--no-ff", f"topic-{number}")
+            git(self.priv, "push", "-q", "origin", "main")
+            self.assertEqual(git(self.public, "rev-parse", "main"), self.previous)
+        source = git(self.priv, "rev-parse", "main")
+        status, audit = self.audit(private=self.origin, public=self.public)
+        self.assertEqual(status, 0, audit)
+        self.assertIn("PB11 PASS", audit)
+
+        preview = self.release(sha=source, dry_run=True)
+        self.assertEqual(preview.returncode, 0, preview.stdout)
+        self.assertIn("M\tREADME.md", preview.stdout)
+        self.assertNotIn("docs/plan.md", preview.stdout)
+        self.assertEqual(git(self.public, "rev-parse", "main"), self.previous)
+
+        ref = self.tag("public-mac-0.1.4", annotated=True)
+        self.assertNotEqual(git(self.origin, "rev-parse", ref), source)
+        self.assertEqual(git(self.origin, "rev-parse", f"{ref}^{{commit}}"), source)
+        pushed = self.release(ref)
+        self.assertEqual(pushed.returncode, 0, pushed.stdout)
+        self.assertEqual(git(self.public, "rev-list", "--count", f"{self.previous}..main"), "1")
+        self.assertEqual(git(self.public, "rev-parse", "main^"), self.previous)
+        self.assertEqual(git(self.public, "show", "main:README.md"), "public change 3")
+        self.assertEqual(git(self.public, "diff", "--name-only", self.previous, "main"), "README.md")
+        self.assertEqual(git(self.public, "log", "-1", "--format=%(trailers:key=Synced-From,valueonly)"), source)
+        self.assertEqual(git(self.public, "tag", "--list"), "")
+
+        peeled = self.release(ref, sha=source)
+        self.assertEqual(peeled.returncode, 0, peeled.stdout)
+        self.assertIn("already in sync", peeled.stdout)
+        duplicate = self.release(self.tag("public-2026-12-21"), sha=source)
+        self.assertEqual(duplicate.returncode, 0, duplicate.stdout)
+        self.assertIn("already in sync", duplicate.stdout)
+        self.assertEqual(git(self.public, "rev-list", "--count", f"{self.previous}..main"), "1")
+        old = self.release(self.tag("public-old", "main^"))
+        self.assertNotEqual(old.returncode, 0, old.stdout)
+        self.assertIn("precedes or diverges", old.stdout)
+
+        git(self.priv, "switch", "-qc", "unmerged")
+        commit(self.priv, {"README.md": "unmerged\n"})
+        outside = self.release(self.tag("public-unmerged"))
+        self.assertNotEqual(outside.returncode, 0, outside.stdout)
+        self.assertIn("not on private main", outside.stdout)
+        self.assertEqual(git(self.public, "rev-list", "--count", f"{self.previous}..main"), "1")
+        status, audit = self.audit(private=self.origin, public=self.public)
+        self.assertEqual(status, 0, audit)
+
+    def test_G65_bad_tag_name_or_event_sha_is_rejected(self):
+        tip = commit(self.priv, {"README.md": "next public change\n"})
+        git(self.priv, "push", "-q", "origin", "main")
+        for name in ("v0.1.4", "public-Beta", "public-a_b", "public-a/b", "public-a.-b", "public-" + "a" * 65):
+            with self.subTest(name=name):
+                result = self.release(self.tag(name), sha=tip)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("invalid publish tag name", result.stdout)
+        result = self.release(self.tag("public-mismatch"), sha=git(self.priv, "rev-parse", "main^"))
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("does not match the event SHA", result.stdout)
+        git(self.priv, "tag", "refs/tags/public-missing")
+        git(self.priv, "push", "-q", "origin", "refs/tags/refs/tags/public-missing")
+        result = self.release("refs/tags/public-missing", sha=tip)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("read the publish tag failed", result.stdout)
+        self.assertEqual(git(self.public, "rev-parse", "main"), self.previous)
+
+    def test_G65_production_entry_point_requires_the_tag_push_event(self):
+        sha = git(self.priv, "rev-parse", "main")
+        ref = "refs/tags/public-1"
+        env = {**ENV, "TAIPO_PYTHON": "", "GIT_ALLOW_PROTOCOL": "", "GITHUB_EVENT_NAME": "workflow_dispatch",
+               "GITHUB_REPOSITORY": "unknowntpo/taipo-private", "GITHUB_REF": ref, "GITHUB_SHA": sha}
+        args = ["bash", SYNC, "--repo", self.priv, "--public", "https://github.com/unknowntpo/taipo.git", "--source", sha]
+        for extra, message in (([], "requires a publish tag"), (["--tag-ref", ref], "requires the tag push event")):
+            result = subprocess.run(args + extra, env=env, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn(message, result.stderr)
+
+        args += ["--tag-ref", ref]
+        env.update(GITHUB_EVENT_NAME="push", GITHUB_RUN_ATTEMPT="2", PRIVATE_READ_TOKEN="fixture-read-token")
+        result = subprocess.run(args, env=env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("first run attempt", result.stderr)
+        env.update(GITHUB_RUN_ATTEMPT="1", PRIVATE_READ_TOKEN="")
+        result = subprocess.run(args, env=env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("read token is missing", result.stderr)
+
+    def test_G65_intervening_public_commit_needs_port_in_the_tagged_history(self):
+        external = commit(self.pub, {"README.md": "public edit\n"})
+        git(self.pub, "push", "-q", "origin", "main")
+        unported = commit(self.priv, {"Sources/a.swift": "let a = 2\n"})
+        ported = commit(self.priv, {"README.md": "public edit\n"},
+                        f"Port edit\n\nPorted-From: unknowntpo/taipo@{external}")
+        commit(self.priv, {"docs/plan.md": "not included in the release\n"})
+        git(self.priv, "push", "-q", "origin", "main")
+        blocked = self.release(self.tag("public-before-port", unported))
+        self.assertNotEqual(blocked.returncode, 0, blocked.stdout)
+        self.assertIn(external, blocked.stdout)
+        self.assertEqual(git(self.public, "rev-parse", "main"), external)
+        result = self.release(self.tag("public-after-port", ported))
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(git(self.public, "rev-parse", "main^"), external)
+        self.assertEqual(git(self.public, "show", "main:README.md"), "public edit")
+
+    def test_G66_older_tag_checks_new_private_main_rules_and_files(self):
+        draft = "A long fixture to match byte for byte in the private list.\n"
+        source = commit(self.priv, {"README.md": draft})
+        commit(self.priv, {"private/leak-phrases.txt": "match byte for byte\n"})
+        git(self.priv, "push", "-q", "origin", "main")
+        ref = self.tag("public-draft", source)
+        result = self.release(ref)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("leak gate", result.stdout)
+        commit(self.priv, {"private/draft.md": draft, "private/leak-phrases.txt": "another comparison phrase\n"})
+        git(self.priv, "push", "-q", "origin", "main")
+        result = self.release(ref)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("match private files on main", result.stdout)
+        self.assertEqual(git(self.public, "rev-parse", "main"), self.previous)
+
+
+class AllowedNameTests(Case):
+    def test_G91_a_name_is_allowed_only_when_every_commit_allows_it(self):
+        phrases = "private/leak-phrases.txt"
+        old = git(self.priv, "rev-parse", "HEAD")
+        plain = FILES[phrases] + "Zorble\n"
+        with_allow = commit(self.priv, {phrases: plain + "@allow NOTICE Quorvex Lattice Set (CC0)\n"})
+        other = commit(self.priv, {phrases: plain + "@allow NOTICE Quorvex Lattice Set (CC0)\n@allow NOTICE Zorble (CC0)\n"})
+        for commits, names in (([with_allow], ["Quorvex Lattice Set (CC0)"]), ([old, with_allow], []), ([with_allow, old], []),
+                               ([with_allow, other], ["Quorvex Lattice Set (CC0)"])):
+            with self.subTest(commits=commits), tempfile.TemporaryDirectory() as folder:
+                gate = R.new_gate(self.priv, commits, folder)
+                self.assertEqual(sorted(set(gate.allowed.get("NOTICE", []))), names)
+                self.assertIn("quorvexlatticeset", gate.phrases)
+
+
+class ApprovedLineTests(Case):
+    PHRASES = "private/leak-phrases.txt"
+    LINE = "- Quorvex-2 (CC-BY-4.0), https://example.com/quorvex-2"
+
+    def test_G91_a_line_is_approved_only_when_every_commit_approves_it(self):
+        old = git(self.priv, "rev-parse", "HEAD")
+        plain = FILES[self.PHRASES] + "Zorble\n"
+        line = "- Quorvex Lattice Set (CC0)"
+        with_allow = commit(self.priv, {self.PHRASES: plain + f"@allow NOTICE {line}\n"})
+        other = commit(self.priv, {self.PHRASES: plain + f"@allow NOTICE {line}\n@allow NOTICE - Zorble (CC0)\n"})
+        for commits, lines in (([with_allow], [line]), ([old, with_allow], []), ([with_allow, old], []),
+                               ([with_allow, other], [line])):
+            with self.subTest(commits=commits), tempfile.TemporaryDirectory() as folder:
+                gate = R.new_gate(self.priv, commits, folder)
+                self.assertEqual(sorted(set(gate.allowed.get("NOTICE", []))), lines)
+                self.assertIn("quorvexlatticeset", gate.phrases)
+
+    def test_G91_only_the_exact_approved_line_passes(self):
+        """The mutants of G91 run this test; test_public_leak_gate.py has the same cases for the whole gate."""
+        source = commit(self.priv, {self.PHRASES: f"Quorvex2\nQuorvex\n@allow NOTICE {self.LINE}\n@allow NOTICE - Quorvex-2 and Quorvex\n"})
+        with tempfile.TemporaryDirectory() as folder:
+            gate = R.new_gate(self.priv, [source], folder)
+        for rel, text, lines in (
+                ("NOTICE", f"{self.LINE}\n", []), ("NOTICE", f"Data:\n{self.LINE} \t\n", []), ("README.md", self.LINE, [1]),
+                ("NOTICE", f"{self.LINE}\nmodel=Quorvex-2XL\n", [2]), ("NOTICE", f"{self.LINE}\ntrain Quorvex-2 epochs=4\n", [2]),
+                ("NOTICE", f"{self.LINE}\ndata/Quorvex-2/train\n", [2]), ("NOTICE", f"{self.LINE}\n- Quorvex-2, a second set\n", [2]),
+                ("NOTICE", f"{self.LINE}\nQuorvex-2 Quorvex-2\n", [2]), ("NOTICE", f"{self.LINE}\nQuorvex-2\nepochs=4\n", [2]),
+                ("NOTICE", f"{self.LINE} epochs=4\n", [1]), ("NOTICE", f" {self.LINE}\n", [1]), ("NOTICE", self.LINE.lower(), [1]),
+                ("NOTICE", "- Quorvex-2 and Quorvex\n2 epochs\n", [1])):
+            with self.subTest(rel=rel, text=text):
+                gate.findings.clear()
+                gate.file_rules("x", rel, text.encode())
+                self.assertEqual(gate.findings, [f"x:{n} private-phrase" for n in lines])
 
 
 class RuleTests(Case):
@@ -704,6 +967,16 @@ class RuleTests(Case):
         git(self.pub, "switch", "-q", "main")
         self.fails(self.audit(), "PB9", "Sources/link (public branches: old-work): a symlink that the list does not allow")
 
+    def test_PB9_a_link_at_the_path_of_the_site_font_fails(self):
+        """Also when the text of its target has an approved SHA-256."""
+        self.relist("!Sources/\n", "!Sources/\n!site/\n")
+        commit(self.priv, {"site/words.txt": "words\n"})
+        self.approve_fonts("../../words.txt")
+        link = os.path.join(self.priv, self.FONT)
+        os.makedirs(os.path.dirname(link))
+        os.symlink("../../words.txt", link)
+        self.fails(self.check(), "PB9", f"{self.FONT}: a symlink that the list does not allow with this target")
+
     def test_PB9_the_sync_stops_at_the_link(self):
         self.allow_link()
         os.symlink("../README.md", os.path.join(self.priv, "Sources/ok"))
@@ -755,6 +1028,68 @@ class RuleTests(Case):
         commit(self.pub, {})
         git(self.pub, "switch", "-q", "main")
         self.fails(self.audit(), "PB10", "site/x.gif (public branches: old-work): not text")
+
+    FONT = "site/assets/fonts/noto-sans-tc-taipo.woff2"
+    OLD_FONT, NEW_FONT, OTHER_FONT = (f"the {n} made-up font, long enough to compare\n" for n in ("old", "new", "other"))
+
+    def approve_fonts(self, *texts):
+        """Until the test ends, exactly these made-up fonts are approved. The real list stays as it is."""
+        values = {hashlib.sha256(text.encode()).hexdigest() for text in texts}
+        patch = mock.patch.dict(R.GATE.PINNED_BINARIES, {self.FONT: values})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def publish_old_font(self):
+        self.relist("!Sources/\n", "!Sources/\n!site/\n")
+        commit(self.priv, {self.FONT: self.OLD_FONT})
+        self.publish(self.priv, self.pub)
+
+    def test_PB10_the_old_and_the_new_approved_font_pass(self):
+        """The new font is on private main while public main still has the old one, then both have the new one."""
+        self.publish_old_font()
+        commit(self.priv, {self.FONT: self.NEW_FONT})
+        refused = "the SHA-256 is not an approved one"
+        self.approve_fonts(self.OLD_FONT)
+        self.assertEqual(self.audit()[0], 0)
+        self.fails(self.check(), "PB10", f"{self.FONT}: {refused}")
+        self.approve_fonts(self.NEW_FONT)  # the old value was dropped
+        self.fails(self.audit(), "PB10", f"{self.FONT} (public branches: main): {refused}")
+        self.approve_fonts(self.OLD_FONT, self.NEW_FONT)
+        for result in (self.check(), self.audit()):
+            self.assertEqual(result[0], 0, result[1])
+        self.publish(self.priv, self.pub)
+        code, out = self.audit()
+        self.assertEqual(code, 0, out)
+        self.on_branch({self.FONT: self.OTHER_FONT})
+        self.fails(self.audit(), "PB10", f"{self.FONT} (public branches: old-work): {refused}")
+
+    def test_PB10_the_site_font_in_other_letter_case_fails(self):
+        self.relist("!Sources/\n", "!Sources/\n!site/\n")
+        commit(self.priv, {})
+        self.approve_fonts(self.OLD_FONT)
+        data = self.OLD_FONT.encode()
+        self.add_binary(self.priv, self.FONT, data)
+        self.assertEqual(self.check()[0], 0)
+        for path in ("site/assets/fonts/noto-sans-tc-taipo.WOFF2", "site/assets/fonts/Noto-Sans-TC-Taipo.woff2",
+                     "site/assets/Fonts/noto-sans-tc-taipo.woff2"):
+            with self.subTest(path=path):
+                shutil.rmtree(os.path.join(self.priv, "site"))  # a Mac folder cannot hold both spellings
+                self.add_binary(self.priv, path, data)
+                self.fails(self.check(), "PB10", f"{path}: not text and not a listed binary file")
+
+    def test_PB10_a_changed_site_font_says_what_to_do(self):
+        self.relist("!Sources/\n", "!Sources/\n!site/\n")
+        commit(self.priv, {})
+        font = self.FONT
+        with open(os.path.join(os.path.dirname(HERE), font), "rb") as f:
+            data = f.read()
+        self.add_binary(self.priv, font, data)
+        self.assertEqual(self.check()[0], 0)
+        self.add_binary(self.priv, font, data[:-1] + bytes([data[-1] ^ 1]))
+        self.fails(self.check(), "PB10", f"{font}: the SHA-256 is not an approved one; if the change is meant, ask the owner")
+        self.add_binary(self.priv, font, data)
+        self.add_binary(self.priv, "site/assets/fonts/other.woff2", data)
+        self.fails(self.check(), "PB10", "site/assets/fonts/other.woff2: not text and not a listed binary file")
 
     def test_PB10_the_sync_stops_at_binary_data(self):
         self.add_binary(self.priv)
@@ -889,6 +1224,21 @@ class RuleTests(Case):
                 self.assertEqual((code, re.findall(r"^(PB\d+) FAIL", out, re.M)), (1, rules), out)
                 self.assertRegex(out, r"on ci/ios-test: .*" + re.escape(finding) if finding != "text" else r"on ci/ios-test: redacted-\w+:1 ")
 
+    def test_PB11_a_new_approved_font_passes_while_public_main_has_the_old_one(self):
+        self.publish_old_font()
+        git(self.priv, "switch", "-q", "-C", "feature")
+        commit(self.priv, {self.FONT: self.NEW_FONT})
+        git(self.priv, "switch", "-q", "main")
+        self.record(self.priv, "feature")
+        public = self.push_test_branch()
+        self.approve_fonts(self.OLD_FONT, self.NEW_FONT)
+        code, out = self.audit()
+        self.assertEqual(code, 0, out)
+        self.approve_fonts(self.OLD_FONT)
+        code, out = self.audit()
+        self.assertEqual((code, re.findall(r"^(PB\d+) FAIL", out, re.M)), (1, ["PB10", "PB11"]), out)
+        self.assertRegex(out, rf"{public} on ci/ios-test: redacted-\w+:0 binary")
+
     def test_PB11_an_invalid_record_fails(self):
         for number, (fields, finding) in enumerate((
                 ({"text": "{"}, "not valid JSON"), ({"text": "[]"}, "not a JSON object"),
@@ -973,7 +1323,9 @@ class RuleTests(Case):
 
     def test_PB11_an_unreadable_approvals_branch_fails(self):
         git(self.priv, "branch", "-q", "-D", "public-approvals")
-        self.fails(self.audit(), "PB11", "cannot read: the branch public-approvals of the private repository")
+        code, out = self.audit()
+        self.assertEqual((code, re.findall(r"^(PB\d+) FAIL", out, re.M)), (1, ["PB11", "PB12"]), out)  # both read it
+        self.assertEqual(out.count("cannot read: the branch public-approvals of the private repository"), 2)
 
     # PB8: the table, the checks and the tests agree
     def test_PB8_table_checks_and_tests_agree(self):
@@ -1019,6 +1371,98 @@ class RuleTests(Case):
     def test_PB8_a_missing_table_fails(self):
         write(self.priv, {R.TABLE: None})
         self.fails(self.check(), "PB8", "cannot read: public-boundary.md")
+
+
+REAL_SCANNED_COMMITS = R.scanned_commits
+
+
+class ScanRecordTests(Case):
+    """PB12. The model that made a record cannot be seen here; scripts/test_public_scan.py tests the check itself."""
+
+    def setUp(self):
+        super().setUp()
+        for name, value in (("scanned_commits", REAL_SCANNED_COMMITS), ("SCAN_START", git(self.pub, "rev-parse", "HEAD"))):
+            patch = mock.patch.object(R, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def scan(self, tree, text=None, **fields):
+        """Adds (or changes) the leak check record of a public tree; text=False deletes it."""
+        record = {"tree": tree, "base": "b" * 40, "source": "c" * 40, "inputs": "d" * 64, "model": R.SCAN_MODEL,
+                  "checked_on": "2026-12-23", "parts": 1, "decoys": {"planted": 3, "caught": 3},
+                  "lines": {"total": 2, "read": 2, "left_out": {}}, "findings": [], **fields}
+        self.add(R.scan_path(tree, "d" * 64), None if text is False else text or json.dumps(record))
+
+    def add(self, path, text):
+        git(self.priv, "switch", "-q", "public-approvals")
+        commit(self.priv, {path: text})
+        git(self.priv, "switch", "-q", "main")
+
+    def next(self, text="next\n"):
+        """One more sync commit on public main, with its tree."""
+        commit(self.priv, {"README.md": text})
+        head = self.publish(self.priv, self.pub)
+        return head, git(self.pub, "rev-parse", "HEAD^{tree}")
+
+    def test_PB12_public_commits_before_the_rule_need_no_record(self):
+        code, out = self.audit()
+        self.assertEqual(code, 0, out)
+
+    def test_PB12_a_tree_on_public_main_without_a_record_fails(self):
+        first, tree = self.next("one\n")
+        self.next("two\n")
+        self.scan(git(self.pub, "rev-parse", "HEAD^{tree}"))
+        self.fails(self.audit(), "PB12", f"{first} on main: there is no leak check record")  # also when it is not the newest
+        self.scan(tree)
+        code, out = self.audit()
+        self.assertEqual(code, 0, out)
+
+    def test_PB12_a_tree_on_another_public_branch_without_a_record_fails(self):
+        git(self.pub, "switch", "-qc", "side")
+        head, tree = self.next()
+        git(self.pub, "switch", "-q", "main")
+        self.fails(self.audit(), "PB12", f"{head} on side: there is no leak check record")
+        self.scan(tree)
+        code, out = self.audit()
+        self.assertEqual(code, 0, out)
+
+    def test_PB12_a_record_that_shows_no_complete_check_fails(self):
+        for number, (fields, message) in enumerate((
+                ({"tree": "e" * 40}, "another tree"), ({"model": "test"}, "another model"),
+                ({"decoys": {"planted": 3, "caught": 2}}, "made-up line was missed"),
+                ({"findings": [{"id": "e" * 64, "path": "a", "line": 1, "category": "secret"}]}, "1 finding(s) without a decision"))):
+            with self.subTest(message=message):
+                _, tree = self.next(f"{number}\n")
+                self.add(R.scan_path(tree, "d" * 64), json.dumps({**self.record_of(tree), **fields}))
+                code, out = self.audit()
+                self.assertEqual(code, 1)
+                self.assertIn(message, out)
+
+    def record_of(self, tree):
+        self.scan("f" * 40)
+        record = json.loads(git(self.priv, "show", "public-approvals:" + R.scan_path("f" * 40, "d" * 64)))
+        self.scan("f" * 40, text=False)
+        return {**record, "tree": tree}
+
+    def test_PB12_a_finding_with_a_decision_passes(self):
+        _, tree = self.next()
+        self.scan(tree, findings=[{"id": "e" * 64, "path": "a", "line": 1, "category": "secret"}])
+        self.fails(self.audit(), "PB12", "without a decision of the owner")
+        decision = {"tree": tree, "group": "g", "findings": ["e" * 64], "approved_by": "owner", "approved_on": "2026-12-23", "reason": "x"}
+        self.add(f"{R.DECISIONS}{tree}-g.json", json.dumps(decision))
+        code, out = self.audit()
+        self.assertEqual(code, 0, out)
+        self.add(f"{R.DECISIONS}{tree}-h.json", json.dumps({**decision, "approved_by": " "}))
+        self.fails(self.audit(), "PB12", "-h.json: a field is missing or blank")
+
+    def test_PB12_a_record_that_was_changed_or_deleted_fails(self):
+        _, tree = self.next()
+        self.scan(tree)
+        self.scan(tree, checked_on="2026-12-24")
+        self.fails(self.audit(), "PB12", "was changed or deleted later")
+        self.scan("9" * 40)
+        self.scan("9" * 40, text=False)
+        self.fails(self.audit(), "PB12", R.scan_path("9" * 40, "d" * 64) + ": this record was changed or deleted later")
 
 
 if __name__ == "__main__":

@@ -175,35 +175,69 @@ private func makeToggleableSession(wholeSentence: Bool) throws -> (CompositionSe
         #expect(off.handle(.space) == Response(consumed: true, commit: "consumer "))
     }
 
-    @Test("KX40: whole-sentence mode disables 24-key auto-commit and commits before appending the 159th key (positive control: switch off auto-commits past 24)")
+    @Test("KX40: whole-sentence mode disables 24-key auto-commit; from 142 keys the key after a finished word sends the sentence, at 158 any key does, and a Space never adds a space of its own (positive control: switch off auto-commits past 24)")
     func wholeSentenceLengthCap() throws {
-        let session = try makeSession("", wholeSentence: true)
-        let chunk = Array(repeating: "su3", count: 52).joined() + "su" // 158 keys
-        try #require(chunk.utf8.count == CompositionSession.wholeSentenceMaxKeys)
-        for c in chunk {
-            let r = session.handle(.char(c))
-            #expect(r.consumed)
-            #expect(r.commit == nil)
+        func ni(_ count: Int) -> String { String(repeating: "su3", count: count) }
+        func typed(_ keys: String, showing text: String? = nil) throws -> CompositionSession {
+            let session = try makeSession("", wholeSentence: true)
+            for c in keys { #expect(session.handle(c == " " ? .space : .char(c)) == Response(consumed: true, commit: nil)) }
+            try #require(session.buffer == keys)
+            if let text {
+                _ = session.insertGenerated([text], ifBuffer: session.key2TextInput)
+                try #require(session.markedText == text)
+            }
+            return session
         }
-        #expect(session.buffer.utf8.count == 158)
+        let you = String(repeating: "你", count: 48)
 
-        // Key 159 (.char): commits current composition first, then starts fresh buffer with key 159.
-        let overflowChar = session.handle(.char("3"))
-        #expect(overflowChar.consumed)
-        let committed = try #require(overflowChar.commit)
-        #expect(!committed.isEmpty)
-        #expect(!committed.contains("su3su3"))
-        #expect(session.buffer == "3")
+        // 141 keys: the word is finished, but the next key still belongs to the same sentence.
+        let below = try typed(ni(47))
+        #expect(below.handle(.char("s")).commit == nil)
+        #expect(below.buffer.utf8.count == 142)
+        // Unfinished at 142 and 143 keys; finished at 144: the next key sends and begins the new draft.
+        for c in "u3" { #expect(below.handle(.char(c)).commit == nil) }
+        #expect(below.handle(.char("c")) == Response(consumed: true, commit: you))
+        #expect(below.buffer == "c")
 
-        // Key 159 (.space): commits current composition + space and leaves buffer empty.
-        let spaceCap = try makeSession("", wholeSentence: true)
-        for c in chunk { #expect(spaceCap.handle(.char(c)).commit == nil) }
-        let overflowSpace = spaceCap.handle(.space)
-        #expect(overflowSpace.consumed)
-        let spaceCommitted = try #require(overflowSpace.commit)
-        #expect(spaceCommitted.hasSuffix(" "))
-        #expect(!spaceCommitted.contains("su3su3"))
-        #expect(spaceCap.buffer.isEmpty)
+        // Exactly 142 keys.
+        let exact = try typed(ni(46) + "u4u4")
+        #expect(exact.buffer.utf8.count == CompositionSession.wholeSentenceSendFrom)
+        let shown = exact.markedText
+        #expect(shown.count == 48 && !shown.contains(where: \.isASCII), "\(shown)")
+        #expect(exact.handle(.char("s")) == Response(consumed: true, commit: shown))
+        #expect(exact.buffer == "s")
+
+        // A Space does not send. After a finished Chinese word it stays in the draft with the next word, which
+        // decides whether it is shown: not before Chinese.
+        let spaced = try typed(ni(48), showing: you)
+        #expect(spaced.handle(.space) == Response(consumed: true, commit: nil))
+        for c in "su3" { #expect(spaced.handle(.char(c)) == Response(consumed: true, commit: nil)) }
+        #expect(spaced.buffer.utf8.count == 148)
+        #expect(spaced.handle(.char("c")) == Response(consumed: true, commit: you + "你"))
+        #expect(spaced.buffer == "c")
+
+        // No word ends: 158 keys are the last limit, for a character key…
+        try #require(CompositionSession.wholeSentenceMaxKeys == 158)
+        let slashes = String(repeating: "/", count: 158)
+        let endless = try typed(slashes)
+        #expect(endless.handle(.char("u")) == Response(consumed: true, commit: slashes))
+        #expect(endless.buffer == "u")
+        let chinese = String(repeating: "你", count: 47) + String(repeating: "好", count: 8) + "嗎"
+        let toneless = try typed(ni(47) + String(repeating: "cl", count: 8) + "a", showing: chinese)
+        #expect(toneless.handle(.char("u")) == Response(consumed: true, commit: chinese))
+        #expect(toneless.buffer == "u")
+        // …and for a Space after an English word: one space.
+        let letters = String(repeating: "a", count: 158)
+        let english = try typed(letters)
+        #expect(english.handle(.space) == Response(consumed: true, commit: letters + " "))
+        #expect(english.buffer.isEmpty)
+        // The Space that is the first tone of the last syllable completes it.
+        let word = String(repeating: "a", count: 14), before = String(repeating: "你", count: 47) + " " + word
+        let tone1 = try typed(ni(47) + word, showing: before)
+        for c in "rup" { #expect(tone1.handle(.char(c)).commit == nil) }
+        #expect(tone1.buffer.utf8.count == 158)
+        #expect(tone1.handle(.space) == Response(consumed: true, commit: before + "今"))
+        #expect(tone1.buffer.isEmpty)
 
         // Positive control: switch off still auto-commits above 24 keys.
         let off = try makeSession("", wholeSentence: false)
@@ -212,6 +246,207 @@ private func makeToggleableSession(wholeSentence: Bool) throws -> (CompositionSe
             if off.handle(.char(c)).commit != nil { autoCommitted = true }
         }
         #expect(autoCommitted)
+    }
+
+    /// Types words one after another. After every word the model's answer is shown, as at a pause in typing.
+    private struct Writer {
+        let session: CompositionSession
+        /// Shown before the part being typed: a locked or picked beginning.
+        var fixed = ""
+        var words: [(keys: String, text: String)] = []
+        var sent: [String] = []
+
+        /// Chinese and English are shown with one space between them.
+        static func joined(_ words: [(keys: String, text: String)]) -> String {
+            var text = ""
+            for word in words {
+                if let last = text.last, last.isASCII || word.text.first?.isASCII == true { text += " " }
+                text += word.text
+            }
+            return text
+        }
+
+        mutating func type(_ word: (keys: String, text: String), steps: [String: String] = [:]) throws {
+            var typed = ""
+            for (i, c) in word.keys.enumerated() {
+                let response = session.handle(c == " " ? .space : .char(c))
+                #expect(response.consumed)
+                if let commit = response.commit {
+                    #expect(i == 0, "sent inside \(word.text)")
+                    let spaced = words.last.map { $0.keys.last == " " && $0.text.last?.isASCII == true } ?? false
+                    #expect(commit == fixed + Self.joined(words) + (spaced ? " " : ""))
+                    #expect(session.buffer == String(c))
+                    sent.append(commit)
+                    fixed = ""
+                    words = []
+                }
+                typed.append(c)
+                if let shown = steps[typed] { try answer(words + [(keys: typed, text: shown)]) }
+            }
+            words.append(word)
+            try answer(words)
+        }
+
+        private func answer(_ words: [(keys: String, text: String)]) throws {
+            let text = Self.joined(words)
+            _ = session.insertGenerated([text], ifBuffer: session.key2TextInput)  // false when it is already shown
+            try #require(session.markedText == fixed + text)
+        }
+
+        /// Everything sent, with what Enter sends at the end.
+        mutating func finish() throws -> String {
+            sent.append(try #require(session.handle(.enter).commit))
+            return sent.joined()
+        }
+    }
+
+    private static let weather = [("rup ", "今"), ("wu0 ", "天"), ("wu0 ", "天"), ("fu4", "氣"), ("cp3", "很"), ("cl3", "好")]
+
+    @Test("KX48: 你好 30 times without the model: 48 characters are sent, 12 stay, none is lost or doubled")
+    func longDraftOfTheRuleEngine() throws {
+        let session = try makeSession("", wholeSentence: true)
+        var sent: [String] = []
+        for c in String(repeating: "su3cl3", count: 30) {
+            if let commit = session.handle(.char(c)).commit { sent.append(commit) }
+        }
+        #expect(sent == [String(repeating: "你好", count: 24)])
+        #expect(session.buffer == String(repeating: "su3cl3", count: 6))
+        #expect(session.handle(.enter).commit == String(repeating: "你好", count: 6))
+    }
+
+    @Test("KX48: 今天天氣很好 8 times, begun at each of its characters: sent once between two words, with no space", arguments: 0 ..< 6)
+    func longDraftWithFirstTones(start: Int) throws {
+        let all = Array(repeating: Self.weather, count: 9).flatMap { $0 }[start ..< start + 48]
+        var writer = Writer(session: try makeSession("", wholeSentence: true))
+        for word in all { try writer.type((keys: word.0, text: word.1)) }
+        #expect(writer.sent.count == 1)
+        if start == 0 { #expect(writer.sent[0] == String(repeating: "今天天氣很好", count: 6) + "今天天氣很") }
+        let text = try writer.finish()
+        #expect(text == all.map { $0.1 }.joined())
+    }
+
+    @Test("KX48: Chinese and English: never sent inside a word, and an English word keeps its one space", arguments: 0 ..< 6)
+    func longMixedDraft(start: Int) throws {
+        let phrase = [("ji3 ", "我"), ("feature ", "feature"), ("cl3 ", "好"), ("v4.2 ", "v4.2"), ("meeting ", "meeting"), ("su3", "你")]
+        let all = Array(repeating: phrase, count: 13).flatMap { $0 }[start ..< start + 72]
+        var writer = Writer(session: try makeSession("", wholeSentence: true))
+        for word in all {
+            // The model shows `v4` as English, so its 4 is not a tone.
+            try writer.type((keys: word.0, text: word.1), steps: ["v4": "v4"])
+        }
+        #expect(writer.sent.count == 2)
+        let text = try writer.finish()
+        #expect(text == Writer.joined(all.map { (keys: $0.0, text: $0.1) }))
+    }
+
+    /// What the v4.2 model shows for the short sentences (`taipo trace`, 2026-12-19, `--domain mac` and `ios`).
+    private static let shortSentences: [(words: [(String, String)], text: String)] = [
+        ([("su3 ", "你"), ("feature ", "feature"), ("cl3", "好")], "你 feature 好"),
+        ([("su3 ", "你"), ("cl3 ", "好"), ("su3 ", "你"), ("cl3 ", "好")], "你好你好"),
+        ([("rup ", "今"), ("wu0 ", "天"), ("cl3", "好")], "今天好"),
+        ([("rup  ", "今"), ("feature ", "feature"), ("su3", "你")], "今 feature 你"),
+        ([("feature ", "feature"), ("feature ", "feature"), ("su3", "你")], "feature feature 你"),
+        ([("cl3 ", "好"), ("v4.2 ", "v4.2"), ("meeting ", "meeting"), ("su3", "你")], "好 v4.2 meeting 你"),
+    ]
+
+    @Test("KX48: a Space near the limit does what it does in a short sentence: kept before English, not shown between Chinese",
+          arguments: 0 ..< 6, 138 ... 141)
+    func longDraftKeepsTheSpacesOfAShortSentence(index: Int, before: Int) throws {
+        let short = Self.shortSentences[index]
+        // `before` keys of finished words: all of them fit, so the sentence is sent inside or after `short`.
+        let twoKeys = (3 - before % 3) % 3
+        let start = Array(repeating: ("su3", "你"), count: (before - twoKeys * 2) / 3) + Array(repeating: ("u4", "義"), count: twoKeys)
+        try #require(start.map { $0.0.count }.reduce(0, +) == before)
+        func write(_ words: [(String, String)]) throws -> Writer {
+            var writer = Writer(session: try makeSession("", wholeSentence: true))
+            for word in words { try writer.type((keys: word.0, text: word.1), steps: ["v4": "v4"]) }
+            return writer
+        }
+        var alone = try write(short.words)
+        #expect(alone.sent.isEmpty)
+        let aloneText = try alone.finish()
+        #expect(aloneText == short.text)
+
+        let end = Array(repeating: ("su3", "你"), count: 7)
+        var long = try write(start + short.words + end)
+        #expect(long.sent.count == 1)
+        let longText = try long.finish()
+        // Both parts are in one draft here, so English after the Chinese start is shown after one space.
+        let space = short.text.first?.isASCII == true ? " " : ""
+        #expect(longText == start.map { $0.1 }.joined() + space + short.text + String(repeating: "你", count: 7))
+    }
+
+    @Test("KX48: a Space after every finished Chinese word: still sent between two words, with no space")
+    func longDraftWithASpaceAfterEveryWord() throws {
+        var writer = Writer(session: try makeSession("", wholeSentence: true))
+        for _ in 0 ..< 22 {
+            try writer.type((keys: "su3 ", text: "你"))
+            try writer.type((keys: "cl3 ", text: "好"))
+        }
+        // 144 and 148 keys wait for the next word; at 152 there is no room to wait again.
+        #expect(writer.sent == [String(repeating: "你好", count: 19)])
+        let text = try writer.finish()
+        #expect(text == String(repeating: "你好", count: 22))
+    }
+
+    @Test("KX48: a sentence is sent after an English word with exactly one space")
+    func longDraftAfterAnEnglishWord() throws {
+        var writer = Writer(session: try makeSession("", wholeSentence: true))
+        for _ in 0 ..< 45 { try writer.type((keys: "su3", text: "你")) }
+        try writer.type((keys: "feature ", text: "feature"))
+        #expect(writer.session.buffer.utf8.count == 143 && writer.sent.isEmpty)
+        try writer.type((keys: "cl3", text: "好"))
+        #expect(writer.sent == [String(repeating: "你", count: 45) + " feature "])
+        let text = try writer.finish()
+        #expect(text == String(repeating: "你", count: 45) + " feature 好")
+    }
+
+    @Test("KX48: deleting back and typing again near the limit, before and after the sentence is sent")
+    func longDraftDeletedAndRetyped() throws {
+        let session = try makeSession("", wholeSentence: true)
+        func type(_ keys: String) -> [String] { keys.compactMap { session.handle(.char($0)).commit } }
+        #expect(type(String(repeating: "su3", count: 48)) == [])
+        for _ in 0 ..< 4 { #expect(session.handle(.backspace).commit == nil) }  // 140 keys: 46 words and `su`
+        #expect(session.buffer.utf8.count == 140)
+        #expect(type("3cl3") == [], "144 keys again: no key has followed the finished word yet")
+        #expect(type("s") == [String(repeating: "你", count: 47) + "好"])
+        #expect(session.buffer == "s")
+        #expect(session.handle(.backspace).commit == nil)
+        #expect(session.buffer.isEmpty)
+        #expect(type("cl3") == [])
+        #expect(session.handle(.enter).commit == "好")
+    }
+
+    @Test("KX48: a locked beginning goes out once with the sentence")
+    func longDraftAfterALock() throws {
+        var writer = Writer(session: try makeSession("", wholeSentence: true))
+        try writer.type((keys: "su3", text: "你"))
+        try writer.type((keys: "cl3", text: "好"))
+        #expect(writer.session.lockSegment(try #require(writer.session.allSegmentPrefixes.first { $0.text == "你" })))
+        writer.fixed = "你"
+        writer.words.removeFirst()
+        for _ in 0 ..< 29 {
+            try writer.type((keys: "su3", text: "你"))
+            try writer.type((keys: "cl3", text: "好"))
+        }
+        #expect(writer.sent.count == 1 && writer.sent[0].count == 49, "the lock and the 144 keys after it")
+        let text = try writer.finish()
+        #expect(text == String(repeating: "你好", count: 30))
+    }
+
+    @Test("KX48: a picked character goes out once with the sentence, unchanged")
+    func longDraftAfterAPick() throws {
+        let session = try makeSession("su3cl3{Left}{Down}2{Right}", wholeSentence: true)
+        try #require(!session.lockedSegments.isEmpty)
+        let picked = session.markedText
+        var writer = Writer(session: session, fixed: picked)
+        for _ in 0 ..< 29 {
+            try writer.type((keys: "su3", text: "你"))
+            try writer.type((keys: "cl3", text: "好"))
+        }
+        #expect(writer.sent.count == 1 && writer.sent[0].hasPrefix(picked))
+        let text = try writer.finish()
+        #expect(text == picked + String(repeating: "你好", count: 29))
     }
 
     @Test("KX41: typing past 32 keys keeps lastGenerated.text as prefix plus decoded tail instead of raw Decoder literal keys")

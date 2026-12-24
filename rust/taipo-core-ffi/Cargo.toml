@@ -1,0 +1,35 @@
+# Item #232 Phase 1: UniFFI wrapper over pure taipo-core leaf modules for Apple static libraries.
+# Its own workspace so this release profile (size-optimized, panic = abort) never touches the
+# Linux taipo-core builds in linux/rust, and linux/rust/Cargo.lock stays unchanged.
+[workspace]
+members = [".", "uniffi-bindgen"]
+resolver = "2"
+
+[package]
+name = "taipo-core-ffi"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "UniFFI bindings for Taipo personal memory (user.json v2) and HSB touch calibration"
+publish = false
+
+[lib]
+name = "taipo_core_ffi"
+crate-type = ["staticlib"]
+
+[dependencies]
+# default-features = false drops taipo-core's C ABI (ffi.rs), so no #[no_mangle] Linux export pulls
+# the composer or Key2Text into the Apple static library.
+taipo-core = { path = "../../linux/rust/taipo-core", default-features = false, features = ["apple-modules", "composition-v2"] }
+uniffi = "=0.33.0"
+thiserror = "2"
+
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+debug = false
+# Kept unstripped so the build script can measure size before and after `strip`.
+strip = false

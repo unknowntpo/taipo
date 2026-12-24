@@ -17,15 +17,15 @@ from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TESTS = "test_public_test_branch.py"
-T, R = "public-test-branch.sh", "public_rules.py"
-FILES = (T, R, "public-sync.sh", "public_list.py", "public_leak_gate.py", "workflow_policy.py", TESTS)
+T, R, S = "public-test-branch.sh", "public_rules.py", "public_scan.py"
+FILES = (T, R, S, "public-sync.sh", "public_list.py", "public_leak_gate.py", "workflow_policy.py", TESTS)
 OPT = "TargetTests.test_G44_other_options_are_refused"
 CON, PUSH, SYNC = "ContentTests.test_G45_", "PushTests.test_G46_", "SyncTests.test_G47_a_merged_test_commit_"
 SET, RACE, VER = "SettingsTests.test_G49_", "RaceTests.test_G50_", "VersionTests.test_G58_"
 OBJ, REF, RUN = "ObjectTests.test_G59_", "RefNameTests.test_G60_", "RunTests.test_G61_"
 APP, DEL = "ApprovalTests.test_G62_", "DeleteTests.test_G63_"
-PUSH_ADDRESS = ('[ "$(qgit remote get-url --all origin)" = "$public" ] && '
-                '[ "$(qgit remote get-url --push --all origin)" = "$public" ]')
+MAIN, FAILS = "MainTests.test_G90_", "a_command_that_fails_does_not_count_by_its_output"
+PUSH_ADDRESS = '[ "$fetch" = "$public" ] && [ "$push" = "$public" ]'
 # (what is removed, file, old text, new text, the tests that must fail)
 MUTANTS = [
     ("the target is not checked", T, '[ "$branch" = "$TEST_BRANCH" ] ||', "true ||",
@@ -38,12 +38,12 @@ MUTANTS = [
      "true ||", [OPT]),
     ("--public outside test mode", T, '[ -z "$public" ] ||', "true ||", [OPT]),
     ("test variables outside test mode", T,
-     '[ -z "${TAIPO_PYTHON:-}${PUBLIC_TEST_BRANCH_HOOK:-}${PUBLIC_TEST_BRANCH_GH:-}" ]', "true", [OPT]),
+     '[ -z "${TAIPO_PYTHON:-}${PUBLIC_TEST_BRANCH_HOOK:-}${PUBLIC_TEST_BRANCH_GH:-}${PUBLIC_SCAN_AGENT:-}" ]', "true", [OPT]),
     ("the caller's GIT_* variables stay", T, "for v in $(compgen -e | grep '^GIT_' || true); do unset \"$v\"; done", "",
      [SET + "git_dir_and_index_variables", SET + "config_variables"]),
     ("the global config is read", T, "export GIT_CONFIG_GLOBAL=/dev/null ", "export ", [SET + "global_config_rewrites"]),
     ("hooks run", T, "GIT_CONFIG_KEY_0=core.hooksPath", "GIT_CONFIG_KEY_0=x.y", [SET + "no_hook_runs"]),
-    ("origin may be rewritten", T, '[ "$(pgit ls-remote --get-url origin)" = "$origin_url" ]', "true",
+    ("origin may be rewritten", T, '[ "$url" = "$origin_url" ]', "true",
      [SET + "a_rewritten_origin_is_refused"]),
     ("origin may be any repo", T, '[ "$known" -eq 1 ] ||', "true ||", [SET + "origin_must_be_the_private_repo"]),
     ("private main is not fetched", T, 'pgit fetch -q --no-tags origin "+refs/heads/main:$MAIN_REF" ||', "true ||",
@@ -65,7 +65,7 @@ MUTANTS = [
      [CON + "a_copy_of_a_newer_private_file_is_refused"]),
     ("lists joined without a line break", R, 'f.write("\\n".join(', 'f.write("".join(',
      [CON + "a_branch_cannot_weaken_the_lists"]),
-    ("the lists are read by ref name", T, '--main "$main_sha"', '--main "$(pgit rev-parse "$MAIN_REF")"', [RACE + "the_lists_come_from_the_main_that_was_read"]),
+    ("the lists are read by ref name", T, '--source "$source_sha" --main "$main_sha" --head', '--source "$source_sha" --main "$(pgit rev-parse "$MAIN_REF")" --head', [RACE + "the_lists_come_from_the_main_that_was_read"]),
     ("the source is read by name again", T, '--repo "$repo" --source "$source_sha" \\\n  | sed', '--repo "$repo" --source "$source_rev" \\\n  | sed',
      [RACE + "a_moved_source_branch_does_not_change_the_push"]),
     ("a failed check does not stop", T, '  || fail "the public content check failed (if', '  || echo "ignored (if',
@@ -82,8 +82,8 @@ MUTANTS = [
     ("the scanned tree is not compared", R, 'if f"tree {tree}" != header[0]:', "if False:", [OBJ + "a_scan_of_other_bytes_stops"]),
     ("the files are not those of the source", R, "[history.sync_problem(commit)] if p]", "[None] if p]",
      [OBJ + "a_commit_with_another_tree_stops"]),
-    ("--dry-run pushes", T, '[ "$dry_run" -eq 0 ] ||', "true ||", [PUSH + "push_replace_and_dry_run"]),
-    ("the old value is read without -C", T, 'old="$(remote_head qgit "$TEST_BRANCH")"',
+    ("--dry-run pushes", T, 'if [ "$dry_run" -eq 1 ]; then', "if false; then", [PUSH + "push_replace_and_dry_run"]),
+    ("the old value is read without -C", T, 'old="$(remote_head qgit "$branch")"',
      'old="$(git ls-remote --refs "$public" "refs/heads/$TEST_BRANCH" | cut -f1)"', [SET + "config_of_the_private_repo"]),
     ("any ref with the same ending", T, "'$2 == ref { print $1 }'", "'{ print $1 }'",
      [REF + "a_public_branch_with_the_same_ending", REF + "a_private_branch_with_the_same_ending"]),
@@ -93,7 +93,7 @@ MUTANTS = [
      [RACE + "a_moved_public_main_stops_the_push"]),
     ("changed approvals are ignored", T, 'unmoved pgit "$APPROVALS" "$approvals_sha" "$APPROVALS"\n', "",
      [APP + "approvals_that_change_during_the_check_stop", APP + "approvals_that_cannot_be_read_before_the_push_stop"]),
-    ("the approvals are read by ref name", T, '--ref "$approvals_sha"', '--ref "$APPROVALS_REF"',
+    ("the approvals are read by ref name", T, 'elif ! rules approval --repo "$repo" --ref "$approvals_sha"', 'elif ! rules approval --repo "$repo" --ref "$APPROVALS_REF"',
      [APP + "only_the_approvals_that_were_read_first_count"]),
     ("the source may be on this computer only", T, 'elif ! on_origin; then', "elif false; then",
      [APP + "a_source_that_is_not_on_the_private_remote_stops"]),
@@ -145,8 +145,8 @@ MUTANTS = [
      [DEL + "an_unreadable_public_repo_fails"]),
     ("delete: an absent branch is an error", T, '[ -n "$now" ] || {', 'true || {', [DEL + "delete_alone"]),
     ("delete: any text counts as a commit", T, '[[ "$delete" =~ ^[0-9a-f]{40}$ ]] ||', "true ||", [OPT]),
-    ("delete: other options are ignored", T, '[ -z "$source_rev" ] && [ "$dry_run$run_ci" = 00 ] ||', "true ||", [OPT]),
-    ("no approval record is needed", T, '[ -z "$refusal" ] || [ "$dry_run" -eq 1 ] || fail "$refusal"', "",
+    ("delete: other options are ignored", T, '[ -z "$source_rev" ] && [ "$dry_run$check$run_ci" = 000 ] ||', "true ||", [OPT]),
+    ("no approval record is needed", T, ('[ -z "$refusal" ] || [ "$dry_run$check" != 00 ] || fail "$refusal"', 'rules approval --repo "$repo" --ref "$approvals_sha" --source "$source_sha" $for_main || fail'), ("", "true || fail"),
      [APP + "no_record_stops_also_with_the_content_of_public_main", APP + "no_approvals_branch_stops"]),
     ("an unreadable approvals branch passes", T, 'refusal="cannot read the branch $APPROVALS of the private repo"', ":",
      [APP + "no_approvals_branch_stops"]),
@@ -154,11 +154,11 @@ MUTANTS = [
      'if pgit fetch -q --no-tags origin "+refs/heads/$APPROVALS:$APPROVALS_REF"; then',
      'if pgit fetch -q --no-tags origin "+refs/heads/$APPROVALS:$APPROVALS_REF" || pgit rev-parse -q "$APPROVALS_REF"; then',
      [APP + "a_deleted_approvals_branch_stops"]),
-    ("the result of the record check is ignored", T, 'refusal="no valid approval record for $source_sha"', ":",
-     [APP + "no_record_stops_also_with_the_content_of_public_main"]),
+    ("the result of the record check is ignored", T, ('elif ! rules approval --repo', 'rules approval --repo "$repo" --ref "$approvals_sha" --source "$source_sha" $for_main || fail'),
+     ('elif ! true --repo', "true || fail"), [APP + "no_record_stops_also_with_the_content_of_public_main"]),
     ("the record check comes from the source", T, 'elif ! rules approval --repo',
      'elif ! "$python" -I <(git -C "$repo" show "$source_sha:scripts/public_rules.py") approval --repo', [APP + "the_source_branch_cannot_approve_itself"]),
-    ("the dry run hides the refusal", T, "${refusal:+; a push would be refused: $refusal}", "",
+    ("the dry run hides the refusal", T, "dry run: nothing pushed${refusal:+; a push would be refused: $refusal}", "dry run: nothing pushed",
      [APP + "a_dry_run_says_that_a_push_would_be_refused"]),
     ("record: the check always exits with 0", R, "return 1 if findings else 0", "return 0",
      [APP + "no_record_stops_also_with_the_content_of_public_main"]),
@@ -182,10 +182,72 @@ MUTANTS = [
      [APP + "a_record_that_was_changed_later_stops"]),
     ("sync: the source need not be on private main", R, "        if source not in self.private_commits:\n", "        if False:\n",
      [SYNC + "stops_the_sync_when_its_source_is_not_on_private_main"]),
-    ("sync: no test commit is a sync point", R, "if history.sync_problem(commit) is None:", "if False:",
+    ("sync: no test commit is a sync point", R, "if published.sync_problem(commit) is None:", "if False:",
      [SYNC + "is_a_sync_point_when_its_source_is_on_private_main"]),
     ("sync: Ported-From is ignored", R, "foreign += [commit] if commit not in history.ported else []", "foreign += [commit]",
      ["SyncTests.test_G47_a_ported_from_trailer_recovers_the_sync"]),
+    # Behavior 24, the one-time exception
+    ("main: any source commit", T, '[ "$source_sha" = "$main_sha" ] ||', "true ||",
+     [MAIN + "only_the_head_of_private_main_is_a_source"]),
+    ("main: an approval for the test branch is enough", T, 'for_main="--for-main unused"', 'for_main=""',
+     [MAIN + "only_an_approval_for_public_main_counts"]),
+    ("main: the approval is not used up", T, '"$work/scripts/public_scan.py" claim', '-c ""',
+     [MAIN + "a_failed_run_uses_the_approval_up"]),
+    ("main: a dry run uses the approval up", T, 'if [ "$branch" = main ] && [ "$dry_run$check" = 00 ]; then', 'if [ "$branch" = main ] && [ -z "$refusal" ]; then',
+     [MAIN + "a_dry_run_and_a_check_push_nothing_and_use_nothing"]),
+    ("main: a failed claim is ignored", T, '|| fail "cannot mark the approval as used, or cannot read the mark back"', "|| true",
+     [MAIN + "of_two_runs_with_one_approval_only_one_goes_on"]),
+    ("main: a used approval counts", R, 'if run == "unused" and mark is not None:', "if False:",
+     [MAIN + "an_approved_head_of_private_main_is_pushed_once"]),
+    ("main: a changed approval counts", R, "if any(source in p for p in changed_records(repo, ref, MAIN_RECORDS, MAIN_USED)):", "if False:",
+     [MAIN + "a_removed_mark_does_not_renew_the_approval", MAIN + "only_an_approval_for_public_main_counts"]),
+    ("main: the approval is not read", R, 'findings = record_findings(repo, ref, source, MAIN_RECORDS + name, {"public_parent": parent, "public_tree": tree})', "findings = []",
+     [MAIN + "only_an_approval_for_public_main_counts"]),
+    ("main: any commit of the sync script is pushed", T, '[ "$synced" = "$source_sha" ]', "true",
+     [MAIN + "a_sync_script_that_goes_wrong_stops"]),
+    ("main: the tree and the parent are not compared", T, '[ "$ids" = "$public_main"$\'\\n\'"$tree" ]', "true",
+     [MAIN + "a_sync_script_that_goes_wrong_stops"]),
+    ("main: the push is forced", T, 'origin "$commit:refs/heads/main"', 'origin "+$commit:refs/heads/main"',
+     [MAIN + "the_push_is_a_fast_forward"]),
+    ("main: another copy of the script runs", T, 'pgit cat-file blob "$main_sha:$SELF" | cmp -s - "${BASH_SOURCE[0]}"', "true",
+     [MAIN + "other_options_and_another_copy_of_the_script_are_refused"]),
+    ("main: --run and --delete are accepted", T, '[ "$run_ci$delete" = 0 ] || fail "--branch main', 'true || fail "--branch main',
+     [MAIN + "other_options_and_another_copy_of_the_script_are_refused"]),
+    ("main: a moved private main is ignored", T, 'unmoved pgit main "$main_sha" "private main"\n', "",
+     [MAIN + "a_change_before_the_push_stops_it"]),
+    ("main: a moved public main is ignored", T, 'unmoved qgit main "$public_main" "public main"\n', "",
+     [MAIN + "a_change_before_the_push_stops_it"]),
+    ("main: a moved approvals branch is ignored", T, 'unmoved pgit "$APPROVALS" "$approvals_sha" "$APPROVALS"\n', "",
+     [MAIN + "a_change_before_the_push_stops_it"]),
+    ("main: a failed content check is ignored", T, '  || fail "the public content check failed (if', '  || echo "ignored (if',
+     [MAIN + "forbidden_content_stops"]),
+    ("main: a dry run pushes", T, 'if [ "$dry_run" -eq 1 ]; then', "if false; then",
+     [MAIN + "a_dry_run_and_a_check_push_nothing_and_use_nothing"]),
+    ("main: the push address of the records is not checked", S, 'if git(repo, "remote", "get-url", "--push", "--all", "origin").strip() != url:', "if False:",
+     [MAIN + "records_go_to_the_private_repo_only"]),
+    ("main: the mark does not name its run", S, (', "run": args.run}', "if R.main_approval(args.repo, head, args.source, args.run)[1]:"), ("}", "if False:"),
+     [MAIN + "two_runs_in_the_same_second_do_not_share_an_approval"]),
+    ("main: the mark is not read back", S, "if R.main_approval(args.repo, head, args.source, args.run)[1]:", "if False:",
+     [MAIN + "a_mark_that_did_not_stay_stops"]),
+    ("main: the mark of any run counts", R, """if run != "unused" and f'"run": "{run}"' not in (mark or ""):""", 'if run != "unused" and not mark:',
+     [MAIN + "the_approval_of_another_run_does_not_count"]),
+    ("main: the approved parent and tree are not compared", R, "if value and record[field] != value]", "if False]",
+     [MAIN + "an_approval_is_for_one_public_main_and_one_tree"]),
+    ("main: the parent and the tree are not asked for", T, ' --public-parent $public_main --public-tree $tree"', '"',
+     [MAIN + "an_approval_is_for_one_public_main_and_one_tree"]),
+    ("main: the checks of a release are off", T, 'release="--release"', 'release=""',
+     [MAIN + "the_content_is_built_with_the_checks_of_a_release"]),
+    ("main: the commit is not checked again", T, "{ commit_ok && gate_ok; }", "gate_ok", [MAIN + "the_commit_is_checked_again_before_the_push"]),
+    ("main: the commit does not pass the gate again", T, "{ commit_ok && gate_ok; }", "commit_ok", [MAIN + "a_sync_script_that_goes_wrong_stops"]),
+    ("main: a name is pushed instead of an ID", T, """[ "$ids" = "tree $tree"$'\\n'"commit $commit" ]""", "true", [MAIN + "a_sync_script_that_goes_wrong_stops"]),
+    *((f"main: a failure is ignored: {old}", T, f"{old} && [", f"{{ {old} || true; }} && [", [MAIN + test]) for old, test in (
+        ('url="$(pgit ls-remote --get-url origin)"', FAILS), ('now="$(remote_head "$1" "$2")"', FAILS),
+        ('ids="$(qgit rev-parse "$commit^@" "$commit^{tree}")"', FAILS),
+        ('synced="$(rules reconcile --repo "$pub" --source "$source_sha" --head "$commit")"', FAILS),
+        ('now="$(remote_head qgit main)"', "a_push_without_an_answer_is_looked_up"),
+        ('ids="$(bgit rev-parse FETCH_HEAD "FETCH_HEAD^{tree}")"', "a_push_without_an_answer_is_looked_up"))),
+    ("main: a failure to read an address is ignored", T, ('--all origin)" && push=', '--push --all origin)" \\\n'), ('--all origin)"; push=', '--push --all origin)"; true \\\n'),
+     [MAIN + FAILS]),
 ]
 
 
@@ -238,7 +300,7 @@ def main():
     ap.add_argument("--jobs", type=int, default=3)
     jobs = ap.parse_args().jobs
     with open(os.path.join(HERE, TESTS), encoding="utf-8") as f:
-        classes = re.findall(r"^class (\w+Tests)\((?:Gh)?Case\)", f.read(), re.M)
+        classes = re.findall(r"^class (\w+Tests)\([\w.]*Case\)", f.read(), re.M)
     folder = copy()
     try:
         with ThreadPoolExecutor(jobs) as pool:

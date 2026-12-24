@@ -21,6 +21,11 @@ public enum GboardTrialFeature: String, CaseIterable, Sendable, Identifiable {
     /// Spec 062 TG1: prefix words on the candidate rail; a tap locks that part inside the draft (nothing is
     /// sent) and the rest of the keys is decoded again with it fixed. Off by default.
     case segmentPrefixCommit = "segmentPrefixCommit"
+    /// Spec 071: a punctuation mark stays in the sentence being typed; Return sends all of it once. Off by default.
+    case punctuationStays = "punctuationStays"
+
+    /// Spec 072: slide across the draft and correct one grain.
+    case spacebarCorrection
 
     public var id: String { rawValue }
 
@@ -32,16 +37,22 @@ public enum GboardTrialFeature: String, CaseIterable, Sendable, Identifiable {
         case .dynamicReturnKey: return "Enter 鍵顯示搜尋／前往／傳送"
         case .backspaceSwipeDelete: return "刪除鍵往左滑整詞刪除"
         case .segmentPrefixCommit: return "分段上字"
+        case .punctuationStays: return "打標點先不送出"
+        case .spacebarCorrection: return "滑空白鍵改字"
         }
     }
 
-    /// Spec 062 TG1: the five EXP-TRIAL-1P1 switches default on; 「分段上字」 defaults off.
-    public var defaultEnabled: Bool { self != .segmentPrefixCommit }
+    public var defaultEnabled: Bool {
+        switch self {
+        case .segmentPrefixCommit, .punctuationStays: false
+        default: true
+        }
+    }
 
     public var defaultsKey: String { "ios.trial1p1.\(rawValue)" }
 }
 
-/// EXP-TRIAL-1P1 + Spec 062: the switches, stored in the App Group. A missing key reads as the
+/// EXP-TRIAL-1P1 + Specs 062, 071: the switches, stored in the App Group. A missing key reads as the
 /// feature's `defaultEnabled`.
 public final class GboardTrialSettings {
     private let defaults: UserDefaults
@@ -89,7 +100,7 @@ public enum TrialReturnKeyTitle {
         case .go, .route: return "前往"
         case .send: return "傳送"
         case .done: return "完成"
-        case .next: return "下一項"
+        case .next: return "下一欄"
         case .join: return "加入"
         case .continue: return "繼續"
         case .emergencyCall: return "緊急"

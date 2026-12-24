@@ -45,12 +45,35 @@ CORE_RUNNER = ("${{ github.repository == 'unknowntpo/taipo-private' && "
                "fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\"]') || 'macos-26' }}")
 PUBLIC_REPO = "github.repository == 'unknowntpo/taipo'"
 PUBLIC_MAIN = [PUBLIC_REPO, "github.ref == 'refs/heads/main'"]
-PRIVATE_MAIN = ["github.repository == 'unknowntpo/taipo-private'", "github.ref == 'refs/heads/main'"]
-# The only if: conditions allowed for the jobs of these workflows (job id -> condition). Spec 019 Behaviors 11, 14.
+PRIVATE_REPO = "github.repository == 'unknowntpo/taipo-private'"
+# Spec 019: the publish job is only for new tags, and manual runs only preview main.
 PAGES_IF = " && ".join(PUBLIC_MAIN)
-SYNC_DRY_RUN_IF = " && ".join(PRIVATE_MAIN) + " && github.event_name == 'workflow_dispatch' && inputs.dry_run"
-SYNC_IF = (" && ".join(PRIVATE_MAIN) + " && (github.event_name == 'push' && vars.PUBLIC_SYNC_ENABLED == 'true' || "
-           "github.event_name == 'workflow_dispatch' && !inputs.dry_run)")
+SYNC_DRY_RUN_IF = PRIVATE_REPO + " && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'"
+SYNC_CLAUSES = [PRIVATE_REPO, "startsWith(github.ref, 'refs/tags/public-')", "github.event_name == 'push'",
+                "github.event.created", "!github.event.deleted", "!github.event.forced", "github.run_attempt == '1'"]
+SYNC_IF = " && ".join(SYNC_CLAUSES)
+SYNC_CHECKOUT = {"uses": "actions/checkout@v4", "with": {"fetch-depth": "0", "persist-credentials": "false"}}
+SYNC_MAIN_CHECKOUT = {**SYNC_CHECKOUT, "with": {**SYNC_CHECKOUT["with"], "ref": "refs/heads/main"}}
+SYNC_PREVIEW = {"name": "Dry run",
+                "run": 'scripts/public-sync.sh --dry-run --release --public https://github.com/unknowntpo/taipo.git --source "$GITHUB_SHA"'}
+
+SYNC_CONCURRENCY = {"group": "public-sync", "cancel-in-progress": "false"}
+SYNC_RUN = r"""if [ -z "$PUBLIC_DEPLOY_KEY" ]; then echo "PUBLIC_DEPLOY_KEY is not set; fail closed" >&2; exit 1; fi
+key="$RUNNER_TEMP/public_deploy_key"
+trap 'rm -f "$key"' EXIT
+printf '%s\n' "$PUBLIC_DEPLOY_KEY" > "$key"
+chmod 600 "$key"
+unset PUBLIC_DEPLOY_KEY
+# GitHub's published SSH host key (docs: "GitHub's SSH key fingerprints").
+echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" > "$RUNNER_TEMP/known_hosts"
+export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts -o StrictHostKeyChecking=yes"
+scripts/public-sync.sh --public git@github.com:unknowntpo/taipo.git --tag-ref "$GITHUB_REF" --source "$GITHUB_SHA"
+"""
+SYNC_STEP = {
+    "name": "Sync",
+    "env": {"PRIVATE_READ_TOKEN": "${{ github.token }}", "PUBLIC_DEPLOY_KEY": "${{ secrets.PUBLIC_DEPLOY_KEY }}"},
+    "run": SYNC_RUN,
+}
 
 # The public cross-device matrix of ci.yml (Spec 019 G36–G40, G42): job id -> (runner, needs, the exact if:). These
 # jobs run only in the public repo, where GitHub-hosted standard runners are free; the Linux ones also wait
@@ -70,6 +93,8 @@ PUBLIC_JOBS = {
 CI_JOBS = {
     "changes": ("ubuntu-latest", None, None),
     "site-checks": ("ubuntu-latest", None, None),
+    # Both repos, never conditional and never self-hosted: the slow public boundary tests (Behavior 20).
+    "public-boundary": ("ubuntu-latest", None, None),
     # Both repos: the Linux module tests (linux/tests, the Rust core, the native builds, install.sh end to end).
     "linux": ("ubuntu-24.04", None, None),
     "core": (CORE_RUNNER, ["changes"], NEEDS_SWIFT),
@@ -140,7 +165,7 @@ PUBLIC_WORKFLOWS = {
 PRIVATE_WORKFLOWS = {
     "public-sync.yml": {
         "events": {"push", "workflow_dispatch"},
-        "push_branches": ["main"],
+        "exact_events": {"push": {"tags": ["public-*"]}, "workflow_dispatch": ""},
         "permissions": {"contents": "read"},
         "runners": {"ubuntu-latest"},
         "actions": {"actions/checkout@v4"},
@@ -148,7 +173,7 @@ PRIVATE_WORKFLOWS = {
         # secret -> where it may appear: (job, environment, if clauses, step name). Only as the whole value of
         # the env key of the same name, in the one step with that name, which is the last step of the job;
         # every earlier step is an actions/checkout step.
-        "secrets": {"PUBLIC_DEPLOY_KEY": ("sync", "public-sync", PRIVATE_MAIN, "Sync")},
+        "secrets": {"PUBLIC_DEPLOY_KEY": ("sync", "public-sync", SYNC_CLAUSES, "Sync")},
         "uploads": {},
     },
 }
@@ -748,6 +773,9 @@ def check_workflow(name, text, public=True):
         push_ok = (isinstance(push, dict) and list(branches or []) == policy["push_branches"]
                    and set(push.keys()) <= {"branches", "paths"})
 
+    if "exact_events" in policy and plain(on) != policy["exact_events"]:
+        hit(getattr(on, "line", 0), "workflow-event")
+
     # Permissions: required at the top; nothing above the policy at either level.
     def check_permissions(perms, line, required, allowed_scopes=None):
         if perms is None:
@@ -768,6 +796,20 @@ def check_workflow(name, text, public=True):
     if not isinstance(jobs, dict) or not jobs:
         hit(getattr(jobs, "line", 0), "workflow-job")
         jobs = {}
+
+    if name == "public-sync.yml":
+        preview, sync = jobs.get("dry-run"), jobs.get("sync")
+        if (not isinstance(preview, dict) or set(preview) - {"if", "runs-on", "timeout-minutes", "steps"}
+                or plain(preview.get("steps")) != [SYNC_CHECKOUT, SYNC_PREVIEW] or {"defaults", "env"} & doc.keys()):
+            hit(getattr(preview, "line", 0), "workflow-job")
+        if plain(doc.get("concurrency")) != SYNC_CONCURRENCY:
+            hit(getattr(doc.get("concurrency"), "line", 0), "workflow-job")
+        if plain(doc.get("permissions")) != {"contents": "read"}:
+            hit(getattr(doc.get("permissions"), "line", 0), "workflow-permissions")
+        if (not isinstance(sync, dict) or set(sync) - {"if", "runs-on", "timeout-minutes", "environment", "steps"}
+                or sync.get("environment") != "public-sync"
+                or plain(sync.get("steps")) != [SYNC_MAIN_CHECKOUT, SYNC_STEP]):
+            hit(getattr(sync, "line", 0), "workflow-job")
 
     # The sync script's test switches never appear in a workflow (Behavior 15).
     for path, value in _walk(doc):

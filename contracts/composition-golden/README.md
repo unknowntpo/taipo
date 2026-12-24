@@ -14,8 +14,10 @@ They never read the real `user.json`. One run takes well under 2 s.
 ## Files
 
 - `a-security-privacy.json` … `f-vim-mode.json`: active cases, one file per group. Every `*.json` file in this directory is active, except `pending_divergences.json`.
-- `pending_divergences.json`: informational. `divergences` lists real behavior differences between the two engines that wait for an owner ruling; `resolved` keeps the ruled ones with the golden case IDs that now pin them. The runners skip it, so it never breaks CI.
+- `pending_divergences.json`: informational. `divergences` lists real behavior differences between the two engines that wait for an owner ruling; `resolved` keeps the ruled ones with the golden case IDs that now pin them. The runners do not treat it as active cases. One exception: for the entries that use `mock/keep-after-pick.json` (PD-33 to PD-36), each runner checks its own recorded output, so the record stays true until a ruling.
+- `ios/`: Spec 078 iPhone and shared-core cases (`ios/cases.json`) and their Swift differences (`ios/pending_divergences.json`), with the mock `mock/ios.json` (it adds `forced`: `<prefix>|<keys>` → continuations). The Mac runners above do not read subdirectories. Runners: `Tests/TaipoIMETests/GoldenIOSCompositionContractTests.swift` (Swift, current behavior) and `linux/rust/taipo-core/tests/composition_v2_golden.rs` (CompositionCore v2). The step and expectation schema is in `docs/specs/078-composition-core-v2/spec.md` (private) and repeated in `ios/README.md`.
 - `mock/default.json`: the mock model. Subdirectories are not read as cases.
+- `mock/keep-after-pick.json`: the mock model of NAV-19 to NAV-29 and PD-33 to PD-36. Its lexicon prefers a different character than the shown sentence, so a re-decode of shown text is visible.
 - The differential miner lives in `scripts/golden-contracts/` (corpus generator, trace runner, diff).
 - The persona property tester (`scripts/golden-contracts/prop_diff.py`, unit tests `scripts/test_prop_diff.py`) generates seeded sequences from five synthetic personas, traces them on both engines and checks five invariants at every step. See "Persona property tester" below. It uses `mock/persona.json`, which `prop_diff.py mock` generates.
 - The Rust bounded BFS invariant explorer (`linux/rust/taipo-core/src/composer_explore.rs`, `cargo test --lib explore`) walks every reachable `Composer` state from the empty state with a deterministic stub model and checks the global invariants (index safety, empty-state cleanliness, Secure Input, hidden-window click, Red Line B, empty retype slot measured against the state before Backspace, totality, `=` never learns). Its dedup key holds the full personal-dictionary contents (entries, counts and recency order), and the dictionary checks compare contents, not sizes. Default bounds: full alphabet depth 4 and a compact alphabet depth 6, both Vim off and on (about 4 s in a debug build). `TAIPO_BFS_DEPTH` and `TAIPO_BFS_DEEP` raise the bounds for a deeper local run.
@@ -65,13 +67,14 @@ The fields are the language-neutral observable state. Each runner maps its engin
 
 | Field | Meaning |
 |---|---|
-| `preedit` | Composition text shown inline (`""` when nothing is composing). |
+| `preedit` | Composition text shown inline (`""` when nothing is composing). The iPhone cases add `preedit_starts_with` and `preedit_not_contain` for undecoded tails (see `ios/README.md`). |
 | `committed` | All non-empty texts committed to the app so far, in order. |
 | `candidates_contain` / `candidates_not_contain` | Texts in (or absent from) the current candidate list. |
 | `candidates_prefix` / `candidates_first` | The first rows of the current list. |
 | `candidate_window_visible` | The candidate window is open. |
 | `focus_text` | Text of the focused review range, or `null` when nothing is focused. |
 | `user_dict_entries` | Number of entries in the temporary personal dictionary. |
+| `user_dict_rows` | Every entry of the temporary personal dictionary as `["keys", "text"]`, sorted. Use it when a case must show what was written, not only how many entries there are. |
 | `learned` | `{"keys": "text"}`: the personal-memory match for `keys` (`null` = none). |
 | `handled` | The last key was consumed (`false` = passed through to the app). |
 
@@ -80,7 +83,7 @@ The fields are the language-neutral observable state. Each runner maps its engin
 - Assert at settled points: after `flush`, after a commit, or after a review key. Before the pause reply, the Swift rule engine already shows a conversion and the Rust core shows the raw keys. That difference is recorded in `pending_divergences.json`; it is not a golden behavior.
 - Do not compare full candidate lists. The Swift rule engine adds rows (literal Zhuyin, edits) that the Rust core does not have. Use `candidates_contain` and `candidates_first`.
 - Never weaken an expectation to make an engine pass. If the engines disagree, move the case to `pending_divergences.json` with both outputs.
-- The mock lexicon is synthetic (`mock/default.json`, rows grouped by key). The homophone cases test the mechanism (every lexicon row is listed, including zero-frequency rows), not the size of the shipped 5,652-syllable table.
+- The mock lexicon is synthetic (`mock/default.json`, rows grouped by key). The homophone cases test the mechanism (every lexicon row is listed, including zero-frequency rows), not the size of the shipped table (Spec 078 CC17 checks the shipped `zh.tsv`: at least 14,345 single-character rows on 1,344 single-syllable keys).
 - Debug-log privacy has no common observable surface, so it is not in this contract. The Rust core writes a commit log; its rule (the log never holds learned text) is tested by the `debug_log_*` cases of `linux/tests/fixtures/composer_cases.json` through `linux/rust/taipo-core/tests/contract.rs`. The Swift session writes no commit log; the closest Swift rule (the typing trace holds no text and writes nothing under Secure Input) is `Tests/TaipoIMETests/TypingTraceTests.swift` KP2, KP6 and KP10.
 
 ## Hard forces and their controls
@@ -95,6 +98,8 @@ Each hard force has at least one negative control (the forbidden outcome does no
 | PD-02/PD-03 ruling: typed English token stays #1 and commits verbatim | NUM-11, NUM-12, NUM-13 | NUM-14 |
 | PD-05/PD-27 ruling: with nothing focused and no list open (including an empty retype slot), `=` commits without learning and passes through; an open list pages; a focused segment with the list closed consumes it (list visibility: pending PD-31) | NAV-10, NAV-11, NAV-18 | NAV-12 |
 | PD-08 ruling: `←` focuses one character, list closed; no hidden pick | NAV-16, SEC-17 | NAV-13, NAV-14, NAV-15 |
+| Spec 036 Behavior 17: after a pick, later keys change only what is typed from then on; only the user's own change is learned (a model reply that changes another character: pending PD-33; one Backspace: pending PD-34; the learned keys: pending PD-35) | NAV-19, NAV-20, NAV-21, NAV-22, NAV-24 | NAV-25 |
+| Spec 036 Behavior 17: a punctuation mark keeps the shown text like a pick does, and a mark alone never learns; deleting the mark at once is an undo and brings back the candidates, checked right after the deletion (a mark deleted after more typing: pending PD-36) | NAV-26, NAV-28, NAV-29 | NAV-27 |
 | PD-23 ruling: an empty retype slot never deletes, and restores the text before any unconfirmed highlight | RET-10, RET-11, RET-13, RET-14 | RET-12 |
 | Red Line B (bare English Enter never learns) | SEC-05, NUM-12, NUM-13 | SEC-06, NUM-14 |
 | Only an explicit non-first choice learns | SEC-07 | SEC-11, NAV-03 |

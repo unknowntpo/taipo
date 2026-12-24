@@ -64,7 +64,10 @@ public struct KeyboardVoiceEnvironment {
     public var responders: () -> [ResponderKind]
     public var open: (OpenRoute, URL) -> Void
     public var notifier: VoiceNotifier
-    public var insert: (String) -> Void
+    /// False: the field refused the text and nothing of it was written.
+    public var insert: (String) -> Bool
+    /// Asked right before a result is used up (Behavior 6). False: the field takes no voice text now (a password field).
+    public var mayInsert: () -> Bool
     /// Commits the composition, if any, before voice starts (Behavior 4).
     public var commitComposition: () -> Void
     /// Status codes, session IDs and numbers only (Behavior 9).
@@ -74,8 +77,8 @@ public struct KeyboardVoiceEnvironment {
                 s2Enabled: @escaping () -> Bool, now: @escaping () -> Double,
                 newSessionID: @escaping () -> String, responders: @escaping () -> [ResponderKind],
                 open: @escaping (OpenRoute, URL) -> Void, notifier: VoiceNotifier,
-                insert: @escaping (String) -> Void, commitComposition: @escaping () -> Void,
-                log: @escaping (String) -> Void = { _ in }) {
+                insert: @escaping (String) -> Bool, commitComposition: @escaping () -> Void,
+                log: @escaping (String) -> Void = { _ in }, mayInsert: @escaping () -> Bool = { true }) {
         self.hasFullAccess = hasFullAccess
         self.store = store
         self.s2Enabled = s2Enabled
@@ -85,6 +88,7 @@ public struct KeyboardVoiceEnvironment {
         self.open = open
         self.notifier = notifier
         self.insert = insert
+        self.mayInsert = mayInsert
         self.commitComposition = commitComposition
         self.log = log
     }
@@ -98,6 +102,10 @@ public final class KeyboardVoiceMemory {
     public var latestSession: String?
     /// Sessions already inserted (Behavior 6: at most once).
     public var inserted: Set<String> = []
+    /// The field is a password field: no preview text is shown.
+    fileprivate var hidesPreview = false
+    /// The preview from before the keyboard left the password field: that text is not shown again.
+    fileprivate var oldPreview: VoicePreview?
     public init() {}
 }
 
@@ -117,6 +125,21 @@ public final class KeyboardVoiceController {
     public init(environment: KeyboardVoiceEnvironment, memory: KeyboardVoiceMemory = KeyboardVoiceMemory()) {
         env = environment
         self.memory = memory
+        // The keyboard went away in a password field. A new one starts in an ordinary field, or is told.
+        if memory.hidesPreview { fieldBecameOrdinary() }
+    }
+
+    /// Spec 037 IV70: in a password field the preview text is forgotten. A result stays (IV69).
+    public func fieldBecameSecure() {
+        memory.hidesPreview = true
+        memory.oldPreview = nil
+        clearPreview()
+    }
+
+    /// The text of now is the old one, whenever the app writes it again (it does for every sound level).
+    public func fieldBecameOrdinary() {
+        memory.hidesPreview = false
+        memory.oldPreview = env.hasFullAccess() ? env.store()?.preview : nil
     }
 
     public func viewWillAppear() {
@@ -171,7 +194,8 @@ public final class KeyboardVoiceController {
                 return
             }
         }
-        previewText = preview.text
+        let isOld = preview.session == memory.oldPreview?.session && preview.text == memory.oldPreview?.text
+        previewText = memory.hidesPreview || isOld ? "" : preview.text
         audioLevel = min(max(preview.level, 0), 1)
     }
 
@@ -333,14 +357,28 @@ public final class KeyboardVoiceController {
         }
     }
 
-    /// Delete first, then insert: a crash in between loses the text instead of inserting it twice.
+    /// Delete first, then insert: a crash in between loses the text instead of inserting it twice. A password field
+    /// takes nothing: the result stays, it is not recorded as inserted, and the button offers it.
     private func insert(_ result: VoiceResult, store: VoiceStore) {
+        guard env.mayInsert() else { return hold(result) }
         store.removeResult()
         memory.inserted.insert(result.session)
-        env.insert(result.text)
+        guard env.insert(result.text) else {
+            // The field became a password field after `mayInsert`: nothing was written, so the result waits as before.
+            memory.inserted.remove(result.session)
+            do { try store.write(result) } catch { banner = .containerUnavailable; return }
+            return hold(result)
+        }
         banner = .none
         isRecordingLive = false
         clearPreview()
         env.log("voice inserted session=\(result.session) chars=\(result.text.count)")
+    }
+
+    private func hold(_ result: VoiceResult) {
+        banner = .insertResult
+        isRecordingLive = false
+        clearPreview()
+        env.log("voice held session=\(result.session)")
     }
 }

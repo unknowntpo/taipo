@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Spec 019 G22, G26, G28, G31, G32, G33, G35: unit tests for scripts/public_leak_gate.py (standard library only).
+"""Spec 019 G22, G26, G28, G31, G32, G33, G35, G91: unit tests for scripts/public_leak_gate.py (standard library only).
 
 Run: python3 -I scripts/test_public_leak_gate.py [TestClass]   (or python3 -m pytest scripts/test_public_leak_gate.py)
 
@@ -125,7 +125,7 @@ G = load_gate()
 def code(rel, phrases=PHRASES):
     """The redacted code the gate prints for `rel` with this phrase list."""
     lines = [l.strip() for l in phrases.splitlines()]
-    loaded = sorted({G.alnum(l) for l in lines if l and not l.startswith("#")} - {""})
+    loaded = sorted({G.alnum(l) for l in lines if l and l[0] not in "#@"} - {""})
     return G.path_code(G.redaction_key(loaded), rel)
 
 
@@ -451,6 +451,54 @@ class PrivateAssetTests(GateCase):
         }
         self.assertClean(run_gate(files))
 
+    def test_PB10_the_site_font_passes_only_at_its_path_with_its_sha256(self):
+        """The owner approved one font file. The real file is the control; every other path or byte fails."""
+        rel = "site/assets/fonts/noto-sans-tc-taipo.woff2"
+        self.assertEqual(set(G.PINNED_BINARIES), {rel, *self.FILMS})
+        with open(os.path.join(os.path.dirname(HERE), rel), "rb") as f:
+            font = f.read()
+        self.assertClean(run_gate({rel: font}))
+        for label, data in {"one byte": font[:-1] + bytes([font[-1] ^ 1]), "one byte more": font + b"\0", "empty": b"",
+                            "text": b"plain words\n", "another font": sized(b"wOF2", 8, b"\x00" * 8 + BINARY)}.items():
+            with self.subTest(data=label):
+                result = run_gate({rel: data})
+                self.assertFinding(result, f"{rel}:0 binary")
+                self.assertIn("does not have an approved SHA-256", result[2])
+        for other in ("site/noto-sans-tc-taipo.woff2", "site/assets/fonts/other.woff2", "site/assets/fonts/other.txt",
+                      "Sources/noto-sans-tc-taipo.woff2"):
+            with self.subTest(path=other):
+                self.assertFinding(run_gate({other: font}), f"{other}:0 binary")
+
+    FILMS = tuple("site/assets/film/" + name for name in ("slip.mp4", "slip.png", "typing.mp4", "typing.png"))
+
+    def test_PB10_the_site_films_pass_only_at_their_path_with_their_sha256(self):
+        """The owner approved two films and their pictures. Each real file is the control; other bytes and other paths fail."""
+        real = {}
+        for rel in self.FILMS:
+            with open(os.path.join(os.path.dirname(HERE), rel), "rb") as f:
+                real[rel] = f.read()
+        self.assertClean(run_gate(real))
+        for rel, data in real.items():
+            kind = "media" if rel.endswith(".mp4") else "binary"  # a picture is a plain PNG, which may stand at another path
+            for label, wrong in {"one byte": data[:-1] + bytes([data[-1] ^ 1]), "one byte more": data + b"\0",
+                                 "the other film": real[rel.replace("slip", "x").replace("typing", "slip").replace("x.", "typing.")]}.items():
+                with self.subTest(path=rel, data=label):
+                    self.assertFinding(run_gate({rel: wrong}), f"{rel}:0 {kind}")
+            other = rel.replace("film/", "film/more-")
+            with self.subTest(path=other):
+                self.assertFinding(run_gate({other: data}), f"{other}:0 media") if kind == "media" else self.assertClean(run_gate({other: data}))
+
+    def test_PB10_the_site_font_in_other_letter_case_or_as_a_symlink_fails(self):
+        rel = "site/assets/fonts/noto-sans-tc-taipo.woff2"
+        with open(os.path.join(os.path.dirname(HERE), rel), "rb") as f:
+            font = f.read()
+        for other in ("site/assets/fonts/noto-sans-tc-taipo.WOFF2", "site/assets/fonts/Noto-Sans-TC-Taipo.woff2",
+                      "site/assets/Fonts/noto-sans-tc-taipo.woff2"):
+            with self.subTest(path=other):
+                self.assertFinding(run_gate({other: font}), f"{other}:0 binary")
+        self.assertFinding(run_gate({"site/words.txt": "plain words\n"}, links={rel: "../../words.txt"}, exclude=listing([rel])),
+                           f"{rel}:0 symlink")
+
     def test_PB10_utf16_is_not_text(self):
         """Weights can be valid UTF-16, so no UTF-16 file passes, with or without a byte order mark."""
         for label, data in {"words": "plain words\n".encode("utf-16-le"), "mark": "plain words\n".encode("utf-16"),
@@ -524,6 +572,116 @@ class PrivatePhraseTests(GateCase):
                 status, _, err = run_gate({"guide/ok.md": "ok\n"}, phrases=phrases)
                 self.assertEqual(status, 2, err)
                 self.assertIn("fail closed", err)
+
+
+class AllowedNameTests(GateCase):
+    """G91: an @allow line lets one attribution file show the name in one approved line, and nothing else."""
+    NAME = "Data from Quorvex-2."
+    LIST = f"Quorvex2\nQuorvex\nLattice\n@allow NOTICE {NAME}\n"
+
+    def test_G91_the_allowed_name_passes_in_its_file_only(self):
+        self.assertClean(run_gate({"NOTICE": f"{self.NAME}\n", "README.md": "ok\n"}, phrases=self.LIST))
+        for rel in ("README.md", "THIRD_PARTY_NOTICES.md", "Sources/a.swift", "Sources/NOTICE"):
+            with self.subTest(rel=rel):
+                r = run_gate({"NOTICE": "ok\n", rel: f"// {self.NAME}\n"}, phrases=self.LIST)
+                self.assertNotEqual(r[0], 0, r[1])
+                self.assertIn(f"{code(rel, self.LIST)}:1 private-phrase", r[1].splitlines())
+                self.assertNotPrinted(r, "quorvex")
+
+    def test_G91_other_phrases_still_fail_in_the_attribution_file(self):
+        for text in ("Quorvex alone\n", "Quorvex 3\n", "Lattice\n", "Quorvex-2 Lattice\n", "Quorvex-2 and Quorvex\n"):
+            with self.subTest(text=text):
+                r = run_gate({"NOTICE": text}, phrases=self.LIST)
+                self.assertIn(f"{code('NOTICE', self.LIST)}:1 private-phrase", r[1].splitlines(), r[1] + r[2])
+
+    def test_G91_paths_links_and_the_commit_message_are_never_allowed(self):
+        self.assertRegex(run_gate({"guide/quorvex-2.md": "ok\n"}, phrases=self.LIST)[1], r"(?m)^redacted-[0-9a-f]{12}:0 private-phrase$")
+        r = run_gate({"guide/a.md": "a\n"}, links={"NOTICE": "guide/quorvex-2"}, phrases=self.LIST)
+        self.assertIn(f"{code('NOTICE', self.LIST)}:1 private-phrase", r[1].splitlines(), r[1] + r[2])
+        r = run_gate({"NOTICE": "ok\n"}, message=f"Sync from private main\n\nSynced-From: {SYNC_SHA}\n{self.NAME}\n", phrases=self.LIST)
+        self.assertIn("commit:4 private-phrase", r[1].splitlines(), r[1])
+
+    def test_G91_a_wrong_allow_line_fails_closed(self):
+        for line in ("@allow README.md Quorvex-2", "@allow Quorvex-2", "@allow NOTICE", "@allow NOTICE Unlisted", "@allow NOTICE ...",
+                     "@allow  NOTICE Quorvex-2", "@allow notice Quorvex-2", "@allow * Quorvex-2", "@ALLOW NOTICE Quorvex-2", "@other"):
+            with self.subTest(line=line):
+                r = run_gate({"NOTICE": "ok\n"}, phrases=f"Quorvex\n{line}\n")
+                self.assertEqual(r[0], 2, r[1] + r[2])
+                self.assertIn("fail closed", r[2])
+                self.assertNotPrinted(r, "quorvex", "unlisted")
+
+    def test_G91_a_list_with_only_allow_lines_fails_closed(self):
+        self.assertEqual(run_gate({"NOTICE": "ok\n"}, phrases="@allow NOTICE Quorvex-2\n")[0], 2)
+
+
+class ApprovedLineTests(GateCase):
+    """G91: an @allow line approves one whole line of one attribution file, and nothing else."""
+    LINE = "- Quorvex-2 (CC-BY-4.0), https://example.com/quorvex-2"
+    LIST = f"Quorvex2\nQuorvex\nLattice\n@allow NOTICE {LINE}\n"
+    BLOCKED = {  # the name again, in text that nobody approved
+        "longer name": "model=Quorvex-2XL",
+        "training settings": "train Quorvex-2 epochs=4",
+        "data path": "data/Quorvex-2/train",
+        "list": "- Quorvex-2, another set, a third set",
+        "name twice": "Quorvex-2 Quorvex-2",
+        "settings on the next line": "Quorvex-2\nepochs=4",
+        "text after the approved line": LINE + " epochs=4",
+        "text before the approved line": "train " + LINE,
+        "space before the approved line": " " + LINE,
+        "other letter case": LINE.lower(),
+        "other spaces": LINE.replace(" (", "  ("),
+        "first half of the approved line": LINE.split(",")[0] + ",\nhttps://example.com/",
+        "only a shorter phrase": "Quorvex 3",
+        "another phrase": "Lattice",
+    }
+
+    def test_G91_the_approved_line_passes_in_its_file_only(self):
+        for end in ("\n", " \t\n", "\r\n", ""):
+            with self.subTest(end=end):
+                self.assertClean(run_gate({"NOTICE": f"Data:\n{self.LINE}{end}", "README.md": "ok\n"}, phrases=self.LIST))
+        for rel in ("README.md", "THIRD_PARTY_NOTICES.md", "Sources/a.swift", "Sources/NOTICE"):
+            with self.subTest(rel=rel):
+                r = run_gate({"NOTICE": "ok\n", rel: self.LINE + "\n"}, phrases=self.LIST)
+                self.assertNotEqual(r[0], 0, r[1])
+                self.assertIn(f"{code(rel, self.LIST)}:1 private-phrase", r[1].splitlines())
+                self.assertNotPrinted(r, "quorvex")
+
+    def test_G91_the_name_in_any_other_line_fails(self):
+        for what, text in self.BLOCKED.items():
+            with self.subTest(what):
+                r = run_gate({"NOTICE": f"{self.LINE}\n{text}\n"}, phrases=self.LIST)
+                self.assertEqual(r[1].splitlines()[:1], [f"{code('NOTICE', self.LIST)}:2 private-phrase"], r[1] + r[2])
+                self.assertNotPrinted(r, "quorvex")
+
+    def test_G91_a_phrase_over_two_lines_fails(self):
+        first, second = "- Quorvex-2 and Quorvex", "2 or Quorvex"
+        for allow in (f"@allow NOTICE {first}\n", f"@allow NOTICE {first}\n@allow NOTICE {second}\n"):
+            with self.subTest(allow=allow):
+                phrases = "Quorvex2\nQuorvex\n" + allow
+                self.assertClean(run_gate({"NOTICE": first + "\n"}, phrases=phrases))
+                r = run_gate({"NOTICE": f"{first}\n{second}\n"}, phrases=phrases)
+                self.assertIn(f"{code('NOTICE', phrases)}:1 private-phrase", r[1].splitlines(), r[1] + r[2])
+
+    def test_G91_paths_links_and_the_commit_message_are_never_allowed(self):
+        self.assertRegex(run_gate({"guide/quorvex-2.md": "ok\n"}, phrases=self.LIST)[1], r"(?m)^redacted-[0-9a-f]{12}:0 private-phrase$")
+        phrases = self.LIST + "@allow NOTICE guide/quorvex-2\n"
+        r = run_gate({"guide/a.md": "a\n"}, links={"NOTICE": "guide/quorvex-2"}, phrases=phrases)
+        self.assertIn(f"{code('NOTICE', phrases)}:1 private-phrase", r[1].splitlines(), r[1] + r[2])
+        r = run_gate({"NOTICE": "ok\n"}, message=f"Sync from private main\n\nSynced-From: {SYNC_SHA}\n{self.LINE}\n", phrases=self.LIST)
+        self.assertIn("commit:4 private-phrase", r[1].splitlines(), r[1])
+
+    def test_G91_a_wrong_allow_line_fails_closed(self):
+        for line in (f"@allow README.md {self.LINE}", "@allow Quorvex-2", "@allow NOTICE", "@allow NOTICE Unlisted", "@allow NOTICE ...",
+                     f"@allow  NOTICE {self.LINE}", f"@allow notice {self.LINE}", f"@allow * {self.LINE}", f"@ALLOW NOTICE {self.LINE}",
+                     "@other", "@allow NOTICE Quorvex", "@allow NOTICE - quorvex:"):  # the last two: only the phrase
+            with self.subTest(line=line):
+                r = run_gate({"NOTICE": "ok\n"}, phrases=f"Quorvex\n{line}\n")
+                self.assertEqual(r[0], 2, r[1] + r[2])
+                self.assertIn("fail closed", r[2])
+                self.assertNotPrinted(r, "quorvex", "unlisted")
+
+    def test_G91_a_list_with_only_allow_lines_fails_closed(self):
+        self.assertEqual(run_gate({"NOTICE": "ok\n"}, phrases=f"@allow NOTICE {self.LINE}\n")[0], 2)
 
 
 class CommitMessageTests(GateCase):

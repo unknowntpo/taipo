@@ -1,0 +1,3222 @@
+[
+  {
+    "frames" : [
+      [
+        0,
+        0,
+        32,
+        43
+      ],
+      [
+        36,
+        0,
+        32,
+        43
+      ],
+      [
+        72,
+        0,
+        32,
+        43
+      ],
+      [
+        108,
+        0,
+        32,
+        43
+      ],
+      [
+        144,
+        0,
+        32,
+        43
+      ],
+      [
+        180,
+        0,
+        32,
+        43
+      ],
+      [
+        216,
+        0,
+        32,
+        43
+      ],
+      [
+        252,
+        0,
+        32,
+        43
+      ],
+      [
+        288,
+        0,
+        32,
+        43
+      ],
+      [
+        324,
+        0,
+        32,
+        43
+      ],
+      [
+        360,
+        0,
+        32,
+        43
+      ],
+      [
+        18,
+        48,
+        32,
+        43
+      ],
+      [
+        54,
+        48,
+        32,
+        43
+      ],
+      [
+        90,
+        48,
+        32,
+        43
+      ],
+      [
+        126,
+        48,
+        32,
+        43
+      ],
+      [
+        162,
+        48,
+        32,
+        43
+      ],
+      [
+        198,
+        48,
+        32,
+        43
+      ],
+      [
+        234,
+        48,
+        32,
+        43
+      ],
+      [
+        270,
+        48,
+        32,
+        43
+      ],
+      [
+        306,
+        48,
+        32,
+        43
+      ],
+      [
+        342,
+        48,
+        32,
+        43
+      ],
+      [
+        18,
+        96,
+        32,
+        43
+      ],
+      [
+        54,
+        96,
+        32,
+        43
+      ],
+      [
+        90,
+        96,
+        32,
+        43
+      ],
+      [
+        126,
+        96,
+        32,
+        43
+      ],
+      [
+        162,
+        96,
+        32,
+        43
+      ],
+      [
+        198,
+        96,
+        32,
+        43
+      ],
+      [
+        234,
+        96,
+        32,
+        43
+      ],
+      [
+        270,
+        96,
+        32,
+        43
+      ],
+      [
+        306,
+        96,
+        32,
+        43
+      ],
+      [
+        342,
+        96,
+        32,
+        43
+      ],
+      [
+        18,
+        144,
+        32,
+        43
+      ],
+      [
+        54,
+        144,
+        32,
+        43
+      ],
+      [
+        90,
+        144,
+        32,
+        43
+      ],
+      [
+        126,
+        144,
+        32,
+        43
+      ],
+      [
+        162,
+        144,
+        32,
+        43
+      ],
+      [
+        198,
+        144,
+        32,
+        43
+      ],
+      [
+        234,
+        144,
+        32,
+        43
+      ],
+      [
+        270,
+        144,
+        32,
+        43
+      ],
+      [
+        306,
+        144,
+        32,
+        43
+      ],
+      [
+        342,
+        144,
+        32,
+        43
+      ]
+    ],
+    "snapshot" : "{\"tables\":{\"11-10-10-10\":{\"global\":{\"sumDx\":1.0449553809559884,\"sumDy\":3.2002313451907582,\"weight\":27.521989568640475},\"rows\":{\"0,l\":{\"sumDx\":0.19743334873819354,\"sumDy\":0.7770723680648449,\"weight\":6.682822365357667},\"0,r\":{\"sumDx\":0.007587543906209045,\"sumDy\":0.6196278240594542,\"weight\":5.328799286911306},\"1,l\":{\"sumDx\":0.6017118062102134,\"sumDy\":0.6370457258058889,\"weight\":5.478593241930642},\"1,r\":{\"sumDx\":0.07948940130086185,\"sumDy\":0.6480059365378158,\"weight\":5.572851054225217},\"2,l\":{\"sumDx\":0.42307749385322185,\"sumDy\":0.5454122445339223,\"weight\":4.690545302991732},\"2,r\":{\"sumDx\":0.1203216648477714,\"sumDy\":0.6731001418511269,\"weight\":5.788661219919691},\"3,l\":{\"sumDx\":0.31942998565467773,\"sumDy\":0.5671404753130591,\"weight\":4.877408087692309},\"3,r\":{\"sumDx\":0.007457194443388745,\"sumDy\":0.6089829889174042,\"weight\":5.237253704689677}},\"zones\":{\"l\":{\"sumDx\":0.9508379392391414,\"sumDy\":1.5808912390914185,\"weight\":13.595664656186205},\"r\":{\"sumDx\":0.0941174417168471,\"sumDy\":1.6193401060993338,\"weight\":13.926324912454277}}}},\"version\":2}",
+    "taps" : [
+      {
+        "indices" : [
+          0,
+          1,
+          11
+        ],
+        "key" : 0,
+        "probabilities" : [
+          0.9907036,
+          0.0056553334,
+          0.0036410913
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "wantsSoftKeys" : true,
+        "x" : 16,
+        "y" : 21.5
+      },
+      {
+        "indices" : [
+          0,
+          1,
+          11
+        ],
+        "key" : 0,
+        "probabilities" : [
+          0.99472076,
+          0.0039527006,
+          0.001326536
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 16,
+        "y" : 21.5
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 0,
+        "probabilities" : [
+
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : false,
+        "x" : 16,
+        "y" : 21.5
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 0,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 16,
+        "y" : 21.5
+      },
+      {
+        "indices" : [
+          0,
+          1,
+          11
+        ],
+        "key" : 0,
+        "probabilities" : [
+          0.98502433,
+          0.011196772,
+          0.0037789042
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 16,
+        "y" : 21.5
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 0,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 16,
+        "y" : 21.5
+      },
+      {
+        "indices" : [
+          0,
+          1,
+          11
+        ],
+        "key" : 0,
+        "probabilities" : [
+          0.4881277,
+          0.4881277,
+          0.023744557
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "wantsSoftKeys" : true,
+        "x" : 34,
+        "y" : 21.5
+      },
+      {
+        "indices" : [
+          0,
+          1,
+          11
+        ],
+        "key" : 0,
+        "probabilities" : [
+          0.5835118,
+          0.4061888,
+          0.010299361
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 34,
+        "y" : 21.5
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 0,
+        "probabilities" : [
+
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : false,
+        "x" : 34,
+        "y" : 21.5
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 0,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 34,
+        "y" : 21.5
+      },
+      {
+        "indices" : [
+          1,
+          0,
+          11
+        ],
+        "key" : 1,
+        "probabilities" : [
+          0.65458304,
+          0.32872546,
+          0.016691487
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 34,
+        "y" : 21.5
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 0,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 34,
+        "y" : 21.5
+      },
+      {
+        "indices" : [
+          0,
+          1,
+          11
+        ],
+        "key" : 0,
+        "probabilities" : [
+          0.9999964,
+          3.2803691e-06,
+          3.0589695e-07
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "wantsSoftKeys" : true,
+        "x" : -10,
+        "y" : -10
+      },
+      {
+        "indices" : [
+          0,
+          1,
+          11
+        ],
+        "key" : 0,
+        "probabilities" : [
+          0.9999976,
+          2.2835025e-06,
+          1.1099558e-07
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : -10,
+        "y" : -10
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 0,
+        "probabilities" : [
+
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : false,
+        "x" : -10,
+        "y" : -10
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 0,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : -10,
+        "y" : -10
+      },
+      {
+        "indices" : [
+          0,
+          1,
+          11
+        ],
+        "key" : 0,
+        "probabilities" : [
+          0.99999315,
+          6.5320983e-06,
+          3.1930435e-07
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : -10,
+        "y" : -10
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 0,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : -10,
+        "y" : -10
+      },
+      {
+        "indices" : [
+          40,
+          30,
+          20
+        ],
+        "key" : 40,
+        "probabilities" : [
+          0.9915418,
+          0.00845821,
+          1.2899249e-08
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "wantsSoftKeys" : true,
+        "x" : 430,
+        "y" : 168
+      },
+      {
+        "indices" : [
+          40,
+          30,
+          20
+        ],
+        "key" : 40,
+        "probabilities" : [
+          0.98090357,
+          0.019096343,
+          6.646492e-08
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 430,
+        "y" : 168
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 40,
+        "probabilities" : [
+
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : false,
+        "x" : 430,
+        "y" : 168
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 40,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 430,
+        "y" : 168
+      },
+      {
+        "indices" : [
+          40,
+          30,
+          20
+        ],
+        "key" : 40,
+        "probabilities" : [
+          0.99788296,
+          0.0021170613,
+          8.0298174e-10
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 430,
+        "y" : 168
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 40,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 430,
+        "y" : 168
+      },
+      {
+        "indices" : [
+          13,
+          2,
+          12
+        ],
+        "key" : 13,
+        "probabilities" : [
+          0.658032,
+          0.29569316,
+          0.04627482
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "wantsSoftKeys" : true,
+        "x" : 97.25,
+        "y" : 49.75
+      },
+      {
+        "indices" : [
+          2,
+          13,
+          12
+        ],
+        "key" : 2,
+        "probabilities" : [
+          0.5293633,
+          0.4274541,
+          0.04318262
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 97.25,
+        "y" : 49.75
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 2,
+        "probabilities" : [
+
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : false,
+        "x" : 97.25,
+        "y" : 49.75
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 13,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 97.25,
+        "y" : 49.75
+      },
+      {
+        "indices" : [
+          13,
+          2,
+          3
+        ],
+        "key" : 13,
+        "probabilities" : [
+          0.6666336,
+          0.28697917,
+          0.04638724
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 97.25,
+        "y" : 49.75
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 13,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 97.25,
+        "y" : 49.75
+      },
+      {
+        "indices" : [
+          26,
+          16,
+          25
+        ],
+        "key" : 26,
+        "probabilities" : [
+          0.9613897,
+          0.029923968,
+          0.008686301
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "wantsSoftKeys" : true,
+        "x" : 212.4,
+        "y" : 112.8
+      },
+      {
+        "indices" : [
+          26,
+          16,
+          25
+        ],
+        "key" : 26,
+        "probabilities" : [
+          0.9243224,
+          0.065886684,
+          0.009790897
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 212.4,
+        "y" : 112.8
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 26,
+        "probabilities" : [
+
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : false,
+        "x" : 212.4,
+        "y" : 112.8
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 26,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 212.4,
+        "y" : 112.8
+      },
+      {
+        "indices" : [
+          26,
+          25,
+          36
+        ],
+        "key" : 26,
+        "probabilities" : [
+          0.9214436,
+          0.057275925,
+          0.021280468
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 212.4,
+        "y" : 112.8
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 26,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 212.4,
+        "y" : 112.8
+      },
+      {
+        "indices" : [
+          13,
+          14,
+          3
+        ],
+        "key" : 13,
+        "probabilities" : [
+          0.9623784,
+          0.02443309,
+          0.013188514
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "wantsSoftKeys" : true,
+        "x" : 111.2,
+        "y" : 66.33
+      },
+      {
+        "indices" : [
+          13,
+          3,
+          14
+        ],
+        "key" : 13,
+        "probabilities" : [
+          0.9670209,
+          0.021073008,
+          0.011906084
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 111.2,
+        "y" : 66.33
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 13,
+        "probabilities" : [
+
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : false,
+        "x" : 111.2,
+        "y" : 66.33
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 13,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 111.2,
+        "y" : 66.33
+      },
+      {
+        "indices" : [
+          13,
+          14,
+          3
+        ],
+        "key" : 13,
+        "probabilities" : [
+          0.92876583,
+          0.046953734,
+          0.02428044
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 111.2,
+        "y" : 66.33
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 13,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 111.2,
+        "y" : 66.33
+      },
+      {
+        "indices" : [
+          20,
+          30,
+          10
+        ],
+        "key" : 20,
+        "probabilities" : [
+          0.7928265,
+          0.19682658,
+          0.010346953
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "wantsSoftKeys" : true,
+        "x" : 387.19,
+        "y" : 85.75
+      },
+      {
+        "indices" : [
+          20,
+          30,
+          10
+        ],
+        "key" : 20,
+        "probabilities" : [
+          0.8798764,
+          0.09550852,
+          0.024615094
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 387.19,
+        "y" : 85.75
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 20,
+        "probabilities" : [
+
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : false,
+        "x" : 387.19,
+        "y" : 85.75
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 20,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 387.19,
+        "y" : 85.75
+      },
+      {
+        "indices" : [
+          20,
+          30,
+          10
+        ],
+        "key" : 20,
+        "probabilities" : [
+          0.5001397,
+          0.49924138,
+          0.00061891077
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 387.19,
+        "y" : 85.75
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 20,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 387.19,
+        "y" : 85.75
+      },
+      {
+        "indices" : [
+          11,
+          0,
+          1
+        ],
+        "key" : 11,
+        "probabilities" : [
+          0.6087123,
+          0.29704133,
+          0.09424635
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "wantsSoftKeys" : true,
+        "x" : 30,
+        "y" : 45.5
+      },
+      {
+        "indices" : [
+          0,
+          11,
+          1
+        ],
+        "key" : 0,
+        "probabilities" : [
+          0.50905085,
+          0.37851787,
+          0.112431265
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 30,
+        "y" : 45.5
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 0,
+        "probabilities" : [
+
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : false,
+        "x" : 30,
+        "y" : 45.5
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 11,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 30,
+        "y" : 45.5
+      },
+      {
+        "indices" : [
+          11,
+          0,
+          1
+        ],
+        "key" : 0,
+        "probabilities" : [
+          0.56726253,
+          0.2651904,
+          0.16754708
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 30,
+        "y" : 45.5
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 11,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 30,
+        "y" : 45.5
+      },
+      {
+        "indices" : [
+          0
+        ],
+        "key" : 0,
+        "probabilities" : [
+          1
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "wantsSoftKeys" : true,
+        "x" : -10000,
+        "y" : 21.5
+      },
+      {
+        "indices" : [
+          0
+        ],
+        "key" : 0,
+        "probabilities" : [
+          1
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : -10000,
+        "y" : 21.5
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 0,
+        "probabilities" : [
+
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : false,
+        "x" : -10000,
+        "y" : 21.5
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 0,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : -10000,
+        "y" : 21.5
+      },
+      {
+        "indices" : [
+          0
+        ],
+        "key" : 0,
+        "probabilities" : [
+          1
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : -10000,
+        "y" : 21.5
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 0,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : -10000,
+        "y" : 21.5
+      },
+      {
+        "indices" : [
+          16,
+          15,
+          26
+        ],
+        "key" : 16,
+        "probabilities" : [
+          0.9725716,
+          0.017498,
+          0.009930378
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "wantsSoftKeys" : true,
+        "x" : 210,
+        "y" : 68
+      },
+      {
+        "indices" : [
+          16,
+          5,
+          15
+        ],
+        "key" : 16,
+        "probabilities" : [
+          0.96030974,
+          0.020022355,
+          0.019667873
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 210,
+        "y" : 68
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 16,
+        "probabilities" : [
+
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : false,
+        "x" : 210,
+        "y" : 68
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 16,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 210,
+        "y" : 68
+      },
+      {
+        "indices" : [
+          16,
+          15,
+          26
+        ],
+        "key" : 16,
+        "probabilities" : [
+          0.8584946,
+          0.106260605,
+          0.035244826
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 210,
+        "y" : 68
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 16,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 210,
+        "y" : 68
+      },
+      {
+        "indices" : [
+          16,
+          15,
+          26
+        ],
+        "key" : 16,
+        "probabilities" : [
+          0.9669474,
+          0.023179695,
+          0.009872952
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "wantsSoftKeys" : true,
+        "x" : 209,
+        "y" : 68
+      },
+      {
+        "indices" : [
+          16,
+          15,
+          5
+        ],
+        "key" : 16,
+        "probabilities" : [
+          0.95115274,
+          0.0259558,
+          0.02289144
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 209,
+        "y" : 68
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 16,
+        "probabilities" : [
+
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : false,
+        "x" : 209,
+        "y" : 68
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 16,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 209,
+        "y" : 68
+      },
+      {
+        "indices" : [
+          16,
+          15,
+          5
+        ],
+        "key" : 16,
+        "probabilities" : [
+          0.97896487,
+          0.011785299,
+          0.009249838
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 209,
+        "y" : 68
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 16,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 209,
+        "y" : 68
+      },
+      {
+        "indices" : [
+          15,
+          14,
+          4
+        ],
+        "key" : 15,
+        "probabilities" : [
+          0.9329458,
+          0.052902423,
+          0.014151799
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "wantsSoftKeys" : true,
+        "x" : 170,
+        "y" : 68
+      },
+      {
+        "indices" : [
+          15,
+          14,
+          4
+        ],
+        "key" : 15,
+        "probabilities" : [
+          0.85714275,
+          0.100224,
+          0.042633254
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 170,
+        "y" : 68
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 15,
+        "probabilities" : [
+
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : false,
+        "x" : 170,
+        "y" : 68
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 15,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 170,
+        "y" : 68
+      },
+      {
+        "indices" : [
+          15,
+          14,
+          4
+        ],
+        "key" : 15,
+        "probabilities" : [
+          0.9587649,
+          0.027302342,
+          0.013932732
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 170,
+        "y" : 68
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 15,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 170,
+        "y" : 68
+      },
+      {
+        "indices" : [
+          16,
+          15,
+          26
+        ],
+        "key" : 16,
+        "probabilities" : [
+          0.9725716,
+          0.017498,
+          0.009930378
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "wantsSoftKeys" : true,
+        "x" : 209.99999999999997,
+        "y" : 68
+      },
+      {
+        "indices" : [
+          16,
+          5,
+          15
+        ],
+        "key" : 16,
+        "probabilities" : [
+          0.96030974,
+          0.020022355,
+          0.019667873
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 209.99999999999997,
+        "y" : 68
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 16,
+        "probabilities" : [
+
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : false,
+        "x" : 209.99999999999997,
+        "y" : 68
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 16,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 209.99999999999997,
+        "y" : 68
+      },
+      {
+        "indices" : [
+          16,
+          15,
+          5
+        ],
+        "key" : 16,
+        "probabilities" : [
+          0.98307085,
+          0.008882193,
+          0.008046977
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 209.99999999999997,
+        "y" : 68
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 16,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 209.99999999999997,
+        "y" : 68
+      }
+    ],
+    "twoZone" : {
+      "leftCount" : 3,
+      "leftDx" : -0.25,
+      "leftDy" : 0.13,
+      "rightCount" : 15,
+      "rightDx" : 0.21,
+      "rightDy" : -0.18
+    },
+    "width" : 420
+  },
+  {
+    "frames" : [
+      [
+        0,
+        0,
+        35,
+        43
+      ],
+      [
+        40,
+        0,
+        35,
+        43
+      ],
+      [
+        80,
+        0,
+        35,
+        43
+      ],
+      [
+        120,
+        0,
+        35,
+        43
+      ],
+      [
+        160,
+        0,
+        35,
+        43
+      ],
+      [
+        200,
+        0,
+        35,
+        43
+      ],
+      [
+        240,
+        0,
+        35,
+        43
+      ],
+      [
+        280,
+        0,
+        35,
+        43
+      ],
+      [
+        320,
+        0,
+        35,
+        43
+      ],
+      [
+        360,
+        0,
+        35,
+        43
+      ],
+      [
+        0,
+        48,
+        35,
+        43
+      ],
+      [
+        40,
+        48,
+        35,
+        43
+      ],
+      [
+        80,
+        48,
+        35,
+        43
+      ],
+      [
+        120,
+        48,
+        35,
+        43
+      ],
+      [
+        160,
+        48,
+        35,
+        43
+      ],
+      [
+        200,
+        48,
+        35,
+        43
+      ],
+      [
+        240,
+        48,
+        35,
+        43
+      ],
+      [
+        280,
+        48,
+        35,
+        43
+      ],
+      [
+        320,
+        48,
+        35,
+        43
+      ],
+      [
+        360,
+        48,
+        35,
+        43
+      ],
+      [
+        20,
+        96,
+        35,
+        43
+      ],
+      [
+        60,
+        96,
+        35,
+        43
+      ],
+      [
+        100,
+        96,
+        35,
+        43
+      ],
+      [
+        140,
+        96,
+        35,
+        43
+      ],
+      [
+        180,
+        96,
+        35,
+        43
+      ],
+      [
+        220,
+        96,
+        35,
+        43
+      ],
+      [
+        260,
+        96,
+        35,
+        43
+      ],
+      [
+        300,
+        96,
+        35,
+        43
+      ],
+      [
+        340,
+        96,
+        35,
+        43
+      ],
+      [
+        60,
+        144,
+        35,
+        43
+      ],
+      [
+        100,
+        144,
+        35,
+        43
+      ],
+      [
+        140,
+        144,
+        35,
+        43
+      ],
+      [
+        180,
+        144,
+        35,
+        43
+      ],
+      [
+        220,
+        144,
+        35,
+        43
+      ],
+      [
+        260,
+        144,
+        35,
+        43
+      ],
+      [
+        300,
+        144,
+        35,
+        43
+      ]
+    ],
+    "snapshot" : "{\"tables\":{\"10-10-9-7\":{\"global\":{\"sumDx\":1.1045768092090908,\"sumDy\":3.2002313451907582,\"weight\":27.521989568640475},\"rows\":{\"0,l\":{\"sumDx\":0.12887288611817033,\"sumDy\":0.751052607169671,\"weight\":6.459052421659171},\"0,r\":{\"sumDx\":0.26886691502241705,\"sumDy\":0.7254278182413036,\"weight\":6.238679236875211},\"1,l\":{\"sumDx\":0.09931919899495584,\"sumDy\":0.7495029710181067,\"weight\":6.44572555075572},\"1,r\":{\"sumDx\":0.43060702062895745,\"sumDy\":0.6032257622457701,\"weight\":5.187741555313623},\"2,l\":{\"sumDx\":-0.015832650184564003,\"sumDy\":0.7132753401511207,\"weight\":6.134167925299638},\"2,r\":{\"sumDx\":0.23255878639645033,\"sumDy\":0.5849664292312063,\"weight\":5.030711291388375},\"3,l\":{\"sumDx\":0.25415464087981027,\"sumDy\":0.48861702490366965,\"weight\":4.202106414171559},\"3,r\":{\"sumDx\":0.41302553477213977,\"sumDy\":0.4603197521226673,\"weight\":3.9587498682549387}},\"zones\":{\"l\":{\"sumDx\":0.3189626767115698,\"sumDy\":1.6905239026207388,\"weight\":14.538505562538353},\"r\":{\"sumDx\":0.7856141324975218,\"sumDy\":1.5097074425700143,\"weight\":12.983484006102122}}}},\"version\":2}",
+    "taps" : [
+      {
+        "indices" : [
+          0,
+          10,
+          1
+        ],
+        "key" : 0,
+        "probabilities" : [
+          0.9821161,
+          0.013131733,
+          0.0047521517
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "wantsSoftKeys" : true,
+        "x" : 17.5,
+        "y" : 21.5
+      },
+      {
+        "indices" : [
+          0,
+          10,
+          1
+        ],
+        "key" : 0,
+        "probabilities" : [
+          0.99033135,
+          0.0057507167,
+          0.003917907
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 17.5,
+        "y" : 21.5
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 0,
+        "probabilities" : [
+
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : false,
+        "x" : 17.5,
+        "y" : 21.5
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 0,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 17.5,
+        "y" : 21.5
+      },
+      {
+        "indices" : [
+          0,
+          10,
+          1
+        ],
+        "key" : 0,
+        "probabilities" : [
+          0.98074627,
+          0.009700213,
+          0.009553525
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 17.5,
+        "y" : 21.5
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 0,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 17.5,
+        "y" : 21.5
+      },
+      {
+        "indices" : [
+          0,
+          1,
+          10
+        ],
+        "key" : 0,
+        "probabilities" : [
+          0.49667948,
+          0.49667948,
+          0.00664103
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "wantsSoftKeys" : true,
+        "x" : 37.5,
+        "y" : 21.5
+      },
+      {
+        "indices" : [
+          0,
+          1,
+          10
+        ],
+        "key" : 0,
+        "probabilities" : [
+          0.548421,
+          0.4483944,
+          0.0031846047
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 37.5,
+        "y" : 21.5
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 0,
+        "probabilities" : [
+
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : false,
+        "x" : 37.5,
+        "y" : 21.5
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 0,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 37.5,
+        "y" : 21.5
+      },
+      {
+        "indices" : [
+          1,
+          0,
+          11
+        ],
+        "key" : 1,
+        "probabilities" : [
+          0.66373706,
+          0.32969818,
+          0.006564787
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 37.5,
+        "y" : 21.5
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 0,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 37.5,
+        "y" : 21.5
+      },
+      {
+        "indices" : [
+          0,
+          10,
+          1
+        ],
+        "key" : 0,
+        "probabilities" : [
+          0.9999504,
+          4.6421766e-05,
+          3.1710726e-06
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "wantsSoftKeys" : true,
+        "x" : -10,
+        "y" : -10
+      },
+      {
+        "indices" : [
+          0,
+          10,
+          1
+        ],
+        "key" : 0,
+        "probabilities" : [
+          0.99997723,
+          2.016116e-05,
+          2.5927698e-06
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : -10,
+        "y" : -10
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 0,
+        "probabilities" : [
+
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : false,
+        "x" : -10,
+        "y" : -10
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 0,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : -10,
+        "y" : -10
+      },
+      {
+        "indices" : [
+          0,
+          10,
+          1
+        ],
+        "key" : 0,
+        "probabilities" : [
+          0.9999593,
+          3.4339257e-05,
+          6.383951e-06
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : -10,
+        "y" : -10
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 0,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : -10,
+        "y" : -10
+      },
+      {
+        "indices" : [
+          28,
+          19,
+          35
+        ],
+        "key" : 28,
+        "probabilities" : [
+          0.9937171,
+          0.006282927,
+          2.2811812e-09
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "wantsSoftKeys" : true,
+        "x" : 430,
+        "y" : 168
+      },
+      {
+        "indices" : [
+          28,
+          19,
+          35
+        ],
+        "key" : 28,
+        "probabilities" : [
+          0.9885248,
+          0.011475185,
+          1.5295271e-09
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 430,
+        "y" : 168
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 28,
+        "probabilities" : [
+
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : false,
+        "x" : 430,
+        "y" : 168
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 28,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 430,
+        "y" : 168
+      },
+      {
+        "indices" : [
+          28,
+          19,
+          35
+        ],
+        "key" : 28,
+        "probabilities" : [
+          0.99940985,
+          0.00059006235,
+          6.543603e-08
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 430,
+        "y" : 168
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 28,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 430,
+        "y" : 168
+      },
+      {
+        "indices" : [
+          12,
+          2,
+          11
+        ],
+        "key" : 12,
+        "probabilities" : [
+          0.67983514,
+          0.31664866,
+          0.0035161872
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "wantsSoftKeys" : true,
+        "x" : 97.25,
+        "y" : 49.75
+      },
+      {
+        "indices" : [
+          2,
+          12,
+          1
+        ],
+        "key" : 2,
+        "probabilities" : [
+          0.5157993,
+          0.4809378,
+          0.0032628942
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 97.25,
+        "y" : 49.75
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 2,
+        "probabilities" : [
+
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : false,
+        "x" : 97.25,
+        "y" : 49.75
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 12,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 97.25,
+        "y" : 49.75
+      },
+      {
+        "indices" : [
+          12,
+          2,
+          13
+        ],
+        "key" : 12,
+        "probabilities" : [
+          0.61021125,
+          0.38422784,
+          0.005560915
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 97.25,
+        "y" : 49.75
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 12,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 97.25,
+        "y" : 49.75
+      },
+      {
+        "indices" : [
+          24,
+          25,
+          15
+        ],
+        "key" : 24,
+        "probabilities" : [
+          0.7595254,
+          0.19505084,
+          0.045423742
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "wantsSoftKeys" : true,
+        "x" : 212.4,
+        "y" : 112.8
+      },
+      {
+        "indices" : [
+          24,
+          25,
+          15
+        ],
+        "key" : 24,
+        "probabilities" : [
+          0.7328833,
+          0.17106597,
+          0.09605074
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 212.4,
+        "y" : 112.8
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 24,
+        "probabilities" : [
+
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : false,
+        "x" : 212.4,
+        "y" : 112.8
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 24,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 212.4,
+        "y" : 112.8
+      },
+      {
+        "indices" : [
+          24,
+          25,
+          32
+        ],
+        "key" : 24,
+        "probabilities" : [
+          0.9440218,
+          0.034176286,
+          0.021801904
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 212.4,
+        "y" : 112.8
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 24,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 212.4,
+        "y" : 112.8
+      },
+      {
+        "indices" : [
+          12,
+          13,
+          2
+        ],
+        "key" : 12,
+        "probabilities" : [
+          0.8263471,
+          0.15411739,
+          0.019535515
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "wantsSoftKeys" : true,
+        "x" : 111.2,
+        "y" : 66.33
+      },
+      {
+        "indices" : [
+          12,
+          13,
+          2
+        ],
+        "key" : 12,
+        "probabilities" : [
+          0.82624036,
+          0.12878618,
+          0.044973467
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 111.2,
+        "y" : 66.33
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 12,
+        "probabilities" : [
+
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : false,
+        "x" : 111.2,
+        "y" : 66.33
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 12,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 111.2,
+        "y" : 66.33
+      },
+      {
+        "indices" : [
+          12,
+          13,
+          2
+        ],
+        "key" : 12,
+        "probabilities" : [
+          0.7105181,
+          0.2667742,
+          0.022707649
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 111.2,
+        "y" : 66.33
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 12,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 111.2,
+        "y" : 66.33
+      },
+      {
+        "indices" : [
+          19,
+          28,
+          9
+        ],
+        "key" : 19,
+        "probabilities" : [
+          0.9816263,
+          0.017666839,
+          0.0007069017
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "wantsSoftKeys" : true,
+        "x" : 387.19,
+        "y" : 85.75
+      },
+      {
+        "indices" : [
+          19,
+          28,
+          9
+        ],
+        "key" : 19,
+        "probabilities" : [
+          0.9879071,
+          0.010474724,
+          0.0016181694
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 387.19,
+        "y" : 85.75
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 19,
+        "probabilities" : [
+
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : false,
+        "x" : 387.19,
+        "y" : 85.75
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 19,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 387.19,
+        "y" : 85.75
+      },
+      {
+        "indices" : [
+          19,
+          28,
+          18
+        ],
+        "key" : 19,
+        "probabilities" : [
+          0.8365912,
+          0.16123931,
+          0.002169471
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 387.19,
+        "y" : 85.75
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 19,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 387.19,
+        "y" : 85.75
+      },
+      {
+        "indices" : [
+          0,
+          10,
+          1
+        ],
+        "key" : 0,
+        "probabilities" : [
+          0.4682858,
+          0.4682858,
+          0.0634284
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "wantsSoftKeys" : true,
+        "x" : 30,
+        "y" : 45.5
+      },
+      {
+        "indices" : [
+          0,
+          10,
+          1
+        ],
+        "key" : 0,
+        "probabilities" : [
+          0.6472341,
+          0.28108883,
+          0.071677074
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 30,
+        "y" : 45.5
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 0,
+        "probabilities" : [
+
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : false,
+        "x" : 30,
+        "y" : 45.5
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 0,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 30,
+        "y" : 45.5
+      },
+      {
+        "indices" : [
+          0,
+          10,
+          1
+        ],
+        "key" : 0,
+        "probabilities" : [
+          0.49692008,
+          0.36758006,
+          0.13549986
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 30,
+        "y" : 45.5
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 0,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 30,
+        "y" : 45.5
+      },
+      {
+        "indices" : [
+          0,
+          10
+        ],
+        "key" : 0,
+        "probabilities" : [
+          0.98680556,
+          0.013194435
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "wantsSoftKeys" : true,
+        "x" : -10000,
+        "y" : 21.5
+      },
+      {
+        "indices" : [
+          0,
+          10
+        ],
+        "key" : 0,
+        "probabilities" : [
+          0.99422663,
+          0.005773336
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : -10000,
+        "y" : 21.5
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 0,
+        "probabilities" : [
+
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : false,
+        "x" : -10000,
+        "y" : 21.5
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 0,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : -10000,
+        "y" : 21.5
+      },
+      {
+        "indices" : [
+          0,
+          10
+        ],
+        "key" : 0,
+        "probabilities" : [
+          0.99020624,
+          0.009793778
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : -10000,
+        "y" : 21.5
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 0,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : -10000,
+        "y" : 21.5
+      },
+      {
+        "indices" : [
+          15,
+          14,
+          5
+        ],
+        "key" : 15,
+        "probabilities" : [
+          0.94945747,
+          0.033917993,
+          0.016624546
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "wantsSoftKeys" : true,
+        "x" : 210,
+        "y" : 68
+      },
+      {
+        "indices" : [
+          15,
+          14,
+          5
+        ],
+        "key" : 15,
+        "probabilities" : [
+          0.90581954,
+          0.05810506,
+          0.036075383
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 210,
+        "y" : 68
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 15,
+        "probabilities" : [
+
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : false,
+        "x" : 210,
+        "y" : 68
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 15,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 210,
+        "y" : 68
+      },
+      {
+        "indices" : [
+          15,
+          14,
+          24
+        ],
+        "key" : 15,
+        "probabilities" : [
+          0.7508835,
+          0.19027857,
+          0.058837906
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 210,
+        "y" : 68
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 15,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 210,
+        "y" : 68
+      },
+      {
+        "indices" : [
+          15,
+          14,
+          5
+        ],
+        "key" : 15,
+        "probabilities" : [
+          0.9397214,
+          0.043824542,
+          0.01645407
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "wantsSoftKeys" : true,
+        "x" : 209,
+        "y" : 68
+      },
+      {
+        "indices" : [
+          15,
+          14,
+          5
+        ],
+        "key" : 15,
+        "probabilities" : [
+          0.89002275,
+          0.074531004,
+          0.035446256
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 209,
+        "y" : 68
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 15,
+        "probabilities" : [
+
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : false,
+        "x" : 209,
+        "y" : 68
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 15,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 209,
+        "y" : 68
+      },
+      {
+        "indices" : [
+          15,
+          5,
+          14
+        ],
+        "key" : 15,
+        "probabilities" : [
+          0.95525956,
+          0.022611547,
+          0.022128917
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 209,
+        "y" : 68
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 15,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 209,
+        "y" : 68
+      },
+      {
+        "indices" : [
+          14,
+          13,
+          4
+        ],
+        "key" : 14,
+        "probabilities" : [
+          0.94945747,
+          0.033917993,
+          0.016624546
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "wantsSoftKeys" : true,
+        "x" : 170,
+        "y" : 68
+      },
+      {
+        "indices" : [
+          14,
+          13,
+          4
+        ],
+        "key" : 14,
+        "probabilities" : [
+          0.92331064,
+          0.039466515,
+          0.03722286
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 170,
+        "y" : 68
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 14,
+        "probabilities" : [
+
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : false,
+        "x" : 170,
+        "y" : 68
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 14,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 170,
+        "y" : 68
+      },
+      {
+        "indices" : [
+          14,
+          4,
+          13
+        ],
+        "key" : 14,
+        "probabilities" : [
+          0.9602315,
+          0.022729237,
+          0.017039275
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 170,
+        "y" : 68
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 14,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 170,
+        "y" : 68
+      },
+      {
+        "indices" : [
+          15,
+          14,
+          5
+        ],
+        "key" : 15,
+        "probabilities" : [
+          0.94945747,
+          0.033917993,
+          0.016624546
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "wantsSoftKeys" : true,
+        "x" : 209.99999999999997,
+        "y" : 68
+      },
+      {
+        "indices" : [
+          15,
+          14,
+          5
+        ],
+        "key" : 15,
+        "probabilities" : [
+          0.90581954,
+          0.05810506,
+          0.036075383
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 209.99999999999997,
+        "y" : 68
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 15,
+        "probabilities" : [
+
+        ],
+        "secure" : false,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : false,
+        "x" : 209.99999999999997,
+        "y" : 68
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 15,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : true,
+        "wantsSoftKeys" : true,
+        "x" : 209.99999999999997,
+        "y" : 68
+      },
+      {
+        "indices" : [
+          15,
+          5,
+          14
+        ],
+        "key" : 15,
+        "probabilities" : [
+          0.9602315,
+          0.022729237,
+          0.017039275
+        ],
+        "secure" : false,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 209.99999999999997,
+        "y" : 68
+      },
+      {
+        "indices" : [
+
+        ],
+        "key" : 15,
+        "probabilities" : [
+
+        ],
+        "secure" : true,
+        "usesCalibration" : false,
+        "usesTwoZone" : true,
+        "wantsSoftKeys" : true,
+        "x" : 209.99999999999997,
+        "y" : 68
+      }
+    ],
+    "twoZone" : {
+      "leftCount" : 3,
+      "leftDx" : -0.25,
+      "leftDy" : 0.13,
+      "rightCount" : 15,
+      "rightDx" : 0.21,
+      "rightDy" : -0.18
+    },
+    "width" : 420
+  }
+]

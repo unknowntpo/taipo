@@ -76,7 +76,14 @@ final class FakeHost: VoiceHost {
     var inserted: [String] { log.filter { $0.hasPrefix("insert:") }.map { String($0.dropFirst(7)) } }
     var showsError: Bool { if case .error = bar { true } else { false } }
 
-    func commitComposition() { log.append("commit") }
+    /// Runs inside `commitComposition`, for what the app can change during that call.
+    var onCommit: (() -> Void)?
+    /// Runs inside `showVoiceBar(.hidden)`, for the same reason.
+    var onHidden: (() -> Void)?
+    func commitComposition() {
+        log.append("commit")
+        onCommit?()
+    }
     func showVoiceBar(_ bar: VoiceBar) {
         let name: String
         switch bar {
@@ -92,6 +99,7 @@ final class FakeHost: VoiceHost {
         }
         self.bar = bar
         log.append("bar:\(name)")
+        if bar == .hidden { onHidden?() }
     }
     func insertVoiceText(_ text: String) { log.append("insert:\(text)") }
 }

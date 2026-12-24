@@ -94,6 +94,23 @@ private let twoWays: [[Int]: [(Int, Double)]] = [
         #expect(script.starts == 1)
     }
 
+    @Test("SC9: forced-prefix margins cover only the suffix and reuse the existing decoder steps")
+    func forcedSuffixMargins() throws {
+        for beam in [1, 2] {
+            let ordinary = BranchScript(twoWays)
+            let scored = BranchScript(twoWays)
+            let result = try #require(try converter(ordinary).decodeWithForcedPrefix(
+                keys: "su3", forcedPrefixText: "你a", beamSize: beam))
+            let withScores = try #require(try converter(scored).decodeWithForcedPrefix(
+                keys: "su3", forcedPrefixText: "你a", beamSize: beam, collectsCharacterMargins: true))
+            #expect(result.texts == withScores.texts)
+            #expect(scored.starts == ordinary.starts)
+            #expect(scored.fed.count == ordinary.fed.count)
+            #expect(withScores.scoredSuffixes.map(\.text) == result.suffixes)
+            #expect(withScores.scoredSuffixes.allSatisfy { $0.characterMargins == [0.4] })
+        }
+    }
+
     @Test("SP6: PF3 an out-of-vocabulary or empty prefix returns nil for Beam=1 and Beam=2 without running the encoder")
     func unencodablePrefixFallsBack() throws {
         for beam in [1, 2] {

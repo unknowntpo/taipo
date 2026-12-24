@@ -137,6 +137,10 @@ final class Harness {
     func grantMicrophone() { let w = microphoneWaiters; microphoneWaiters = []; w.forEach { $0(microphoneGranted) } }
     /// Answers only the oldest open prompt (Spec 056 CC10: a revoked reply arriving before the new one).
     func answerOldestMicrophonePrompt() { guard !microphoneWaiters.isEmpty else { return }; microphoneWaiters.removeFirst()(microphoneGranted) }
+    /// The field takes no voice text: a password field (IV69).
+    var fieldIsSecure = false
+    /// The field becomes a password field after `mayInsert`: the outlet refuses the text (IV71).
+    var fieldRefuses = false
     /// Keyboard events in order: "commit", "insert".
     var keyboardEvents: [String] = []
     var logs: [String] = []
@@ -154,9 +158,15 @@ final class Harness {
         responders: { [unowned self] in responders },
         open: { [unowned self] route, url in keyboardOpens.append((route, url)) },
         notifier: keyboardNotifier,
-        insert: { [unowned self] text in inserted.append(text); keyboardEvents.append("insert") },
+        insert: { [unowned self] text in
+            guard !fieldRefuses else { return false }
+            inserted.append(text)
+            keyboardEvents.append("insert")
+            return true
+        },
         commitComposition: { [unowned self] in keyboardEvents.append("commit \(container.files[VoiceStore.File.command] == nil)") },
-        log: { [unowned self] in logs.append($0) }
+        log: { [unowned self] in logs.append($0) },
+        mayInsert: { [unowned self] in !fieldIsSecure }
         ), memory: memory)
     }
     lazy var app = VoiceSessionController(environment: VoiceAppEnvironment(
@@ -659,9 +669,6 @@ func iv21MacNotificationStillPosted() async throws {
     }
     try await expectPost(Key2TextSettings.changed) { Key2TextSettings.setEnabled(false, in: throwawayDefaults()) }
     try await expectPost(TaipoIME.VoiceSettings.changed) { TaipoIME.VoiceSettings.setEnabled(false, in: throwawayDefaults()) }
-    try await expectPost(InspectorFeed.name) {
-        InspectorFeed.postDistributed(InspectorEvent(kind: .decode, keys: "iv21", rows: [], chosen: nil, millis: 0, note: nil))
-    }
     #endif
 }
 
@@ -767,6 +774,55 @@ func iosSwiftFiles() -> [URL] {
         .filter { $0.pathExtension == "swift" }
 }
 
+@Test("IV72: the shared iOS recorder configures playback-and-record, opts into haptics, then activates")
+func iv72RecordingAudioSessionOrder() throws {
+    let url = repoRoot.appendingPathComponent("iOS/App/LiveVoice.swift")
+    let source = try String(contentsOf: url, encoding: .utf8)
+    let activation = try #require(source.range(of: "func activateForRecording() throws {"))
+    let driver = source[activation.upperBound...]
+    let category = try #require(driver.range(of: "try session.setCategory("))
+    let allow = try #require(driver.range(of: "try session.setAllowHapticsAndSystemSoundsDuringRecording(true)"))
+    let active = try #require(driver.range(of: "try session.setActive(true, options: [])"))
+    #expect(category.lowerBound < allow.lowerBound && allow.lowerBound < active.lowerBound)
+}
+
+@Test("IV73: the keyboard prepares on appearance and emits one pulse at touch down")
+func iv73KeyboardPreparesFeedbackAndPlaysAtTouchDown() throws {
+    let controller = try String(contentsOf: repoRoot.appendingPathComponent("iOS/Keyboard/KeyboardViewController.swift"), encoding: .utf8)
+    let start = try #require(controller.range(of: "func appeared()"))
+    #expect(controller[start.upperBound...].prefix(while: { $0 != "}" }).contains("keyHaptics.prepare()"))
+    let grid = try String(contentsOf: repoRoot.appendingPathComponent("iOS/Keyboard/MultiTouchKeyGrid.swift"), encoding: .utf8)
+    let touch = try #require(grid.range(of: "override func touchesBegan"))
+    let begin = try #require(grid[touch.upperBound...].range(of: "apply(tracker.commitPendingCharTouches())"))
+    let capture = try #require(grid.range(of: "uncommittedCharNeedsHaptic = onCharTouchDown?("))
+    #expect(begin.lowerBound < capture.lowerBound)
+    #expect(grid.contains("onCommitChar?(resolution, needsHaptic)"))
+    let feedback = try String(contentsOf: repoRoot.appendingPathComponent("iOS/Keyboard/KeyboardKeyHaptics.swift"), encoding: .utf8)
+    let touchDown = try #require(feedback.range(of: "func touchDown("))
+    let touchDownBody = feedback[touchDown.upperBound...].prefix(while: { $0 != "}" })
+    #expect(touchDownBody.contains("press(character)\n        return false"))
+}
+
+@Test("IV74: both hosts present shared controls and the app shows secondary actions only in standby")
+func iv74UsesSharedVoiceControls() throws {
+    func source(_ path: String) throws -> String {
+        try String(contentsOf: repoRoot.appendingPathComponent(path), encoding: .utf8)
+    }
+    let keyboard = try source("iOS/Keyboard/KeyboardView.swift")
+    let app = try source("iOS/App/VoiceSessionView.swift")
+    let shared = try source("iOS/Shared/VoiceRecordingControls.swift")
+    #expect(keyboard.contains("VoiceRecordingControls(") && keyboard.contains("placement: .keyboard"))
+    #expect(app.contains("VoiceRecordingControls(") && app.contains("placement: .app"))
+    #expect(app.contains("if Self.showsStandbyControls(isRecording: model.isRecording, recognizing: recognizing)"))
+    let standby = try #require(app.range(of: "if Self.showsStandbyControls"))
+    let recording = try #require(app.range(of: "VoiceRecordingControls("))
+    #expect(app[standby.upperBound..<recording.lowerBound].contains("actions"))
+    #expect(shared.contains(".opacity(recognizing ? 0 : 1)"))
+    #expect(shared.contains(".accessibilityHidden(recognizing)") && shared.contains(".disabled(recognizing)"))
+    #expect(!shared.contains("離線語音"))
+    #expect(!shared.contains("正在轉成文字"))
+}
+
 @Test("IV43: the test recorder and corpus live only in TaipoUITestApp; no private API in iOS code; documentIdentifier only in the one safe read")
 func iv43TestOnlyCodeAndNoPrivateAPI() throws {
     let yml = try String(contentsOf: repoRoot.appendingPathComponent("iOS/project.yml"), encoding: .utf8)
@@ -850,7 +906,7 @@ func iv6SurvivesControllerRebuild() throws {
     let rebuilt = KeyboardVoiceController(environment: KeyboardVoiceEnvironment(
         hasFullAccess: { true }, store: { h.store }, s2Enabled: { false }, now: { h.clock.now },
         newSessionID: { "X" }, responders: { [.application] }, open: { _, _ in }, notifier: FakeNotifier(),
-        insert: { inserted.append($0) }, commitComposition: {}), memory: memory)
+        insert: { inserted.append($0); return true }, commitComposition: {}), memory: memory)
     try h.placeResult(session: "A", age: 3)
     rebuilt.viewWillAppear()
     #expect(inserted == ["示意結果"])
@@ -859,10 +915,98 @@ func iv6SurvivesControllerRebuild() throws {
     let fresh = KeyboardVoiceController(environment: KeyboardVoiceEnvironment(
         hasFullAccess: { true }, store: { h.store }, s2Enabled: { false }, now: { h.clock.now },
         newSessionID: { "Y" }, responders: { [.application] }, open: { _, _ in }, notifier: FakeNotifier(),
-        insert: { inserted.append($0) }, commitComposition: {}))
+        insert: { inserted.append($0); return true }, commitComposition: {}))
     fresh.viewWillAppear()
     #expect(inserted.count == 1)
     #expect(fresh.banner == .insertResult)
+}
+
+@Test("IV69: a password field takes no voice result, automatic or by the button; the result waits and goes in once, in the next ordinary field")
+func iv69PasswordFieldTakesNoVoiceResult() throws {
+    let h = Harness()
+    h.keyboardStarts("A")
+    try h.placeResult(session: "A", age: 3)
+    h.fieldIsSecure = true
+    h.keyboard.viewWillAppear()     // the automatic path
+    h.keyboard.resultReadySignal()  // the same, while the keyboard shows
+    h.keyboard.insertButtonTapped() // the button
+    #expect(h.inserted.isEmpty, "nothing goes into the password field")
+    #expect(h.store.result?.session == "A", "the result is kept")
+    #expect(!h.keyboard.memory.inserted.contains("A"), "it is not recorded as inserted")
+    #expect(h.keyboard.banner == .insertResult, "the button offers it")
+    h.fieldIsSecure = false
+    h.keyboard.insertButtonTapped()
+    h.keyboard.insertButtonTapped()
+    h.keyboard.resultReadySignal()
+    #expect(h.inserted == ["示意結果"], "an ordinary field gets it once")
+    #expect(h.store.result == nil)
+    #expect(h.keyboard.memory.inserted.contains("A"))
+    #expect(h.keyboard.banner == .none)
+
+    // The same result, when the keyboard comes back in an ordinary field: the automatic path, once.
+    let other = Harness()
+    other.keyboardStarts("B")
+    try other.placeResult(session: "B", age: 3)
+    other.fieldIsSecure = true
+    other.keyboard.viewWillAppear()
+    other.keyboard.viewDidDisappear()
+    other.fieldIsSecure = false
+    other.keyboard.viewWillAppear()
+    #expect(other.inserted == ["示意結果"])
+}
+
+@Test("IV71: the field refuses the text after it was asked: the result is back, not recorded as inserted, and goes in once later")
+func iv71RefusedVoiceResultComesBack() throws {
+    for automatic in [true, false] {
+        let h = Harness()
+        if automatic { h.keyboardStarts("A") }
+        try h.placeResult(session: "A", age: 3)
+        let result = h.store.result
+        h.keyboard.viewWillAppear()
+        if automatic { #expect(h.inserted.count == 1); try h.placeResult(session: "A", age: 3); h.keyboard.memory.inserted = []; h.inserted = [] }
+        h.fieldRefuses = true
+        if automatic { h.keyboard.resultReadySignal() }
+        h.keyboard.insertButtonTapped()
+        #expect(h.inserted.isEmpty && h.store.result == result, "automatic \(automatic): the same result, with its age")
+        #expect(!h.keyboard.memory.inserted.contains("A") && h.keyboard.banner == .insertResult, "automatic \(automatic)")
+        h.fieldRefuses = false
+        h.keyboard.insertButtonTapped()
+        h.keyboard.insertButtonTapped()
+        h.keyboard.resultReadySignal()
+        #expect(h.inserted == ["示意結果"] && h.store.result == nil && h.keyboard.banner == .none, "automatic \(automatic): once")
+    }
+}
+
+@Test("IV70: a password field forgets the preview; the same text never comes back, new text does; also after the keyboard was rebuilt")
+func iv70PasswordFieldForgetsThePreview() throws {
+    for rebuilt in [false, true] {
+        let h = Harness()
+        h.s2Enabled = true
+        h.clock.now = 500
+        h.run("start")
+        var keyboard = h.keyboard
+        keyboard.viewWillAppear()
+        func publish(_ text: String) { h.clock.now += 0.1; h.app.publishPreview(text: text, level: 0.5); keyboard.previewUpdatedSignal() }
+        publish("舊的")
+        #expect(keyboard.previewText == "舊的")
+        keyboard.fieldBecameSecure()
+        #expect(keyboard.previewText == "" && keyboard.audioLevel == 0)
+        publish("舊的")
+        publish("舊的字")
+        #expect(keyboard.previewText == "", "nothing in the password field")
+        if rebuilt {
+            keyboard = h.makeKeyboard(memory: keyboard.memory)
+            keyboard.viewWillAppear()
+        } else {
+            keyboard.fieldBecameOrdinary()
+        }
+        keyboard.previewUpdatedSignal()
+        #expect(keyboard.previewText == "", "rebuilt \(rebuilt)")
+        publish("舊的字")  // the app writes the same text again for every sound level
+        #expect(keyboard.previewText == "" && keyboard.audioLevel == 0.5, "rebuilt \(rebuilt): the recording goes on")
+        publish("舊的字加新的")
+        #expect(keyboard.previewText == "舊的字加新的", "rebuilt \(rebuilt)")
+    }
 }
 
 // MARK: - Verifier findings (2026-11-26)
@@ -887,7 +1031,7 @@ func iv12AlreadyInsertedSession() throws {
     let other = KeyboardVoiceController(environment: KeyboardVoiceEnvironment(
         hasFullAccess: { true }, store: { h.store }, s2Enabled: { false }, now: { h.clock.now },
         newSessionID: { "X" }, responders: { [.application] }, open: { _, _ in }, notifier: FakeNotifier(),
-        insert: { again.append($0) }, commitComposition: {}), memory: memory)
+        insert: { again.append($0); return true }, commitComposition: {}), memory: memory)
     other.viewWillAppear()
     #expect(again.count == 1)
 }

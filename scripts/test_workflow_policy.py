@@ -74,42 +74,48 @@ jobs:
         uses: actions/deploy-pages@v4
 """
 
-SYNC = """\
-name: public-sync
+# The private workflow file is absent in a public checkout.
+SYNC = """name: public-sync
 on:
   push:
-    branches: [main]
+    tags: ['public-*']
   workflow_dispatch:
-    inputs:
-      dry_run:
-        type: boolean
-        default: true
 permissions:
   contents: read
+concurrency:
+  group: public-sync
+  cancel-in-progress: false
 jobs:
   dry-run:
-    if: github.repository == 'unknowntpo/taipo-private' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.dry_run
+    if: github.repository == 'unknowntpo/taipo-private' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - run: scripts/public-sync.sh --dry-run
+      - name: Dry run
+        run: scripts/public-sync.sh --dry-run --release --public https://github.com/unknowntpo/taipo.git --source "$GITHUB_SHA"
   sync:
     if: >-
-      github.repository == 'unknowntpo/taipo-private' && github.ref == 'refs/heads/main' &&
-      (github.event_name == 'push' && vars.PUBLIC_SYNC_ENABLED == 'true' || github.event_name == 'workflow_dispatch' && !inputs.dry_run)
+      github.repository == 'unknowntpo/taipo-private' && startsWith(github.ref, 'refs/tags/public-') &&
+      github.event_name == 'push' && github.event.created && !github.event.deleted && !github.event.forced && github.run_attempt == '1'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment: public-sync
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: refs/heads/main
+          fetch-depth: 0
           persist-credentials: false
       - name: Sync
         env:
+          PRIVATE_READ_TOKEN: ${{ github.token }}
           PUBLIC_DEPLOY_KEY: ${{ secrets.PUBLIC_DEPLOY_KEY }}
-        run: scripts/public-sync.sh --public git@github.com:unknowntpo/taipo.git
-"""
+        run: |
+""" + "".join(f"          {line}\n" for line in load().SYNC_RUN.splitlines())
 
 
 def rules(findings):
@@ -505,6 +511,36 @@ class PublicMatrixPolicyTests(unittest.TestCase):
                 self.assertIn("workflow-job", rules(self.check(text)))
         self.assertEqual(set(self.wp.CI_JOBS), set(self.wp.parse_yaml(REAL_CI)["jobs"]))
 
+    def test_G67_public_boundary_job_is_unconditional_and_never_self_hosted(self):
+        self.assertEqual(self.wp.CI_JOBS["public-boundary"], ("ubuntu-latest", None, None))
+        head = "  public-boundary:\n"
+        start = REAL_CI.index(head)
+        job = REAL_CI[start:REAL_CI.index("  core:\n", start)]
+        runner = "    runs-on: ubuntu-latest\n"
+        step = "      - name: Public test branch tests"
+        scan = "      - name: Leak check tests"
+        self.assertEqual((job.count(runner), job.count(step), job.count(scan)), (1, 1, 1))
+
+        def changed(old, new):
+            return REAL_CI.replace(job, job.replace(old, new))
+        cases = {
+            "if-false": (changed(runner, "    if: false\n" + runner), "workflow-job"),
+            "private-only": (changed(runner, f"    if: {self.wp.PRIVATE_REPO}\n" + runner), "workflow-job"),
+            "needs": (changed(runner, "    needs: [changes]\n" + runner), "workflow-job"),
+            "may-fail": (changed(runner, runner + "    continue-on-error: true\n"), "workflow-job"),
+            "step-may-fail": (changed(step, "      - continue-on-error: true\n        name: Public test branch tests"), "workflow-job"),
+            "scan-may-fail": (changed(scan, "      - continue-on-error: true\n        name: Leak check tests"), "workflow-job"),
+            "core-runner": (changed(runner, f"    runs-on: {self.wp.CORE_RUNNER}\n"), "workflow-runner"),
+            "self-hosted": (changed(runner, "    runs-on: self-hosted\n"), "workflow-runner"),
+            "self-hosted-list": (changed(runner, "    runs-on: [self-hosted, macOS, ARM64]\n"), "workflow-runner"),
+        }
+        for name, (text, rule) in cases.items():
+            with self.subTest(name=name):
+                self.assertNotEqual(text, REAL_CI)
+                self.assertIn(rule, rules(self.check(text)))
+        self.assertEqual(self.check(REAL_CI.replace(job, "")), [])  # so the next test must notice a removed job
+        self.assertNotEqual(set(self.wp.CI_JOBS), set(self.wp.parse_yaml(REAL_CI.replace(job, ""))["jobs"]))
+
     def test_G36_linux_job_runs_in_both_repos_without_setup_python(self):
         self.assertEqual(self.wp.CI_JOBS["linux"], ("ubuntu-24.04", None, None))
         head = "  linux:\n"
@@ -615,7 +651,7 @@ class PublicMatrixPolicyTests(unittest.TestCase):
 
 
 class PrivatePolicyTests(unittest.TestCase):
-    """G30 and G27: public-sync.yml reaches the deploy key only from private main, in the sync step."""
+    """G30 and G27: public-sync.yml reaches the deploy key only on a publish tag push, in the sync step."""
 
     def setUp(self):
         self.wp = load()
@@ -626,17 +662,60 @@ class PrivatePolicyTests(unittest.TestCase):
     def test_G30_sync_workflow_passes(self):
         self.assertEqual(self.check(SYNC), [])
 
-    def test_G30_sync_job_must_be_main_only(self):
-        no_ref = SYNC.replace("github.ref == 'refs/heads/main' &&\n", "\n")
+    def test_G64_publish_workflow_entry_points(self):
+        path = os.path.join(ROOT, ".github", "workflows", "public-sync.yml")
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8") as f:
+                workflow = f.read()
+        else:
+            workflow = SYNC
+        self.assertEqual(self.check(workflow), [])
+
+    def test_G64_policy_rejects_review_mutations(self):
+        workflow = SYNC
+        for number, old, new in (
+            (9, "unset PUBLIC_DEPLOY_KEY", ":"),
+            (10, 'chmod 600 "$key"', ":"),
+            (11, "trap 'rm -f \"$key\"' EXIT", ":"),
+            (12, ' --tag-ref "$GITHUB_REF"', ""),
+            (13, "StrictHostKeyChecking=yes", "StrictHostKeyChecking=no"),
+            (14, "cancel-in-progress: false", "cancel-in-progress: true"),
+            (15, ' --tag-ref "$GITHUB_REF" --source "$GITHUB_SHA"', ' --tag-ref "$GITHUB_REF" --source HEAD'),
+        ):
+            with self.subTest(number=number):
+                self.assertEqual(workflow.count(old), 1)
+                self.assertIn("workflow-job", rules(self.check(workflow.replace(old, new))))
+
+    def test_G64_policy_rejects_publish_trigger_and_dispatch_changes(self):
+        self.assertEqual(self.check(SYNC), [])
+        for old, new, rule in (
+            ("    tags: ['public-*']", "    branches: [main]\n    tags: ['public-*']", "workflow-event"),
+            ("['public-*']", "['*']", "workflow-event"),
+            ("  workflow_dispatch:\n", "  workflow_dispatch:\n    inputs:\n      write:\n        type: boolean\n", "workflow-event"),
+            ("github.event_name == 'push' && github.event.created", "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.event.created", "workflow-job"),
+            (" && !github.event.forced", "", "workflow-job"),
+            (" && github.run_attempt == '1'", "", "workflow-job"),
+            ("github.run_attempt == '1'", "github.run_attempt == 1", "workflow-job"),
+            ("          PRIVATE_READ_TOKEN:", "          OTHER_TOKEN:", "workflow-job"),
+            ("    environment: public-sync", "    concurrency: override\n    environment: public-sync", "workflow-job"),
+            ("--dry-run --release", "--release", "workflow-job"),
+            ("ref: refs/heads/main", "ref: ${{ github.ref }}", "workflow-job"),
+        ):
+            with self.subTest(new=new):
+                self.assertIn(old, SYNC)
+                self.assertIn(rule, rules(self.check(SYNC.replace(old, new, 1))))
+
+    def test_G30_sync_job_must_be_tag_only(self):
+        no_ref = SYNC.replace("startsWith(github.ref, 'refs/tags/public-') &&\n", "\n")
         self.assertIn("workflow-secret", rules(self.check(no_ref)))
-        either = SYNC.replace("github.ref == 'refs/heads/main' &&\n", "github.ref == 'refs/heads/main' ||\n")
+        either = SYNC.replace("startsWith(github.ref, 'refs/tags/public-') &&\n", "startsWith(github.ref, 'refs/tags/public-') ||\n")
         self.assertIn("workflow-secret", rules(self.check(either)))
 
     def test_G30_sync_conditions_are_exact(self):
         # Astra reproduction B: a quoted `(` and a top-level || in the sync condition.
-        sneaky = SYNC.replace("refs/heads/main' &&\n", "refs/heads/main' && '(' || true ||\n")
+        sneaky = SYNC.replace("refs/tags/public-') &&\n", "refs/tags/public-') && '(' || true ||\n")
         self.assertTrue({"workflow-job", "workflow-secret"} <= set(rules(self.check(sneaky))))
-        dry = SYNC.replace("&& inputs.dry_run\n", "&& inputs.dry_run || true\n")
+        dry = SYNC.replace("&& github.event_name == 'workflow_dispatch'\n", "&& github.event_name == 'workflow_dispatch' || true\n")
         self.assertIn("workflow-job", rules(self.check(dry)))
         self.assertIn("workflow-action", rules(self.check(SYNC.replace("persist-credentials: false", "persist-credentials: true", 1))))
 
@@ -655,12 +734,13 @@ class PrivatePolicyTests(unittest.TestCase):
         self.assertIn("workflow-secret", rules(self.check(other_key)))
         wrapped = SYNC.replace("${{ secrets.PUBLIC_DEPLOY_KEY }}", "x${{ secrets.PUBLIC_DEPLOY_KEY }}")
         self.assertIn("workflow-secret", rules(self.check(wrapped)))
-        in_run = SYNC.replace("        run: scripts/public-sync.sh --public", "        run: echo ${{ secrets.PUBLIC_DEPLOY_KEY }}; scripts/public-sync.sh --public")
+        in_run = SYNC.replace("          scripts/public-sync.sh --public",
+                              "          echo ${{ secrets.PUBLIC_DEPLOY_KEY }}; scripts/public-sync.sh --public")
         self.assertIn("workflow-secret", rules(self.check(in_run)))
 
     def test_G30_key_only_in_the_sync_step_env(self):
-        leaked = SYNC.replace("      - run: scripts/public-sync.sh --dry-run\n",
-                              "      - run: scripts/public-sync.sh --dry-run\n"
+        leaked = SYNC.replace("      - name: Dry run\n",
+                              "      - name: Dry run\n"
                               "        env:\n          K: ${{ secrets.PUBLIC_DEPLOY_KEY }}\n")
         self.assertIn("workflow-secret", rules(self.check(leaked)))
         job_env = SYNC.replace("    environment: public-sync\n",

@@ -4,9 +4,10 @@
 #   scripts/release-macos-dmg.sh --notarize   the above, with offline tickets stapled to TaipoIME.app, Taipo.app and
 #                                             the DMG (three notarizations), then check the mounted DMG
 # Environment: SIGN_IDENTITY (default: the first valid "Developer ID Application" identity),
-#   KEY2TEXT_MODEL_DIR (default: ~/Library/Application Support/Taipo/models/key2text-int4),
-#   EXPECTED_KEY2TEXT_ENCODER_SHA256 (optional: fail unless KeyEncoder weight.bin has this SHA-256),
-#   VERSION (default 0.1.3), BUILD_NUMBER (default YYYYMMDDHHMM; Sparkle compares it as sparkle:version).
+#   KEY2TEXT_MODEL_DIR and EXPECTED_KEY2TEXT_ENCODER_SHA256: a private checkout pins both in
+#   private/release/macos-model.env and stops when a variable says something else. A public checkout uses the
+#   variables (default: ~/Library/Application Support/Taipo/models/key2text-int4, no expected SHA-256),
+#   VERSION (default 0.1.4), BUILD_NUMBER (default YYYYMMDDHHMM; Sparkle compares it as sparkle:version).
 # Sparkle (Spec 050 Behavior 14): the EdDSA private key stays in the login Keychain (account
 # taipo-sparkle, from Sparkle's generate_keys). --notarize writes the signed DMG into site/appcast.xml;
 # --dry-run writes .build/release/appcast-dry-run.xml and leaves site/ untouched.
@@ -23,9 +24,13 @@ case "${1:-}" in
   *) echo "usage: $0 --dry-run|--notarize" >&2; exit 2 ;;
 esac
 
-VERSION="${VERSION:-0.1.3}"
+VERSION="${VERSION:-0.1.4}"
 BUILD_NUMBER="${BUILD_NUMBER:-$(date +%Y%m%d%H%M)}"
-KEY2TEXT_MODEL_DIR="${KEY2TEXT_MODEL_DIR:-$HOME/Library/Application Support/Taipo/models/key2text-int4}"
+# The model this release ships is pinned in the private checkout, so the build never bundles whatever
+# model the release Mac happens to use for typing.
+PINNED_MODEL="$(python3 -I scripts/release_model.py pin)"
+{ IFS= read -r KEY2TEXT_MODEL_DIR; IFS= read -r EXPECTED_KEY2TEXT_ENCODER_SHA256 || true; } <<< "$PINNED_MODEL"
+export KEY2TEXT_MODEL_DIR EXPECTED_KEY2TEXT_ENCODER_SHA256
 if [[ -z "${SIGN_IDENTITY:-}" ]]; then
   SIGN_IDENTITY="$(security find-identity -v -p codesigning \
     | awk -F'"' '/Developer ID Application/ && !/CSSMERR/ { print $2; exit }')"
@@ -68,8 +73,14 @@ SPARKLE_BIN="$SPARKLE_BIN" scripts/check-sparkle-key.sh
 # 1. The Key2Text model shipped inside the input method: all files present, the soft-key model
 #    ("soft_key_input": true in coreml_config.json), and the encoder SHA-256 printed (and pinned when
 #    EXPECTED_KEY2TEXT_ENCODER_SHA256 is set). Record the printed SHA-256 in the release pull request.
+#    release_model.py compares every file, both decoders included, with the list of the pinned model. The copy
+#    in the app is compared again after assembly, before the DMG is made, and in the mounted DMG.
 step "Key2Text model"
 scripts/check-key2text-model.sh "$KEY2TEXT_MODEL_DIR"
+python3 -I scripts/release_model.py verify "$KEY2TEXT_MODEL_DIR"
+check_bundled_model() {  # $1 = TaipoIME.app
+  python3 -I scripts/release_model.py verify "$KEY2TEXT_MODEL_DIR" --bundled "$1/Contents/Resources/models/key2text-int4"
+}
 
 # 2. Build (the same commands as scripts/install-ime.sh), arm64 Release.
 #    C/C++ dependencies (mlx-swift, mlx-c, fmt) compile __FILE__ into the binary. The prefix maps
@@ -123,6 +134,15 @@ bundle_resources "$IME"
 swift scripts/make-icon.swift "$IME/Contents/Resources/taipo.tiff"
 mkdir -p "$IME/Contents/Resources/models"
 ditto "$KEY2TEXT_MODEL_DIR" "$IME/Contents/Resources/models/key2text-int4"
+# display_name is a working title for the Developer Mode model list; it never ships.
+python3 - "$IME/Contents/Resources/models/key2text-int4/coreml_config.json" <<'PY'
+import json, sys
+config = json.load(open(sys.argv[1], encoding="utf-8"))
+if config.pop("display_name", None) is not None:
+    with open(sys.argv[1], "w", encoding="utf-8") as f:
+        json.dump(config, f, ensure_ascii=False, indent=2)
+PY
+check_bundled_model "$IME"
 set_version "$IME/Contents/Info.plist"
 
 cp "$PRODUCTS/TaipoSettingsApp" "$APP/Contents/MacOS/Taipo"
@@ -254,6 +274,7 @@ smoke() {  # $1 = TaipoIME.app; the signed, hardened helper loads the bundled v4
   "$BIN/taipo-key2text-smoke" "$1/Contents/Helpers/TaipoKey2TextHelper" "$1/Contents/Resources/models/key2text-int4"
 }
 step "Key2Text smoke test (staged bundle)"
+check_bundled_model "$NESTED"
 smoke "$NESTED"
 
 # 6. The DMG: the drag-to-install window (Taipo.app left, arrow, Applications right), built headlessly
@@ -297,6 +318,7 @@ for app in "$MNT/Taipo.app" "$MNT/Taipo.app/Contents/Resources/TaipoIME.app"; do
   xcrun stapler validate "$app"
 done
 codesign --verify --deep --strict --verbose=2 "$MNT/Taipo.app"
+check_bundled_model "$MNT/Taipo.app/Contents/Resources/TaipoIME.app"
 smoke "$MNT/Taipo.app/Contents/Resources/TaipoIME.app"
 hdiutil detach "$MNT" -quiet; rmdir "$MNT"; MNT=""
 

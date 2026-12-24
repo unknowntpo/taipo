@@ -105,7 +105,7 @@ struct LightweightEmojiPanel: View {
                 .padding(.top, 6)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(palette.gridBackground)
+            .background(Color.clear)
             .accessibilityIdentifier("emojiGrid")
 
             HStack(spacing: 2) {
@@ -130,8 +130,8 @@ struct LightweightEmojiPanel: View {
             }
             .padding(.horizontal, 4)
             .frame(height: 44)
-            .background(palette.railBackground)
-            .overlay(alignment: .top) { Rectangle().fill(palette.divider).frame(height: 1) }
+            .background(Color.clear)
+            .overlay(alignment: .top) { Rectangle().fill(palette.panelDivider).frame(height: 1) }
         }
         .frame(height: GboardKeyboardMetrics.keyAreaHeight)
     }
@@ -146,6 +146,7 @@ struct LightweightEmojiPanel: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
+        .accessibilityAddTraits(categoryID == id ? .isSelected : [])
         .accessibilityIdentifier("emojiTab-\(id)")
     }
 }

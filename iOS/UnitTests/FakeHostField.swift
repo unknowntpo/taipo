@@ -31,13 +31,18 @@ class FakeHostField: NSObject, @preconcurrency UITextDocumentProxy {
     var before: String
     var after: String
     private(set) var marked = ""
+    private(set) var lastMarkedSelection: NSRange?
     /// Every text written here, in order: marked or inserted.
     private(set) var writes: [String] = []
     private(set) var sends = 0
     /// UIKit fields do not count the marked text as text before the caret; other hosts do.
     var countsMarked: Bool
+    /// The host made it a password field; the keyboard is not told by this alone.
+    var isSecureTextEntry = false
     /// What the host tells instead of the real text before the caret.
     var tells: ((String) -> String?)?
+    /// Runs at the end of every write, before it returns: the host may change the field or call the keyboard there.
+    var didWrite: (() -> Void)?
 
     init(_ before: String = "", after: String = "", id: UUID? = UUID(), countsMarked: Bool = false) {
         self.before = before
@@ -74,22 +79,27 @@ class FakeHostField: NSObject, @preconcurrency UITextDocumentProxy {
 
     func setMarkedText(_ text: String, selectedRange: NSRange) {
         writes.append(text)
+        lastMarkedSelection = selectedRange
         marked = text
+        didWrite?()
     }
     func unmarkText() {
         sends += 1
         before += marked
         marked = ""
+        didWrite?()
     }
     func insertText(_ text: String) {
         writes.append(text)
         sends += 1
         marked = ""
         before += text
+        didWrite?()
     }
     func deleteBackward() {
         writes.append("⌫")
         if !before.isEmpty { before.removeLast() }
+        didWrite?()
     }
     func adjustTextPosition(byCharacterOffset offset: Int) { writes.append("→\(offset)") }
 }

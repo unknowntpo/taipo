@@ -22,7 +22,8 @@ struct MultiTouchTouchCaptureView: UIViewRepresentable {
     var shiftFrame: PanelRect? = nil
     var flusher: MultiTouchRolloverFlusher? = nil
     let resolveChar: (Double, Double) -> TouchResolution?
-    let onCommitChar: (TouchResolution) -> Void
+    let onCharTouchDown: (TouchResolution) -> Bool
+    let onCommitChar: (TouchResolution, Bool) -> Void
     let onBackspace: () -> Void
     var onShift: () -> Void = {}
     let onHighlightChange: (TouchResolution?) -> Void
@@ -47,6 +48,7 @@ struct MultiTouchTouchCaptureView: UIViewRepresentable {
         view.backspaceFrame = backspaceFrame
         view.shiftFrame = shiftFrame
         view.resolveChar = resolveChar
+        view.onCharTouchDown = onCharTouchDown
         view.onCommitChar = onCommitChar
         view.onBackspace = onBackspace
         view.onShift = onShift
@@ -70,7 +72,8 @@ final class MultiTouchCaptureUIView: UIView {
     var backspaceFrame = PanelRect(x: 0, y: 0, width: 0, height: 0)
     var shiftFrame: PanelRect?
     var resolveChar: ((Double, Double) -> TouchResolution?)?
-    var onCommitChar: ((TouchResolution) -> Void)?
+    var onCharTouchDown: ((TouchResolution) -> Bool)?
+    var onCommitChar: ((TouchResolution, Bool) -> Void)?
     var onBackspace: (() -> Void)?
     var onShift: (() -> Void)?
     var onHighlightChange: ((TouchResolution?) -> Void)?
@@ -81,6 +84,8 @@ final class MultiTouchCaptureUIView: UIView {
     private var backspaceSwipe: (id: RolloverTouchID, startX: CGFloat, words: Int)?
 
     private var tracker = MultiTouchRolloverTracker()
+    // A new character commits the previous contact first, so only one uncommitted character owns this flag.
+    private var uncommittedCharNeedsHaptic = true
     private var lastHighlightedChar: TouchResolution?
     private var lastBackspacePressed = false
     private var lastShiftPressed = false
@@ -163,6 +168,7 @@ final class MultiTouchCaptureUIView: UIView {
                     apply(tracker.commitPendingCharTouches())
                 }
                 if let resolution = resolveChar?(x, y) {
+                    uncommittedCharNeedsHaptic = onCharTouchDown?(resolution) ?? true
                     apply(tracker.touchBegan(id: id, kind: .char(resolution)))
                 }
             }
@@ -263,7 +269,9 @@ final class MultiTouchCaptureUIView: UIView {
         for event in result.events {
             switch event {
             case let .commitChar(resolution):
-                onCommitChar?(resolution)
+                let needsHaptic = uncommittedCharNeedsHaptic
+                uncommittedCharNeedsHaptic = true
+                onCommitChar?(resolution, needsHaptic)
             case .backspaceDelete:
                 onBackspace?()
             case .startBackspaceRepeat:

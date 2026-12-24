@@ -1,4 +1,4 @@
 "CFBundleName" = "Taipo";
 "CFBundleDisplayName" = "Taipo";
 "com.unknowntpo.inputmethod.Taipo.zhuyin" = "Taipo (Zhuyin + English)";
-"NSMicrophoneUsageDescription" = "While you hold right Shift, Taipo records on this Mac and turns speech into text. Audio stays in memory; it is never saved or uploaded.";
+"NSMicrophoneUsageDescription" = "Hold right Shift to talk, or tap it once to start and again to stop. Taipo records on this Mac and turns speech into text. Press Esc while recording to cancel. Audio stays in memory; it is never saved or uploaded.";

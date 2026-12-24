@@ -28,7 +28,8 @@ has its path with exactly its target; the target text is scanned like file text.
 Private phrases (--phrases), private sentences and their fragments are matched over line breaks. Model, model-config, tokenizer, key and certificate files and model directories fail by name, path
 segment, header or content whatever their size (private-asset). A .png must be a structurally valid PNG under
 PNG_PATHS, with no TPK1 marker; archives and the image and font formats in REFUSED_EXT fail; any other file that is
-not text fails unless its exact path and header are in BINARY_ALLOW_PATHS (binary). The commit
+not text fails unless its exact path and header are in BINARY_ALLOW_PATHS (binary). A path in PINNED_BINARIES passes the
+binary rule only with one of the SHA-256 values listed for it, whatever its format; with one of them it passes the media rule too. The commit
 message must have the fixed shape of Spec 019 Behavior 7 (message-format). .github/workflows/ goes through
 scripts/workflow_policy.py in public mode.
 Exit 0 = clean, 1 = findings, 2 = missing or unreadable input.
@@ -88,6 +89,18 @@ PNG_PATHS = ("site/", "iOS/App/Assets.xcassets/")  # the public tree has one PNG
 BINARY_ALLOW_PATHS = {
     "Sources/TaipoCore/Resources/zh.tlex": b"TLEX",
     "Sources/TaipoCore/Resources/en.tlex": b"TLEX",
+}
+# One exact path each, with the set of SHA-256 values that the owner approved for it. The website font, approved on 2026-12-23;
+# its licence is in LICENSES.txt next to it. Other fonts, other paths and other bytes still fail. On 2026-12-24 the owner approved
+# later builds of this one file in advance, while it is Noto Sans TC and `scripts/site/fonts.py --verify` passes. Then the new value
+# replaces the one here. The two films of the website and their pictures, approved by the owner on 2026-12-24: exactly these files, and a
+# changed one needs the owner again. Keep every value that was published, because the audit reads the public branches with this list.
+PINNED_BINARIES = {
+    "site/assets/fonts/noto-sans-tc-taipo.woff2": {"7d6f805edaf316d600bf70e9c73fbae6616f1ab17e3198220f25ffae5fac83fa"},
+    "site/assets/film/slip.mp4": {"978ca23554475d908a508ee74a70bf19e8ce03ee237c0dcfeb5db9973cb87f8d"},
+    "site/assets/film/slip.png": {"40666f0b4dd939cfc1d53d04658f6bd3480c0609642038d4a7e53d26fec07b99"},
+    "site/assets/film/typing.mp4": {"e26d22c29b0c635c658625bee35524034d5d46b17cf376e6b0613a32e3405dc3"},
+    "site/assets/film/typing.png": {"01bc1a203b1ec91b7a5d11de5e852d032207f7c79c6cfc0d5d42ac5467b66233"},
 }
 TEXT_CONTROL_OK = set("\t\n\r\f\v\x1b")
 COAUTHOR = re.compile(r"Co-authored-by: [^<>\n]+ <(\d+\+)?[A-Za-z0-9-]+@users\.noreply\.github\.com>")
@@ -149,16 +162,26 @@ def normalize(text):
     return "".join(text.split()).lower()
 
 
-def alnum(text):
-    """Letters and digits only, lowercased: phrases match across spaces, punctuation, comment markers and lines."""
-    return "".join(c for c in text.lower() if c.isalnum())
+alnum = public_list.alnum
+
+
+def split_phrase_list(path):
+    try:
+        return public_list.split_phrases(read_nonempty_lines(path, "private phrase list"))
+    except ValueError as e:
+        raise MissingInput(str(e)) from None
 
 
 def load_phrases(path):
-    phrases = sorted({alnum(p) for p in read_nonempty_lines(path, "private phrase list")} - {""})
+    phrases = sorted({alnum(p) for p in split_phrase_list(path)[0]} - {""})
     if not phrases:
         raise MissingInput("private phrase list is empty")
     return phrases
+
+
+def load_allowed(path):
+    """{file: [line]}: the approved lines of the attribution files (public_list.split_phrases)."""
+    return split_phrase_list(path)[1]
 
 
 def load_list(path):
@@ -254,8 +277,9 @@ def code_views(text):
 
 
 class Gate:
-    def __init__(self, sentences, windows, identities, phrases=()):
+    def __init__(self, sentences, windows, identities, phrases=(), allowed=None):
         self.phrases = list(phrases)
+        self.allowed = allowed or {}  # file -> its approved lines; only there a phrase may stand
         self.sentences = sentences
         self.windows = windows
         self.identities = [i.lower() for i in identities]
@@ -270,16 +294,17 @@ class Gate:
         self.findings.append(finding)
         self.counts[rule] += 1
 
-    def text_rules(self, where, text):
-        for n, rule in self.matches(text):
+    def text_rules(self, where, text, approved=()):
+        for n, rule in self.matches(text, approved):
             self.hit(where, n, rule)
 
     def path_rules(self, where, rel):
         for _, rule in self.matches(rel):
             self.hit(where, 0, rule)
 
-    def matches(self, text):
-        """(line, rule) of everything private in the text; what runs over several lines counts where it starts."""
+    def matches(self, text, approved=()):
+        """(line, rule) of everything private in the text; what runs over several lines counts where it starts.
+        A phrase passes only when all of it stands in one line and that line is one of the `approved` lines."""
         lines = text.splitlines()
         for n, line in enumerate(lines, 1):
             rule = self.line_rule(line)
@@ -290,7 +315,9 @@ class Gate:
         flat, starts = flatten(lines, alnum)
         for phrase in self.phrases:
             for i in find_all(flat, phrase):
-                yield bisect.bisect_right(starts, i), "private-phrase"
+                first, last = bisect.bisect_right(starts, i), bisect.bisect_right(starts, i + len(phrase) - 1)
+                if first != last or not public_list.is_approved(lines[first - 1], approved):
+                    yield first, "private-phrase"
         flat, starts = flatten(lines, normalize)
         sentences = [(i, i + len(s)) for s in self.sentences for i in find_all(flat, s)]
         for i, _ in sentences:
@@ -362,7 +389,7 @@ class Gate:
                 self.hit(where, 0, rule)
                 return False
         for text in decodings(data):
-            self.text_rules(where, text)
+            self.text_rules(where, text, self.allowed.get(rel, ()))
         return True
 
 
@@ -440,7 +467,14 @@ def valid_png(d):
     return len(raw) == expected and inflater.eof and not inflater.unused_data and not inflater.unconsumed_tail
 
 
+def is_approved(rel, data):
+    """True for exactly the bytes that the owner approved for this one path."""
+    return hashlib.sha256(data).hexdigest() in PINNED_BINARIES.get(rel, ())
+
+
 def is_media(rel, data):
+    if is_approved(rel, data):  # the two films of the website; any other film still fails
+        return False
     parts = rel.split("/")
     if any(p.rsplit(".", 1)[-1].lower() in MEDIA_EXT for p in parts if "." in p):
         return True
@@ -535,8 +569,10 @@ def is_text(data):
 
 
 def is_unlisted_binary(rel, data):
-    """The extension is checked first: a .png must be a valid PNG at an allowed path whatever its bytes look like;
+    """A pinned path needs one of its approved SHA-256 values. Then the extension is checked: a .png must be a valid PNG at an allowed path whatever its bytes look like;
     then text passes; then only an exact listed path with its header passes."""
+    if rel in PINNED_BINARIES:
+        return hashlib.sha256(data).hexdigest() not in PINNED_BINARIES[rel]
     if segment_ext(rel) & REFUSED_EXT or data.startswith(ARCHIVE_MAGIC) or data[257:262] == b"ustar":
         return True
     if rel.lower().endswith(".png"):
@@ -689,6 +725,9 @@ def scan_entries(gate, entries, paths):
             continue
         if gate.file_rules(where, rel, e.data) and is_unlisted_binary(rel, e.data):
             gate.hit(where, 0, "binary")
+            if rel in PINNED_BINARIES:
+                print("leak gate: a file in PINNED_BINARIES does not have an approved SHA-256; if the change is meant, ask the "
+                      "owner, then add the new value there and keep the published ones", file=sys.stderr)
     prefix = workflow_policy.WORKFLOW_DIR + "/"
     for e in entries:
         if not e.rel.startswith(prefix):
@@ -795,8 +834,9 @@ def main():
 
 
 def new_gate(corpus, patterns, phrases):
+    """The gate with the comparison lists in these files."""
     sentences, windows = load_corpus(corpus)
-    return Gate(sentences, windows, read_nonempty_lines(patterns, "leak patterns"), phrases)
+    return Gate(sentences, windows, read_nonempty_lines(patterns, "leak patterns"), load_phrases(phrases), load_allowed(phrases))
 
 
 def run(args):
@@ -812,7 +852,7 @@ def run(args):
         if not value:
             raise MissingInput(f"{what} not given")
     paths = load_list(args.exclude)
-    gate = new_gate(args.corpus, args.patterns, phrases)
+    gate = new_gate(args.corpus, args.patterns, args.phrases)
     verified = []
     if args.tree:
         if not os.path.isdir(args.tree):

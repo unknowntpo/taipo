@@ -1,0 +1,488 @@
+{
+ "about": "Spec 069: the picker. Same format as scenarios.json of Spec 073, which joins these four when both are on one branch. The trial 「分段上字」 is on.",
+ "scenarios": [
+  {
+   "id": "picker-middle-character",
+   "title": "在選字頁改中間的字",
+   "wants": "好喔這個分段上字的 feature",
+   "how": "打完整句，按 ⌄，點上方的「次」，選「字」，收合，按 Enter",
+   "shows": "只有那個字變了，選字頁留著，前後的字都不動",
+   "final": "好喔這個分段上字的 feature",
+   "source": [
+    "Spec 069 SH2、SH5"
+   ],
+   "simulator": {
+    "steps": [
+     {
+      "do": [
+       "type",
+       "cl3i 5k4ek4zp 2j04g;4y42k7feature"
+      ],
+      "see": {
+       "marked": "好喔這個分段上次的 feature",
+       "rail": [
+        "好喔"
+       ]
+      }
+     },
+     {
+      "do": [
+       "button",
+       "expandPicker"
+      ],
+      "see": {
+       "marked": "好喔這個分段上次的 feature",
+       "grid": [
+        "好喔",
+        "好"
+       ],
+       "buttons": [
+        "collapsePicker",
+        "gridDelete"
+       ]
+      }
+     },
+     {
+      "do": [
+       "tap",
+       "grains",
+       "次"
+      ],
+      "see": {
+       "marked": "好喔這個分段上次的 feature"
+      }
+     },
+     {
+      "do": [
+       "button",
+       "gridOnlyCharacters"
+      ],
+      "see": {
+       "marked": "好喔這個分段上次的 feature",
+       "grid": [
+        "次",
+        "字"
+       ]
+      }
+     },
+     {
+      "do": [
+       "tap",
+       "grid",
+       "字"
+      ],
+      "see": {
+       "marked": "好喔這個分段上字的 feature",
+       "buttons": [
+        "gridCollapse",
+        "draftUndo"
+       ]
+      }
+     },
+     {
+      "do": [
+       "button",
+       "gridCollapse"
+      ],
+      "see": {
+       "marked": "好喔這個分段上字的 feature"
+      }
+     },
+     {
+      "do": [
+       "type",
+       "⏎"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "picker-step-back",
+   "title": "在選字頁選錯，退一步",
+   "wants": "好喔這個分段上次的 feature",
+   "how": "按 ⌄，選「好喔」、「這個分段」，按選字頁的刪除兩次，收合，按 Enter",
+   "shows": "每按一次退回一步，文章一個字都沒少",
+   "final": "好喔這個分段上次的 feature",
+   "source": [
+    "Spec 069 SH16"
+   ],
+   "simulator": {
+    "steps": [
+     {
+      "do": [
+       "type",
+       "cl3i 5k4ek4zp 2j04g;4y42k7feature"
+      ],
+      "see": {
+       "marked": "好喔這個分段上次的 feature",
+       "rail": [
+        "好喔"
+       ]
+      }
+     },
+     {
+      "do": [
+       "button",
+       "expandPicker"
+      ],
+      "see": {
+       "marked": "好喔這個分段上次的 feature",
+       "grid": [
+        "好喔",
+        "好"
+       ],
+       "buttons": [
+        "collapsePicker",
+        "gridDelete"
+       ]
+      }
+     },
+     {
+      "do": [
+       "tap",
+       "grid",
+       "好喔"
+      ],
+      "see": {
+       "marked": "好喔這個分段上次的 feature",
+       "grid": [
+        "這個分段",
+        "這"
+       ]
+      }
+     },
+     {
+      "do": [
+       "tap",
+       "grid",
+       "這個分段"
+      ],
+      "see": {
+       "marked": "好喔這個分段上次的 feature",
+       "grid": [
+        "上"
+       ]
+      }
+     },
+     {
+      "do": [
+       "button",
+       "gridDelete"
+      ],
+      "see": {
+       "marked": "好喔這個分段上次的 feature",
+       "grid": [
+        "這個分段",
+        "這"
+       ]
+      }
+     },
+     {
+      "do": [
+       "button",
+       "gridDelete"
+      ],
+      "see": {
+       "marked": "好喔這個分段上次的 feature",
+       "grid": [
+        "好喔",
+        "好"
+       ]
+      }
+     },
+     {
+      "do": [
+       "button",
+       "gridCollapse"
+      ],
+      "see": {
+       "marked": "好喔這個分段上次的 feature",
+       "rail": [
+        "好喔"
+       ]
+      }
+     },
+     {
+      "do": [
+       "type",
+       "⏎"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "picker-jump",
+   "title": "跳著選，再退一步",
+   "wants": "好喔這個分段上次的 feature",
+   "how": "按 ⌄，選「好喔」，跳到「次」改成「字」，按刪除退回，收合，按 Enter",
+   "shows": "刪除只退回「字」，前面選的「好喔」還在，候選從「這個分段」開始",
+   "final": "好喔這個分段上次的 feature",
+   "source": [
+    "Spec 069 SH5、SH16、SH18"
+   ],
+   "simulator": {
+    "steps": [
+     {
+      "do": [
+       "type",
+       "cl3i 5k4ek4zp 2j04g;4y42k7feature"
+      ],
+      "see": {
+       "marked": "好喔這個分段上次的 feature",
+       "rail": [
+        "好喔"
+       ]
+      }
+     },
+     {
+      "do": [
+       "button",
+       "expandPicker"
+      ],
+      "see": {
+       "marked": "好喔這個分段上次的 feature",
+       "grid": [
+        "好喔",
+        "好"
+       ],
+       "buttons": [
+        "collapsePicker",
+        "gridDelete"
+       ]
+      }
+     },
+     {
+      "do": [
+       "tap",
+       "grid",
+       "好喔"
+      ],
+      "see": {
+       "marked": "好喔這個分段上次的 feature",
+       "grid": [
+        "這個分段"
+       ]
+      }
+     },
+     {
+      "do": [
+       "tap",
+       "grains",
+       "次"
+      ],
+      "see": {
+       "marked": "好喔這個分段上次的 feature"
+      }
+     },
+     {
+      "do": [
+       "button",
+       "gridOnlyCharacters"
+      ],
+      "see": {
+       "marked": "好喔這個分段上次的 feature",
+       "grid": [
+        "次",
+        "字"
+       ]
+      }
+     },
+     {
+      "do": [
+       "tap",
+       "grid",
+       "字"
+      ],
+      "see": {
+       "marked": "好喔這個分段上字的 feature"
+      }
+     },
+     {
+      "do": [
+       "button",
+       "gridDelete"
+      ],
+      "see": {
+       "marked": "好喔這個分段上次的 feature",
+       "grid": [
+        "次"
+       ]
+      }
+     },
+     {
+      "do": [
+       "button",
+       "gridCollapse"
+      ],
+      "see": {
+       "marked": "好喔這個分段上次的 feature",
+       "rail": [
+        "這個分段"
+       ]
+      }
+     },
+     {
+      "do": [
+       "type",
+       "⏎"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "picker-closed-then-locked",
+   "title": "收合後在候選列繼續選，再回選字頁改字",
+   "wants": "好喔這個分段上字的 feature",
+   "how": "按 ⌄，選「好喔」，收合，在候選列點「這個分段」，再按 ⌄，把「次」改成「字」，收合，按 Enter",
+   "shows": "收合後的候選接著「好喔」後面；前面選過的字都不動",
+   "final": "好喔這個分段上字的 feature",
+   "source": [
+    "Spec 069 SH18"
+   ],
+   "headless": {
+    "keys": "cl3i 5k4ek4zp 2j04g;4y42k7feature",
+    "actions": [
+     "pause",
+     "prefix:2",
+     "prefix:1",
+     "repick:8:字",
+     "enter"
+    ]
+   },
+   "simulator": {
+    "steps": [
+     {
+      "do": [
+       "type",
+       "cl3i 5k4ek4zp 2j04g;4y42k7feature"
+      ],
+      "see": {
+       "marked": "好喔這個分段上次的 feature",
+       "rail": [
+        "好喔"
+       ]
+      }
+     },
+     {
+      "do": [
+       "button",
+       "expandPicker"
+      ],
+      "see": {
+       "marked": "好喔這個分段上次的 feature",
+       "grid": [
+        "好喔",
+        "好"
+       ],
+       "buttons": [
+        "collapsePicker",
+        "gridDelete"
+       ]
+      }
+     },
+     {
+      "do": [
+       "tap",
+       "grid",
+       "好喔"
+      ],
+      "see": {
+       "marked": "好喔這個分段上次的 feature",
+       "grid": [
+        "這個分段"
+       ]
+      }
+     },
+     {
+      "do": [
+       "button",
+       "gridCollapse"
+      ],
+      "see": {
+       "marked": "好喔這個分段上次的 feature",
+       "rail": [
+        "這個分段"
+       ]
+      }
+     },
+     {
+      "do": [
+       "tap",
+       "rail",
+       "這個分段"
+      ],
+      "see": {
+       "marked": "好喔這個分段上次的 feature"
+      }
+     },
+     {
+      "do": [
+       "button",
+       "expandPicker"
+      ],
+      "see": {
+       "marked": "好喔這個分段上次的 feature",
+       "grains": [
+        "次"
+       ],
+       "grid": [
+        "上"
+       ]
+      }
+     },
+     {
+      "do": [
+       "tap",
+       "grains",
+       "次"
+      ],
+      "see": {
+       "marked": "好喔這個分段上次的 feature"
+      }
+     },
+     {
+      "do": [
+       "button",
+       "gridOnlyCharacters"
+      ],
+      "see": {
+       "marked": "好喔這個分段上次的 feature",
+       "grid": [
+        "次",
+        "字"
+       ]
+      }
+     },
+     {
+      "do": [
+       "tap",
+       "grid",
+       "字"
+      ],
+      "see": {
+       "marked": "好喔這個分段上字的 feature"
+      }
+     },
+     {
+      "do": [
+       "button",
+       "gridCollapse"
+      ],
+      "see": {
+       "marked": "好喔這個分段上字的 feature"
+      }
+     },
+     {
+      "do": [
+       "type",
+       "⏎"
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}

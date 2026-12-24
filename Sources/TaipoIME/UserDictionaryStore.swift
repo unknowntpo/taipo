@@ -16,6 +16,46 @@ public enum UserDictionaryStore {
             .appendingPathComponent("Taipo/user.json")
     }
 
+    public static func snapshot(at url: URL = defaultURL) throws -> UserDictionary.Snapshot {
+        try UserDictionary.snapshot(at: url)
+    }
+
+    public static func forget(_ entry: PersonalEntry, addTombstone: Bool, at url: URL = defaultURL,
+                              memory: PersonalMemoryProvider = .swift,
+                              notify: (PersonalMemorySyncEvent) -> Void = postSync) throws -> UserDictionary.Undo {
+        let tombstoneID = addTombstone ? UUID() : nil
+        let undo = try UserDictionary.forgetForSettings(entry, addTombstone: addTombstone, tombstoneID: tombstoneID, at: url, memory: memory)
+        notify(.init(opcode: addTombstone ? .forgetWithTombstone : .forget, entryID: entry.id, tombstoneID: tombstoneID))
+        return undo
+    }
+
+    public static func restore(_ undo: UserDictionary.Undo, at url: URL = defaultURL,
+                               memory: PersonalMemoryProvider = .swift,
+                               notify: (PersonalMemorySyncEvent) -> Void = postSync) throws {
+        try UserDictionary.restore(undo, at: url, memory: memory)
+        notify(.init(opcode: .restoreEntry, entryID: undo.entry.id))
+    }
+
+    public static func removeTombstoneForSettings(id: UUID, at url: URL = defaultURL,
+                                                  memory: PersonalMemoryProvider = .swift,
+                                                  notify: (PersonalMemorySyncEvent) -> Void = postSync) throws {
+        try UserDictionary.removeTombstoneForSettings(id: id, at: url, memory: memory)
+        notify(.init(opcode: .removeTombstone, tombstoneID: id))
+    }
+
+    /// `confirmed`: the old copies the confirmation told the user about (Spec 010 Behavior 6). With `onlyOldCopies`
+    /// `user.json` does not change, so nothing is posted.
+    @discardableResult
+    public static func clearForSettings(reset: Bool, confirmed: UserDictionary.OldCopies, onlyOldCopies: Bool,
+                                        at url: URL = defaultURL,
+                                        remove: (URL) throws -> Void = moveToTrash,
+                                        notify: () -> Void) throws -> UserDictionary.OldCopies {
+        let copies = try UserDictionary.clearForSettings(at: url, reset: reset, confirmed: confirmed,
+                                                            onlyOldCopies: onlyOldCopies, remove: remove)
+        if !onlyOldCopies { notify() }
+        return copies
+    }
+
     public static func entryCount(at url: URL = defaultURL) -> Int {
         UserDictionaryFile.entryCount(at: url)
     }
@@ -38,11 +78,14 @@ public enum UserDictionaryStore {
     /// A failed removal/write throws before anything is posted.
     @discardableResult
     public static func clear(at url: URL = defaultURL,
+                             memory: PersonalMemoryProvider = .swift,
                              remove: (URL) throws -> Void = moveToTrash,
                              notify: () -> Void = postCleared) throws -> Bool {
         let exists = FileManager.default.fileExists(atPath: url.path)
         if exists {
-            var dict = UserDictionary(url: url)
+            var dict = memory.open(url: url)
+            // Spec 062: an unreadable file looks empty; never move it to Trash for that reason.
+            guard dict.isAvailable else { throw PersonalMemoryStoreError.unavailable }
             if dict.hasPreservedData {
                 let hadAuto = dict.autoEntryCount > 0 || dict.words.contains { $0.origin == .auto }
                 try dict.clearAutoEntries(persist: true)
@@ -66,6 +109,9 @@ public enum UserDictionaryStore {
                                 notify: () -> Void = postResetAll) throws -> Bool {
         let exists = FileManager.default.fileExists(atPath: url.path)
         if exists { try remove(url) }
+        // Spec 062: 「全部重置」 also covers the copy made before the first Rust write.
+        let backup = GuardedPersonalMemoryStore.backupURL(for: url)
+        if FileManager.default.fileExists(atPath: backup.path) { try remove(backup) }
         notify()
         return exists
     }
@@ -76,8 +122,9 @@ public enum UserDictionaryStore {
     public static func forget(entryID: UUID,
                               addTombstone: Bool,
                               at url: URL = defaultURL,
+                              memory: PersonalMemoryProvider = .swift,
                               notify: (PersonalMemorySyncEvent) -> Void = postSync) throws -> Bool {
-        var dict = UserDictionary(url: url)
+        var dict = memory.open(url: url)
         let tombstoneID = addTombstone ? UUID() : nil
         let removed = try dict.forget(entryID: entryID, addTombstone: addTombstone, tombstoneID: tombstoneID, persist: true)
         if removed {
@@ -91,8 +138,9 @@ public enum UserDictionaryStore {
     @discardableResult
     public static func removeTombstone(id: UUID,
                                        at url: URL = defaultURL,
+                                       memory: PersonalMemoryProvider = .swift,
                                        notify: (PersonalMemorySyncEvent) -> Void = postSync) throws -> Bool {
-        var dict = UserDictionary(url: url)
+        var dict = memory.open(url: url)
         let removed = try dict.removeTombstone(id: id, persist: true)
         if removed {
             notify(PersonalMemorySyncEvent(opcode: .removeTombstone, tombstoneID: id))
@@ -107,11 +155,36 @@ public enum UserDictionaryStore {
                                       text: String,
                                       language: Language,
                                       at url: URL = defaultURL,
+                                      memory: PersonalMemoryProvider = .swift,
                                       notify: (PersonalMemorySyncEvent) -> Void = postSync) throws -> PersonalEntry {
-        var dict = UserDictionary(url: url)
-        let entry = try dict.addManualEntry(keys: keys, contextPrefix: contextPrefix, text: text, language: language, persist: true)
+        var dict = memory.open(url: url)
+        let entry = try dict.addManualEntry(keys: keys, contextPrefix: contextPrefix, text: text, language: language, newWord: nil, persist: true)
         notify(PersonalMemorySyncEvent(opcode: .addManual, entryID: entry.id))
         return entry
+    }
+
+    /// The input method's side of a sync event: applies it to `decoder`.
+    /// `resetAll` touches no file (Spec 062 UF41): the sender moved `user.json` and its backup to Trash before it
+    /// posted, and a late or repeated event must not remove what another process has written since.
+    public static func receive(_ event: PersonalMemorySyncEvent,
+                               decoder: Decoder,
+                               at url: URL = defaultURL,
+                               memory: PersonalMemoryProvider = .swift,
+                               remove: (URL) throws -> Void = moveToTrash) throws {
+        if decoder.sharedUserDictionary {
+            // Both stores only read the file again: the sender has already changed it.
+            try decoder.applySyncEvent(event)
+            return
+        }
+        switch event.opcode {
+        case .clearAuto:
+            try decoder.applySyncEvent(event, persist: true)
+            if !decoder.hasPreservedPersonalData {
+                try clear(at: url, memory: memory, remove: remove, notify: {})
+            }
+        case .resetAll, .forget, .forgetWithTombstone, .removeTombstone, .addManual, .restoreEntry:
+            try decoder.applySyncEvent(event, persist: true)
+        }
     }
 
     public static func moveToTrash(_ url: URL) throws {

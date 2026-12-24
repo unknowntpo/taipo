@@ -16,6 +16,8 @@ public struct Key2TextConfig: Equatable, Sendable, Decodable {
     /// Optional layout-agnostic Top-K soft key embedding mixture metadata (omitted in v2 folders).
     public let softKeyInput: Bool?
     public let softKeyK: Int?
+    /// Optional human-readable label for the macOS Developer model switcher (omitted in older exports).
+    public let displayName: String?
 
     public var headDim: Int { dModel / nHeads }
 
@@ -30,7 +32,8 @@ public struct Key2TextConfig: Equatable, Sendable, Decodable {
         beamBatchSize: Int? = nil,
         decoderB4File: String? = nil,
         softKeyInput: Bool? = nil,
-        softKeyK: Int? = nil
+        softKeyK: Int? = nil,
+        displayName: String? = nil
     ) {
         self.encLen = encLen
         self.cacheLen = cacheLen
@@ -43,6 +46,7 @@ public struct Key2TextConfig: Equatable, Sendable, Decodable {
         self.decoderB4File = decoderB4File
         self.softKeyInput = softKeyInput
         self.softKeyK = softKeyK
+        self.displayName = displayName
     }
 
     enum CodingKeys: String, CodingKey {
@@ -57,6 +61,24 @@ public struct Key2TextConfig: Equatable, Sendable, Decodable {
         case decoderB4File = "decoder_b4_file"
         case softKeyInput = "soft_key_input"
         case softKeyK = "soft_key_k"
+        case displayName = "display_name"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        encLen = try container.decode(Int.self, forKey: .encLen)
+        cacheLen = try container.decode(Int.self, forKey: .cacheLen)
+        decLayers = try container.decode(Int.self, forKey: .decLayers)
+        nHeads = try container.decode(Int.self, forKey: .nHeads)
+        dModel = try container.decode(Int.self, forKey: .dModel)
+        outVocabSize = try container.decode(Int.self, forKey: .outVocabSize)
+        variant = try container.decode(String.self, forKey: .variant)
+        beamBatchSize = try container.decodeIfPresent(Int.self, forKey: .beamBatchSize)
+        decoderB4File = try container.decodeIfPresent(String.self, forKey: .decoderB4File)
+        softKeyInput = try container.decodeIfPresent(Bool.self, forKey: .softKeyInput)
+        softKeyK = try container.decodeIfPresent(Int.self, forKey: .softKeyK)
+        // Optional display metadata must never fail loading of an otherwise valid model config.
+        displayName = (try? container.decodeIfPresent(String.self, forKey: .displayName)) ?? nil
     }
 
     public static func load(_ url: URL) throws -> Key2TextConfig {

@@ -1,10 +1,13 @@
 import AVFoundation
 import Foundation
+import os
 import SherpaOnnxC
 import TaipoIOSShared
 import TaipoVoiceIPC
 
 // Spec 037 Behavior 5: the real recorder and recognizer behind the TaipoVoiceIPC interfaces.
+
+private let voiceAudioLog = Logger(subsystem: "com.unknowntpo.taipo.ios", category: "voice")
 
 /// Injectable audio-session & capture driver backing `MicRecorder` so unit tests can directly
 /// verify immediate `AVAudioSession` deactivation on `MicRecorder.stop()` / `cancel()` (F1-a / M1a).
@@ -18,21 +21,39 @@ protocol MicAudioSessionDriver: AnyObject {
     func stopCapturing()
 }
 
+protocol RecordingAudioSession: AnyObject {
+    func setCategory(_ category: AVAudioSession.Category, mode: AVAudioSession.Mode,
+                     options: AVAudioSession.CategoryOptions) throws
+    func setAllowHapticsAndSystemSoundsDuringRecording(_ allowed: Bool) throws
+    func setActive(_ active: Bool, options: AVAudioSession.SetActiveOptions) throws
+}
+
+extension AVAudioSession: RecordingAudioSession {}
+
 final class LiveMicAudioSessionDriver: MicAudioSessionDriver {
     private let engine = AVAudioEngine()
+    private let session: RecordingAudioSession
+
+    init(session: RecordingAudioSession = AVAudioSession.sharedInstance()) {
+        self.session = session
+    }
 
     func activateForRecording() throws {
-        let session = AVAudioSession.sharedInstance()
         try session.setCategory(
             .playAndRecord,
             mode: .default,
             options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothHFP]
         )
-        try session.setActive(true)
+        do {
+            try session.setAllowHapticsAndSystemSoundsDuringRecording(true)
+        } catch {
+            voiceAudioLog.notice("Could not enable haptics during recording (\((error as NSError).code, privacy: .public))")
+        }
+        try session.setActive(true, options: [])
     }
 
     func deactivate() {
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        try? session.setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     func startCapturing(

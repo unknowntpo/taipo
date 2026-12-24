@@ -1,0 +1,666 @@
+[
+  {
+    "id": "I01",
+    "name": "狀態（開發版）",
+    "given": "開發者；無內附且開發者模式",
+    "expect": "InstallDeveloperSection",
+    "file": "InstallSection.swift",
+    "fragment": "LabeledContent(\"狀態\", value: \"開發版"
+  },
+  {
+    "id": "I02",
+    "name": "輸入選單：已加入／尚未加入",
+    "given": "開始使用；無內附",
+    "expect": "InstallSection",
+    "file": "InstallSection.swift",
+    "fragment": "LabeledContent(\"輸入選單\", value: model.enabled"
+  },
+  {
+    "id": "I03",
+    "name": "1. 安裝輸入法",
+    "given": "開始使用；依安裝狀態變化",
+    "expect": "installationStatus",
+    "file": "InstallSection.swift",
+    "fragment": "LabeledContent(\"1. 安裝輸入法\""
+  },
+  {
+    "id": "I04",
+    "name": "安裝 Taipo 輸入法",
+    "given": "開始使用；尚未安裝；忙碌時停用",
+    "expect": "InstallSection",
+    "file": "InstallSection.swift",
+    "fragment": "Button(\"安裝 Taipo 輸入法\") { model.install() }"
+  },
+  {
+    "id": "I05",
+    "name": "改裝這個 App 內附的版本",
+    "given": "開發者 → 降版確認；開發者且已安裝版本較新",
+    "expect": "InstallDeveloperSection",
+    "file": "InstallSection.swift",
+    "fragment": "model.confirmDowngrade(request, developerEnabled: developer.enabled)"
+  },
+  {
+    "id": "I06",
+    "name": "更新 Taipo 輸入法",
+    "given": "開始使用；內附版本較新",
+    "expect": "InstallSection",
+    "file": "InstallSection.swift",
+    "fragment": "Button(\"更新 Taipo 輸入法\") { model.install() }"
+  },
+  {
+    "id": "I07",
+    "name": "2. 加入輸入選單",
+    "given": "開始使用；已安裝且有內附",
+    "expect": "installationStatus",
+    "file": "InstallSection.swift",
+    "fragment": "LabeledContent(\"2. 加入輸入選單\", value: model.enabled"
+  },
+  {
+    "id": "I08",
+    "name": "打開系統設定 → 鍵盤輸入方式",
+    "given": "開始使用；未加入",
+    "expect": "InstallSection",
+    "file": "InstallSection.swift",
+    "fragment": "model.openInputSourceSettings()"
+  },
+  {
+    "id": "I09",
+    "name": "在「輸入方式」按「+」，選「繁體中文」→「Taipo」。",
+    "given": "開始使用；未加入",
+    "expect": "InstallSection",
+    "file": "InstallSection.swift",
+    "fragment": "在「輸入方式」按「+」，選「繁體中文」→「Taipo」。"
+  },
+  {
+    "id": "I10",
+    "name": "已安裝版本與 App 內附版本",
+    "given": "開發者；開發者且版本不同",
+    "expect": "InstallDeveloperSection",
+    "file": "InstallSection.swift",
+    "fragment": "LabeledContent(\"App 內附\", value: bundled.description)"
+  },
+  {
+    "id": "I11",
+    "name": "安裝結果與錯誤訊息",
+    "given": "開始使用；有訊息時",
+    "expect": "InstallSection",
+    "file": "InstallSection.swift",
+    "fragment": "Text(model.message)"
+  },
+  {
+    "id": "I12",
+    "name": "檢查更新",
+    "given": "版本與更新；更新可用時可按",
+    "expect": "UpdateSection",
+    "file": "InstallSection.swift",
+    "fragment": "Button(\"檢查更新\") { updater.checkForUpdates() }.disabled(!updater.canCheckForUpdates)"
+  },
+  {
+    "id": "I13",
+    "name": "自動檢查更新",
+    "given": "版本與更新；更新功能不可用時停用",
+    "expect": "UpdateSection",
+    "file": "InstallSection.swift",
+    "fragment": "Toggle(\"自動檢查更新\", isOn: $updater.automaticallyChecksForUpdates)"
+  },
+  {
+    "id": "I14",
+    "name": "這個版本不支援自動更新，請到 taipo.dev 下載新版。",
+    "given": "版本與更新；更新功能不可用",
+    "expect": "UpdateSection",
+    "file": "InstallSection.swift",
+    "fragment": "Link(\"到 taipo.dev 下載新版\""
+  },
+  {
+    "id": "I15",
+    "name": "檢查更新…",
+    "given": "版本與更新；原 App 選單仍保留；可檢查更新時可按",
+    "expect": "TaipoSettingsApp",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "Button(\"檢查更新…\") { updater.checkForUpdates() }.disabled(!updater.canCheckForUpdates)"
+  },
+  {
+    "id": "Q01",
+    "name": "中文盤直接打英文",
+    "given": "開始使用；固定顯示",
+    "expect": "QuickStartSection",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "中文盤直接打英文"
+  },
+  {
+    "id": "Q02",
+    "name": "單按左 Shift",
+    "given": "開始使用；固定顯示",
+    "expect": "QuickStartSection",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "單按左 Shift"
+  },
+  {
+    "id": "Q03",
+    "name": "按住右 Shift",
+    "given": "開始使用；固定顯示",
+    "expect": "QuickStartSection",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "按住右 Shift"
+  },
+  {
+    "id": "Q04",
+    "name": "不打聲調・手滑照打",
+    "given": "開始使用；固定顯示",
+    "expect": "QuickStartSection",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "不打聲調・手滑照打"
+  },
+  {
+    "id": "Q05",
+    "name": "Tab / ↓ 選字與改字",
+    "given": "開始使用；固定顯示",
+    "expect": "QuickStartSection",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "Tab / ↓ 選字與改字"
+  },
+  {
+    "id": "T01",
+    "name": "中文模式標點用半形",
+    "given": "打字與標點；固定顯示",
+    "expect": "pageContent",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "Toggle(\"中文模式標點用半形\", isOn: $model.punctuationHalfWidth)"
+  },
+  {
+    "id": "T02",
+    "name": "英文或數字後的標點用半形",
+    "given": "打字與標點；第一項開啟時停用",
+    "expect": "pageContent",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "Toggle(\"英文或數字後的標點用半形\", isOn: $model.punctuationHalfWidthAfterASCII)"
+  },
+  {
+    "id": "T03",
+    "name": "中文模式下 Shift+, 打出「，」、Shift+. 打出「。」。開啟第二項時，緊接英文或數字的標點用半形（例：all,）。",
+    "given": "打字與標點；固定顯示",
+    "expect": "pageContent",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "緊接英文或數字的標點用半形"
+  },
+  {
+    "id": "T04",
+    "name": "改字模式啟用 Vim 鍵位（Normal h/l 切詞、選單 j/k 選字、h/l 換字、-/= 翻頁）",
+    "given": "打字與標點 → Vim 鍵位；固定顯示",
+    "expect": "pageContent",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "Toggle(\"改字時使用 Vim 鍵位\", isOn: $model.vimEditNavigation)"
+  },
+  {
+    "id": "T05",
+    "name": "按 Tab 或 ← 改字時可用；平時打字不受影響。",
+    "given": "打字與標點 → Vim 鍵位；固定顯示",
+    "expect": "pageContent",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "按 Tab 或 ← 改字時可用"
+  },
+  {
+    "id": "P01",
+    "name": "自動記住常用選字",
+    "given": "個人常用詞；固定顯示",
+    "expect": "personalWordsSection",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "Toggle(\"自動記住常用選字\", isOn: $model.learning)"
+  },
+  {
+    "id": "P02",
+    "name": "記住你常選的詞彙，密碼欄絕不記錄。",
+    "given": "個人常用詞；固定顯示",
+    "expect": "personalWordsSection",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "密碼欄絕不記錄"
+  },
+  {
+    "id": "P03",
+    "name": "目前紀錄",
+    "given": "個人常用詞；固定顯示",
+    "expect": "personalWordsSection",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "LabeledContent(\"目前紀錄\", value:"
+  },
+  {
+    "id": "P04",
+    "name": "重新整理",
+    "given": "個人常用詞 → 讀取失敗時的重試；固定顯示",
+    "expect": "personalWordsSection",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "Button(\"重試\") { model.refreshPersonalMemory() }"
+  },
+  {
+    "id": "P05",
+    "name": "清除自動記住的詞…",
+    "given": "個人常用詞 → 清除與重置…；無自動詞也無舊檔時停用",
+    "expect": "personalWordsSection",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "Button(\"清除自動記住的詞…\", role: .destructive) { model.askToClear(reset: false) }"
+  },
+  {
+    "id": "P06",
+    "name": "清除自動記住的詞彙確認及保留說明",
+    "given": "個人常用詞 → 清除與重置…；按清除時",
+    "expect": "SettingsView",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "Button(\"清除自動記住的詞彙\", role: .destructive) { model.clearLearning() }"
+  },
+  {
+    "id": "P07",
+    "name": "全部重置…",
+    "given": "個人常用詞 → 清除與重置…；無紀錄也無舊檔時停用",
+    "expect": "personalWordsSection",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "Button(\"全部重置…\", role: .destructive) { model.askToClear(reset: true) }"
+  },
+  {
+    "id": "P08",
+    "name": "全部重置確認及清空說明",
+    "given": "個人常用詞 → 清除與重置…；按全部重置時",
+    "expect": "SettingsView",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "Button(\"全部重置\", role: .destructive) { model.resetAllLearning() }"
+  },
+  {
+    "id": "P09",
+    "name": "操作結果與錯誤",
+    "given": "個人常用詞 → 對應操作結果；有訊息時",
+    "expect": "personalWordsSection",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "Text(model.clearMessage)"
+  },
+  {
+    "id": "P10",
+    "name": "詞條、手動／自動、按鍵、全域／前文、時間",
+    "given": "個人常用詞 → 詞條及 ⋯ 選單；有詞條時，每筆一列",
+    "expect": "personalWordsSection",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "LabeledContent(\"前文\", value: entry.contextPrefix.isEmpty ? \"全域\" : entry.contextPrefix)"
+  },
+  {
+    "id": "P11",
+    "name": "忘記",
+    "given": "個人常用詞 → 詞條及 ⋯ 選單；每筆詞條",
+    "expect": "personalWordsSection",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "model.forget(entry, addTombstone: false)"
+  },
+  {
+    "id": "P12",
+    "name": "不再學習",
+    "given": "個人常用詞 → 詞條及 ⋯ 選單；每筆詞條",
+    "expect": "personalWordsSection",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "model.forget(entry, addTombstone: true)"
+  },
+  {
+    "id": "P13",
+    "name": "不再學習清單",
+    "given": "個人常用詞 → 不再學習清單；有不再學習項目",
+    "expect": "personalWordsSection",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "ForEach(snapshot.tombstones)"
+  },
+  {
+    "id": "P14",
+    "name": "移除",
+    "given": "個人常用詞 → 不再學習清單；每筆不再學習項目",
+    "expect": "personalWordsSection",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "model.removeTombstone(tombstone)"
+  },
+  {
+    "id": "V01",
+    "name": "按住右 Shift 說話，放開後自動轉文字",
+    "given": "語音輸入；固定顯示",
+    "expect": "VoiceSection",
+    "file": "VoiceSection.swift",
+    "fragment": "set: { model.setEnabledFromDefaultView($0) }"
+  },
+  {
+    "id": "V02",
+    "name": "語音模型",
+    "given": "語音輸入；語音開啟",
+    "expect": "VoiceSection",
+    "file": "VoiceSection.swift",
+    "fragment": "LabeledContent(\"語音模型\", value: model.modelStatus)"
+  },
+  {
+    "id": "V03",
+    "name": "下載語音模型（約 1.2 GB）",
+    "given": "語音輸入；語音開啟且選 1.7B 且未就緒",
+    "expect": "qwenModelControls",
+    "file": "VoiceSection.swift",
+    "fragment": "model.downloadQwen1p7B()"
+  },
+  {
+    "id": "V04",
+    "name": "從網路下載一次本地語音模型，並自動驗證檔案完整性；下載完成後完全離線使用。",
+    "given": "語音輸入；未下載",
+    "expect": "qwenModelControls",
+    "file": "VoiceSection.swift",
+    "fragment": "從網路下載一次本地語音模型"
+  },
+  {
+    "id": "V05",
+    "name": "下載進度",
+    "given": "語音輸入；下載中",
+    "expect": "qwenModelControls",
+    "file": "VoiceSection.swift",
+    "fragment": "ProgressView(\"下載語音模型\", value: download.fraction)"
+  },
+  {
+    "id": "V06",
+    "name": "取消下載",
+    "given": "語音輸入；下載中",
+    "expect": "qwenModelControls",
+    "file": "VoiceSection.swift",
+    "fragment": "model.cancelQwenDownload()"
+  },
+  {
+    "id": "V07",
+    "name": "移除模型",
+    "given": "語音輸入；模型就緒",
+    "expect": "qwenModelControls",
+    "file": "VoiceSection.swift",
+    "fragment": "Button(\"移除模型\") { confirmingRemove = true }"
+  },
+  {
+    "id": "V08",
+    "name": "移除語音模型確認及 1.2 GB 說明",
+    "given": "語音輸入；按移除模型",
+    "expect": "qwenModelControls",
+    "file": "VoiceSection.swift",
+    "fragment": "model.removeQwen1p7B()"
+  },
+  {
+    "id": "V09",
+    "name": "下載／移除結果與錯誤",
+    "given": "語音輸入；有訊息時",
+    "expect": "qwenModelControls",
+    "file": "VoiceSection.swift",
+    "fragment": "Text(model.qwenMessage)"
+  },
+  {
+    "id": "V10",
+    "name": "輸出文字",
+    "given": "語音輸入；語音開啟",
+    "expect": "VoiceSection",
+    "file": "VoiceSection.swift",
+    "fragment": "Picker(\"輸出文字\", selection: $model.outputScript)"
+  },
+  {
+    "id": "V11",
+    "name": "語音熱詞（專有名詞、人名、同音字）",
+    "given": "語音輸入；語音開啟且選 1.7B",
+    "expect": "VoiceSection",
+    "file": "VoiceSection.swift",
+    "fragment": "TextEditor(text: $model.hotwordsRaw)"
+  },
+  {
+    "id": "V12",
+    "name": "套用熱詞",
+    "given": "語音輸入；熱詞變更後可按",
+    "expect": "VoiceSection",
+    "file": "VoiceSection.swift",
+    "fragment": "model.saveHotwords()"
+  },
+  {
+    "id": "V13",
+    "name": "每行一個詞（或用逗號分隔），讓辨識更準確；只存在這台 Mac，不寫入紀錄、不上傳。",
+    "given": "語音輸入；1.7B 熱詞可用",
+    "expect": "VoiceSection",
+    "file": "VoiceSection.swift",
+    "fragment": "每行一個詞（或用逗號分隔）"
+  },
+  {
+    "id": "V14",
+    "name": "熱詞數量與套用結果",
+    "given": "語音輸入；狀態常顯示；結果有訊息時顯示",
+    "expect": "VoiceSection",
+    "file": "VoiceSection.swift",
+    "fragment": "Text(model.hotwordsMessage)"
+  },
+  {
+    "id": "V15",
+    "name": "完全在你的 Mac 執行，錄音只留在記憶體，不存檔也不上傳。",
+    "given": "語音輸入；固定顯示",
+    "expect": "VoiceSection",
+    "file": "VoiceSection.swift",
+    "fragment": "錄音只留在記憶體，不存檔也不上傳"
+  },
+  {
+    "id": "D01",
+    "name": "打字",
+    "given": "開發者；開發者模式",
+    "expect": "developerSection",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "LabeledContent(\"打字\", value: model.activeTypingSummary)"
+  },
+  {
+    "id": "D02",
+    "name": "語音",
+    "given": "開發者；開發者模式",
+    "expect": "developerSection",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "LabeledContent(\"語音\", value: voice.activeSummary)"
+  },
+  {
+    "id": "D03",
+    "name": "打字引擎",
+    "given": "開發者；開發者模式",
+    "expect": "developerSection",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "Picker(\"打字引擎\", selection: $model.key2text)"
+  },
+  {
+    "id": "D04",
+    "name": "Key2Text 模型狀態",
+    "given": "開發者；選 Key2Text",
+    "expect": "developerSection",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "LabeledContent(\"Key2Text 模型狀態\", value: model.key2textStatus)"
+  },
+  {
+    "id": "D05",
+    "name": "Key2Text 模型路徑及運作說明",
+    "given": "開發者；選 Key2Text",
+    "expect": "developerSection",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "model.key2textDirectory.path"
+  },
+  {
+    "id": "D06",
+    "name": "規則引擎說明",
+    "given": "開發者；選規則引擎",
+    "expect": "developerSection",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "使用本機詞庫與大千注音規則解碼"
+  },
+  {
+    "id": "D07",
+    "name": "個人常用詞路徑與 14 天半衰期",
+    "given": "開發者；開發者模式",
+    "expect": "developerSection",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "自動紀錄依 14 天半衰期淡出"
+  },
+  {
+    "id": "D08",
+    "name": "語音引擎",
+    "given": "開發者；語音關閉時停用",
+    "expect": "VoiceDeveloperSection",
+    "file": "VoiceSection.swift",
+    "fragment": "Picker(\"語音引擎\", selection: $model.selectedEngine)"
+  },
+  {
+    "id": "D09",
+    "name": "模型狀態",
+    "given": "開發者；引擎分支顯示",
+    "expect": "VoiceDeveloperSection",
+    "file": "VoiceSection.swift",
+    "fragment": "LabeledContent(\"模型狀態\", value: model.activeQwenStatus)"
+  },
+  {
+    "id": "D10",
+    "name": "輸出字體",
+    "given": "開發者 → 連往語音輸入的輸出文字；Qwen 或 SenseVoice；語音關閉時停用",
+    "expect": "VoiceDeveloperSection",
+    "file": "VoiceSection.swift",
+    "fragment": "Button(\"輸出文字在語音輸入設定\", action: openOutputSettings)"
+  },
+  {
+    "id": "D11",
+    "name": "熱詞提示詞狀態",
+    "given": "開發者；Qwen 引擎",
+    "expect": "VoiceDeveloperSection",
+    "file": "VoiceSection.swift",
+    "fragment": "熱詞提示詞：已啟用"
+  },
+  {
+    "id": "D12",
+    "name": "熱詞檔路徑",
+    "given": "開發者；Qwen 引擎",
+    "expect": "VoiceDeveloperSection",
+    "file": "VoiceSection.swift",
+    "fragment": "VoiceHotwords.fileName"
+  },
+  {
+    "id": "D13",
+    "name": "Qwen 模型路徑及載入說明",
+    "given": "開發者；Qwen 引擎",
+    "expect": "VoiceDeveloperSection",
+    "file": "VoiceSection.swift",
+    "fragment": "VoiceSettings.qwen1p7BModelDirName"
+  },
+  {
+    "id": "D14",
+    "name": "SenseVoice 模型與執行環境路徑",
+    "given": "開發者；SenseVoice 引擎",
+    "expect": "VoiceDeveloperSection",
+    "file": "VoiceSection.swift",
+    "fragment": "VoiceSettings.sherpaRuntimeDirName"
+  },
+  {
+    "id": "D15",
+    "name": "下載模型／重新下載模型",
+    "given": "開發者；Breeze 且未下載中",
+    "expect": "VoiceDeveloperSection",
+    "file": "VoiceSection.swift",
+    "fragment": "model.download()"
+  },
+  {
+    "id": "D16",
+    "name": "Breeze 模型大小、路徑與錄音說明",
+    "given": "開發者；Breeze 引擎",
+    "expect": "VoiceDeveloperSection",
+    "file": "VoiceSection.swift",
+    "fragment": "模型約 1.1 GB"
+  },
+  {
+    "id": "D17",
+    "name": "Breeze 下載進度",
+    "given": "開發者；下載中",
+    "expect": "VoiceDeveloperSection",
+    "file": "VoiceSection.swift",
+    "fragment": "ProgressView(\"下載語音模型\", value: progress)"
+  },
+  {
+    "id": "D18",
+    "name": "取消下載",
+    "given": "開發者；下載中",
+    "expect": "VoiceDeveloperSection",
+    "file": "VoiceSection.swift",
+    "fragment": "model.cancel()"
+  },
+  {
+    "id": "D19",
+    "name": "Breeze 下載結果與錯誤",
+    "given": "開發者；有訊息時",
+    "expect": "VoiceDeveloperSection",
+    "file": "VoiceSection.swift",
+    "fragment": "Text(model.message)"
+  },
+  {
+    "id": "D20",
+    "name": "記錄按鍵位置、時間、候選與送出的文字",
+    "given": "開發者；開發者模式",
+    "expect": "pageContent",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "set: { developer.setTypingTrace($0) }"
+  },
+  {
+    "id": "D21",
+    "name": "打字紀錄的隱私、標記與刪除說明",
+    "given": "開發者；開發者模式",
+    "expect": "pageContent",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "Control+Option+F 標記它"
+  },
+  {
+    "id": "F01",
+    "name": "開發者／實驗功能",
+    "given": "版本與更新；固定顯示",
+    "expect": "pageContent",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "set: { developer.setDeveloperMode($0) }"
+  },
+  {
+    "id": "F02",
+    "name": "Taipo 版本",
+    "given": "版本與更新；固定顯示",
+    "expect": "UpdateSection",
+    "file": "InstallSection.swift",
+    "fragment": "LabeledContent(\"版本\", value: version)"
+  },
+  {
+    "id": "F03",
+    "name": "開發者模式",
+    "given": "版本與更新；開發者模式",
+    "expect": "pageContent",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "Text(\"開發者模式\")"
+  },
+  {
+    "id": "TRACE_STOP",
+    "name": "停止確認",
+    "given": "PR #119",
+    "expect": "TypingTraceNotice",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "title = \"已停止打字紀錄\""
+  },
+  {
+    "id": "TRACE_PENDING",
+    "name": "停止未確認",
+    "given": "PR #119",
+    "expect": "TypingTraceNotice",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "title = \"無法確認打字紀錄已停止\""
+  },
+  {
+    "id": "TRACE_MISSING",
+    "name": "紀錄資料夾不存在",
+    "given": "PR #119",
+    "expect": "TypingTraceNotice",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "找不到舊紀錄的資料夾"
+  },
+  {
+    "id": "TRACE_FINDER",
+    "name": "可開啟舊紀錄資料夾",
+    "given": "PR #119",
+    "expect": "SettingsView",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "if TypingTraceNotice.isDirectory(folder) { NSWorkspace.shared.open(folder) }"
+  },
+  {
+    "id": "TRACE_CLOSE",
+    "name": "關閉停止結果",
+    "given": "PR #119",
+    "expect": "SettingsView",
+    "file": "TaipoSettingsApp.swift",
+    "fragment": "Button(\"好\", role: .cancel) {}"
+  }
+]

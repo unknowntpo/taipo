@@ -6,8 +6,38 @@ public enum KeyboardColorTokens {
     /// Dark character keycap: about 10 % darker than the old `#545456`, so white Zhuyin and the
     /// blue English letter halate less (UI/UX 設計師's dark-mode review).
     public static let darkKeyBackground: UInt32 = 0x3C3C3F
-    public static let darkFunctionalKey: UInt32 = 0x2C2C2E
+    public static let darkFunctionalKey: UInt32 = 0x34373E
+    public static let lightFunctionalKey: UInt32 = 0xCFD8DC
     public static let lightKeyBackground: UInt32 = 0xFFFFFF
+
+    /// The main app recording page uses an opaque surface.
+    public static func voiceAppCanvas(dark: Bool, increasedContrast: Bool) -> UInt32 {
+        switch (dark, increasedContrast) {
+        case (false, false): 0xF2F2F7
+        case (false, true): 0xEEF1F5
+        case (true, false): 0x121316
+        case (true, true): 0x000000
+        }
+    }
+
+    /// Specs 057 and 072: the main action and the framed candidate use the same prominent accent.
+    public static func prominentAccent(dark: Bool, increasedContrast: Bool) -> (background: UInt32, foreground: UInt32) {
+        switch (dark, increasedContrast) {
+        case (false, false): (0x1967D2, 0xFFFFFF)
+        case (false, true): (0x1458B8, 0xFFFFFF)
+        case (true, false): (0x8AB4F8, 0x111827)
+        case (true, true): (0xAECBFA, 0x0B1220)
+        }
+    }
+
+    public static func returnLineBreakForeground(dark: Bool, increasedContrast: Bool) -> UInt32 {
+        switch (dark, increasedContrast) {
+        case (false, false): 0x111827
+        case (false, true): 0x0B1220
+        case (true, false): 0xE8EAED
+        case (true, true): 0xFFFFFF
+        }
+    }
 
     /// The system-blue English letter on Zhuyin keycaps (`IOSEnglishLegendStyle.systemBlue`).
     /// Increased Contrast switches to the deeper / brighter value.

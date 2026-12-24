@@ -6,6 +6,7 @@
   python3 -I scripts/public_rules.py audit [--rules FILE]  every rule, against every branch of the public repository
   python3 -I scripts/public_rules.py public-files, reconcile, copies   steps of scripts/public-sync.sh
   python3 -I scripts/public_rules.py approval, test-commit             steps of scripts/public-test-branch.sh
+  python3 -I scripts/public_rules.py scan-record --ref REF --tree TREE  did this public tree pass the leak check? (Behavior 21)
 
 Every command only reads: the audit fetches into a temporary repository and deletes it. Each rule prints one line,
 `PBn PASS` or `PBn FAIL`, and one line per finding. The exit code is 0 only when every rule passes. Data that cannot
@@ -19,6 +20,7 @@ PB8 compares with CHECKS below. scripts/mutate_public_rules.py breaks each check
 import argparse
 import datetime
 import functools
+import hashlib
 import json
 import os
 import re
@@ -46,7 +48,21 @@ SHA = r"[0-9a-f]{40}"
 TEST_BRANCH = "ci/ios-test"
 APPROVALS = "refs/heads/public-approvals"
 RECORDS = "test-branch/"
+MAIN_RECORDS, MAIN_USED = "public-main/", "public-main-used/"  # the one-time exception of Behavior 24
 RECORD_FIELDS = ("commit", "item", "approved_by", "approved_on", "reason")
+# Behavior 21: the records of the leak check (scripts/public_scan.py) on the same branch. scan_inputs says for which program,
+# prompt and private files a record was made; nobody has to raise a version number by hand.
+SCAN_PROGRAM = ("public_scan.py", "public_rules.py", "public_list.py", "public_leak_gate.py")
+SCAN_PROMPT, SCAN_DECOY_FILE = "private/public-scan/prompt.md", "private/public-scan/decoys.tsv"
+SCAN_MODEL = "gemini-helium-high"
+TEST_MODEL = "test"  # accepted in test mode only, which reads and pushes local directories
+SCANS = "public-scan/"
+OVERLAPS = "public-scan-overlap/"  # checks that stopped at the comparison with private/; they never count as passed
+DECISIONS = "public-scan-decisions/"
+SCAN_DECOYS = 3  # made-up private lines in each part
+CATEGORIES = ("conversation", "personal-data", "secret", "training", "plan", "private-text")
+# Public main when the leak check became a rule. This commit and everything before it has no record.
+SCAN_START = "e29f2a855454302e4119d1c6d7d6db0736da3c2e"
 CORPUS, PATTERNS, PHRASES = "private/asr-eval/sentences.tsv", "private/leak-patterns.txt", "private/leak-phrases.txt"
 # Smaller files (empty, `{}`, one short line) are the same in many places by chance, so they say nothing about where
 # they came from. The smallest private file had 55 bytes on 2026-12-19. The text rules of the gate read them anyway.
@@ -331,10 +347,11 @@ def new_gate(repo, commits, folder):
     files = []
     for path in (CORPUS, PATTERNS, PHRASES):
         files.append(os.path.join(folder, os.path.basename(path)))
+        texts = [git(repo, "cat-file", "blob", f"{commit}:{path}") for commit in commits]
         with open(files[-1], "w", encoding="utf-8", errors="surrogateescape") as f:
-            f.write("\n".join(git(repo, "cat-file", "blob", f"{commit}:{path}") for commit in commits))
+            f.write("\n".join(public_list.agreed_allows(texts) if path == PHRASES else texts))
     try:
-        return GATE.new_gate(files[0], files[1], GATE.load_phrases(files[2]))
+        return GATE.new_gate(*files)
     except (GATE.MissingInput, UnicodeDecodeError) as e:
         raise Unreadable(f"the comparison lists ({type(e).__name__})") from e
 
@@ -367,9 +384,10 @@ def unique_keys(pairs):
     return dict(pairs)
 
 
-def record_findings(repo, ref, source):
-    """What is wrong with the record of `source`, without any value of the record."""
-    path = f"{RECORDS}{source}.json"
+def record_findings(repo, ref, source, path=None, more=None):
+    """What is wrong with the record of `source`, without any value of the record. `more` = {another field: its value or None}."""
+    more = more or {}
+    path = path or f"{RECORDS}{source}.json"
     if path not in tree_entries(repo, ref):
         return [f"{source}: no approval record"]
     try:
@@ -378,12 +396,13 @@ def record_findings(repo, ref, source):
         return [f"{source}: the approval record is not valid JSON"]
     if not isinstance(record, dict):
         return [f"{source}: the approval record is not a JSON object"]
-    findings = [f"{source}: {field} of the approval record is missing or blank" for field in RECORD_FIELDS
+    findings = [f"{source}: {field} of the approval record is missing or blank" for field in (*RECORD_FIELDS, *more)
                 if not isinstance(record.get(field), str) or not record[field].strip()]
     if findings:
         return findings
     if record["commit"] != source:
         findings.append(f"{source}: the approval record is for another commit")
+    findings += [f"{source}: the approval is for another {field}" for field, value in more.items() if value and record[field] != value]
     try:
         if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", record["approved_on"]):
             raise ValueError
@@ -393,15 +412,35 @@ def record_findings(repo, ref, source):
     return findings
 
 
-def changed_records(repo, ref):
+def changed_records(repo, ref, *folders):
     """Records that a commit of the branch changed or deleted."""
-    log = git(repo, "log", "--format=", "--full-history", "-m", "--no-renames", "--diff-filter=a", "--name-only", ref, "--", RECORDS)
+    log = git(repo, "log", "--format=", "--full-history", "-m", "--no-renames", "--diff-filter=a", "--name-only", ref, "--", *(folders or [RECORDS]))
     return sorted(set(log.split()))
 
 
 def approval_findings(repo, ref, source):
     changed = f"{RECORDS}{source}.json" in changed_records(repo, ref)
     return record_findings(repo, ref, source) + ([f"{source}: the approval record was changed or deleted later"] if changed else [])
+
+
+def main_approval(repo, ref, source, run, parent=None, tree=None):
+    """(file name, findings) of the newest approval to push `source` to public main from this Mac (Behavior 24). A run adds a
+    file with the same name and its own ID under MAIN_USED before its checks; `run` is that ID, or "unused": no such file.
+    `parent` and `tree`: the head of public main and the public tree that the owner has to have approved."""
+    files = tree_entries(repo, ref)
+    names = [p[len(MAIN_RECORDS):] for p in files if re.fullmatch(f"{MAIN_RECORDS}{source}-[1-9][0-9]*\\.json", p)]
+    if any(source in p for p in changed_records(repo, ref, MAIN_RECORDS, MAIN_USED)):
+        return None, [f"{source}: an approval record for public main was changed or deleted later"]
+    if not names:
+        return None, [f"{source}: no approval record for public main"]
+    name = max(names, key=lambda n: int(n[len(source) + 1:-len(".json")]))
+    findings = record_findings(repo, ref, source, MAIN_RECORDS + name, {"public_parent": parent, "public_tree": tree})
+    mark = git(repo, "cat-file", "blob", f"{ref}:{MAIN_USED}{name}") if MAIN_USED + name in files else None
+    if run == "unused" and mark is not None:
+        findings.append(f"{source}: the approval was used already")
+    if run != "unused" and f'"run": "{run}"' not in (mark or ""):
+        findings.append(f"{source}: the newest approval is not marked as used by this run")
+    return name, findings
 
 
 def test_commit_findings(repo, commit, source, private_main, public_main, paths, folder):
@@ -437,6 +476,188 @@ def test_commit_findings(repo, commit, source, private_main, public_main, paths,
     if copies:
         findings.append(f"{len(copies)} new public file(s) have the exact content of a private file")
     return findings + gate.findings
+
+
+# MARK: the records of the leak check
+
+def scan_inputs(repo, main, source):
+    """One digest of everything besides the public tree that decides the result of a leak check: the program, the prompt, the
+    made-up lines and all files under private/ of private main and of the source. Another digest means: check again.
+    It is one value for all files together, so it does not even confirm a guess about a single file."""
+    digest = hashlib.sha256()
+    for name in SCAN_PROGRAM:
+        digest.update(hashlib.sha256(read_bytes(os.path.join(HERE, name))).digest())
+    of_main, of_source = ({p: meta.split()[2] for p, meta in tree_entries(repo, c).items() if p.startswith("private/")} for c in (main, source))
+    if not {SCAN_PROMPT, SCAN_DECOY_FILE} <= set(of_main):
+        raise Unreadable("the prompt or the made-up lines of the leak check are not on private main")
+    digest.update(f"{of_main[SCAN_PROMPT]} {of_main[SCAN_DECOY_FILE]}\0".encode())
+    private = {*of_main.values(), *of_source.values()}
+    digest.update("\n".join(sorted(private)).encode())
+    return digest.hexdigest()
+
+
+class ScanRecords:
+    """What the branch `ref` says about public trees. A record is never changed: a later change makes it invalid.
+    With `inputs` (scan_inputs), only records that were made with exactly these count. Without, a complete record of any
+    time counts: that is the question of the audit, which looks at pushes of the past."""
+
+    def __init__(self, repo, ref, inputs=None):
+        self.repo, self.ref, self.inputs = repo, ref, inputs
+        folders = (SCANS, OVERLAPS, DECISIONS)
+        self.files = [p for p in tree_entries(repo, ref) if p.startswith(folders)]
+        self.changed = set(changed_records(repo, ref, *folders))
+
+    def load(self, path):
+        """The JSON object of a record; ValueError when it is none, or not the one that was added first."""
+        if path not in self.files:
+            raise ValueError("there is no leak check record")
+        if path in self.changed:
+            raise ValueError("the leak check record was changed or deleted later")
+        try:
+            record = json.loads(git(self.repo, "cat-file", "blob", f"{self.ref}:{path}"), object_pairs_hook=unique_keys)
+        except (ValueError, RecursionError):
+            raise ValueError("the leak check record is not valid JSON") from None
+        if not isinstance(record, dict):
+            raise ValueError("the leak check record is not a JSON object")
+        return record
+
+    @functools.cached_property
+    def decisions(self):
+        """{finding id} that the owner released, and what is wrong with the other decisions."""
+        released, problems = set(), []
+        for path in [p for p in self.files if p.startswith(DECISIONS)]:
+            try:
+                record = self.load(path)
+                if decision_problem(record):
+                    raise ValueError(decision_problem(record))
+                released |= set(record["findings"])
+            except ValueError as e:
+                problems.append(f"{path}: {e}")
+        return released, problems
+
+    def paths(self, tree, folder=SCANS):
+        """The records of a public tree in a folder, with any inputs."""
+        return [p for p in self.files if p.startswith(f"{folder}{tree}-")]
+
+    def scan(self, path, tree):
+        """The record at `path`; ValueError when it does not show a complete check of exactly this tree."""
+        record = self.load(path)
+        problem = scan_problem(record, tree, path[len(f"{SCANS}{tree}-"):-len(".json")])
+        if problem:
+            raise ValueError(f"the leak check record is not valid: {problem}")
+        return record
+
+    def undecided(self, findings):
+        return [f for f in findings if f["id"] not in self.decisions[0]]
+
+    def passed_record(self, tree):
+        """The record with which the tree passed the leak check; ValueError when there is none."""
+        paths = self.paths(tree)
+        if self.inputs:
+            wanted = scan_path(tree, self.inputs)
+            if paths and wanted not in paths:
+                raise ValueError("the program, the prompt or the private files changed since the leak check: it must run again")
+            paths = [wanted]
+        problem = "there is no leak check record"
+        for path in paths:
+            try:
+                record = self.scan(path, tree)
+                left = self.undecided(record["findings"])
+                if not left:
+                    return record
+                problem = f"the leak check has {len(left)} finding(s) without a decision of the owner"
+            except ValueError as e:
+                problem = str(e)
+        raise ValueError(problem)
+
+    def problem(self, tree):
+        """None when the tree passed the leak check."""
+        try:
+            self.passed_record(tree)
+        except ValueError as e:
+            return str(e)
+        return None
+
+    def passed(self):
+        """{public tree: its private source commit} of every tree that passed."""
+        trees = {p[len(SCANS):].split("-")[0] for p in self.files if p.startswith(SCANS)}
+        return {t: self.passed_record(t)["source"] for t in sorted(trees) if self.problem(t) is None}
+
+
+def scan_path(tree, inputs):
+    return f"{SCANS}{tree}-{inputs}.json"
+
+
+def scan_record_problem(repo, ref, tree, main, source=None):
+    """None when `tree` passed the leak check with the program, prompt and private files of now. The pre-push hook knows no
+    source commit; it takes the one that a record of the tree names."""
+    records = ScanRecords(repo, ref)
+    sources = [source] if source else []
+    for path in [] if source else records.paths(tree):
+        try:
+            sources.append(records.scan(path, tree)["source"])
+        except ValueError:
+            continue
+    problem = records.problem(tree) or "there is no leak check record"
+    for commit in sources:
+        problem = ScanRecords(repo, ref, scan_inputs(repo, main, commit)).problem(tree)
+        if problem is None:
+            return None
+    return problem
+
+
+def is_count(value):
+    return type(value) is int and value >= 0
+
+
+def is_date(value):
+    try:
+        return bool(isinstance(value, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value) and datetime.date.fromisoformat(value))
+    except ValueError:
+        return False
+
+
+def finding_is_plain(f):
+    """A finding has these four fields and no other: no words of the model, no quotation and no private file name."""
+    return isinstance(f, dict) and set(f) == {"id", "path", "line", "category"} and isinstance(f["id"], str) \
+        and bool(re.fullmatch(r"[0-9a-f]{64}", f["id"])) and isinstance(f["path"], str) and is_count(f["line"]) \
+        and f["category"] in CATEGORIES + ("overlap",)
+
+
+def scan_problem(r, tree, inputs):
+    """What is missing in a scan record. All lines were read or left out for a named reason, and no made-up line was missed."""
+    lines, decoys = r.get("lines"), r.get("decoys")
+    if r.get("tree") != tree:
+        return "it is for another tree"
+    if not (isinstance(r.get("inputs"), str) and re.fullmatch(r"[0-9a-f]{64}", r["inputs"]) and r["inputs"] == inputs):
+        return "it is for another program, prompt or private files than its name says"
+    test = os.environ.get("PUBLIC_SYNC_TEST_MODE") == "1"
+    if r.get("model") != SCAN_MODEL and not (test and r.get("model") == TEST_MODEL):
+        return "it is from another model"
+    if not all(isinstance(r.get(k), str) and re.fullmatch(SHA, r[k]) for k in ("base", "source")):
+        return "base or source is not a commit"
+    if not is_date(r.get("checked_on")):
+        return "checked_on is missing"
+    if not (isinstance(lines, dict) and isinstance(decoys, dict) and is_count(r.get("parts")) and is_count(decoys.get("planted"))
+            and is_count(lines.get("total")) and is_count(lines.get("read")) and isinstance(lines.get("left_out"), dict)
+            and all(k and is_count(v) for k, v in lines["left_out"].items())):
+        return "a count is missing"
+    if lines["read"] + sum(lines["left_out"].values()) != lines["total"]:
+        return "the lines do not add up"
+    if (lines["read"] > 0 and r["parts"] == 0) or decoys["planted"] < SCAN_DECOYS * r["parts"] or decoys.get("caught") != decoys["planted"]:
+        return "a part was not read, or a made-up line was missed"
+    if not isinstance(r.get("findings"), list) or not all(map(finding_is_plain, r["findings"])):
+        return "a finding is not complete, or says more than it may"
+    return None
+
+
+def decision_problem(r):
+    if not (isinstance(r.get("findings"), list) and r["findings"]
+            and all(isinstance(i, str) and re.fullmatch(r"[0-9a-f]{64}", i) for i in r["findings"])):
+        return "findings is missing"
+    if not all(isinstance(r.get(k), str) and r[k].strip() for k in ("tree", "group", "approved_by", "reason")):
+        return "a field is missing or blank"
+    return None if is_date(r.get("approved_on")) else "approved_on is not a date like 2026-12-19"
 
 
 # MARK: the rules. Each check returns its findings; an empty list is a PASS.
@@ -526,7 +747,12 @@ def check_links(data):
 
 
 def check_binaries(data):
-    return [f"{where}: not text and not a listed binary file" for path, where, link, content in data.published
+    def why(path):
+        if path in GATE.PINNED_BINARIES:
+            return ("the SHA-256 is not an approved one; if the change is meant, ask the owner, then add the new value to "
+                    "PINNED_BINARIES in scripts/public_leak_gate.py and keep the published ones")
+        return "not text and not a listed binary file"
+    return [f"{where}: {why(path)}" for path, where, link, content in data.published
             if not link and GATE.is_unlisted_binary(path, content)]
 
 
@@ -544,6 +770,27 @@ def check_test_branch_approved(data):
     return findings + [f"{head} on {TEST_BRANCH}: {problem}" for problem in problems]
 
 
+def scanned_commits(data):
+    """The public commits that need a leak check record: public main since SCAN_START, and the head of every other branch."""
+    main = data.public_branches["main"]
+    old = [SCAN_START] if SCAN_START in git(data.store, "rev-list", main).split() else []
+    commits = {c: "main" for c in git(data.store, "rev-list", main, *(["--not", *old] if old else [])).split()}
+    known = set(git(data.store, "rev-list", main).split())
+    commits.update({c: branch for branch, c in data.public_branches.items() if c not in known})
+    return commits
+
+
+def check_scan_records(data):
+    """Every public tree passed the leak check, and no record of that check was changed."""
+    records = ScanRecords(data.store, data.approvals)
+    findings = [f"{path}: this record was changed or deleted later" for path in sorted(records.changed)]
+    findings += [p for p in records.decisions[1] if p.split(":")[0] not in records.changed]
+    for commit, branch in scanned_commits(data).items():
+        problem = records.problem(git(data.store, "rev-parse", f"{commit}^{{tree}}").strip())
+        findings += [f"{commit} on {branch}: {problem}"] if problem else []
+    return findings
+
+
 CHECKS = {
     "PB1": check_list,
     "PB2": check_classified,
@@ -556,6 +803,7 @@ CHECKS = {
     "PB9": check_links,
     "PB10": check_binaries,
     "PB11": check_test_branch_approved,
+    "PB12": check_scan_records,
 }
 TREE_RULES = ["PB1", "PB2", "PB3"]
 CHECKOUT_RULES = TREE_RULES + ["PB8", "PB9", "PB10"]
@@ -591,17 +839,21 @@ def write_copies(repo, source, tree, head, rules):
     return 0
 
 
-def reconcile(repo, source, head):
+def reconcile(repo, source, head, main=None):
     """Behavior 8: prints the source of the newest sync commit (or nothing), or fails with the public commits since
     then that were not ported into private history up to `source`."""
     history, foreign = PublicHistory(repo, source), []
+    published = PublicHistory(repo, main) if main and main != source else history
+    base = ""
     for commit in git(repo, "rev-list", head).split():
-        if history.sync_problem(commit) is None:
+        if published.sync_problem(commit) is None:
+            base = published.source(commit)
+            if base not in history.private_commits:
+                print(base)
+                return 4
             break
         foreign += [commit] if commit not in history.ported else []
-    else:
-        commit = None
-    print(" ".join(foreign) if foreign else history.source(commit) if commit else "")
+    print(" ".join(foreign) if foreign else base)
     return 3 if foreign else 0
 
 
@@ -623,7 +875,16 @@ def main(argv=None):
         p.add_argument("--source", required=True, help="the private commit to publish")
         p.add_argument("--head", required=True, help="the head of public main")
     port.add_argument("--repo", required=True)
+    port.add_argument("--main", help="identify the last published source before checking candidate ancestry")
     approval, tested = sub.add_parser("approval"), sub.add_parser("test-commit")
+    scan = sub.add_parser("scan-record")
+    scan.add_argument("--ref", required=True, help="the commit with the records")
+    scan.add_argument("--tree", required=True, help="the public tree")
+    scan.add_argument("--main", required=True, help="the commit of private main, for its prompt and private files")
+    scan.add_argument("--source", help="the source commit; without it, the one that the record names")
+    approval.add_argument("--for-main", metavar="RUN", help="the approval for public main: `unused`, or the ID of the run that used it")
+    approval.add_argument("--public-parent", help="with --for-main: the head of public main")
+    approval.add_argument("--public-tree", help="with --for-main: the public tree")
     approval.add_argument("--ref", required=True, help="the commit with the records")
     tested.add_argument("--commit", required=True, help="the public commit to check")
     tested.add_argument("--main", required=True, help="the commit of private main, for its lists")
@@ -632,7 +893,7 @@ def main(argv=None):
         p.add_argument("--source", required=True, help="the 40-digit ID of the source commit")
     for p in (check, audit, files, copies):
         p.add_argument("--rules", help=f"a list to use instead of {LIST} of the checkout, tree or private main")
-    for p in (check, audit, files, copies, approval, tested):
+    for p in (check, audit, files, copies, approval, tested, scan):
         p.add_argument("--repo", default=os.path.dirname(HERE))
     args = ap.parse_args(argv)
     if args.command in ("public-files", "reconcile", "copies"):
@@ -640,17 +901,20 @@ def main(argv=None):
             if args.command == "copies":
                 return write_copies(args.repo, args.source, args.tree, args.head, args.rules)
             return (write_public_files(args.repo, args.tree, args.rules) if args.command == "public-files"
-                    else reconcile(args.repo, args.source, args.head))
+                    else reconcile(args.repo, args.source, args.head, args.main))
         except Unreadable as e:
             print(f"public_rules.py {args.command}: {e}", file=sys.stderr)
             return 1
     if args.command == "check":
         return report(TREE_RULES if args.tree else CHECKOUT_RULES, Data(args.repo, tree=args.tree, rules=args.rules),
                       args.redact)
-    if args.command in ("approval", "test-commit"):
+    if args.command in ("approval", "test-commit", "scan-record"):
         try:
             if args.command == "approval":
-                findings = approval_findings(args.repo, args.ref, args.source)
+                findings = (main_approval(args.repo, args.ref, args.source, args.for_main, args.public_parent, args.public_tree)[1] if args.for_main
+                            else approval_findings(args.repo, args.ref, args.source))
+            elif args.command == "scan-record":
+                findings = [p for p in [scan_record_problem(args.repo, args.ref, args.tree, args.main, args.source)] if p]
             else:
                 with tempfile.TemporaryDirectory(prefix="taipo-test-commit-") as folder:
                     findings = test_commit_findings(args.repo, args.commit, args.source, args.main, args.head,

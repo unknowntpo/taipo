@@ -257,3 +257,31 @@ func englishUsageTaggedWordsExcluded() throws {
     // a marked line with a `{sense}` tag in the same slot: `A B: disk <n> {:1}`.
     #expect(lexicon.containsEnglish("disk"))
 }
+
+@Test("Draft rankings preserve candidate order, the retry budget and current personal words")
+func draftRankingEquivalence() throws {
+    let decoder = try makeDecoder()
+    let rankings = Decoder.DraftRankings()
+    for keys in ["su3cl3", "hrllo", "5k4rk7j"] {
+        for language in [nil as Language?, .zh, .en] {
+            for deep in [false, true] {
+                let expected = decoder.decode(keys, previousLanguage: language, deep: deep)
+                _ = decoder.decodeInDraft(keys, previousLanguage: language, deep: deep, rankings: rankings)
+                let repeated = decoder.decodeInDraft(keys, previousLanguage: language, deep: deep, rankings: rankings)
+                #expect(repeated.candidates == expected.candidates)
+                #expect(repeated.fuzzyEnabled == expected.fuzzyEnabled && repeated.maxEdits == expected.maxEdits)
+            }
+        }
+    }
+
+    let keys = "su3cl3"
+    let before = decoder.decodeInDraft(keys, previousLanguage: .zh, rankings: rankings).candidates
+    let word = try decoder.addManualEntry(keys: keys, contextPrefix: "今天", text: "妳豪", language: .zh)
+    let learned = decoder.decodeInDraft(keys, previousLanguage: .zh, precedingText: "今天", rankings: rankings).candidates
+    #expect(learned.first?.text == word.text)
+    let outsideContext = decoder.decodeInDraft(keys, previousLanguage: .zh, rankings: rankings).candidates
+    #expect(outsideContext == decoder.decode(keys, previousLanguage: .zh).candidates)
+    #expect(outsideContext.contains { $0.text == word.text && $0.source == .user })
+    decoder.resetAllUserDictionary()
+    #expect(decoder.decodeInDraft(keys, previousLanguage: .zh, rankings: rankings).candidates == before)
+}

@@ -1631,7 +1631,7 @@ func z14LowercaseASCIIRule() {
     #expect(host.inserted == ["開啟 terminal 的 隨身碟", "这个 api 的 timeout", "OK API"])
 }
 
-@Test("Z12: the IME's `error shown:` log line rewrites the home path to ~ like InspectorFeed (positive control: a path-free message is kept)")
+@Test("Z12: the IME's `error shown:` log line rewrites the home path to ~ (positive control: a path-free message is kept)")
 func z12ErrorShownLineIsRedacted() {
     let home = FileManager.default.homeDirectoryForCurrentUser.path
     #expect(VoicePrivacyLog.errorShownEvent("辨識失敗：找不到 \(home)/Library/x.dylib") == "error shown: 辨識失敗：找不到 ~/Library/x.dylib")

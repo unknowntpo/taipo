@@ -176,7 +176,8 @@ struct QwenModelFilesTests {
             == .missing(["config.json", "vocab.json", "merges.txt", "tokenizer_config.json", "*.safetensors"]))
         // The settings app shows exactly this text (VoiceSection.swift is an executable target).
         let ui = codeOnly(try source("Sources/TaipoSettingsApp/VoiceSection.swift"))
-        #expect(ui.components(separatedBy: "qwenReadiness = VoiceSettings.qwenModelReadiness()").count == 3, "initial value and refresh")
+        #expect(ui.contains("qwenReadiness = VoiceSettings.qwenModelReadiness(modelsRoot: modelsRoot)"))
+        #expect(ui.contains("self.savedHotwordsRaw = initial\n        refreshAvailability()"))
         #expect(ui.contains("var qwenStatus: String { VoiceSettings.qwenStatusText(qwenReadiness) }"))
         #expect(!ui.contains("qwenMissing"))
     }

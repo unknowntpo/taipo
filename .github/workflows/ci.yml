@@ -80,6 +80,8 @@ jobs:
       - name: Rust core tests
         working-directory: linux/rust
         run: cargo test --locked
+      - name: Rust core FFI tests
+        run: cargo test --manifest-path rust/taipo-core-ffi/Cargo.toml --locked
       - name: Rust core release build
         working-directory: linux/rust
         run: cargo build --release --locked
@@ -112,20 +114,38 @@ jobs:
         run: python3 scripts/check-release-consistency.py
       - name: Workflow policy (Spec 019 Behavior 14)
         run: python3 -I scripts/workflow_policy.py  # also parses every workflow with Ruby's standard YAML parser
+      # python_test_manifest.py runs the file and checks its cases against scripts/python-test-manifest.json (Spec 019 G67).
       - name: Leak gate and workflow policy unit tests (Spec 019)
         run: |
-          python3 -I scripts/test_workflow_policy.py
-          python3 -I scripts/test_public_leak_gate.py
-          python3 -I scripts/test_check_release_consistency.py
+          python3 -I scripts/python_test_manifest.py run scripts/test_workflow_policy.py
+          python3 -I scripts/python_test_manifest.py run scripts/test_public_leak_gate.py
+          python3 -I scripts/python_test_manifest.py run scripts/test_check_release_consistency.py
           python3 -I scripts/test_ios_testflight_version.py
           python3 -I scripts/test_ios_archive_backup.py
-          python3 -I scripts/test_ci_matrix.py
+          python3 -I scripts/python_test_manifest.py run scripts/test_ci_matrix.py
           python3 -I scripts/test_k2t_snapshot_bench.py
           python3 -I scripts/test_prop_diff.py
-          python3 -I scripts/test_public_docs.py
-          python3 -I scripts/test_public_rules.py
+          python3 -I scripts/python_test_manifest.py run scripts/test_public_docs.py
+          python3 -I scripts/python_test_manifest.py run scripts/test_public_rules.py
+          python3 -I scripts/python_test_manifest.py run scripts/test_update_appcast.py
+          python3 -I scripts/python_test_manifest.py run scripts/test_release_model.py
+          python3 -I scripts/test_python_test_manifest.py
       - name: Site script syntax
         run: node --check site/app.js
+  public-boundary:
+    # Spec 019 Behavior 20: the tests of scripts/public-test-branch.sh and scripts/public_scan.py, too slow for site-checks.
+    # Both repos, every run: no if and no path filter. core runs the first file on the Mac too (`python_test_manifest.py
+    # compare` reads both logs); the second one runs only here.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Public test branch tests (Spec 019 Behavior 18)
+        run: python3 -I scripts/python_test_manifest.py run scripts/test_public_test_branch.py
+      - name: Leak check tests (Spec 019 Behavior 21)
+        run: python3 -I scripts/python_test_manifest.py run scripts/test_public_scan.py
   core:
     needs: [changes]
     if: needs.changes.outputs.needs_swift == 'true'
@@ -133,7 +153,7 @@ jobs:
     # registered only in the private repo, so a wrong expression leaves a public job queued. The exact
     # expression is allow-listed in scripts/workflow_policy.py (Spec 019 Behavior 14).
     runs-on: ${{ github.repository == 'unknowntpo/taipo-private' && fromJSON('["self-hosted","macOS","ARM64"]') || 'macos-26' }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -182,6 +202,10 @@ jobs:
         run: |
           xcodebuild -downloadComponent MetalToolchain
           scripts/install-ime.sh --build
+      # Written during "Unit tests" by PublicSyncTests.swift; nothing runs again (Spec 019 G67). Also after a failed step.
+      - name: Python test results of this Mac
+        if: ${{ !cancelled() }}
+        run: cat "$RUNNER_TEMP/python-suites.log"
   # Public cross-device matrix (Spec 019 G36–G40). Public repo only: GitHub-hosted standard runners are free
   # there. Each job, its runner, needs and condition are fixed in scripts/workflow_policy.py PUBLIC_JOBS.
   macos-15-compat:

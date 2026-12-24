@@ -613,31 +613,32 @@ private func makeFastLexicon(in dir: URL) throws -> Lexicon {
         #expect(!syncedClosureBody.contains("addObserver("), "M84: extracted range must be scoped to synced observer closure only")
         #expect(syncedClosureBody.contains("PersonalMemorySyncEvent.from(userInfo:"), "M84: synced observer closure must parse PersonalMemorySyncEvent")
         #expect(syncedClosureBody.contains("applyPersonalMemoryNotification("), "M84: synced observer closure must call applyPersonalMemoryNotification")
-        #expect(main.contains("decoder.applySyncEvent("), "M84: handler must call decoder.applySyncEvent")
+        let handlerBody = try Self.extractBraceBody(in: main, after: "func applyPersonalMemoryNotification(")
+        #expect(handlerBody.contains("UserDictionaryStore.receive(event, decoder: decoder, memory: personalMemory)"), "M84: handler must pass the event to UserDictionaryStore.receive")
+        for call in ["resetAll(", "clear(", "moveToTrash", "removeItem", "trashItem"] {
+            #expect(!handlerBody.contains(call), "UF41: handler must not touch user.json by itself: \(call)")
+        }
     }
 
-    @Test("SL5: static source test confirms TaipoSettingsApp forget and removeTombstone check Bool return values (R05, R06)")
-    func settingsForgetAndRemoveTombstoneCheckReturnValues() throws {
-        let settings = try String(
-            contentsOf: personalMemoryRepoRoot.appendingPathComponent("Sources/TaipoSettingsApp/TaipoSettingsApp.swift"),
-            encoding: .utf8
-        )
-
-        // R05: SettingsModel.forget(_:addTombstone:) must capture and branch on the Bool return value.
-        let forgetBody = try Self.extractBraceBody(in: settings, after: "func forget(_ entry: PersonalEntry, addTombstone: Bool)")
-        #expect(forgetBody.contains("let removed = try UserDictionaryStore.forget("), "R05: forget must capture Bool return value")
-        #expect(forgetBody.contains("if removed {"), "R05: forget must branch directly on removed Bool")
-        #expect(!forgetBody.contains("if true ||"), "R05: forget must not short-circuit removed check")
-        #expect(forgetBody.contains("} else {"), "R05: forget must handle false return value")
-        #expect(forgetBody.contains("操作失敗：找不到"), "R05: forget must report missing-entry failure status")
-
-        // R06: SettingsModel.removeTombstone(_:) must capture and branch on the Bool return value.
-        let removeBody = try Self.extractBraceBody(in: settings, after: "func removeTombstone(_ tombstone: PersonalTombstone)")
-        #expect(removeBody.contains("let removed = try UserDictionaryStore.removeTombstone("), "R06: removeTombstone must capture Bool return value")
-        #expect(removeBody.contains("if removed {"), "R06: removeTombstone must branch directly on removed Bool")
-        #expect(!removeBody.contains("if true ||"), "R06: removeTombstone must not short-circuit removed check")
-        #expect(removeBody.contains("} else {"), "R06: removeTombstone must handle false return value")
-        #expect(removeBody.contains("操作失敗：找不到"), "R06: removeTombstone must report missing-tombstone failure status")
+    @Test("SL5: stale settings edits report conflicts and retain the current dictionary")
+    func settingsEditConflict() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("user.json")
+        var dictionary = UserDictionary(url: url)
+        let entry = try dictionary.addManualEntry(keys: "test", text: "測試", language: .zh)
+        try dictionary.resetAll(persist: true)
+        #expect(throws: UserDictionary.EditError.self) {
+            try UserDictionaryStore.forget(entry, addTombstone: false, at: url, notify: { _ in
+                Issue.record("stale entry sent a notification")
+            })
+        }
+        #expect(throws: UserDictionary.EditError.self) {
+            try UserDictionaryStore.removeTombstoneForSettings(id: UUID(), at: url, notify: { _ in
+                Issue.record("stale tombstone sent a notification")
+            })
+        }
+        #expect(try UserDictionary.snapshot(at: url).entryCount == 0)
     }
 
     @Test("SL15: Spec 010 clear clears auto entries while preserving manual entries and tombstones; resetAll clears everything")
@@ -919,7 +920,7 @@ private func makeFastLexicon(in dir: URL) throws -> Lexicon {
             encoding: .utf8
         )
 
-        let initBody = stripLineComments(try Self.extractBraceBody(in: settings, after: "init()"))
+        let initBody = stripLineComments(try Self.extractBraceBody(in: settings, after: "init(dictionaryURL:"))
         #expect(initBody.contains("DistributedNotificationCenter.default()"))
         #expect(initBody.contains("UserDictionaryStore.updatedNotification"))
         #expect(initBody.contains("UserDictionaryStore.synced"))
@@ -934,7 +935,7 @@ private func makeFastLexicon(in dir: URL) throws -> Lexicon {
         #expect(deinitBody.contains("removeObserver("), "SettingsModel.deinit must remove notification observers")
 
         let learnSection = stripLineComments(try Self.extractBraceBody(in: settings, after: "Section(\"個人常用詞\")"))
-        let refreshButtonBody = try Self.extractBraceBody(in: learnSection, after: "Button(\"重新整理\")")
+        let refreshButtonBody = try Self.extractBraceBody(in: learnSection, after: "Button(\"重試\")")
         #expect(refreshButtonBody.contains("model.refreshPersonalMemory()"), "Manual refresh button must call model.refreshPersonalMemory()")
     }
 }

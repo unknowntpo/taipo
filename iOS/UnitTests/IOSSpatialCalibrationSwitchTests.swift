@@ -1,5 +1,6 @@
 import Foundation
 @testable import Taipo
+import TaipoCore
 import TaipoIME
 import TaipoIOSShared
 import UIKit
@@ -657,5 +658,26 @@ final class IOSSecureInputSilenceOwnerTests: XCTestCase {
         b.secureInputOverrideForTesting = false
         try XCTUnwrap(b.modelForLeakTest).hostChanged()
         XCTAssertTrue(silenced == (false, false))
+    }
+}
+
+final class IOSRustInputSettingsTests: XCTestCase {
+    func testRZ4_backendRequiresDeveloperModeAndSwitchAndBypassesSecureFields() throws {
+        let name = "IOSRustInputSettingsTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+
+        for key in [RustInputSettings.spatialPipeline, RustInputSettings.zhuyinLexicon] {
+            func backend(_ developerMode: Bool, _ secure: Bool) -> Int? {
+                RustInputSettings.backend(forKey: key, in: defaults,
+                                          developerMode: developerMode, isSecureInput: secure) { 1 }
+            }
+            XCTAssertNil(backend(true, false))
+            defaults.set(true, forKey: key)
+            XCTAssertNil(backend(false, false))
+            XCTAssertEqual(backend(true, false), 1)
+            XCTAssertNil(backend(true, true))
+            XCTAssertNil(RustInputSettings.ordinaryInput(isSecureInput: true) { 1 })
+        }
     }
 }

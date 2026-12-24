@@ -15,10 +15,13 @@ public struct Key2TextTokenScore: Equatable, Sendable {
 public struct Key2TextCandidate: Equatable, Sendable {
     public let text: String
     public let score: Float
+    /// Top-two score gaps aligned to the non-whitespace characters in `text`. Empty when unavailable.
+    public let characterMargins: [Float]
 
-    public init(text: String, score: Float) {
+    public init(text: String, score: Float, characterMargins: [Float] = []) {
         self.text = text
         self.score = score
+        self.characterMargins = characterMargins
     }
 }
 
@@ -38,13 +41,15 @@ public struct Key2TextBeamOptions: Equatable, Sendable {
     public var lengthPenaltyAlpha: Double
     public var restoreASCIISpaces: Bool
     public var keystrokeWordBonus: Double
+    public var collectsCharacterMargins: Bool
 
     public init(
         beamSize: Int = 4,
         maxCandidates: Int? = nil,
         lengthPenaltyAlpha: Double = Key2TextBeamOptions.defaultLengthPenaltyAlpha,
         restoreASCIISpaces: Bool = true,
-        keystrokeWordBonus: Double = Key2TextBeamOptions.defaultKeystrokeWordBonus
+        keystrokeWordBonus: Double = Key2TextBeamOptions.defaultKeystrokeWordBonus,
+        collectsCharacterMargins: Bool = false
     ) {
         let clampedBeam = min(max(beamSize, 1), Int(Key2TextFrame.maxCandidates))
         self.beamSize = clampedBeam
@@ -52,6 +57,7 @@ public struct Key2TextBeamOptions: Equatable, Sendable {
         self.lengthPenaltyAlpha = lengthPenaltyAlpha
         self.restoreASCIISpaces = restoreASCIISpaces
         self.keystrokeWordBonus = keystrokeWordBonus
+        self.collectsCharacterMargins = collectsCharacterMargins
     }
 }
 
@@ -67,6 +73,12 @@ public protocol Key2TextDecoding {
     /// Spec 046 Behavior 3–4: feeds `token` at `position`, advances this decoder state, and returns
     /// the top `topK` non-banned `(id, logProb)` pairs sorted by descending `logProb` (ties keep lowest id).
     mutating func nextTopK(token: Int, position: Int, topK: Int) throws -> [Key2TextTokenScore]
+    /// Spec 068 NR3: feeds `token` of a fixed prefix at `position`; what would come next is not read.
+    /// Throws when the output has another format than `nextLogProbabilities` reads.
+    mutating func feed(token: Int, position: Int) throws
+    /// Spec 068 NR3: feeds `token` at `position` and returns the log probability of every output id
+    /// (`-.infinity` for banned ids). Throws when the network has no such output.
+    mutating func nextLogProbabilities(token: Int, position: Int) throws -> [Float]
 }
 
 public extension Key2TextDecoding {
@@ -74,6 +86,10 @@ public extension Key2TextDecoding {
         guard topK > 0 else { return [] }
         let id = try next(token: token, position: position)
         return [Key2TextTokenScore(id: id, logProb: 0)]
+    }
+    mutating func feed(token: Int, position: Int) throws { _ = try next(token: token, position: position) }
+    mutating func nextLogProbabilities(token: Int, position: Int) throws -> [Float] {
+        throw Key2TextError.inferenceFailed
     }
 }
 
@@ -131,6 +147,8 @@ public struct Key2TextConverter {
     let outputEncoderSource: Key2TextOutputEncoderSource?
     /// Spec 051 Behavior 12: the last encoder pass of a forced-prefix decode, reused when keys match.
     let prefixPassCache = Key2TextEncoderPassCache()
+    /// Spec 068 NR3: output id of every single character, built on first use.
+    let characterTable = Key2TextCharacterTable()
 
     public var supportsSoftKeyMix: Bool { network.supportsSoftKeyMix }
 
@@ -218,6 +236,13 @@ public struct Key2TextConverter {
         softKeys: [Key2TextSoftKey]? = nil,
         shouldCancel: () -> Bool = { false }
     ) throws -> [Int] {
+        try decodeGreedy(keys, softKeys: softKeys, collectsMargins: false, shouldCancel: shouldCancel).ids
+    }
+
+    private func decodeGreedy(
+        _ keys: String, softKeys: [Key2TextSoftKey]?, forcedPrefixIDs: [Int] = [],
+        collectsMargins: Bool, shouldCancel: () -> Bool
+    ) throws -> DecodedBeam {
         // Item #157: some CoreML objects are autoreleased outside the per-step pools (the exact
         // objects were not isolated; candidates are the encoder inputs and the zeroed KV cache
         // from `start`). Without this pool, a caller whose
@@ -227,18 +252,33 @@ public struct Key2TextConverter {
             let config = network.config
             let (keyIDs, alignedSoftKeys) = try encodeKeysAndSoftKeys(keys, softKeys: softKeys)
             if shouldCancel() { throw Key2TextError.cancelled }
-            var pass = try network.start(keyIDs: keyIDs, softKeys: alignedSoftKeys)
+            var pass = try forcedPrefixIDs.isEmpty
+                ? network.start(keyIDs: keyIDs, softKeys: alignedSoftKeys) : cachedPrefixPass(keyIDs: keyIDs, softKeys: alignedSoftKeys)
             var output: [Int] = []
+            var margins: [Float] = []
             var token = Key2TextTokens.bos
             // Position 0 holds `<bos>`; each later position holds one generated token.
             for position in 0 ..< config.cacheLen {
                 if shouldCancel() { throw Key2TextError.cancelled }
-                let next = try pass.next(token: token, position: position)
+                if position < forcedPrefixIDs.count {
+                    _ = try pass.next(token: token, position: position)
+                    token = forcedPrefixIDs[position]
+                    continue
+                }
+                let next: Int
+                if collectsMargins {
+                    let scores = try pass.nextTopK(token: token, position: position, topK: 2)
+                    guard let first = scores.first else { throw Key2TextError.inferenceFailed }
+                    next = first.id
+                    if next != Key2TextTokens.eos { margins.append(Self.stepMargin(scores)) }
+                } else {
+                    next = try pass.next(token: token, position: position)
+                }
                 if next == Key2TextTokens.eos { break }
                 output.append(next)
                 token = next
             }
-            return output
+            return DecodedBeam(ids: output, score: 0, margins: margins)
         }
     }
 
@@ -293,27 +333,9 @@ public struct Key2TextConverter {
         forcedPrefixIDs: [Int],
         shouldCancel: () -> Bool = { false }
     ) throws -> [Int] {
-        try autoreleasepool {
-            let config = network.config
-            guard !forcedPrefixIDs.isEmpty, forcedPrefixIDs.count < config.cacheLen - 1 else { return [] }
-            let (keyIDs, alignedSoftKeys) = try encodeKeysAndSoftKeys(keys, softKeys: softKeys)
-            if shouldCancel() { throw Key2TextError.cancelled }
-            var pass = try cachedPrefixPass(keyIDs: keyIDs, softKeys: alignedSoftKeys)
-            var output: [Int] = []
-            var token = Key2TextTokens.bos
-            for position in 0 ..< config.cacheLen {
-                if shouldCancel() { throw Key2TextError.cancelled }
-                let next = try pass.next(token: token, position: position)
-                if position < forcedPrefixIDs.count {
-                    token = forcedPrefixIDs[position]
-                    continue
-                }
-                if next == Key2TextTokens.eos { break }
-                output.append(next)
-                token = next
-            }
-            return output
-        }
+        guard !forcedPrefixIDs.isEmpty, forcedPrefixIDs.count < network.config.cacheLen - 1 else { return [] }
+        return try decodeGreedy(keys, softKeys: softKeys, forcedPrefixIDs: forcedPrefixIDs,
+                                collectsMargins: false, shouldCancel: shouldCancel).ids
     }
 
     private func cachedPrefixPass(keyIDs: [Int32], softKeys: [Key2TextEncodedSoftKey]?) throws -> any Key2TextDecoding {
@@ -333,11 +355,15 @@ public struct Key2TextConverter {
         }
     }
 
+    /// Spec 065 Behavior 10: drops the encoder pass of the last keys. The tables hold no text of the user and stay.
+    public func forgetLastKeys() { prefixPassCache.clear() }
+
     /// Spec 051 Behavior 12: drops the cached encoder pass and the lazily loaded output encoder
     /// tables (an encoder passed to `init` stays). Called when the segment panel closes.
     public func releaseForcedPrefixResources() {
         prefixPassCache.clear()
         outputEncoderSource?.unload()
+        characterTable.unload()
     }
 
     /// Spec 051 Behavior 12: the sentence for `keys` that starts with `forcedPrefixText`.
@@ -380,31 +406,67 @@ public struct Key2TextConverter {
         forcedPrefixText: String,
         beamSize: Int = 1,
         lengthPenaltyAlpha: Double = Key2TextBeamOptions().lengthPenaltyAlpha,
+        collectsCharacterMargins: Bool = false,
         shouldCancel: () -> Bool = { false }
     ) throws -> Key2TextForcedPrefixResult? {
         let startNs = DispatchTime.now().uptimeNanoseconds
         return try autoreleasepool {
             guard !keys.isEmpty, let prefixIDs = encodeForcedPrefix(forcedPrefixText) else { return nil }
-            let suffixIDs: [[Int]]
+            let beams: [DecodedBeam]
             if beamSize <= 1 {
-                suffixIDs = [try decodeContinuationIDs(keys, softKeys: softKeys, forcedPrefixIDs: prefixIDs,
-                                                       shouldCancel: shouldCancel)]
+                beams = [try decodeGreedy(keys, softKeys: softKeys, forcedPrefixIDs: prefixIDs,
+                                          collectsMargins: collectsCharacterMargins, shouldCancel: shouldCancel)]
             } else {
-                suffixIDs = try decodeForcedPrefixBeam(keys, softKeys: softKeys, forcedPrefixIDs: prefixIDs,
-                                                       beamSize: min(beamSize, 4), alpha: lengthPenaltyAlpha,
-                                                       shouldCancel: shouldCancel)
+                beams = try decodeForcedPrefixBeam(keys, softKeys: softKeys, forcedPrefixIDs: prefixIDs,
+                                                   beamSize: min(beamSize, 4), alpha: lengthPenaltyAlpha,
+                                                   collectsMargins: collectsCharacterMargins, shouldCancel: shouldCancel)
             }
             var suffixes: [String] = []
-            for ids in suffixIDs {
-                let suffix = Self.forcedSuffix(prefix: forcedPrefixText, raw: decoder.decode(ids), keys: keys)
+            var scoredSuffixes: [Key2TextCandidate] = []
+            for beam in beams {
+                let raw = decoder.decode(beam.ids)
+                let suffix = Self.forcedSuffix(prefix: forcedPrefixText, raw: raw, keys: keys)
                 guard !suffix.trimmingCharacters(in: .whitespaces).isEmpty, !suffix.contains("\u{FFFD}"),
                       !suffixes.contains(suffix) else { continue }
                 suffixes.append(suffix)
+                if collectsCharacterMargins {
+                    let margins = decoder.characterMargins(for: beam.ids, margins: beam.margins, raw: raw, shown: suffix)
+                    scoredSuffixes.append(Key2TextCandidate(text: suffix, score: Float(beam.score), characterMargins: margins))
+                }
             }
             guard !suffixes.isEmpty else { return nil }
             let elapsed = Double(DispatchTime.now().uptimeNanoseconds - startNs) / 1_000_000
             return Key2TextForcedPrefixResult(prefix: forcedPrefixText, prefixTokenIDs: prefixIDs,
-                                              suffixes: suffixes, elapsedMs: elapsed)
+                                              suffixes: suffixes, elapsedMs: elapsed, scoredSuffixes: scoredSuffixes)
+        }
+    }
+
+    /// Spec 068 NR3: how likely each character is to come next, after `forcedPrefixText` (empty at the
+    /// start of a sentence), for `keys` as typed. One encoder pass (reused when `keys` and `softKeys` did
+    /// not change) and one decoder step per prefix token plus one. All characters come from the same pass,
+    /// so their numbers are comparable. `nil` when the prefix cannot be encoded.
+    public func nextCharacters(
+        keys: String,
+        softKeys: [Key2TextSoftKey]? = nil,
+        forcedPrefixText: String,
+        shouldCancel: () -> Bool = { false }
+    ) throws -> Key2TextNextCharacters? {
+        try autoreleasepool {
+            let isStart = forcedPrefixText.allSatisfy(\.isWhitespace)
+            guard !keys.isEmpty, let prefixIDs = isStart ? [] : encodeForcedPrefix(forcedPrefixText) else { return nil }
+            let (keyIDs, alignedSoftKeys) = try encodeKeysAndSoftKeys(keys, softKeys: softKeys)
+            if shouldCancel() { throw Key2TextError.cancelled }
+            var pass = try cachedPrefixPass(keyIDs: keyIDs, softKeys: alignedSoftKeys)
+            var token = Key2TextTokens.bos
+            for (position, id) in prefixIDs.enumerated() {
+                if shouldCancel() { throw Key2TextError.cancelled }
+                try pass.feed(token: token, position: position)
+                token = id
+            }
+            if shouldCancel() { throw Key2TextError.cancelled }
+            return Key2TextNextCharacters(
+                logProbabilities: try pass.nextLogProbabilities(token: token, position: prefixIDs.count),
+                ids: characterTable.ids(decoder: decoder, vocab: network.config.outVocabSize))
         }
     }
 
@@ -437,14 +499,15 @@ public struct Key2TextConverter {
     /// the hypothesis seeded as `tokens = forcedPrefixIDs` (so its first input is `f[N-1]`). The
     /// length penalty therefore counts the N prefix tokens too; that is the same for all hypotheses.
     /// Returns the generated ids after the prefix, best first.
-    func decodeForcedPrefixBeam(
+    private func decodeForcedPrefixBeam(
         _ keys: String,
         softKeys: [Key2TextSoftKey]?,
         forcedPrefixIDs: [Int],
         beamSize: Int,
         alpha: Double,
+        collectsMargins: Bool,
         shouldCancel: () -> Bool
-    ) throws -> [[Int]] {
+    ) throws -> [DecodedBeam] {
         let config = network.config
         guard !forcedPrefixIDs.isEmpty, forcedPrefixIDs.count < config.cacheLen - 1 else { return [] }
         let (keyIDs, alignedSoftKeys) = try encodeKeysAndSoftKeys(keys, softKeys: softKeys)
@@ -459,8 +522,9 @@ public struct Key2TextConverter {
         let beams = try runSequentialBeam(
             initial: BeamHypothesis(tokens: forcedPrefixIDs, sumLogProb: 0, state: pass),
             startPosition: forcedPrefixIDs.count,
-            config: config, beamSize: beamSize, alpha: alpha, shouldCancel: shouldCancel)
-        return beams.map { Array($0.ids.dropFirst(forcedPrefixIDs.count)) }
+            config: config, beamSize: beamSize, alpha: alpha, collectsMargins: collectsMargins,
+            shouldCancel: shouldCancel)
+        return beams.map { DecodedBeam(ids: Array($0.ids.dropFirst(forcedPrefixIDs.count)), score: $0.score, margins: $0.margins) }
     }
 
     /// Spec 046 Behavior 4 & FB3: pure-Swift Beam search (`beamSize` 1...4) with length normalization,
@@ -472,8 +536,15 @@ public struct Key2TextConverter {
         options: Key2TextBeamOptions = Key2TextBeamOptions(),
         shouldCancel: () -> Bool = { false }
     ) throws -> [(ids: [Int], score: Double)] {
+        try decodeBeams(keys, softKeys: softKeys, options: options, shouldCancel: shouldCancel).map { ($0.ids, $0.score) }
+    }
+
+    private func decodeBeams(
+        _ keys: String, softKeys: [Key2TextSoftKey]?, options: Key2TextBeamOptions, shouldCancel: () -> Bool
+    ) throws -> [DecodedBeam] {
         if options.beamSize <= 1 {
-            return [(try decodeIDs(keys, softKeys: softKeys, shouldCancel: shouldCancel), 0.0)]
+            return [try decodeGreedy(keys, softKeys: softKeys, collectsMargins: options.collectsCharacterMargins,
+                                     shouldCancel: shouldCancel)]
         }
 
         if shouldCancel() { throw Key2TextError.cancelled }
@@ -488,7 +559,7 @@ public struct Key2TextConverter {
         softKeys: [Key2TextSoftKey]?,
         options: Key2TextBeamOptions,
         shouldCancel: () -> Bool
-    ) throws -> [(ids: [Int], score: Double)] {
+    ) throws -> [DecodedBeam] {
         let config = network.config
         let (keyIDs, alignedSoftKeys) = try encodeKeysAndSoftKeys(keys, softKeys: softKeys)
         let beamSize = options.beamSize
@@ -504,6 +575,7 @@ public struct Key2TextConverter {
                     config: config,
                     beamSize: beamSize,
                     alpha: alpha,
+                    collectsMargins: options.collectsCharacterMargins,
                     shouldCancel: shouldCancel
                 )
             }
@@ -519,20 +591,29 @@ public struct Key2TextConverter {
             config: config,
             beamSize: beamSize,
             alpha: alpha,
+            collectsMargins: options.collectsCharacterMargins,
             shouldCancel: shouldCancel
         )
+    }
+
+    private struct DecodedBeam {
+        let ids: [Int]
+        let score: Double
+        let margins: [Float]
     }
 
     private struct BeamHypothesis<State> {
         let tokens: [Int]
         let sumLogProb: Double
         let state: State
+        var margins: [Float] = []
         var lastToken: Int { tokens.last ?? Key2TextTokens.bos }
     }
 
     private struct FinishedBeam {
         let tokens: [Int]
         let score: Double
+        let margins: [Float]
     }
 
     private struct BeamExpansion<State> {
@@ -541,6 +622,12 @@ public struct Key2TextConverter {
         let normScore: Double
         let finished: Bool
         let state: State?
+        let margins: [Float]
+    }
+
+    private static func stepMargin(_ scores: [Key2TextTokenScore]) -> Float {
+        guard scores.count >= 2 else { return .infinity }
+        return Float(scores[0].logProb - scores[1].logProb)
     }
 
     private static func normalizedScore(_ sumLogProb: Double, length: Int, alpha: Double) -> Double {
@@ -575,10 +662,10 @@ public struct Key2TextConverter {
                 // Only admit `<eos>` hypotheses ranking within the top `beamSize` of this step
                 // so low-probability truncations never enter `completed` or trigger early stopping.
                 if rank < beamSize {
-                    completed.append(FinishedBeam(tokens: item.tokens, score: item.normScore))
+                    completed.append(FinishedBeam(tokens: item.tokens, score: item.normScore, margins: item.margins))
                 }
             } else if nextActive.count < beamSize, let state = item.state {
-                nextActive.append(BeamHypothesis(tokens: item.tokens, sumLogProb: item.sumLogProb, state: state))
+                nextActive.append(BeamHypothesis(tokens: item.tokens, sumLogProb: item.sumLogProb, state: state, margins: item.margins))
             }
         }
 
@@ -612,12 +699,13 @@ public struct Key2TextConverter {
         completed: inout [FinishedBeam],
         beamSize: Int,
         alpha: Double
-    ) -> [(ids: [Int], score: Double)] {
+    ) -> [DecodedBeam] {
         if completed.count < beamSize {
             for beam in active {
                 completed.append(FinishedBeam(
                     tokens: beam.tokens,
-                    score: normalizedScore(beam.sumLogProb, length: beam.tokens.count, alpha: alpha)
+                    score: normalizedScore(beam.sumLogProb, length: beam.tokens.count, alpha: alpha),
+                    margins: beam.margins
                 ))
             }
         }
@@ -625,7 +713,7 @@ public struct Key2TextConverter {
             if lhs.score != rhs.score { return lhs.score > rhs.score }
             return lhs.tokens.lexicographicallyPrecedes(rhs.tokens)
         }
-        return completed.map { ($0.tokens, $0.score) }
+        return completed.map { DecodedBeam(ids: $0.tokens, score: $0.score, margins: $0.margins) }
     }
 
     private func decodeBeamIDsSequential(
@@ -634,13 +722,14 @@ public struct Key2TextConverter {
         config: Key2TextConfig,
         beamSize: Int,
         alpha: Double,
+        collectsMargins: Bool = false,
         shouldCancel: () -> Bool
-    ) throws -> [(ids: [Int], score: Double)] {
+    ) throws -> [DecodedBeam] {
         if shouldCancel() { throw Key2TextError.cancelled }
         let initialPass = try network.start(keyIDs: keyIDs, softKeys: softKeys)
         return try runSequentialBeam(
             initial: BeamHypothesis(tokens: [], sumLogProb: 0.0, state: initialPass),
-            startPosition: 0, config: config, beamSize: beamSize, alpha: alpha, shouldCancel: shouldCancel)
+            startPosition: 0, config: config, beamSize: beamSize, alpha: alpha, collectsMargins: collectsMargins, shouldCancel: shouldCancel)
     }
 
     /// The sequential batch=1 beam loop from `startPosition`; `initial.lastToken` is the first input.
@@ -650,8 +739,9 @@ public struct Key2TextConverter {
         config: Key2TextConfig,
         beamSize: Int,
         alpha: Double,
+        collectsMargins: Bool = false,
         shouldCancel: () -> Bool
-    ) throws -> [(ids: [Int], score: Double)] {
+    ) throws -> [DecodedBeam] {
         var active: [BeamHypothesis<any Key2TextDecoding>] = [initial]
         var completed: [FinishedBeam] = []
         completed.reserveCapacity(beamSize * 2)
@@ -668,6 +758,7 @@ public struct Key2TextConverter {
                 if shouldCancel() { throw Key2TextError.cancelled }
                 var nextPass = beam.state
                 let topTokens = try nextPass.nextTopK(token: beam.lastToken, position: position, topK: expandK)
+                let margins = collectsMargins ? beam.margins + [Self.stepMargin(topTokens)] : []
                 for entry in topTokens {
                     let nextSum = beam.sumLogProb + entry.logProb
                     if entry.id == Key2TextTokens.eos {
@@ -676,7 +767,8 @@ public struct Key2TextConverter {
                             sumLogProb: nextSum,
                             normScore: Self.normalizedScore(nextSum, length: beam.tokens.count + 1, alpha: alpha),
                             finished: true,
-                            state: nil
+                            state: nil,
+                            margins: beam.margins
                         ))
                     } else {
                         var nextTokens = beam.tokens
@@ -686,7 +778,8 @@ public struct Key2TextConverter {
                             sumLogProb: nextSum,
                             normScore: Self.normalizedScore(nextSum, length: nextTokens.count, alpha: alpha),
                             finished: false,
-                            state: nextPass
+                            state: nextPass,
+                            margins: margins
                         ))
                     }
                 }
@@ -711,8 +804,9 @@ public struct Key2TextConverter {
         config: Key2TextConfig,
         beamSize: Int,
         alpha: Double,
+        collectsMargins: Bool = false,
         shouldCancel: () -> Bool
-    ) throws -> [(ids: [Int], score: Double)] {
+    ) throws -> [DecodedBeam] {
         var active: [BeamHypothesis<Int>] = [BeamHypothesis(tokens: [], sumLogProb: 0.0, state: 0)]
         var completed: [FinishedBeam] = []
         completed.reserveCapacity(beamSize * 2)
@@ -733,7 +827,9 @@ public struct Key2TextConverter {
             var expansions: [BeamExpansion<Int>] = []
             expansions.reserveCapacity(active.count * expandK)
             for (lane, beam) in active.enumerated() {
-                for entry in batchTopTokens[lane] {
+                let scores = batchTopTokens[lane]
+                let margins = collectsMargins ? beam.margins + [Self.stepMargin(scores)] : []
+                for entry in scores {
                     let nextSum = beam.sumLogProb + entry.logProb
                     if entry.id == Key2TextTokens.eos {
                         expansions.append(BeamExpansion(
@@ -741,7 +837,8 @@ public struct Key2TextConverter {
                             sumLogProb: nextSum,
                             normScore: Self.normalizedScore(nextSum, length: beam.tokens.count + 1, alpha: alpha),
                             finished: true,
-                            state: nil
+                            state: nil,
+                            margins: beam.margins
                         ))
                     } else {
                         var nextTokens = beam.tokens
@@ -751,7 +848,8 @@ public struct Key2TextConverter {
                             sumLogProb: nextSum,
                             normScore: Self.normalizedScore(nextSum, length: nextTokens.count, alpha: alpha),
                             finished: false,
-                            state: lane
+                            state: lane,
+                            margins: margins
                         ))
                     }
                 }
@@ -796,32 +894,16 @@ public struct Key2TextConverter {
         shouldCancel: () -> Bool = { false }
     ) throws -> [Key2TextCandidate] {
         try autoreleasepool {
-            if options.beamSize <= 1 {
-                let text = Key2TextOutputFilter.apply(
-                    decoder.decode(try decodeIDs(keys, softKeys: softKeys, shouldCancel: shouldCancel)),
-                    keys: keys,
-                    restoreASCIISpaces: options.restoreASCIISpaces
-                )
-                return text.isEmpty ? [] : [Key2TextCandidate(text: text, score: 0)]
-            }
-
-            let beams = try decodeBeamIDs(
-                keys,
-                softKeys: softKeys,
-                options: options,
-                shouldCancel: shouldCancel
-            )
+            let beams = try decodeBeams(keys, softKeys: softKeys, options: options, shouldCancel: shouldCancel)
             var result: [Key2TextCandidate] = []
             var seen: Set<String> = []
             result.reserveCapacity(beams.count)
             for beam in beams {
-                let text = Key2TextOutputFilter.apply(
-                    decoder.decode(beam.ids),
-                    keys: keys,
-                    restoreASCIISpaces: options.restoreASCIISpaces
-                )
+                let raw = decoder.decode(beam.ids)
+                let text = Key2TextOutputFilter.apply(raw, keys: keys, restoreASCIISpaces: options.restoreASCIISpaces)
                 guard !text.isEmpty, seen.insert(text).inserted else { continue }
-                result.append(Key2TextCandidate(text: text, score: Float(beam.score)))
+                let margins = decoder.characterMargins(for: beam.ids, margins: beam.margins, raw: raw, shown: text)
+                result.append(Key2TextCandidate(text: text, score: Float(beam.score), characterMargins: margins))
             }
             if options.keystrokeWordBonus > 0, result.count > 1 {
                 result = Key2TextOutputFilter.rerankByKeystrokeCoverage(
@@ -899,6 +981,123 @@ public enum Key2TextOutputFilter {
             i += 1
         }
         return String(out)
+    }
+
+    private static func isHan(_ c: Character) -> Bool {
+        c.unicodeScalars.count == 1 && (0x4E00 ... 0x9FFF).contains(c.unicodeScalars.first!.value)
+    }
+
+    /// Spec 084 Behavior 1: letters, digits and `'` between two letters, with two or more letters, one of them
+    /// lowercase (`bug`, `iPhone`, `gpt4`, `don't`). Not `T`, `3C`, `SIM`, `node.js`.
+    public static func isEnglishWord(_ run: String) -> Bool {
+        let chars = Array(run)
+        func isLetter(_ i: Int) -> Bool { chars.indices.contains(i) && chars[i].isASCII && chars[i].isLetter }
+        return chars.indices.allSatisfy { i in
+            isLetter(i) || chars[i].isASCII && chars[i].isNumber || chars[i] == "'" && isLetter(i - 1) && isLetter(i + 1)
+        } && chars.indices.filter(isLetter).count >= 2 && chars.contains(where: \.isLowercase)
+    }
+
+    /// Spec 084 Behavior 4: a Space right before `keys[start]` is a gap the user typed when it stands after a tone key or
+    /// another Space; else it is the first tone.
+    private static func hasGap(before start: Int, in keys: [UInt8]) -> Bool {
+        start >= 2 && keys[start - 1] == 0x20 && " 3467".utf8.contains(keys[start - 2])
+    }
+
+    /// Spec 084 Behavior 4: `run` stands once in `keys`, with a gap next to it. `before`: the keys typed before `keys`.
+    private static func hasTypedGap(_ run: String, in keys: String, before: String) -> Bool {
+        func lower(_ byte: UInt8) -> UInt8 { (0x41 ... 0x5A).contains(byte) ? byte + 32 : byte }
+        let run = Array(run.utf8), all = Array(before.utf8) + Array(keys.utf8), first = before.utf8.count
+        func places(_ same: (UInt8, UInt8) -> Bool) -> [Int] {
+            guard all.count - first >= run.count else { return [] }
+            return (first ... all.count - run.count).filter { all[$0 ..< $0 + run.count].elementsEqual(run, by: same) }
+        }
+        var found = places(==)
+        if found.isEmpty { found = places { lower($0) == lower($1) } }
+        guard found.count == 1, let start = found.first else { return false }
+        let end = start + run.count
+        return end < all.count && all[end] == 0x20 || hasGap(before: start, in: all)
+    }
+
+    /// Spec 084 Behavior 2-6, the one rule for a run inside a model text and at its start after a picked word. True: a
+    /// space stands between it and a Chinese character. Nil: the rule does not say. `endsText`: nothing stands after the run.
+    private static func isSpaced(_ run: String, keys: String, before: String, endsText: Bool, isSyllable: (String) -> Bool) -> Bool? {
+        if hasTypedGap(run, in: keys, before: before) { return true }
+        if endsText, keys.hasSuffix(run), isSyllable(run) { return nil }
+        return isEnglishWord(run) ? true : nil
+    }
+
+    /// Spec 084 Behavior 2-4 (Mac only; the caller decides): one space between a Chinese character and an English
+    /// word, or another ASCII run next to which the user typed a Space. Any other run keeps the model's spacing.
+    /// So does the last typed run when `isSyllable` says that it is a syllable without its tone (`vu`, Behavior 6).
+    /// `before`: the keys typed before `keys`, at least two when there are any.
+    public static func spaceMixedText(_ text: String, keys: String, before: String = "",
+                                      isSyllable: (String) -> Bool = { _ in false }) -> String {
+        let chars = Array(text)
+        guard chars.contains(where: isHan), chars.contains(where: { $0.isASCII && $0 != " " }) else { return text }
+        var out = ""
+        var i = 0
+        while i < chars.count {
+            guard chars[i].isASCII else {
+                out.append(chars[i])
+                i += 1
+                continue
+            }
+            // Spaces, one run, spaces. Between two runs the second one finds no spaces before it: they are English text.
+            let from = i
+            while i < chars.count, chars[i] == " " { i += 1 }
+            let start = i
+            while i < chars.count, chars[i].isASCII, chars[i] != " " { i += 1 }
+            let run = String(chars[start ..< i])
+            guard !run.isEmpty else {
+                out += String(chars[from ..< i])
+                continue
+            }
+            let spaced = isSpaced(run, keys: keys, before: before, endsText: i == chars.count, isSyllable: isSyllable) == true
+            out += spaced && from > 0 && isHan(chars[from - 1]) ? " " : String(chars[from ..< start])
+            out += run
+            var next = i
+            while next < chars.count, chars[next] == " " { next += 1 }
+            if next < chars.count, isHan(chars[next]) {
+                out += spaced ? " " : String(chars[i ..< next])
+                i = next
+            }
+        }
+        return out
+    }
+
+    /// Spec 084 Behavior 7: whether a space stands between a Chinese word and `text`, the text of the `keys` typed after
+    /// it. `before`: the keys typed before `keys`. No model text says what stands there, so false when the run may be
+    /// Zhuyin still being typed (`vu` at the end of the draft), or is glued to the text after it (`T恤`). Nil: one run
+    /// alone (`CPU`, `5`), or no letter or digit first; then it is as without this rule.
+    public static func spaceBefore(_ text: String, keys: String, before: String, endsDraft: Bool, isSyllable: (String) -> Bool) -> Bool? {
+        guard let first = text.first, first.isASCII, first.isLetter || first.isNumber else { return nil }
+        let run = String(text.prefix { $0.isASCII && $0 != " " })
+        let isAlone = run.count == text.count, isLast = isAlone && endsDraft
+        let all = Array(before.utf8) + Array(keys.utf8)
+        let start = before.utf8.count + keys.utf8.prefix { $0 == 0x20 }.count
+        if hasGap(before: start, in: all) || text.dropFirst(run.count).first == " "
+            || isSpaced(run, keys: keys, before: before, endsText: isLast, isSyllable: isSyllable) == true { return true }
+        return isAlone && !(isLast && isSyllable(run) && run.contains(where: \.isLetter)) ? nil : false
+    }
+
+    /// Spec 084 Behavior 9: `text` without the spaces between Chinese characters and ASCII runs. Two texts with the
+    /// same result are one candidate.
+    public static func withoutMixedSpaces(_ text: String) -> String {
+        guard text.contains(" ") else { return text }
+        let chars = Array(text)
+        var out = ""
+        var i = 0
+        while i < chars.count {
+            var next = i
+            while next < chars.count, chars[next] == " " { next += 1 }
+            if next > i, i > 0, next < chars.count, isHan(chars[i - 1]) != isHan(chars[next]),
+               chars[i - 1].isASCII || chars[next].isASCII {
+                i = next
+            }
+            out.append(chars[i])
+            i += 1
+        }
+        return out
     }
 
     /// Spec 046 Behavior 5 (OD2=A): deterministic keystroke-guided ASCII space restoration.
@@ -1020,7 +1219,8 @@ public enum Key2TextOutputFilter {
         return ranked.sorted { lhs, rhs in
             if lhs.adjusted != rhs.adjusted { return lhs.adjusted > rhs.adjusted }
             return lhs.index < rhs.index
-        }.map { Key2TextCandidate(text: $0.candidate.text, score: Float($0.adjusted)) }
+        }.map { Key2TextCandidate(text: $0.candidate.text, score: Float($0.adjusted),
+                                  characterMargins: $0.candidate.characterMargins) }
     }
 
     private static func extractNonZhuyinASCIIWordCounts(_ keys: String) -> [String: Int] {
@@ -1347,6 +1547,19 @@ public enum Key2TextArgmax {
         return bestID
     }
 
+    /// Spec 068 NR3: log-softmax over the non-banned ids; banned ids are `-.infinity`.
+    public static func logSoftmax<T: BinaryFloatingPoint>(
+        _ logits: UnsafeBufferPointer<T>,
+        banned: Set<Int> = Key2TextTokens.banned
+    ) -> [Float] {
+        var row = logits.map { $0.isNaN ? -Float.infinity : Float($0) }
+        for id in banned where row.indices.contains(id) { row[id] = -.infinity }
+        guard let top = row.max(), top.isFinite else { return row }
+        let logZ = top + Float(log(row.reduce(0.0) { $0 + exp(Double($1 - top)) }))
+        for i in row.indices { row[i] -= logZ }
+        return row
+    }
+
     /// Spec 046 Behavior 3: returns the top `k` non-banned tokens with exact log-softmax
     /// probabilities normalized over non-banned tokens. Ties keep the lowest id.
     public static func topK<T: BinaryFloatingPoint>(
@@ -1419,17 +1632,20 @@ public struct Key2TextForcedPrefixResult: Equatable, Sendable {
     public let suffixes: [String]
     /// Wall time of the whole call, prefix encoding and encoder pass included (milliseconds).
     public let elapsedMs: Double
+    public let scoredSuffixes: [Key2TextCandidate]
 
     public var suffix: String { suffixes[0] }
     /// Best full sentence; always starts with `prefix`.
     public var text: String { prefix + suffixes[0] }
     public var texts: [String] { suffixes.map { prefix + $0 } }
 
-    public init(prefix: String, prefixTokenIDs: [Int], suffixes: [String], elapsedMs: Double) {
+    public init(prefix: String, prefixTokenIDs: [Int], suffixes: [String], elapsedMs: Double,
+                scoredSuffixes: [Key2TextCandidate] = []) {
         self.prefix = prefix
         self.prefixTokenIDs = prefixTokenIDs
         self.suffixes = suffixes
         self.elapsedMs = elapsedMs
+        self.scoredSuffixes = scoredSuffixes
     }
 }
 
@@ -1464,6 +1680,45 @@ final class Key2TextOutputEncoderSource: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         if url != nil { loaded = nil }
+    }
+}
+
+/// Spec 068 NR3: the next character after a fixed prefix, from one model pass.
+public struct Key2TextNextCharacters: Sendable {
+    let logProbabilities: [Float]
+    let ids: [Character: Int]
+
+    /// Nil for a character the model has no single output id for.
+    public func logProbability(of character: Character) -> Double? {
+        guard let id = ids[character], logProbabilities.indices.contains(id), logProbabilities[id].isFinite else { return nil }
+        return Double(logProbabilities[id])
+    }
+}
+
+/// Output id of every CJK character that is one token. Thread-safe, built on first use.
+final class Key2TextCharacterTable: @unchecked Sendable {
+    private let lock = NSLock()
+    private var loaded: [Character: Int]?
+
+    func ids(decoder: ByteLevelDecoder, vocab: Int) -> [Character: Int] {
+        lock.lock()
+        defer { lock.unlock() }
+        if let loaded { return loaded }
+        var table: [Character: Int] = [:]
+        for id in 0 ..< vocab where id != Key2TextTokens.eos && !Key2TextTokens.banned.contains(id) {
+            let text = decoder.decode([id])
+            guard text.unicodeScalars.count == 1, let ch = text.first,
+                  (0x4E00 ... 0x9FFF).contains(text.unicodeScalars.first!.value), table[ch] == nil else { continue }
+            table[ch] = id
+        }
+        loaded = table
+        return table
+    }
+
+    func unload() {
+        lock.lock()
+        defer { lock.unlock() }
+        loaded = nil
     }
 }
 

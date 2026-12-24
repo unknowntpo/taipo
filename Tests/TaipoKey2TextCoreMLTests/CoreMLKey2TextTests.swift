@@ -533,3 +533,47 @@ private let v3p1ModelDir: URL = {
         #expect(median < 100)
     }
 }
+
+// Spec 068 NR3 with the real soft-key model.
+@Suite(.serialized) struct CoreMLNextCharactersTests {
+    @Test("NR3: logits of another type, shape or stride are refused, float16 and float32 rows are read")
+    func logitsFormat() throws {
+        func row(_ shape: [NSNumber], _ type: MLMultiArrayDataType) throws -> MLMultiArray {
+            let array = try MLMultiArray(shape: shape, dataType: type)
+            for i in 0 ..< array.count { array[i] = NSNumber(value: i) }
+            return array
+        }
+        let half = try CoreMLKey2TextNetwork.logSoftmax(row([1, 8], .float16), vocab: 8)
+        let full = try CoreMLKey2TextNetwork.logSoftmax(row([1, 8], .float32), vocab: 8)
+        #expect(half.count == 8 && half == full)
+        #expect(full[7] > full[6])
+        for (shape, type) in [([1, 8], .double), ([1, 8], .int32), ([1, 7], .float16), ([1, 9], .float16), ([2, 8], .float16), ([8, 1], .float32)]
+            as [([NSNumber], MLMultiArrayDataType)] {
+            let bad = try row(shape, type)
+            #expect(throws: Key2TextError.self, "\(shape) \(type.rawValue)") { try CoreMLKey2TextNetwork.logSoftmax(bad, vocab: 8) }
+            #expect(throws: Key2TextError.self, "prefix step \(shape) \(type.rawValue)") { try CoreMLKey2TextNetwork.checkRow(bad, vocab: 8) }
+        }
+        let gaps = UnsafeMutablePointer<Float>.allocate(capacity: 16)
+        gaps.initialize(repeating: 0, count: 16)
+        let strided = try MLMultiArray(dataPointer: gaps, shape: [1, 8], dataType: .float32, strides: [16, 2]) { $0.deallocate() }
+        #expect(throws: Key2TextError.self) { try CoreMLKey2TextNetwork.logSoftmax(strided, vocab: 8) }
+        #expect(throws: Key2TextError.self) { try CoreMLKey2TextNetwork.checkRow(strided, vocab: 8) }
+    }
+
+    @Test("NR3: real model — after 下 the next character of the owner's sentence is 班, and it agrees with the forced decode (skipped when absent)",
+          .enabled(if: Key2TextModelFiles.missing(in: localSoftKeyMixModelDir).isEmpty))
+    func realNextCharacters() throws {
+        let k2t = try Key2TextConverter.load(directory: localSoftKeyMixModelDir)
+        let keys = "vu8410 56ru, fm4ck4d8 zo "
+        let next = try #require(try k2t.nextCharacters(keys: keys, forcedPrefixText: "下"))
+        let ban = try #require(next.logProbability(of: "班"))
+        #expect(ban <= 0)
+        for other in ["般", "搬", "頒", "愛", "直", "下"] {
+            #expect(ban > (next.logProbability(of: Character(other)) ?? -.infinity), "\(other)")
+        }
+        #expect(try k2t.convertWithForcedPrefix(keys: keys, forcedPrefixText: "下")?.suffix == "班直接去喝咖啡")
+        let start = try #require(try k2t.nextCharacters(keys: keys, forcedPrefixText: ""))
+        let down = try #require(start.logProbability(of: "下")), banFirst = try #require(start.logProbability(of: "班"))
+        #expect(down > banFirst)
+    }
+}

@@ -1,0 +1,18 @@
+{
+  "cases": [
+    {"id": "keep-edit-then-type", "keys": "ji3ao6204z83", "profile": "mac", "actions": ["pause", "left", "left", "left", "left", "down", "select:2", "type:ji3", "pause", "enter"], "expectCommits": ["婐沒辦法我"], "note": "Spec 036 Behavior 17: 改「我」後續打，後面的字不變"},
+    {"id": "keep-edit-then-type-fast-enter", "keys": "ji3ao6204z83", "profile": "mac", "actions": ["pause", "left", "left", "left", "left", "down", "select:2", "type:ji3", "enter"], "expectCommits": ["婐沒辦法我"], "note": "Spec 036 Behavior 17: 停頓前就按 Enter，結果相同"},
+    {"id": "keep-confirmed-then-type", "keys": "ji3ao6204z83", "profile": "mac", "actions": ["pause", "left", "left", "down", "select:1", "type:ji3", "pause", "enter"], "expectCommits": ["我沒辦法我"], "note": "Spec 036 Behavior 17: 親手確認「辦」後續打"},
+    {"id": "keep-edit-then-backspace", "keys": "ji3ao6204z83", "profile": "mac", "actions": ["pause", "left", "left", "left", "left", "down", "select:2", "right", "right", "right", "right", "backspace", "pause", "enter"], "expectCommits": ["婐沒辦法"], "note": "Spec 036 Behavior 17: 改字後刪一鍵，不露出按鍵"},
+    {"id": "keep-edit-comma-then-type", "keys": "ji3ao6204z83", "profile": "mac", "actions": ["pause", "left", "left", "left", "left", "down", "select:2", "type:<", "type:ji3", "pause", "enter"], "expectCommits": ["婐沒辦法，我"], "note": "Spec 036 Behavior 17: 改字後打逗號再續打"},
+    {"id": "keep-edit-then-tone", "keys": "ji3ul", "profile": "mac", "actions": ["pause", "left", "left", "down", "select:2", "right", "right", "type:4", "pause", "enter"], "expectCommits": ["婐要"], "note": "Spec 036 Behavior 17: 選字後補聲調"},
+    {"id": "keep-edit-then-finish-english", "keys": "ji3ul4meet", "profile": "mac", "actions": ["pause", "left", "left", "left", "down", "select:2", "right", "right", "right", "type:ing", "pause", "enter"], "expectCommits": ["婐要 meeting"], "note": "Spec 036 Behavior 17: 選字後把英文單字打完"},
+    {"id": "keep-edit-then-space", "keys": "ji3ao6204z83", "profile": "mac", "actions": ["pause", "left", "left", "left", "left", "down", "select:2", "right", "right", "right", "right", "space", "enter"], "expectCommits": ["婐沒辦法"], "note": "Spec 036 Behavior 17: 已有聲調的字後面補 Space，不多出空白"},
+    {"id": "move-year", "keys": "ji3ul42026", "profile": "mac", "actions": ["pause", "left", "left", "right", "right", "enter"], "expectCommits": ["我要2026"], "note": "Spec 036 Behavior 2: 移動游標不改變畫面文字"},
+    {"id": "move-meeting", "keys": "meeting 32u03", "profile": "mac", "actions": ["pause", "left", "right", "enter"], "expectCommits": ["meeting 3點"], "note": "Spec 036 Behavior 2: 移動游標不改變畫面文字"},
+    {"id": "move-phone-number", "keys": "283eo30912345678", "profile": "mac", "actions": ["pause", "tab", "left", "enter"], "expectCommits": ["打給0912345678"], "note": "Spec 036 Behavior 2: 移動游標不改變畫面文字"},
+    {"id": "move-iphone", "keys": "iphone16cp3ejo4", "profile": "mac", "actions": ["pause", "left", "left", "enter"], "expectCommits": ["iphone16 很貴"], "note": "Spec 036 Behavior 2: 移動游標不改變畫面文字；要和 stay-iphone 相同"},
+    {"id": "stay-iphone", "keys": "iphone16cp3ejo4", "profile": "mac", "actions": ["pause", "enter"], "expectCommits": ["iphone16 很貴"], "note": "move-iphone 的對照：不移動游標；空格來自 Spec 084"},
+    {"id": "move-npm", "keys": "nj/4tj npm c.4s/6m/4", "profile": "mac", "actions": ["pause", "down", "left", "enter"], "expectCommits": ["送出 npm 後能用"], "note": "Spec 036 Behavior 2: 移動游標不改變畫面文字"}
+  ]
+}

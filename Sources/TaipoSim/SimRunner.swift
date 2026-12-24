@@ -293,7 +293,8 @@ final class Drive {
                                          wholeSentenceKey2Text: { wholeSentence }, isSecureInput: { false },
                                          twoStageEnterReview: { false }, vimEditNavigation: { false },
                                          keepPunctuationInComposition: { true },
-                                         preferMacPhysicalKeyboardPriors: { true })
+                                         preferMacPhysicalKeyboardPriors: { true },
+                                         spacesMixedText: true)
         case .ios:
             // Mirrors `iOS/Keyboard/KeyboardViewController.swift`.
             session = CompositionSession(decoder: decoder, isLearningEnabled: { learning }, punctuationStyle: { .defaults },

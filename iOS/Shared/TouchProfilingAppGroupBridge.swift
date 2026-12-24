@@ -42,7 +42,8 @@ public enum TouchProfilingCalibrationMode: String, Codable, Sendable {
     }
 }
 
-/// One tap line appended by the keyboard: key position, timing and calibration mode, never typed text.
+/// One tap line appended by the keyboard: key, position, time, keyboard mode, and calibration mode.
+/// The order of the keys shows what was typed. The sandbox explains this before recording (Spec 055 Behavior 13).
 public struct TouchProfilingKeyboardTap: Codable, Equatable, Sendable {
     public let sessionID: String
     /// Wall-clock seconds since 1970.
@@ -100,6 +101,13 @@ public enum TouchProfilingRecordingGate {
     ) -> Bool {
         guard hasFullAccess, !isSecureInput, let lock, !lock.sessionID.isEmpty else { return false }
         return now <= lock.expiresAt
+    }
+}
+
+extension FileManager {
+    /// Deletes `url`. Nothing there is fine; every other failure throws.
+    public func removeItemIfPresent(at url: URL) throws {
+        do { try removeItem(at: url) } catch CocoaError.fileNoSuchFile {}
     }
 }
 
@@ -168,6 +176,16 @@ public struct TouchProfilingAppGroupBridge: Sendable {
 
     public func deleteEvents() {
         try? FileManager.default.removeItem(at: eventsURL)
+    }
+
+    /// Deletes the whole folder: lock, taps, and what an interrupted write left behind (Spec 055 Behavior 12).
+    /// Throws when something is still there.
+    public func deleteAllFiles() throws {
+        try FileManager.default.removeItemIfPresent(at: directory)
+    }
+
+    public var hasFiles: Bool {
+        (try? FileManager.default.contentsOfDirectory(atPath: directory.path))?.isEmpty == false
     }
 
     /// Taps of `sessionID`, skipping other sessions and partial or malformed lines.

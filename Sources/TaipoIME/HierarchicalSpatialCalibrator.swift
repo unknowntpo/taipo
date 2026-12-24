@@ -717,8 +717,10 @@ public struct SwitchableSpatialCalibrator: Equatable, Sendable {
 
     /// Stages the resolved tap in both calibrators (each confirms its previous staged tap).
     @discardableResult
-    public mutating func recordTap(_ tap: TouchOffsetCalibrator.PendingTap, layout: HSBKeyLayout) -> Update {
+    public mutating func recordTap(_ tap: TouchOffsetCalibrator.PendingTap, layout: HSBKeyLayout,
+                                   includesHierarchical: Bool = true) -> Update {
         let a = twoZone.recordTap(tap, isSecureInput: isSecureInput)
+        guard includesHierarchical else { return Update(twoZone: a, hierarchical: false) }
         let obs = hierarchical.observation(from: tap, layout: layout, isSecureInput: isSecureInput)
         let b = hierarchical.recordTap(obs, isSecureInput: isSecureInput)
         return Update(twoZone: a, hierarchical: b)
@@ -730,9 +732,9 @@ public struct SwitchableSpatialCalibrator: Equatable, Sendable {
     }
 
     @discardableResult
-    public mutating func confirmPendingTap() -> Update {
+    public mutating func confirmPendingTap(includesHierarchical: Bool = true) -> Update {
         let a = twoZone.confirmPendingTap(isSecureInput: isSecureInput)
-        let b = hierarchical.confirmPendingTap(isSecureInput: isSecureInput)
+        let b = includesHierarchical && hierarchical.confirmPendingTap(isSecureInput: isSecureInput)
         return Update(twoZone: a, hierarchical: b)
     }
 

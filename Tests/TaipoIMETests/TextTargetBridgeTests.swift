@@ -9,7 +9,7 @@ final class FakeTarget: TextTarget {
     var marked = ""
     var log: [String] = []
 
-    func insert(_ string: String) { text += string; log.append("insert \(string)") }
+    func insert(_ string: String) { marked = ""; text += string; log.append("insert \(string)") }
     func setMarked(_ string: String) { marked = string; log.append("mark \(string)") }
     func unmark() { text += marked; marked = ""; log.append("unmark") }
     func deleteBackward() { if !text.isEmpty { text.removeLast() }; log.append("delete") }
@@ -28,9 +28,26 @@ func bridgeMarksAndCommits() throws {
     for key in parseKeys("ji3") { keyboard.press(key) }
     #expect(target.marked == "我")
     #expect(target.text.isEmpty)
+    let before = target.log.count
     keyboard.press(.enter)
+    #expect(Array(target.log.dropFirst(before)) == ["insert 我"])
     #expect(target.text == "我")
     #expect(target.marked.isEmpty)
+}
+
+@Test("SC25: the shared draft commit inserts once in the ordinary field and writes nothing to a refused field")
+func guardedCommitUsesOneInsert() {
+    let target = FakeTarget()
+    target.text = "前文"
+    target.marked = "我很好"
+    var field: Int? = 1
+    let outlet = HostOutlet(host: target, ordinaryField: { field })
+    #expect(outlet.commitDraft("我很好"))
+    #expect(target.text == "前文我很好")
+    #expect(target.marked.isEmpty)
+    field = nil
+    #expect(!outlet.commitDraft("我很好"))
+    #expect(target.log == ["insert 我很好"])
 }
 
 @Test("K2: keys the session does not consume reach the host (space, return, delete on an empty buffer)")

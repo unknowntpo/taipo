@@ -309,6 +309,7 @@ private func makeTestDecoder() -> ByteLevelDecoder {
         let v2 = try JSONDecoder().decode(Key2TextConfig.self, from: Data(v2JSON.utf8))
         #expect(v2.softKeyInput == nil)
         #expect(v2.softKeyK == nil)
+        #expect(v2.displayName == nil)
 
         let softJSON = """
         {
@@ -320,11 +321,86 @@ private func makeTestDecoder() -> ByteLevelDecoder {
           "out_vocab_size": 12288,
           "variant": "int4_mixed",
           "soft_key_input": true,
-          "soft_key_k": 3
+          "soft_key_k": 3,
+          "display_name": "Key2Text L2C"
         }
         """
         let soft = try JSONDecoder().decode(Key2TextConfig.self, from: Data(softJSON.utf8))
         #expect(soft.softKeyInput == true)
         #expect(soft.softKeyK == 3)
+        #expect(soft.displayName == "Key2Text L2C")
+    }
+
+    @Test("Key2TextConfig.load tolerates non-string display_name values while keeping strict validation for all other fields")
+    func configDisplayNameTolerantDecoding() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("k2t-config-display-name-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let invalidDisplayNameLiterals = [
+            "42",
+            #"["v2.4", "30k"]"#,
+            "true",
+            #"{"zh": "實驗版"}"#,
+            "null",
+        ]
+        for (index, literal) in invalidDisplayNameLiterals.enumerated() {
+            let json = """
+            {
+              "enc_len": 160,
+              "cache_len": 96,
+              "dec_layers": 6,
+              "n_heads": 6,
+              "d_model": 384,
+              "out_vocab_size": 30000,
+              "variant": "int4_mixed",
+              "beam_batch_size": 4,
+              "decoder_b4_file": "decoder_b4.mlmodelc",
+              "soft_key_input": true,
+              "soft_key_k": 3,
+              "display_name": \(literal)
+            }
+            """
+            let url = tempDir.appendingPathComponent("config-\(index).json")
+            try Data(json.utf8).write(to: url)
+            let loaded = try Key2TextConfig.load(url)
+            #expect(loaded.encLen == 160)
+            #expect(loaded.cacheLen == 96)
+            #expect(loaded.decLayers == 6)
+            #expect(loaded.nHeads == 6)
+            #expect(loaded.dModel == 384)
+            #expect(loaded.outVocabSize == 30_000)
+            #expect(loaded.variant == "int4_mixed")
+            #expect(loaded.beamBatchSize == 4)
+            #expect(loaded.decoderB4File == "decoder_b4.mlmodelc")
+            #expect(loaded.softKeyInput == true)
+            #expect(loaded.softKeyK == 3)
+            #expect(loaded.displayName == nil)
+        }
+
+        // Strict validation remains intact for existing required and optional fields.
+        let badVocabURL = tempDir.appendingPathComponent("bad-vocab.json")
+        try Data("""
+        {
+          "enc_len": 160, "cache_len": 96, "dec_layers": 6, "n_heads": 6,
+          "d_model": 384, "out_vocab_size": "30000", "variant": "int4_mixed"
+        }
+        """.utf8).write(to: badVocabURL)
+        #expect(throws: DecodingError.self) {
+            _ = try Key2TextConfig.load(badVocabURL)
+        }
+
+        let badOptionalURL = tempDir.appendingPathComponent("bad-optional.json")
+        try Data("""
+        {
+          "enc_len": 160, "cache_len": 96, "dec_layers": 6, "n_heads": 6,
+          "d_model": 384, "out_vocab_size": 30000, "variant": "int4_mixed",
+          "soft_key_k": "three"
+        }
+        """.utf8).write(to: badOptionalURL)
+        #expect(throws: DecodingError.self) {
+            _ = try Key2TextConfig.load(badOptionalURL)
+        }
     }
 }

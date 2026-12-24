@@ -8,17 +8,20 @@
 	<key>CFBundleName</key><string>Taipo</string>
 	<key>CFBundleDisplayName</key><string>Taipo</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
-	<key>CFBundleShortVersionString</key><string>0.1.3</string>
+	<key>CFBundleShortVersionString</key><string>0.1.4</string>
 	<key>CFBundleVersion</key><string>202612151600</string>
 	<key>LSMinimumSystemVersion</key><string>14.0</string>
 	<key>LSBackgroundOnly</key><true/>
+	<key>LSHasLocalizedDisplayName</key><true/>
 	<key>NSPrincipalClass</key><string>NSApplication</string>
-	<key>NSMicrophoneUsageDescription</key><string>按住右 Shift 說話時，Taipo 在本機錄音並辨識成文字；音訊只留在記憶體，不會存檔或上傳。</string>
+	<key>NSMicrophoneUsageDescription</key><string>按住右 Shift 說話，或輕按一下開始、再按一下結束，Taipo 會在這台 Mac 上錄音並轉成文字。錄音中按 Esc 可取消。錄音只留在記憶體，不會存檔或上傳。</string>
 	<key>InputMethodConnectionName</key><string>com.unknowntpo.inputmethod.Taipo_Connection</string>
 	<key>InputMethodServerControllerClass</key><string>TaipoInputController</string>
+	<key>TICapsLockLanguageSwitchCapable</key><true/>
+	<key>TISIconIsTemplate</key><false/>
 	<key>TISInputSourceID</key><string>com.unknowntpo.inputmethod.Taipo</string>
 	<key>TISIntendedLanguage</key><string>zh-Hant</string>
-	<key>tsInputMethodCharacterRepertoireKey</key><array><string>Hant</string><string>Latn</string></array>
+	<key>tsInputMethodCharacterRepertoireKey</key><array><string>Hant</string></array>
 	<key>tsInputMethodIconFileKey</key><string>taipo.tiff</string>
 	<key>ComponentInputModeDict</key>
 	<dict>
@@ -26,9 +29,13 @@
 		<dict>
 			<key>com.unknowntpo.inputmethod.Taipo.zhuyin</key>
 			<dict>
+				<key>TISIconLabels</key>
+				<dict>
+					<key>Primary</key><string>注</string>
+				</dict>
 				<key>TISInputSourceID</key><string>com.unknowntpo.inputmethod.Taipo.zhuyin</string>
 				<key>TISIntendedLanguage</key><string>zh-Hant</string>
-				<key>tsInputModeCharacterRepertoireKey</key><array><string>Hant</string><string>Latn</string></array>
+				<key>tsInputModeCharacterRepertoireKey</key><array><string>Hant</string></array>
 				<key>tsInputModeMenuIconFileKey</key><string>taipo.tiff</string>
 				<key>tsInputModeAlternateMenuIconFileKey</key><string>taipo.tiff</string>
 				<key>tsInputModePaletteIconFileKey</key><string>taipo.tiff</string>

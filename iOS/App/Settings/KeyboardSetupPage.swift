@@ -7,7 +7,7 @@ struct KeyboardSetupPage: View {
             Section {
                 SettingsRowLabel(title: "1. 新增 Taipo 鍵盤", caption: "設定 → 一般 → 鍵盤 → 新增鍵盤")
                     .accessibilityElement(children: .combine)
-                SettingsRowLabel(title: "2. 開啟「允許完整取用」", caption: "只有語音輸入需要，一般打字不用")
+                SettingsRowLabel(title: "2. 開啟「允許完整取用」", caption: "語音輸入和觸控落點測試需要，一般打字不用")
                     .accessibilityElement(children: .combine)
                 Button("前往系統設定") { MainView.openSystemSettings() }
                     .accessibilityIdentifier("openSystemSettingsButton")

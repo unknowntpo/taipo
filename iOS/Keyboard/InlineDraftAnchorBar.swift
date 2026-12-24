@@ -4,32 +4,31 @@ import TaipoIME
 import TaipoIOSShared
 
 /// Spec 057 colors from the owner's prototype (`taipo-ios-1p1-draft-anchor-prototype.html`): the
-/// rail and the grid use different surfaces with a 1 pt divider, readable in dark and light mode.
+/// rail and grid draw over the system keyboard surface.
 struct DraftRailPalette {
     let colorScheme: ColorScheme
     private var dark: Bool { colorScheme == .dark }
 
-    var railBackground: Color { dark ? Color(hex: 0x1E2128) : .white }
-    var gridBackground: Color { dark ? Color(hex: 0x111318) : Color(hex: 0xDFE4EC) }
     var cellBackground: Color { dark ? Color(hex: 0x1F222A) : .white }
     var border: Color { dark ? Color.white.opacity(0.11) : Color(hex: 0x0F172A).opacity(0.12) }
     var divider: Color { dark ? Color.white.opacity(0.13) : Color(hex: 0x0F172A).opacity(0.14) }
+    /// One-point separators between columns and controls on the system keyboard surface.
+    var panelDivider: Color { dark ? Color(hex: 0x707885) : Color(hex: 0x697484) }
     var text: Color { dark ? Color(hex: 0xF3F5F8) : Color(hex: 0x0F172A) }
-    /// Hint text (password field, empty slot, empty grid): ≥ 4.5:1 on both surfaces
-    /// (#A7B0BE on #1E2128 ≈ 7.4:1; #475569 on white ≈ 7.6:1). `dimText` is only for the spotlight.
+    /// Hint text contrasts with the system keyboard surface. `dimText` is only for the spotlight.
     var secondaryText: Color { dark ? Color(hex: 0xA7B0BE) : Color(hex: 0x475569) }
     var dimText: Color { dark ? Color(hex: 0xF3F5F8).opacity(0.34) : Color(hex: 0x0F172A).opacity(0.30) }
     var slotBackground: Color { dark ? Color(hex: 0x3B82F6).opacity(0.22) : Color(hex: 0x2563EB).opacity(0.12) }
-    var slotBorder: Color { dark ? Color(hex: 0x60A5FA) : Color(hex: 0x2563EB) }
+    var slotBorder: Color { dark ? Color(hex: 0x60A5FA) : Color(hex: 0x1E40AF) }
     var savedFlash: Color { Color(hex: 0x22C55E).opacity(dark ? 0.30 : 0.22) }
     /// Spec 061 PK2 `[↩ 復原]`: a text capsule, hidden until an edit can be undone. Text on the
     /// tint over the rail is ≥ 4.5:1 (`IOSUIUXGuardTests`): dark #93C5FD on #5CB0FF 18 % over
-    /// #1E2128; light #1D4ED8 on #2563EB 12 % over white.
-    var undoPillForeground: Color { dark ? Color(hex: 0x93C5FD) : Color(hex: 0x1D4ED8) }
+    /// #1E2128; light #1E3A8A on #2563EB 12 % over the light keyboard surface.
+    var undoPillForeground: Color { dark ? Color(hex: 0x93C5FD) : Color(hex: 0x1E3A8A) }
     var undoPillBackground: Color { dark ? Color(hex: 0x5CB0FF).opacity(0.18) : Color(hex: 0x2563EB).opacity(0.12) }
     var undoPillBorder: Color { dark ? Color(hex: 0x5CB0FF).opacity(0.45) : Color(hex: 0x2563EB).opacity(0.45) }
     /// Spec 061 PK3: the low-key delete glyph (gray, no fill, no red).
-    var mutedIcon: Color { dark ? Color(hex: 0x9CA3AF) : Color(hex: 0x6B7280) }
+    var mutedIcon: Color { dark ? Color(hex: 0x9CA3AF) : Color(hex: 0x475569) }
     var iconBackground: Color { dark ? Color(hex: 0x242832) : .white }
     var iconForeground: Color { dark ? Color(hex: 0xE2E8F0) : Color(hex: 0x1E293B) }
     var englishGrain: Color { Color(hex: 0x94A3B8).opacity(0.12) }
@@ -66,14 +65,14 @@ struct InlineDraftAnchorBar: View {
 
     /// What the single rail shows. `EN`／`注` appears in `secure`, `candidates`, `sentence` and
     /// `idle`; not in `picking` (the per-grain draft, with or without the grid), where a slip on it
-    /// would send the draft. Its place stays empty there.
+    /// would send the draft. Its place stays empty there with 「分段上字」 off.
     enum Row: Equatable {
-        case secure, picking, candidates, sentence, wordChips, idle
+        case secure, picking, correction, candidates, sentence, wordChips, idle
 
         var showsLanguageSwitch: Bool {
             switch self {
             case .secure, .candidates, .sentence, .wordChips, .idle: true
-            case .picking: false
+            case .picking, .correction: false
             }
         }
     }
@@ -81,10 +80,12 @@ struct InlineDraftAnchorBar: View {
     @MainActor
     static func row(model: KeyboardModel, coordinator: InlineDraftCoordinator) -> Row {
         if model.isSecureInput { return .secure }
+        if model.draftReplacementText != nil || model.draftCaret != nil { return .correction }
         if coordinator.mode != .idle, !coordinator.tokens.isEmpty { return .picking }
         if model.isEnglishComposing || (model.isComposing && coordinator.tokens.isEmpty) { return .candidates }
         if model.isComposing, !coordinator.tokens.isEmpty {
-            return coordinator.showsGrains(sentenceCandidateCount: model.candidates.count) ? .picking : .sentence
+            let candidateCount = model.candidates.count + (model.candidateRailCurrentDraft == nil ? 0 : 1)
+            return coordinator.showsGrains(sentenceCandidateCount: candidateCount) ? .picking : .sentence
         }
         // Spec 059 EW1: a word typed directly on the English board.
         if model.activePage == .english, !model.isComposing, !model.englishWordChips.isEmpty { return .wordChips }
@@ -101,14 +102,26 @@ struct InlineDraftAnchorBar: View {
                     .foregroundStyle(railPalette.secondaryText)
                     .lineLimit(1)
                 Spacer(minLength: 0)
+            case .correction:
+                correctionRail
+                if Self.showsCorrectionExpandKey(model: model) {
+                    if model.draftRetypeNeedsPicker {
+                        Text("請展開選字")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(railPalette.secondaryText)
+                            .lineLimit(1)
+                    }
+                    let epoch = model.railEpoch
+                    expandButton(expanded: false) { model.expandSpacebarPicker(epoch: epoch) }
+                }
             case .picking:
                 draftGrains(coordinator.tokens)
                 pickingActions
             case .candidates:
-                candidateStrip
+                candidateStrip(chipItems)
             case .sentence:
-                candidateStrip
-                sentenceActions
+                candidateStrip(chipItems)
+                expandButton(expanded: false) { coordinator.expand() }
             case .wordChips:
                 wordChipStrip
             case .idle:
@@ -116,8 +129,9 @@ struct InlineDraftAnchorBar: View {
             }
             if row.showsLanguageSwitch {
                 languageSwitch
-            } else {
-                // Spec 062 CX1: its place stays empty, so `⌃` sits exactly where `⌄` was.
+            } else if row == .picking, !model.isTrialEnabled(.segmentPrefixCommit) {
+                // Spec 062 CX1: its place stays empty, so `⌃` sits exactly where `⌄` was. Spec 069 SH14: with the
+                // trial on the sentence takes that place.
                 Color.clear.frame(width: GboardKeyboardMetrics.topRightLanguageSwitchWidth, height: 36)
                     .accessibilityHidden(true)
             }
@@ -125,11 +139,104 @@ struct InlineDraftAnchorBar: View {
         .padding(.horizontal, 6)
         .frame(height: GboardKeyboardMetrics.candidateBarHeight)
         .frame(maxWidth: .infinity)
-        .background(railPalette.railBackground)
+        .background(Color.clear)
         .overlay(alignment: .bottom) {
             Rectangle().fill(railPalette.divider).frame(height: 1)
         }
         .accessibilityIdentifier("draftRail")
+    }
+
+    @MainActor
+    static func showsCorrectionExpandKey(model: KeyboardModel) -> Bool {
+        model.draftCaret != nil && model.draftReplacementText == nil
+    }
+
+    @ViewBuilder
+    private var correctionRail: some View {
+        if model.draftReplacementText != nil || model.draftReplacementChoiceIndex != nil {
+            replacementRail
+        } else if let phonetics = model.draftCaretPhonetics {
+            Text(phonetics)
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(railPalette.text)
+            Spacer(minLength: 0)
+        } else if let caret = model.draftCaret {
+            let choices = model.draftCaretChoices
+            if !choices.isEmpty {
+                let current = caret.leftIndex.flatMap { coordinator.tokens.indices.contains($0) ? coordinator.tokens[$0].text : nil }
+                spacebarChoiceStrip(choices, current: caret.isFramed ? current : nil)
+            } else {
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    private var currentResultChipColors: ChipColors {
+        var colors = palette.chipColors
+        colors.accentForeground = UIColor(Color(hex: colorScheme == .dark ? 0xDCE9FF : 0x174EA6))
+        colors.accentBorder = .clear
+        return colors
+    }
+
+    private var replacementRail: some View {
+        let typing = model.draftReplacementText != nil
+        let choices = typing ? model.liveDraftReplacementChoices : model.draftReplacementChoices
+        let selected = typing ? 0 : model.draftReplacementChoiceIndex
+        let epoch = model.railEpoch
+        return HStack(spacing: 6) {
+            ReliableChipStrip(
+                items: choices.enumerated().map { index, text in
+                    ChipItem(text: text, style: index == selected ? .accent : .normal, accessibilityID: "draftReplacement-\(index + 1)",
+                             accessibilityLabel: index == selected ? "目前的字「\(text)」" : nil)
+                },
+                colors: currentResultChipColors,
+                updatesInPlace: true,
+                bindsTapAtPress: true,
+                epoch: epoch,
+                currentEpoch: { [weak model] in model?.railEpoch },
+                onTap: { index, text in
+                    guard choices.indices.contains(index), choices[index] == text else { return }
+                    if typing {
+                        model.pickLiveDraftReplacement(text, epoch: epoch)
+                    } else {
+                        model.pickDraftReplacement(index, epoch: epoch)
+                    }
+                }
+            )
+            if typing {
+                Button(action: model.cancelDraftReplacement) {
+                    Text("取消")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(railPalette.text)
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 32)
+                        .background(railPalette.iconBackground, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("cancelDraftReplacement")
+            }
+        }
+        .frame(height: GboardKeyboardMetrics.candidateBarHeight)
+    }
+
+    private func spacebarChoiceStrip(_ choices: [NearCharacter], current: String?) -> some View {
+        let epoch = model.railEpoch
+        return ReliableChipStrip(
+            items: choices.enumerated().map { index, choice in
+                ChipItem(text: choice.text, style: choice.text == current ? .accent : .normal,
+                         accessibilityID: "correctGrain-\(index + 1)",
+                         accessibilityLabel: choice.text == current ? "目前的字「\(choice.text)」" : nil)
+            },
+            colors: palette.draftCaretChipColors,
+            bindsTapAtPress: true,
+            epoch: epoch,
+            currentEpoch: { [weak model] in model?.railEpoch },
+            onTap: { index, text in
+                guard choices.indices.contains(index), choices[index].text == text else { return }
+                model.pickDraftCaretCandidate(choices[index], epoch: epoch)
+            }
+        )
+        .frame(height: GboardKeyboardMetrics.candidateBarHeight)
     }
 
     // MARK: Idle
@@ -244,12 +351,10 @@ struct InlineDraftAnchorBar: View {
         } label: {
             Text(onEnglish ? "注" : "EN")
                 .font(.system(size: onEnglish ? 15 : 13.5, weight: .semibold))
-                .foregroundStyle(onEnglish ? palette.zhuyinPrimary : palette.englishAccent)
+                .foregroundStyle(.primary)
                 .frame(width: GboardKeyboardMetrics.topRightLanguageSwitchWidth,
                        height: GboardKeyboardMetrics.topRightLanguageSwitchHeight)
-                .background(onEnglish ? palette.pillBackground : palette.englishLeadPillBackground, in: Capsule())
-                .overlay(Capsule().strokeBorder(onEnglish ? Color.primary.opacity(0.14) : palette.englishLeadPillBorder,
-                                                lineWidth: 0.9))
+                .background(palette.functionalKey, in: Capsule())
                 .opacity(disabled ? 0.35 : 1)
                 .frame(height: 36)
                 .contentShape(Rectangle())
@@ -262,43 +367,39 @@ struct InlineDraftAnchorBar: View {
 
     // MARK: Composing
 
+    /// What each chip is: `RailCandidate` (Spec 069 CR1, CR2).
+    private var chipItems: [ChipItem] {
+        let confirmed = model.bridge?.session.confirmedDraftText ?? ""
+        return model.railCandidates.map { chip in
+            let current = chip.action == .currentDraft
+            return ChipItem(text: chip.text, style: current ? .accent : .normal,
+                            accessibilityID: Self.chipID(chip.action), accessibilityLabel: chip.accessibilityLabel,
+                            accessibilityValue: current && !confirmed.isEmpty ? "已確定到「\(confirmed)」" : nil)
+        }
+    }
+
     /// Spec 051 Behavior 10: the UIKit strip so quick or slightly wobbly taps are never dropped.
-    /// Indexes are the original `model.candidates` indexes.
-    private var candidateStrip: some View {
-        // Spec 059 EW1: an EN Key2Text composition also offers the fixes of its last word after the sentences.
-        let sentences = model.candidates
-        let fixes = model.isEnglishComposing
-            ? Array(model.englishWordChips.dropFirst().filter { !sentences.contains($0) }) : []
-        let prefixes = model.isEnglishComposing ? [] : model.segmentPrefixes
-        let bindsTapAtPress = model.isTrialEnabled(.segmentPrefixCommit)
-        let slots = Self.candidateSlots(sentences: sentences, prefixes: prefixes, fixCount: fixes.count)
-        let words = prefixes.filter(\.isWord).count
+    private func candidateStrip(_ items: [ChipItem]) -> some View {
+        let chips = model.railCandidates, prefixes = model.segmentPrefixes
+        let draftOrigin = model.currentDraftTapOrigin
         return ReliableChipStrip(
-            items: slots.map { slot in
-                switch slot {
-                case let .sentence(index):
-                    ChipItem(text: sentences[index], style: index == 0 ? .accent : .normal,
-                             accessibilityID: "candidate-\(index)",
-                             // TG8: only next to a prefix word, so never with the trial off.
-                             yieldsToNext: index == 0 && bindsTapAtPress ? min(words, 2) : 0)
-                case let .prefix(index):
-                    ChipItem(text: prefixes[index].text, style: .prefix,
-                             accessibilityID: "segmentPrefix-\(index)",
-                             accessibilityLabel: Self.prefixLabel(prefixes[index]))
-                case let .fix(index):
-                    ChipItem(text: fixes[index], style: .normal, accessibilityID: "englishWordFix-\(index)")
-                }
-            },
-            colors: palette.chipColors,
-            bindsTapAtPress: bindsTapAtPress,
-            // TG7: text was sent, or a part locked, since the finger landed: the chip would repeat some of it.
+            items: items,
+            colors: chips.first?.action == .currentDraft ? currentResultChipColors : palette.chipColors,
+            draftRevealEpoch: chips.first?.action == .currentDraft ? model.railEpoch : nil,
+            updatesInPlace: chips.first?.action == .currentDraft,
+            bindsTapAtPress: true,
+            // TG7: text was sent, a part locked or picked, or a step taken back since the finger landed: the chip is of
+            // another draft.
             epoch: model.railEpoch,
             currentEpoch: { [weak model] in model?.railEpoch },
             onTap: { index, text in
-                guard slots.indices.contains(index) else { return }
-                switch slots[index] {
+                guard chips.indices.contains(index), chips[index].text == text else { return }
+                switch chips[index].action {
+                case .currentDraft: model.tapCurrentDraft(from: draftOrigin)
                 case let .sentence(i): model.tapCandidate(snapshotIndex: i, text: text)
-                case let .prefix(i): model.tapSegmentPrefix(prefixes[i])
+                case let .prefix(i):
+                    guard prefixes.indices.contains(i) else { return }
+                    model.tapSegmentPrefix(prefixes[i])
                 case .fix: model.tapEnglishWordChip(text)
                 }
             }
@@ -307,22 +408,13 @@ struct InlineDraftAnchorBar: View {
         .frame(height: GboardKeyboardMetrics.candidateBarHeight)
     }
 
-    /// Spec 062 TG2: what each chip of the composing strip is.
-    enum CandidateSlot: Equatable { case sentence(Int), prefix(Int), fix(Int) }
-
-    /// Spec 062 TG2: sentence #1, the prefix words (longest first), the other sentences, the first character and
-    /// its homophones, the English fixes. A text is offered once. Without anything to lock the order is the
-    /// sentences, then the fixes.
-    static func candidateSlots(sentences: [String], prefixes: [SegmentPrefixCandidate], fixCount: Int) -> [CandidateSlot] {
-        let rest = sentences.indices.dropFirst().filter { index in !prefixes.contains { $0.text == sentences[index] } }
-        let words = prefixes.indices.filter { prefixes[$0].isWord }, characters = prefixes.indices.filter { !prefixes[$0].isWord }
-        return sentences.indices.prefix(1).map(CandidateSlot.sentence) + words.map(CandidateSlot.prefix)
-            + rest.map(CandidateSlot.sentence) + characters.map(CandidateSlot.prefix) + (0 ..< fixCount).map(CandidateSlot.fix)
-    }
-
-    /// Spec 062 TG2: VoiceOver for a chip that locks a part.
-    static func prefixLabel(_ prefix: SegmentPrefixCandidate) -> String {
-        prefix.replacesFirstCharacter ? "第一個字改成「\(prefix.text)」並鎖住" : "鎖住「\(prefix.text)」"
+    private static func chipID(_ action: RailCandidate.Action) -> String {
+        switch action {
+        case .currentDraft: "currentDraftResult"
+        case let .sentence(i): "candidate-\(i)"
+        case let .prefix(i): "segmentPrefix-\(i)"
+        case let .fix(i): "englishWordFix-\(i)"
+        }
     }
 
     /// Spec 059 EW1: `[typed | fix | fix]`; a tap replaces the word and adds a space (EW2).
@@ -349,19 +441,13 @@ struct InlineDraftAnchorBar: View {
             savedIndex: coordinator.justSavedIndex,
             spotlight: spotlight,
             colors: railPalette.grainColors,
-            onTap: { index in coordinator.tapGrain(index) }
+            // Spec 069 SH3: the top of the picker tells what is picked.
+            chosen: coordinator.isPicking && coordinator.picker.target != nil
+                ? Set(coordinator.picker.header.indices.filter { coordinator.picker.header[$0].isChosen }) : nil,
+            onTap: { index, list in coordinator.tapGrain(index, of: list) }
         )
         .frame(maxWidth: .infinity)
         .frame(height: GboardKeyboardMetrics.candidateBarHeight)
-    }
-
-    /// Spec 061 RL2 / Spec 062 CX1 (composing, the default): `[↩ 復原]` only when an edit can be
-    /// undone, then `⌄`, which opens the per-grain draft (or, with one grain left, its grid).
-    private var sentenceActions: some View {
-        HStack(spacing: 4) {
-            undoButton
-            expandButton(expanded: false) { coordinator.expand() }
-        }
     }
 
     /// Spec 062 CX1: the one expand / collapse key at the right end of the rail.
@@ -393,7 +479,7 @@ struct InlineDraftAnchorBar: View {
 
     @MainActor
     static func showsCollapseKey(model: KeyboardModel, coordinator: InlineDraftCoordinator) -> Bool {
-        !model.candidates.isEmpty || (coordinator.isPicking && coordinator.keepsPickerOpen())
+        !model.candidates.isEmpty || coordinator.isPicking
     }
 
     /// The gap between `[↩ 復原]` and 「整句」.
@@ -405,7 +491,7 @@ struct InlineDraftAnchorBar: View {
     /// more keys arrive; CX2: while the grid stays open after a pick, `⌃` is the way back). No `EN`, and no confirm button of its own (Spec 060 CK1).
     private var pickingActions: some View {
         HStack(spacing: Self.grainActionSpacing) {
-            undoButton
+            undoButton()
             if Self.showsCollapseKey(model: model, coordinator: coordinator) {
                 expandButton(expanded: true) { coordinator.showSentenceCandidates() }
             }
@@ -414,15 +500,17 @@ struct InlineDraftAnchorBar: View {
         .overlay(alignment: .leading) { Rectangle().fill(railPalette.divider).frame(width: 1, height: 22) }
     }
 
-    /// Spec 061 PK2: `[↩ 復原]`, a high-contrast text capsule, only while an edit can be undone.
+    /// Spec 061 PK2: the text capsule on the grain picker, only while an edit can be undone.
     @ViewBuilder
-    private var undoButton: some View {
+    private func undoButton() -> some View {
         if coordinator.canUndo {
-            Button { coordinator.undo() } label: {
-                HStack(spacing: 3) {
-                    Image(systemName: "arrow.uturn.backward").font(.system(size: 12, weight: .semibold))
-                    // Spec 062 UP1: one line, never squeezed by the candidates beside it.
-                    Text(Self.undoTitle).font(.system(size: 13, weight: .semibold)).lineLimit(Self.undoLineLimit)
+            Button {
+                model.closeSpacebarCorrection()
+                coordinator.undo()
+            } label: {
+                HStack(spacing: Self.undoSpacing) {
+                    Image(systemName: Self.undoSymbol).font(.system(size: 12, weight: .semibold))
+                    Text(Self.undoTitle).font(Font(Self.undoTitleFont)).lineLimit(Self.undoLineLimit)
                 }
                 .fixedSize()
                 .foregroundStyle(railPalette.undoPillForeground)
@@ -430,19 +518,23 @@ struct InlineDraftAnchorBar: View {
                 .frame(minWidth: Self.undoPillMinWidth, minHeight: 32)
                 .background(railPalette.undoPillBackground, in: Capsule())
                 .overlay(Capsule().strokeBorder(railPalette.undoPillBorder, lineWidth: 1))
-                .frame(height: 36)
+                .frame(height: Self.undoPillHeight)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("復原上一次改字")
+            .accessibilityLabel(Self.undoLabel)
             .accessibilityIdentifier("draftUndo")
         }
     }
 
     static let undoPillMinWidth: CGFloat = 60
     static let undoTitle = "復原"
+    static let undoLabel = "復原上一次改字"
     static let undoLineLimit = 1
-
+    static let undoPillHeight: CGFloat = 36
+    private static let undoSymbol = "arrow.uturn.backward"
+    private static let undoTitleFont = UIFont.systemFont(ofSize: 13, weight: .semibold)
+    private static let undoSpacing: CGFloat = 3
     /// Icon-only button: a 32 × 32 pt glyph plate inside a 34 × 36 pt hit area.
     private func iconButton(_ symbol: String, label: String, id: String, enabled: Bool,
                             action: @escaping () -> Void) -> some View {
@@ -462,9 +554,4 @@ struct InlineDraftAnchorBar: View {
         .accessibilityLabel(label)
         .accessibilityIdentifier(id)
     }
-}
-
-private extension SegmentPrefixCandidate {
-    /// A prefix word, not the first character alone or a homophone of it.
-    var isWord: Bool { !isInsideWord && !replacesFirstCharacter }
 }

@@ -6,14 +6,28 @@ struct EngineStatusPage: View {
     @ObservedObject var model: AppModel
     private var telemetry: IOSKey2TextTelemetry { model.key2TextTelemetry }
 
+    private var engineStatus: String {
+        guard model.key2TextEnabled else { return IOSKey2TextEngineState.disabled.displayTitle }
+        switch telemetry.state {
+        case .ready: return "就緒"
+        case .loading: return "載入中"
+        case .unloaded: return "待命（開始輸入時載入）"
+        default: return telemetry.state.displayTitle
+        }
+    }
+
     var body: some View {
         Section {
             row("目前載入模型", IOSKey2TextModelVariant(telemetryCode: telemetry.activeVariantCode)?.displayTag ?? "未載入")
                 .accessibilityIdentifier("activeModelVariantLabel")
-            row("內建模型", model.bundledModelSizeMiB.map { String(format: "v4，%.2f MiB", $0) } ?? "未內建（規則備援）")
-            row("鍵盤引擎狀態", model.key2TextEnabled
-                ? telemetry.state.displayTitle(supportsSoftKeyMix: model.isSoftKeyV3UI)
-                : IOSKey2TextEngineState.disabled.displayTitle)
+            let bundledModels = model.bundledModelVariants.compactMap { variant in
+                model.bundledModelSizesMiB[variant].map { String(format: "%@，%.2f MiB", variant.displayTag, $0) }
+            }
+            row("內建模型", bundledModels.isEmpty ? "未內建（規則備援）" : bundledModels.joined(separator: "／"))
+            if !bundledModels.isEmpty {
+                row("選用模型", model.modelVariant.displayTag)
+            }
+            row("鍵盤引擎狀態", engineStatus)
             row("自動救回按歪的鍵", model.softKeyMixEnabled ? "開，在「手滑修正」切換" : "關，在「手滑修正」切換")
                 .accessibilityIdentifier("softKeyMixStatus")
             if model.isSoftKeyV3UI {

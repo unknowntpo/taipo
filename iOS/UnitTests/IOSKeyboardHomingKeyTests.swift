@@ -2,7 +2,7 @@ import Foundation
 import TaipoIOSShared
 import XCTest
 
-/// Virtual homing bumps on F (ㄑ) / J (ㄨ): pure classification, haptic selection & settings.
+/// Virtual homing bumps on F (ㄑ) / J (ㄨ): pure classification and setting persistence.
 final class IOSKeyboardHomingKeyTests: XCTestCase {
     func testHomingKeysAreOnlyAsciiFAndJ() {
         for ch: Character in ["f", "F", "j", "J"] {
@@ -28,43 +28,6 @@ final class IOSKeyboardHomingKeyTests: XCTestCase {
         XCTAssertFalse(IOSKeyboardHomingKey.isHomingKey("\n"))
     }
 
-    func testHapticKindMatrixForCharacters() {
-        let homing: [Character?] = ["f", "F", "j", "J"]
-        let regular: [Character?] = ["d", "k", "1", " ", "ㄑ", nil]
-        for key in homing {
-            XCTAssertEqual(kind(key, haptics: true, homing: true), .homingRigid)
-            XCTAssertEqual(kind(key, haptics: true, homing: false), .standardLight)
-            XCTAssertEqual(kind(key, haptics: false, homing: true), IOSKeyHapticKind.none)
-            XCTAssertEqual(kind(key, haptics: false, homing: false), IOSKeyHapticKind.none)
-        }
-        for key in regular {
-            XCTAssertEqual(kind(key, haptics: true, homing: true), .standardLight)
-            XCTAssertEqual(kind(key, haptics: true, homing: false), .standardLight)
-            XCTAssertEqual(kind(key, haptics: false, homing: true), IOSKeyHapticKind.none)
-            XCTAssertEqual(kind(key, haptics: false, homing: false), IOSKeyHapticKind.none)
-        }
-    }
-
-    func testHapticKindForStrings() {
-        func k(_ text: String) -> IOSKeyHapticKind {
-            IOSKeyboardHomingKey.hapticKind(for: text, hapticsEnabled: true, homingHapticsEnabled: true)
-        }
-        XCTAssertEqual(k("F"), .homingRigid)
-        XCTAssertEqual(k("j"), .homingRigid)
-        XCTAssertEqual(k("fj"), .standardLight)
-        XCTAssertEqual(k(""), .standardLight)
-        XCTAssertEqual(k("g"), .standardLight)
-        XCTAssertEqual(
-            IOSKeyboardHomingKey.hapticKind(for: "F", hapticsEnabled: false, homingHapticsEnabled: true),
-            IOSKeyHapticKind.none
-        )
-    }
-
-    func testIntensitiesAreDistinct() {
-        XCTAssertEqual(IOSKeyboardHomingKey.standardIntensity, 0.55)
-        XCTAssertEqual(IOSKeyboardHomingKey.homingIntensity, 0.95)
-    }
-
     func testHomingHapticsSettingDefaultAndPersistence() throws {
         let suiteName = "IOSKeyboardHomingKeyTests-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -84,10 +47,6 @@ final class IOSKeyboardHomingKeyTests: XCTestCase {
         // Independent of the master haptics switch.
         settings.hapticsEnabled = false
         XCTAssertTrue(settings.homingHapticsEnabled)
-    }
-
-    private func kind(_ key: Character?, haptics: Bool, homing: Bool) -> IOSKeyHapticKind {
-        IOSKeyboardHomingKey.hapticKind(for: key, hapticsEnabled: haptics, homingHapticsEnabled: homing)
     }
 
     /// Spec 050 MB11: Developer Mode defaults off, persists, and leaves every other default unchanged.

@@ -238,6 +238,7 @@ final class IOSSettingsCategoriesTests: XCTestCase {
                 return .init(r: r, g: g, b: b)
             }
             for (surface, background) in [("row", UIColor.secondarySystemGroupedBackground), ("page", .systemGroupedBackground)] {
+                XCTAssertGreaterThanOrEqual(WCAGContrast.ratio(rgb(.label), rgb(background)), 4.5, "primary on \(surface)")
                 for (name, color) in [("accent", Color.settingsAccent), ("secondary", .settingsSecondaryText),
                                       ("destructive", .settingsDestructive), ("warning", .settingsWarning)] {
                     let ratio = WCAGContrast.ratio(rgb(UIColor(color)), rgb(background))
@@ -259,10 +260,35 @@ final class IOSSettingsCategoriesTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(SettingsMetrics.minimumRowHeight, 44)
     }
 
+    /// HP19: both capsules are at least 44 pt high at every text size, and no wider than the narrowest
+    /// iPhone (320 pt with Display Zoom) minus the margins: larger text wraps. The icons differ.
+    func testHP19QuietCapsuleSize() {
+        let room: CGFloat = 320 - 2 * 16
+        XCTAssertNotNil(UIImage(systemName: "gearshape"))
+        XCTAssertNotNil(UIImage(systemName: "mic.slash"))
+        for (title, icon) in [("查看設定", "gearshape"), ("結束語音待命", "mic.slash")] {
+            var last: CGFloat = 0
+            for size in DynamicTypeSize.allCases {
+                let button = Button(title, action: { XCTFail("not tapped") })
+                    .buttonStyle(VoiceCapsuleButtonStyle(icon: icon, outlineInIncreasedContrast: true))
+                    .environment(\.dynamicTypeSize, size)
+                let fit = UIHostingController(rootView: button).sizeThatFits(in: CGSize(width: room, height: 2_000))
+                XCTAssertGreaterThanOrEqual(fit.height, 44, "\(title) \(size)")
+                XCTAssertGreaterThanOrEqual(fit.width, 44, "\(title) \(size)")
+                XCTAssertLessThanOrEqual(fit.width, room + 0.5, "\(title) \(size): wider than the screen")
+                XCTAssertGreaterThanOrEqual(fit.height, last, "\(title) \(size): the text does not grow")
+                last = fit.height
+            }
+            XCTAssertGreaterThan(last, 60, "\(title): the largest text size is not used")
+        }
+        XCTAssertGreaterThanOrEqual(VoiceScreenMetrics.capsuleGap, 8)
+        XCTAssertGreaterThanOrEqual(VoiceScreenMetrics.hintGap, 24)
+    }
+
     /// HP5: the approved rows, in order.
     func testHP5HomeRowsAndTrialOrder() {
         XCTAssertEqual(SettingsHomePage.groups.map { $0.map(\.title) },
-                       [["試打", "啟用鍵盤"], ["外觀與震動", "手滑修正", "語音輸入", "試用功能"], ["隱私與授權"]])
+                       [["試打", "啟用鍵盤"], ["外觀與手感", "手滑修正", "語音輸入", "試用功能"], ["隱私與授權"]])
         XCTAssertEqual(Set(SettingsHomePage.groups.joined()).union([.developer]), Set(SettingsPage.allCases), "every page has a row")
         XCTAssertEqual(TrialFeaturesPage.order.first, .segmentPrefixCommit)
         XCTAssertEqual(TrialFeaturesPage.order.count, GboardTrialFeature.allCases.count)

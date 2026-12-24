@@ -18,16 +18,24 @@ public struct InlineDraftGrain: Equatable, Sendable {
     public let lookupKeys: String
     public let language: Language
     public let isPunctuation: Bool
-    /// False for punctuation and for an unfinished tail (bare Zhuyin still being typed).
-    public let isEditable: Bool
+    /// False for confirmed grains, punctuation, and the unfinished Zhuyin tail.
+    public internal(set) var isEditable: Bool
     /// True when the user changed this grain's piece (`text != original`).
     public let isEdited: Bool
+    /// Spec 062 LK7: the user picked or locked it, also when the text stayed the same. No recompute changes it.
+    public let isChosen: Bool
     /// Key2Text Beam alternatives for the grain's piece, when the grain is the whole piece.
     public let beamAlternatives: [String]
     /// Identity inside the session: piece index, character offset in the piece, UTF-8 key range.
     let pieceIndex: Int
     let characterOffset: Int
     let keyRange: Range<Int>
+    /// Spec 069 SH19: the letters of a syllable still being typed (`u.`, the next key may make it 有) that the decoder reads
+    /// as a word of their own, because nothing Chinese is decoded together with them: after a mark or a pick.
+    public internal(set) var isUnfinished = false
+
+    /// What the picker of Spec 069 may open and change.
+    public var isPickable: Bool { isEditable && !isUnfinished }
 
     public var isEnglish: Bool { language == .en && !isPunctuation }
 }
@@ -45,6 +53,20 @@ public struct InlineDraft: Equatable, Sendable {
         guard grains.indices.contains(index), grains[index].isEditable else { return nil }
         return InlineEditTarget(revision: revision, grainIndex: index, grain: grains[index])
     }
+
+    /// Spec 069 SH19: the grain `⌄` opens with the 「分段上字」 trial on: the first one nobody picked, where the rail starts;
+    /// with everything picked the first one that can be changed.
+    public var placeToPick: Int? { grains.firstLeft(where: \.isPickable) ?? grains.firstIndex(where: \.isPickable) }
+}
+
+extension [InlineDraftGrain] {
+    /// Spec 069 SH18, SH19: the first grain nobody picked. The clause being typed comes first (Spec 071 Behavior 8); the
+    /// clauses before it only when nothing is left there.
+    func firstLeft(where isAllowed: (InlineDraftGrain) -> Bool = { _ in true }) -> Int? {
+        func isLeft(_ i: Int) -> Bool { !self[i].isChosen && !self[i].isPunctuation && isAllowed(self[i]) }
+        let clause = lastIndex(where: \.isPunctuation).map { $0 + 1 } ?? 0
+        return (clause ..< count).first(where: isLeft) ?? indices.first(where: isLeft)
+    }
 }
 
 /// What one edit applies to: the revision, the grain's position, its keys and its text. Any change
@@ -58,6 +80,8 @@ public struct InlineEditTarget: Equatable, Sendable {
 public enum InlineEditOperation: Equatable, Sendable {
     /// Replace the grain's text. Multi-character Chinese shows as single-character grains after.
     case replace(String)
+    /// Spec 069 SH7: one text for the grain and each one after it, in one edit. The number of grains and the keys stay.
+    case replaceRun([String])
     /// Remove the grain.
     case delete
 }
@@ -91,6 +115,13 @@ public struct InlineDraftToken: Equatable, Sendable {
     public init(_ grain: InlineDraftGrain) {
         self.init(text: grain.text, separatorAfter: grain.separatorAfter, isEnglish: grain.isEnglish,
                   isEditable: grain.isEditable, isEdited: grain.isEdited)
+    }
+
+    /// Spec 069 SH2: `index` was touched on the list `old`; the strip may show `new` by the time the finger lifts. True when
+    /// that place still shows the same text: as many tokens as before, or the same ones up to it.
+    public static func isSamePlace(_ index: Int, from old: [InlineDraftToken], to new: [InlineDraftToken]) -> Bool {
+        guard old.indices.contains(index), new.indices.contains(index), old[index].text == new[index].text else { return false }
+        return old.count == new.count || zip(old, new).prefix(index).allSatisfy { $0.text == $1.text }
     }
 
     /// Character offset of each token in the joined text.

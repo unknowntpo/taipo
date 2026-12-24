@@ -13,7 +13,7 @@ final class IOSSegmentEditTests: XCTestCase {
         var text = ""
         var marked = ""
         var log: [String] = []
-        func insert(_ string: String) { text += string; log.append("insert \(string)") }
+        func insert(_ string: String) { marked = ""; text += string; log.append("insert \(string)") }
         func setMarked(_ string: String) { marked = string; log.append("mark \(string)") }
         func unmark() { text += marked; marked = ""; log.append("unmark") }
         func deleteBackward() { if !text.isEmpty { text.removeLast() }; log.append("delete") }
@@ -62,7 +62,7 @@ final class IOSSegmentEditTests: XCTestCase {
         bridge.commitEdited(text)
         XCTAssertEqual(target.text, "我以經寄出信件")
         XCTAssertTrue(target.marked.isEmpty)
-        XCTAssertEqual(target.log, ["mark ", "unmark", "insert 我以經寄出信件"])
+        XCTAssertEqual(target.log, ["insert 我以經寄出信件"])
         XCTAssertTrue(bridge.session.buffer.isEmpty)
         XCTAssertFalse(edit.isActive)
     }

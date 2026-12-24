@@ -1,7 +1,7 @@
 import Foundation
 
 /// Shared preferences domain for the macOS IME and the Taipo settings app (`Voice.swift`,
-/// `VoiceExperimentalSettings.swift`, `Punctuation.swift`, `Inspector.swift`, `Key2Text.swift`,
+/// `VoiceExperimentalSettings.swift`, `Punctuation.swift`, `Key2Text.swift`,
 /// `LearningSettings`). Kept after Spec 004 Decision model removal (OD11); stored legacy
 /// `decisionModelEnabled` / `decisionModelSource` values are ignored and left untouched.
 public enum DecisionSettings {
@@ -11,6 +11,12 @@ public enum DecisionSettings {
     /// for `UserDefaults(suiteName:)`, so the standard defaults are used there.
     public static var sharedDefaults: UserDefaults? {
         Bundle.main.bundleIdentifier == suiteName ? .standard : UserDefaults(suiteName: suiteName)
+    }
+
+    /// Spec 007: the retired live inspector has no switch or broadcast.
+    public static func removeRetiredInspectorPreference(in defaults: UserDefaults? = DecisionSettings.sharedDefaults) {
+        defaults?.removeObject(forKey: "inspectorEnabled")
+        _ = defaults?.synchronize()
     }
 }
 

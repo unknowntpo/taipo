@@ -1,0 +1,7 @@
+{
+  "cases": [
+    {"id": "KX53-disabled", "keys": "su3cl3rex", "actions": ["type:="], "expectTop": "你好 rex", "expectCommit": "你好 rex", "expectCandidateContains": ["你好x"]},
+    {"id": "KX53-multiple-edit-types", "keys": "vu,4vu,4kubectl", "actions": ["enter"], "expectTop": "謝謝 kubectl", "expectCommit": "謝謝 kubectl"},
+    {"id": "KX53-learned-prefix", "keys": "su3cl3rex", "actions": ["enter"], "seedLearned": [{"keys": "su3cl3", "text": "你好", "manual": true}], "expectTop": "你好 rex", "expectCommit": "你好 rex"}
+  ]
+}

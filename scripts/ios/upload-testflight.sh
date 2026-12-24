@@ -198,6 +198,7 @@ fi
 
 echo "==> [Pre-flight] Checking iOS/Vendor assets and AppIcon source..."
 [ -d "$VENDOR_DIR/SherpaOnnxC.xcframework" ] || fail "missing $VENDOR_DIR/SherpaOnnxC.xcframework (run scripts/ios/prepare-assets.sh)"
+[ -d "$IOS_DIR/../Packages/TaipoCoreFFI/Artifacts/TaipoCoreFFI.xcframework" ] || fail "missing TaipoCoreFFI.xcframework (run scripts/build-taipo-core-xcframework.sh)"
 [ -d "$VENDOR_DIR/key2text-v4" ] || fail "missing $VENDOR_DIR/key2text-v4 (run scripts/ios/prepare-assets.sh --key2text-v4-dir DIR)"
 
 K2T_REQUIRED=(
@@ -298,6 +299,7 @@ xcodebuild archive \
   CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
   TAIPO_GIT_COMMIT="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || true)" \
   TAIPO_BUNDLE_V5_EXP="$BUNDLE_V5_EXP" \
+  TAIPO_BUNDLE_L2C=0 \
   -quiet
 
 APP_PATH="$ARCHIVE_PATH/Products/Applications/Taipo.app"
@@ -309,6 +311,7 @@ K2T_LEGACY_FW_DIR="$APP_PATH/Frameworks/TaipoKey2TextCoreML.framework/key2text-v
 K2T_V5_FW_DIR="$APP_PATH/Frameworks/TaipoKey2TextCoreML.framework/key2text-v5"
 
 [ -d "$APP_PATH" ] || fail "missing Taipo.app inside archive: $APP_PATH"
+[ ! -e "${K2T_V4_FW_DIR%/*}/key2text-l2c" ] || fail "L2C must not be bundled in a TestFlight archive"
 [ -f "$APP_PLIST" ] || fail "missing Taipo.app/Info.plist"
 [ -d "$EXT_PATH" ] || fail "missing TaipoKeyboard.appex inside archive: $EXT_PATH"
 [ -f "$EXT_PLIST" ] || fail "missing TaipoKeyboard.appex/Info.plist"

@@ -91,7 +91,8 @@ struct SettingsCleanupTests {
         #expect(settings.contains("didSet { Key2TextSettings.setEnabled(key2text) }"))
         // Spec 050 MB1: Settings checks the folder the input method resolves (user, installed, embedded).
         #expect(settings.contains("var key2textMissing: [String] { Key2TextModelFiles.missing(in: key2textDirectory) }"))
-        #expect(settings.contains("Key2TextModelFiles.resolveDirectory(appBundles: [IMEBundleInstaller.installedBundle()]"))
+        #expect(settings.contains("key2textModelSelection.resolve(appBundles: appBundles)"))
+        #expect(settings.contains(#"Picker("模型版本", selection: $model.key2textModelSelection)"#))
         #expect(settings.contains("Key2TextSettings.activeTypingSummary(enabled: key2text, missing: key2textMissing)"))
         #expect(!settings.contains("Decision model"))
         #expect(!settings.contains("ClefMini"))
@@ -99,7 +100,7 @@ struct SettingsCleanupTests {
 
         let voice = try String(contentsOf: Self.repoRoot.appendingPathComponent("Sources/TaipoSettingsApp/VoiceSection.swift"), encoding: .utf8)
         #expect(voice.contains(#"Picker("語音引擎""#))
-        #expect(voice.contains("VoiceSettings.selectEngine(selectedEngine)"))
+        #expect(voice.contains("VoiceSettings.selectEngine(selectedEngine, in: preferences, notify: notify)"))
         let summaryStart = try #require(voice.range(of: "VoiceSettings.activeEngineSummary(")).lowerBound
         let summaryCall = String(voice[summaryStart...].prefix(260))
         for arg in [
@@ -114,13 +115,11 @@ struct SettingsCleanupTests {
         #expect(!voice.contains("experimentalSenseVoice"))
         #expect(!voice.contains("實驗功能："))
 
-        // v0.1.1-beta: the live-inspector tab is retired from the desktop app (the IME-side
-        // `InspectorEvent` / `InspectorFeed` types stay, covered by InspectorTests).
+        // The live-inspector tab is retired from the desktop app.
         #expect(!FileManager.default.fileExists(atPath: Self.repoRoot.appendingPathComponent("Sources/TaipoSettingsApp/InspectorView.swift").path))
         #expect(!settings.contains("InspectorView"))
         #expect(!settings.contains("TabView"))
         #expect(!settings.contains("即時檢視"))
-        #expect(settings.contains("InspectorFeed.setEnabled(false)"))
 
         let imeMain = try String(contentsOf: Self.repoRoot.appendingPathComponent("Sources/TaipoIMEApp/main.swift"), encoding: .utf8)
         #expect(imeMain.contains("addObserver(forName: VoiceSettings.changed"))
@@ -137,11 +136,13 @@ struct SettingsCleanupTests {
                      "Tab / ↓ 選字與改字", "按 Tab 直接跳到最可能打錯的字；展開候選後 ← / → 換字、- / = 翻頁"] {
             #expect(settings.contains(line), "quick start is missing \(line)")
         }
-        // Spec 050 Behavior 9: one visible, default-off Toggle at the bottom; no 5-tap version entry.
-        let toggle = try #require(settings.range(of: #"Toggle("開發者／實驗功能", isOn: $developer.enabled)"#))
-        let lastDeveloperSection = try #require(settings.range(of: #"Section("打字紀錄（實驗，只存在這台電腦）")"#))
-        let formEnd = try #require(settings.range(of: ".confirmationDialog("))
-        #expect(lastDeveloperSection.lowerBound < toggle.lowerBound && toggle.lowerBound < formEnd.lowerBound)
+        // Spec 075: one switch in Version and Updates, with the trace section in Developer.
+        let updates = try #require(settings.range(of: "case .updates:\n            UpdateSection"))
+        let developer = try #require(settings.range(of: "case .developer:\n            if developer.enabled"))
+        let toggle = try #require(settings.range(of: #"Toggle("開發者／實驗功能","#))
+        #expect(updates.lowerBound < toggle.lowerBound && toggle.lowerBound < developer.lowerBound)
+        #expect(settings.contains("isOn: Binding(get: { developer.enabled }, set: { developer.setDeveloperMode($0) })"))
+        #expect(settings.contains(#"Section("打字紀錄（實驗，只存在這台電腦）")"#))
         #expect(!settings.contains("DeveloperModeTapCounter"))
         #expect(!settings.contains("tapVersion"))
         #expect(!settings.contains("onTapGesture"))
@@ -151,10 +152,10 @@ struct SettingsCleanupTests {
 
         // v0.1.1-beta: the default voice view downloads, cancels and removes the 1.7B model.
         for text in ["下載語音模型（約 1.2 GB）", "取消下載", "移除模型", "已就緒（完全離線）",
-                     "QwenModelInstaller()", "從網路下載一次本地語音模型，並自動驗證檔案完整性；下載完成後完全離線使用。",
-                     ".onAppear { model.migrateDefaultViewEngine(developerMode: developerMode) }"] {
+                     "QwenModelInstaller(modelsRoot: modelsRoot)", "從網路下載一次本地語音模型，並自動驗證檔案完整性；下載完成後完全離線使用。"] {
             #expect(voice.contains(text), "VoiceSection.swift is missing \(text)")
         }
+        #expect(settings.contains("voice.migrateDefaultViewEngine(developerMode: developer.enabled)"))
         // Download completion (message redaction + IME reload) goes through the unit-tested helper,
         // with its default reload (no override at the call site).
         #expect(voice.contains("qwenMessage = QwenDownloadOutcome.finish(result, enabled: enabled)\n"))

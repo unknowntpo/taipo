@@ -1179,3 +1179,37 @@ private final class ResultMap: @unchecked Sendable {
         #expect(bAnswer.candidates.allSatisfy { !$0.text.isEmpty && $0.score.isFinite })
     }
 }
+
+@Suite struct SpacebarModelMarginTests {
+    @Test("SC9: existing greedy and beam steps retain the smaller gap across split UTF-8 tokens")
+    func retainsMarginsWithoutExtraPredictions() throws {
+        let byteScalars = Dictionary(uniqueKeysWithValues: ByteLevelDecoder.unicodeToByte.map { ($0.value, $0.key) })
+        func token(_ bytes: some Sequence<UInt8>) -> String {
+            String(String.UnicodeScalarView(bytes.compactMap { byteScalars[$0] }))
+        }
+        let dai = Array("戴".utf8)
+        var tokens = [String?](repeating: nil, count: 64)
+        tokens[10] = token(dai.prefix(1))
+        tokens[11] = token(dai.dropFirst())
+        tokens[12] = token(" 雨".utf8)
+        tokens[14] = token("傘".utf8)
+        let transitions: [[Int]: [Key2TextTokenScore]] = [
+            []: [.init(id: 10, logProb: -0.125), .init(id: 14, logProb: -2.125)],
+            [10]: [.init(id: 11, logProb: -0.125), .init(id: 14, logProb: -0.625)],
+            [10, 11]: [.init(id: 12, logProb: -0.125), .init(id: 14, logProb: -2.125)],
+        ]
+        for beam in [1, 2] {
+            let ordinaryNetwork = BeamTreeNetwork(transitions: transitions)
+            let ordinary = Key2TextConverter(network: ordinaryNetwork, tokenizer: beamTokenizer, decoder: ByteLevelDecoder(tokens: tokens))
+            let original = try ordinary.convertTopK("294m3", beamSize: beam)
+            let scoredNetwork = BeamTreeNetwork(transitions: transitions)
+            let scored = Key2TextConverter(network: scoredNetwork, tokenizer: beamTokenizer, decoder: ByteLevelDecoder(tokens: tokens))
+            let result = try scored.convertTopK("294m3", options: .init(beamSize: beam, collectsCharacterMargins: true))
+            #expect(result.map(\.text) == original.map(\.text))
+            #expect(result.map(\.score) == original.map(\.score))
+            #expect(result.first?.text == "戴雨")
+            #expect(result.first?.characterMargins == [0.5, 2])
+            #expect(scoredNetwork.greedyCalls + scoredNetwork.topKCalls == ordinaryNetwork.greedyCalls + ordinaryNetwork.topKCalls)
+        }
+    }
+}

@@ -1,11 +1,19 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
 
 public enum UserDictionaryError: Error, CustomStringConvertible {
+    case readFailed
     case writeFailed(URL, underlying: Error)
 
     /// Spec 048 SL11 / SL17: never include user words, keys, or context in error descriptions.
     public var description: String {
         switch self {
+        case .readFailed:
+            return "user dictionary read failed"
         case let .writeFailed(url, _):
             return "user dictionary write failed: \(url.lastPathComponent)"
         }
@@ -88,6 +96,7 @@ public enum PersonalMemorySyncOpcode: String, Sendable, Equatable {
     case forgetWithTombstone
     case removeTombstone
     case addManual
+    case restoreEntry
     case clearAuto
     case resetAll
 }
@@ -195,6 +204,19 @@ public struct UserDictionary {
 
     public let url: URL
     private let now: () -> Date
+    private struct PendingLearning {
+        let keys: String
+        let text: String
+        let precedingText: String
+        let language: Language
+        let newWord: Word?
+        let date: Date
+    }
+
+    private var pendingLearning: [PendingLearning] = []
+    // The disk snapshot before the first unsaved operation, or after the last successful read.
+    private var pendingBase: FileV2?
+
     private var file = FileV2()
     private var entriesByKeys: [String: [Int]] = [:]
     private var tombstoneKeySet: Set<TombstoneKey> = []
@@ -496,10 +518,17 @@ public struct UserDictionary {
         newWord: Word? = nil,
         persist: Bool = true
     ) throws -> PersonalMemoryRecordResult {
+        try record(keys: keys, text: text, precedingText: precedingText, language: language,
+                   newWord: newWord, persist: persist, at: now())
+    }
+
+    private mutating func record(
+        keys: String, text: String, precedingText: String, language: Language?,
+        newWord: Word?, persist: Bool, at current: Date
+    ) throws -> PersonalMemoryRecordResult {
         if tombstoneKeySet.contains(TombstoneKey(keys: keys, text: text)) {
             return .blockedByTombstone
         }
-        let current = now()
         let day = Self.utcDay(current)
         let ctx = Self.extractContextPrefix(precedingText)
         let lang = language ?? Self.inferLanguage(of: text)
@@ -736,6 +765,8 @@ public struct UserDictionary {
             } else {
                 loadFromDisk()
             }
+        case .restoreEntry:
+            try refreshFromDisk()
         case .clearAuto:
             try clearAutoEntries(persist: persist && hasPreservedData)
         case .resetAll:
@@ -817,6 +848,284 @@ public struct UserDictionary {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .secondsSince1970
         return decoder
+    }
+
+    public struct Snapshot: Equatable, Sendable {
+        public let entries: [PersonalEntry]
+        public let tombstones: [PersonalTombstone]
+        public let entryCount: Int
+        public let autoCount: Int
+    }
+
+    public enum EditError: Error {
+        case conflict
+        /// An old copy the user was not told about appeared; nothing was removed (Spec 010 Behavior 6).
+        case unlistedOldCopies
+    }
+
+    /// Retains only the affected records, including sibling auto entries removed by a tombstone.
+    public struct Undo: Sendable {
+        public let entry: PersonalEntry
+        public let stoppedLearning: Bool
+        fileprivate let entriesBefore: [PersonalEntry]
+        fileprivate let entriesAfter: [PersonalEntry]
+        fileprivate let wordsBefore: [Word]
+        fileprivate let wordsAfter: [Word]
+        fileprivate let tombstonesBefore: [PersonalTombstone]
+        fileprivate let tombstonesAfter: [PersonalTombstone]
+    }
+
+    public static func snapshot(at url: URL) throws -> Snapshot {
+        let file = try readFile(at: url) ?? FileV2()
+        let entryKeys = Set(file.entries.map { TombstoneKey(keys: $0.keys, text: $0.text) })
+        let extraWords = file.words.filter { !entryKeys.contains(TombstoneKey(keys: $0.keys, text: $0.text)) }
+        return Snapshot(entries: sortEntries(file.entries), tombstones: sortTombstones(file.tombstones),
+                        entryCount: file.entries.count + extraWords.count,
+                        autoCount: file.entries.filter { $0.origin == .auto }.count
+                            + extraWords.filter { $0.origin == .auto }.count)
+    }
+
+    private static func readFile(at url: URL, now: () -> Date = Date.init) throws -> FileV2? {
+        do {
+            // V1 has no timestamps. Use the file timestamp so a read and the following edit
+            // identify the same migrated record even when they occur seconds apart.
+            return try decodeFile(at: url, now: {
+                (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? now()
+            })
+        } catch let error as NSError where
+            (error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError)
+                || (error.domain == NSPOSIXErrorDomain && error.code == Int(ENOENT)) {
+            return nil
+        } catch {
+            throw UserDictionaryError.readFailed
+        }
+    }
+
+    public mutating func refreshFromDisk(discardingPending: Bool = false) throws {
+        if discardingPending {
+            pendingLearning.removeAll()
+            pendingBase = nil
+        }
+        let latest = try Self.readFile(at: url, now: now)
+        file = latest ?? FileV2()
+        rebuildIndexes()
+        guard let base = pendingBase else { return }
+
+        // A missing file after a nonempty snapshot can be a reset. Do not resurrect it.
+        if latest == nil && (!base.entries.isEmpty || !base.words.isEmpty || !base.tombstones.isEmpty) {
+            pendingLearning.removeAll()
+        } else {
+            let disk = file
+            pendingLearning = pendingLearning.filter { learning in
+                let matchesEntry = { (entry: PersonalEntry) in entry.keys == learning.keys && entry.text == learning.text }
+                let matchesTombstone = { (item: PersonalTombstone) in item.keys == learning.keys && item.text == learning.text }
+                let matchesWord = { (word: Word) in
+                    word.text == learning.text && (word.keys == learning.keys || word.keys == learning.newWord?.keys)
+                }
+                return Self.sortEntries(base.entries.filter(matchesEntry)) == Self.sortEntries(disk.entries.filter(matchesEntry))
+                    && base.tombstones.filter(matchesTombstone) == disk.tombstones.filter(matchesTombstone)
+                    && base.words.filter(matchesWord) == disk.words.filter(matchesWord)
+            }
+        }
+        pendingBase = pendingLearning.isEmpty ? nil : file
+        for learning in pendingLearning {
+            _ = try applyLearning(learning)
+        }
+    }
+
+    /// Lock the parent directory, whose inode survives atomic replacement and moving the JSON to Trash.
+    /// Not reentrant: a second call for the same folder inside `body` waits for the first and times out.
+    /// `onBusy` runs each time the lock turns out to be held (tests wait for it).
+    static func withDiskLock<T>(at url: URL, timeout: Duration = .milliseconds(120), onBusy: () -> Void = {},
+                                _ body: () throws -> T) throws -> T {
+        let directory = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let fd = open(directory.path, O_RDONLY | O_CLOEXEC)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { _ = close(fd) }
+        let deadline = ContinuousClock.now + timeout
+        while flock(fd, LOCK_EX | LOCK_NB) != 0 {
+            let failure = errno
+            guard failure == EWOULDBLOCK || failure == EINTR else {
+                throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO)
+            }
+            onBusy()
+            guard ContinuousClock.now < deadline else { throw POSIXError(.ETIMEDOUT) }
+            Thread.sleep(forTimeInterval: 0.005)
+        }
+        return try body()
+    }
+
+    /// Preserve session learning across storage errors and replay only against unchanged related records.
+    @discardableResult
+    public mutating func recordOnDisk(
+        keys: String, text: String, precedingText: String, language: Language, newWord: Word?
+    ) throws -> PersonalMemoryRecordResult {
+        let url = self.url
+        let learning = PendingLearning(keys: keys, text: text, precedingText: precedingText,
+                                       language: language, newWord: newWord, date: now())
+        var appliedLearning = false
+        do {
+            return try Self.withDiskLock(at: url) {
+                try refreshFromDisk()
+                let result = try queueLearning(learning)
+                appliedLearning = true
+                if !pendingLearning.isEmpty {
+                    try saveToDisk()
+                    pendingLearning.removeAll()
+                    pendingBase = nil
+                }
+                return result
+            }
+        } catch {
+            if !appliedLearning {
+                _ = try queueLearning(learning)
+            }
+            if let error = error as? UserDictionaryError { throw error }
+            throw UserDictionaryError.writeFailed(url, underlying: error)
+        }
+    }
+
+    private mutating func queueLearning(_ learning: PendingLearning) throws -> PersonalMemoryRecordResult {
+        let base = pendingBase ?? file
+        let result = try applyLearning(learning)
+        if case .recorded = result {
+            pendingBase = base
+            pendingLearning.append(learning)
+        }
+        return result
+    }
+
+    private mutating func applyLearning(_ learning: PendingLearning) throws -> PersonalMemoryRecordResult {
+        try record(keys: learning.keys, text: learning.text, precedingText: learning.precedingText,
+                   language: learning.language, newWord: learning.newWord, persist: false, at: learning.date)
+    }
+
+    private init(editing url: URL, file: FileV2) {
+        self.url = url
+        // Match the seconds-since-1970 encoding before comparing the saved tombstone on undo.
+        self.now = { Date(timeIntervalSince1970: Date().timeIntervalSince1970) }
+        self.file = file
+        rebuildIndexes()
+    }
+
+    private static func edit<T>(at url: URL, memory: PersonalMemoryProvider, _ body: (inout UserDictionary) throws -> T) throws -> T {
+        try withDiskLock(at: url) {
+            guard let file = try readFile(at: url) else { throw EditError.conflict }
+            var dictionary = UserDictionary(editing: url, file: file)
+            let result = try body(&dictionary)
+            // Undo edits use the directory lock shared with Rust and preserve its first-write backup.
+            if memory.isRustEnabled() { try GuardedPersonalMemoryStore.backUpLocked(url) }
+            try dictionary.saveToDisk()
+            return result
+        }
+    }
+
+    public static func forgetForSettings(
+        _ entry: PersonalEntry, addTombstone: Bool, tombstoneID: UUID?, at url: URL, memory: PersonalMemoryProvider = .swift
+    ) throws -> Undo {
+        try edit(at: url, memory: memory) { dictionary in
+            let before = dictionary.file
+            guard before.entries.contains(entry) else { throw EditError.conflict }
+            try dictionary.forget(entryID: entry.id, addTombstone: addTombstone,
+                                  tombstoneID: tombstoneID, persist: false)
+            let after = dictionary.file
+            return Undo(entry: entry, stoppedLearning: addTombstone,
+                        entriesBefore: before.entries.filter { $0.keys == entry.keys && $0.text == entry.text },
+                        entriesAfter: after.entries.filter { $0.keys == entry.keys && $0.text == entry.text },
+                        wordsBefore: before.words.filter { $0.keys == entry.keys && $0.text == entry.text },
+                        wordsAfter: after.words.filter { $0.keys == entry.keys && $0.text == entry.text },
+                        tombstonesBefore: before.tombstones.filter {
+                            ($0.keys == entry.keys && $0.text == entry.text) || !after.tombstones.contains($0)
+                        },
+                        tombstonesAfter: after.tombstones.filter { $0.keys == entry.keys && $0.text == entry.text })
+        }
+    }
+
+    public static func restore(_ undo: Undo, at url: URL, memory: PersonalMemoryProvider = .swift) throws {
+        try edit(at: url, memory: memory) { dictionary in
+            let entry = undo.entry
+            let file = dictionary.file
+            let relatedEntries = file.entries.filter { $0.keys == entry.keys && $0.text == entry.text }
+            let relatedWords = file.words.filter { $0.keys == entry.keys && $0.text == entry.text }
+            let relatedTombstones = file.tombstones.filter { tombstone in
+                (tombstone.keys == entry.keys && tombstone.text == entry.text)
+                    || undo.tombstonesBefore.contains { $0.id == tombstone.id
+                        || ($0.keys == tombstone.keys && $0.text == tombstone.text) }
+            }
+            let restoredIDs = Set(undo.entriesBefore.map(\.id))
+            let retainedIDs = Set(undo.entriesAfter.map(\.id))
+            guard sortEntries(relatedEntries) == sortEntries(undo.entriesAfter),
+                  relatedWords == undo.wordsAfter,
+                  sortTombstones(relatedTombstones) == sortTombstones(undo.tombstonesAfter),
+                  !file.entries.contains(where: { restoredIDs.contains($0.id) && !retainedIDs.contains($0.id) }) else {
+                throw EditError.conflict
+            }
+            dictionary.file.entries.removeAll { relatedEntries.contains($0) }
+            dictionary.file.entries.append(contentsOf: undo.entriesBefore)
+            dictionary.file.words.removeAll { relatedWords.contains($0) }
+            dictionary.file.words.append(contentsOf: undo.wordsBefore)
+            dictionary.file.tombstones.removeAll { relatedTombstones.contains($0) }
+            dictionary.file.tombstones.append(contentsOf: undo.tombstonesBefore)
+            guard dictionary.file.tombstones.count <= maxTombstones else { throw EditError.conflict }
+        }
+    }
+
+    public static func removeTombstoneForSettings(id: UUID, at url: URL, memory: PersonalMemoryProvider = .swift) throws {
+        try edit(at: url, memory: memory) { dictionary in
+            guard try dictionary.removeTombstone(id: id, persist: false) else { throw EditError.conflict }
+        }
+    }
+
+    /// Files next to `url` that hold an earlier dictionary (Spec 010 Behavior 6): the backup made before the first
+    /// Rust write, and every quarantined corrupt file.
+    public struct OldCopies: Equatable, Sendable {
+        public var files: [URL] = []
+        /// The same names on anything but a regular file (a folder, a link). Taipo did not make these and never moves them.
+        public var skipped: [URL] = []
+        public init() {}
+    }
+
+    /// Throws when the folder cannot be read, so a failed scan never looks like "no old copies".
+    public static func oldCopies(of url: URL) throws -> OldCopies {
+        var found = OldCopies()
+        let directory = url.deletingLastPathComponent()
+        guard FileManager.default.fileExists(atPath: directory.path) else { return found }
+        let backup = GuardedPersonalMemoryStore.backupURL(for: url).lastPathComponent
+        for name in try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted()
+        where name == backup || name.hasPrefix(url.lastPathComponent + ".corrupt-") {
+            let copy = directory.appendingPathComponent(name)
+            var info = stat()
+            guard lstat(copy.path, &info) == 0 else {
+                if errno == ENOENT { continue } // gone since the listing
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            if info.st_mode & S_IFMT == S_IFREG { found.files.append(copy) } else { found.skipped.append(copy) }
+        }
+        return found
+    }
+
+    /// Old copies go first: when one cannot be removed, this throws with `url` untouched. `confirmed` is what the user
+    /// was told about; another old copy throws `unlistedOldCopies` before anything is removed. With `onlyOldCopies` the user
+    /// was asked about nothing else, so `url` is not even read: a word learned behind the dialog stays.
+    /// Returns what it found.
+    @discardableResult
+    public static func clearForSettings(at url: URL, reset: Bool, confirmed: OldCopies, onlyOldCopies: Bool,
+                                        remove: (URL) throws -> Void) throws -> OldCopies {
+        try withDiskLock(at: url) {
+            let file = try onlyOldCopies ? nil : readFile(at: url)
+            let copies = try oldCopies(of: url)
+            guard Set(copies.files).isSubset(of: confirmed.files) else { throw EditError.unlistedOldCopies }
+            for copy in copies.files { try remove(copy) }
+            guard let file else { return copies }
+            if reset {
+                try remove(url)
+                return copies
+            }
+            var dictionary = UserDictionary(editing: url, file: file)
+            if dictionary.hasPreservedData { try dictionary.clearAutoEntries() } else { try remove(url) }
+            return copies
+        }
     }
 
     private static func decodeFile(at url: URL, now: () -> Date) throws -> FileV2 {

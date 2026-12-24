@@ -741,24 +741,60 @@ extension TouchProfilingReport {
     }
 }
 
-/// Writes the session JSON to a temporary file for the mail attachment or the share sheet.
-enum TouchProfilingFileExporter {
+/// The touch-test files outside the App Group (Spec 055 Behavior 12). The preview and the mail sheet use the data
+/// in memory; only the system share sheet needs a file, and it exists only while the share runs.
+struct TouchProfilingReportFiles: Sendable {
+    private static let namePrefix = "taipo-touch-profile-"
+
+    let temporaryDirectory: URL
+    /// The app's Documents. Only `oldSamples` in it is ours to delete.
+    let documentsDirectory: URL
+
+    init(temporaryDirectory: URL = FileManager.default.temporaryDirectory,
+         documentsDirectory: URL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]) {
+        self.temporaryDirectory = temporaryDirectory
+        self.documentsDirectory = documentsDirectory
+    }
+
+    /// Its own folder, so a write that was cut short leaves nothing outside it.
+    var sharedFolder: URL { temporaryDirectory.appendingPathComponent("touch-profiling-report", isDirectory: true) }
+
     static func fileName(for session: TouchProfilingSession) -> String {
         let stamp = session.recordedAtISO
             .replacingOccurrences(of: ":", with: "")
             .replacingOccurrences(of: "-", with: "")
             .replacingOccurrences(of: ".", with: "")
             .prefix(15)
-        return "taipo-touch-profile-\(stamp).json"
+        return "\(namePrefix)\(stamp).json"
     }
 
-    static func writeSessionJSON(
-        _ session: TouchProfilingSession,
-        directory: URL = FileManager.default.temporaryDirectory
-    ) throws -> URL {
-        let data = try session.encodedJSONData(prettyPrinted: true)
-        let url = directory.appendingPathComponent(fileName(for: session))
+    func writeShared(_ data: Data, fileName: String) throws -> URL {
+        try FileManager.default.createDirectory(at: sharedFolder, withIntermediateDirectories: true)
+        let url = sharedFolder.appendingPathComponent(fileName)
         try data.write(to: url, options: .atomic)
         return url
+    }
+
+    func deleteShared() throws {
+        try FileManager.default.removeItemIfPresent(at: sharedFolder)
+    }
+
+    /// The tap samples of the practice sentences in 1.0.0 and 1.0.1. Nothing else reads or deletes them since 1.1.
+    var oldSamples: URL { documentsDirectory.appendingPathComponent("touch_cov_samples.jsonl") }
+
+    /// Up to 1.1 (6) every preview wrote its report next to the other temporary files.
+    private func oldPreviews() throws -> [URL] {
+        try FileManager.default.contentsOfDirectory(atPath: temporaryDirectory.path)
+            .filter { $0.hasPrefix(Self.namePrefix) }.map { temporaryDirectory.appendingPathComponent($0) }
+    }
+
+    func deleteOldVersionFiles() throws {
+        try FileManager.default.removeItemIfPresent(at: oldSamples)
+        for url in try oldPreviews() { try FileManager.default.removeItemIfPresent(at: url) }
+    }
+
+    var hasFiles: Bool {
+        [sharedFolder, oldSamples].contains { FileManager.default.fileExists(atPath: $0.path) }
+            || (try? oldPreviews())?.isEmpty == false
     }
 }

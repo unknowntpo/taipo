@@ -32,6 +32,7 @@ final class UpdaterModel: ObservableObject {
     }
 
     func checkForUpdates() {
+        guard canCheckForUpdates, controller?.updater.canCheckForUpdates == true else { return }
         controller?.checkForUpdates(nil)
     }
 

@@ -266,7 +266,7 @@ private let sentenceKeys = "ji3u3ru/ ru4tj vup4ru04"
         #expect(controller.selectedIndex == 1)
     }
 
-    @Test("SE6: commitEdited clears marked text, then inserts the edited sentence and empties the session")
+    @Test("SE6: commitEdited replaces the mark in one insert and empties the session")
     func commitEditedOrder() throws {
         let target = FakeTarget()
         let s = try session(sentenceKeys)
@@ -277,7 +277,7 @@ private let sentenceKeys = "ji3u3ru/ ru4tj vup4ru04"
         keyboard.commitEdited("我已經寄出信件")
         #expect(target.text == "我已經寄出信件")
         #expect(target.marked.isEmpty)
-        #expect(target.log == ["mark ", "unmark", "insert 我已經寄出信件"])
+        #expect(target.log == ["insert 我已經寄出信件"])
         #expect(s.buffer.isEmpty)
 
         let empty = FakeTarget()

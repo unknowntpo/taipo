@@ -33,7 +33,8 @@ final class IOSSettingsMapTests: XCTestCase {
             "本地 AI 在 iPhone 上執行，不上傳"],
         "iOS/App/Settings/TryOutPage.swift": ["tryField", "清除", "字數：", "全部範例"],
         "iOS/App/Settings/LookAndFeelPage.swift": ["keycapLegendModePicker", "$model.keycapLegendMode",
-            "$model.hapticsEnabled", "homingHapticsToggle", "$model.homingHapticsEnabled"],
+            "$model.hapticsEnabled", "homingHapticsToggle", "$model.homingHapticsEnabled",
+            "keyHapticPresetPicker", "keyHapticPreviewRegular", "keyHapticPreviewHoming"],
         "iOS/App/Settings/SlipCorrectionPage.swift": ["tryoutSoftKeyMixToggle", "$model.softKeyMixEnabled",
             "gripCalibrationToggle", "$model.gripCalibrationEnabled", "spatialCalibrationVariantPicker",
             "$model.spatialCalibrationVariant", "openTouchProfilingSandboxButton", "resetGripCalibrationButton"],
@@ -88,6 +89,14 @@ final class IOSSettingsMapTests: XCTestCase {
             table[file, default: []].formUnion(Self.codeSpans(cells[1]))
         }
         XCTAssertEqual(table, Self.pages, "Spec 066 and this test name different items")
+    }
+
+    func testHP1KeyHapticControlsAreOnTheLookPageOnly() throws {
+        let files = try settingsFiles()
+        for identifier in ["keyHapticPresetPicker", "keyHapticPreviewRegular", "keyHapticPreviewHoming"] {
+            XCTAssertEqual(files.filter { $0.value.contains(identifier) }.map(\.key), ["LookAndFeelPage.swift"])
+        }
+        XCTAssertFalse(files.values.contains { $0.contains("keyHapticTrialTiming") || $0.contains("放手才震") })
     }
 
     /// HP6: quotes, wording, spacing between Chinese and Latin text, colours and truncation.
@@ -147,6 +156,18 @@ final class IOSSettingsMapTests: XCTestCase {
         }
     }
 
+    /// HP22: Full Access is for the voice input and the touch test; no page says that only one of them needs it.
+    func testHP22FullAccessNote() throws {
+        XCTAssertTrue(try text("iOS/App/Settings/KeyboardSetupPage.swift").contains("caption: \"語音輸入和觸控落點測試需要，一般打字不用\""))
+        let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("App")
+        let files = FileManager.default.enumerator(at: app, includingPropertiesForKeys: nil)?
+            .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" } ?? []
+        XCTAssertGreaterThan(files.count, 15)
+        for url in files {
+            XCTAssertFalse(try String(contentsOf: url, encoding: .utf8).contains("只有語音"), url.lastPathComponent)
+        }
+    }
+
     /// HP15: no button of the main app does nothing; only a dialog's cancel button may be empty.
     func testHP15NoEmptyButtons() throws {
         let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("App")
@@ -176,6 +197,23 @@ final class IOSSettingsMapTests: XCTestCase {
             from = range.upperBound
         }
         return found
+    }
+
+    /// HP19, HP20: the two secondary buttons of the voice screen share one style and differ by icon; the
+    /// swipe hint takes no taps; 「完成」 and 「取消」 are not part of what scrolls.
+    func testHP19VoiceScreenButtons() throws {
+        let source = try text("iOS/App/VoiceSessionView.swift")
+        for (id, icon) in [("endSession", "mic.slash"), ("voiceShowSettings", "gearshape")] {
+            let button = ".buttonStyle(VoiceCapsuleButtonStyle(icon: \"\(icon)\", outlineInIncreasedContrast: true))\n"
+            let after = try XCTUnwrap(source.components(separatedBy: button).dropFirst().first, "\(id) has another style")
+            XCTAssertTrue(after.trimmingCharacters(in: .whitespaces).hasPrefix(".accessibilityIdentifier(\"\(id)\")"), id)
+        }
+        let hint = try XCTUnwrap(source.components(separatedBy: "struct SwipeBackHint").last)
+        XCTAssertTrue(hint.contains(".allowsHitTesting(false)"), "the hand takes taps")
+        XCTAssertFalse(hint.contains("settingsAccent"), "the hand has the colour of a button")
+        let scrolls = try XCTUnwrap(source.components(separatedBy: "ScrollView {").last?.components(separatedBy: ".scrollBounceBehavior").first)
+        XCTAssertTrue(scrolls.contains("actions"))
+        XCTAssertFalse(scrolls.contains("VoiceRecordingControls"), "「完成」 can scroll away")
     }
 
     /// HP10: the whole main app uses the purpose colours for text: no system secondary text (3.44:1 on

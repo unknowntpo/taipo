@@ -12,7 +12,7 @@ enum SettingsPage: String, CaseIterable, Hashable {
         switch self {
         case .tryOut: "試打"
         case .setup: "啟用鍵盤"
-        case .look: "外觀與震動"
+        case .look: "外觀與手感"
         case .slip: "手滑修正"
         case .voice: "語音輸入"
         case .trial: "試用功能"

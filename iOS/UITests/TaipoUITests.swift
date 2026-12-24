@@ -99,8 +99,9 @@ final class TaipoUITests: XCTestCase {
     }
 
     /// Every start sets 「跨 App 語音待命」, so a test that fails leaves nothing behind for the next one.
-    /// `standby: false` is S1: one recording without a standby.
-    func launchApp(standby: Bool = true, noModel: Bool = false, modelFiles: Bool = false, waitingResult: Bool = false, staysInTheApp: Bool = false) -> XCUIApplication {
+    /// `standby: false` is S1: one recording without a standby. `textSize` is a `UIContentSizeCategory` name.
+    func launchApp(standby: Bool = true, noModel: Bool = false, modelFiles: Bool = false, waitingResult: Bool = false, staysInTheApp: Bool = false,
+                   textSize: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         app.terminate()
         if staysInTheApp { app.launchEnvironment["TAIPO_UITEST_NO_RETURN"] = "1" }
@@ -108,6 +109,7 @@ final class TaipoUITests: XCTestCase {
         if modelFiles { app.launchEnvironment["TAIPO_UITEST_MODEL_FILES"] = "1" }
         if waitingResult { app.launchEnvironment["TAIPO_UITEST_WAITING_RESULT"] = "1" }
         if noModel { app.launchEnvironment["TAIPO_UITEST_NO_MODEL"] = "1" }
+        if let textSize { app.launchArguments += ["-UIPreferredContentSizeCategoryName", textSize] }
         app.launch()
         return app
     }
@@ -201,7 +203,7 @@ final class TaipoUITests: XCTestCase {
         expectInsertedOnce(host, after: 0, "after leftover state")
     }
 
-    /// IV53 (OD17): S1 recording, the user goes back without pressing stop; the voice key is 停, stops
+    /// IV53 (OD17): S1 recording, the user goes back without pressing stop; the finish button stops
     /// the background recording, nothing jumps, and the result is inserted once.
     func test6_KeyboardStopsLiveS1() throws {
         ensureKeyboard(fullAccess: true)
@@ -214,7 +216,7 @@ final class TaipoUITests: XCTestCase {
         XCTAssertTrue(host.wait(for: .runningForeground, timeout: 10))
         let stopKey = voiceKey(host)
         XCTAssertTrue(stopKey.waitForExistence(timeout: 10))
-        XCTAssertTrue(wait(stopKey, "label CONTAINS '停'", 10), "the voice key is not 停 while recording")
+        XCTAssertTrue(wait(stopKey, "label == '完成語音並輸入'", 10), "the recording finish action is missing")
         stopKey.tap()
         expectInsertedOnce(host, after: 0, "keyboard stop")
         XCTAssertNotEqual(app.state, .runningForeground, "the app jumped")
@@ -286,12 +288,23 @@ final class TaipoUITests: XCTestCase {
         try startVoice(app, session: "hp3-look")
         XCTAssertTrue(app.buttons["stopButton"].waitForExistence(timeout: 10), "the voice screen is hidden by the pushed page")
         XCTAssertFalse(pushed.exists)
-        for id in ["stopButton", "cancelButton", "endSession", "voiceShowSettings"] {
+        for id in ["stopButton", "cancelButton"] {
             let size = app.buttons[id].frame.size
             XCTAssertGreaterThanOrEqual(size.height, 43.9, "\(id) \(size)")
             XCTAssertGreaterThanOrEqual(size.width, 43.9, "\(id) \(size)")
         }
+        XCTAssertFalse(app.buttons["endSession"].exists)
+        XCTAssertFalse(app.buttons["voiceShowSettings"].exists)
+        let stop = app.buttons["stopButton"].frame, cancel = app.buttons["cancelButton"].frame
+        XCTAssertEqual(cancel.width, 129, accuracy: 0.5)
+        XCTAssertEqual(stop.width, 129, accuracy: 0.5)
+        XCTAssertEqual(stop.minX - cancel.maxX, 10, accuracy: 0.5)
         app.buttons["cancelButton"].tap()
+        XCTAssertTrue(app.buttons["endSession"].waitForExistence(timeout: 5))
+        // HP19: standby capsules are apart and the hint stays below them.
+        let end = app.buttons["endSession"].frame, show = app.buttons["voiceShowSettings"].frame
+        XCTAssertGreaterThanOrEqual(show.minY - end.maxY, 8, "\(end) \(show)")
+        XCTAssertGreaterThanOrEqual(element(app, "manualReturn").frame.minY - show.maxY, 40, "the hint is next to the button")
         app.buttons["voiceShowSettings"].tap()
         XCTAssertTrue(row.waitForExistence(timeout: 10), "the settings are not on the home page")
         app.buttons["voiceBackToSession"].tap()
@@ -342,7 +355,7 @@ final class TaipoUITests: XCTestCase {
         openTouchTest(app)
         let host = openHost()
         voiceKey(host).tap()
-        XCTAssertTrue(wait(voiceKey(host), "label CONTAINS '停'", 10), "not recording in place")
+        XCTAssertTrue(wait(voiceKey(host), "label == '完成語音並輸入'", 10), "not recording in place")
         XCTAssertNotEqual(app.state, .runningForeground, "the app jumped during a standby")
         app.activate()
         expectRecordingControls(app, "in place")
@@ -422,7 +435,7 @@ final class TaipoUITests: XCTestCase {
         voiceKey(app).tap()
         expectRecordingControls(app, "from 「試打」")
         app.buttons["stopButton"].tap()
-        XCTAssertTrue(wait(element(app, "voiceStatus"), "label != '錄音中' AND label != '辨識中'", 30), "the recognition did not end")
+        XCTAssertTrue(wait(element(app, "voiceStatus"), "label != '聆聽中' AND label != '辨識中…'", 30), "the recognition did not end")
         app.buttons["voiceShowSettings"].tap()
         XCTAssertTrue(field.waitForExistence(timeout: 10), "「試打」 was left")
         lengths.append(describe(field, "back", typed: typed))
@@ -448,7 +461,7 @@ final class TaipoUITests: XCTestCase {
         app.buttons["cancelButton"].tap()
         let host = openHost()
         voiceKey(host).tap()
-        XCTAssertTrue(wait(voiceKey(host), "label CONTAINS '停'", 10), "not recording in place")
+        XCTAssertTrue(wait(voiceKey(host), "label == '完成語音並輸入'", 10), "not recording in place")
         app.activate()
         expectRecordingControls(app, "in place")
         app.buttons["stopButton"].tap()
@@ -495,19 +508,20 @@ final class TaipoUITests: XCTestCase {
         XCTAssertTrue(text.hasPrefix("5"), "the cursor moved a second time: \(text)")
     }
 
-    /// Spec 066 HP18: 「刪除模型」 during a recording asks first and names what is lost. 「取消」 keeps the
-    /// recording, the standby and the model; 「刪除」 ends all three.
+    /// Spec 066 HP18: deleting the model from standby settings asks first and names what is lost.
     func test9h_DeletingTheModelAsksFirst() throws {
         let app = launchApp(modelFiles: true)
         try startVoice(app, session: "hp18")
         expectRecordingControls(app, "before")
+        app.buttons["cancelButton"].tap()
         let delete = element(app, "qwen3DeleteButton")
         func ask() {
             app.buttons["voiceShowSettings"].tap()
             openRow(app, "settings-voice", shows: "qwen3DeleteButton")
             delete.tap()
             XCTAssertTrue(app.buttons["刪除"].waitForExistence(timeout: 5), "deleted without a question")
-            XCTAssertTrue(label(app, containing: "這段錄音會捨棄").exists && label(app, containing: "語音待命會結束").exists, "what is lost is not named")
+            XCTAssertTrue(label(app, containing: "語音待命會結束").exists)
+            XCTAssertFalse(label(app, containing: "錄音會捨棄").exists)
         }
         ask()
         let cancel = app.buttons["取消"].firstMatch
@@ -517,13 +531,41 @@ final class TaipoUITests: XCTestCase {
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(app.buttons["voiceBackToSession"].waitForExistence(timeout: 5), "cancel ended the session")
         app.buttons["voiceBackToSession"].tap()
-        expectRecordingControls(app, "after cancel")
-        XCTAssertTrue(app.buttons["endSession"].exists, "cancel ended the standby")
+        XCTAssertTrue(app.buttons["endSession"].waitForExistence(timeout: 5), "cancel ended the standby")
         ask()
         app.buttons["刪除"].tap()
         XCTAssertTrue(element(app, "qwen3DownloadButton").waitForExistence(timeout: 10), "no download button after the deletion")
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(element(app, "settings-voice").waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["voiceBackToSession"].exists, "the recording or the standby goes on without a model")
+    }
+
+    /// Spec 066 HP20: at about 200 % text size and at the largest one, recording controls fit on screen
+    /// and 「查看設定」 can be reached from standby. Run it on the
+    /// smallest supported iPhone too.
+    func test9j_LargeTextKeepsStopInReach() throws {
+        for size in ["UICTContentSizeCategoryAccessibilityL", "UICTContentSizeCategoryAccessibilityXXXL"] {
+            let app = launchApp(textSize: size)
+            XCTAssertTrue(element(app, "settings-tryOut").waitForExistence(timeout: 10))
+            try startVoice(app, session: "hp20-\(size.count)")
+            func expectControls(_ what: String) {
+                expectRecordingControls(app, "\(size) \(what)")
+                for id in ["stopButton", "cancelButton"] {
+                    XCTAssertTrue(app.windows.firstMatch.frame.contains(app.buttons[id].frame), "\(size) \(what): \(id) is cut")
+                }
+            }
+            expectControls("at the top")
+            let show = app.buttons["voiceShowSettings"]
+            XCTAssertFalse(show.exists)
+            app.buttons["cancelButton"].tap()
+            for _ in 0 ..< 5 where !show.isHittable { app.swipeUp() }
+            XCTAssertTrue(show.isHittable, "\(size): 「查看設定」 cannot be reached")
+            XCTAssertLessThanOrEqual(show.frame.width, app.windows.firstMatch.frame.width - 31, "\(size): cut at the sides")
+            show.tap()
+            XCTAssertTrue(app.buttons["voiceBackToSession"].waitForExistence(timeout: 10), "\(size): no settings")
+            app.buttons["voiceBackToSession"].tap()
+            for _ in 0 ..< 5 where !app.buttons["endSession"].isHittable { app.swipeUp() }
+            endStandby(app)
+        }
     }
 }

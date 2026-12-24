@@ -377,6 +377,29 @@ private func missingModelClient(clock: Clock = Clock()) -> Key2TextHelperClient 
         #expect(gone)
     }
 
+    #if os(macOS)
+    @Test func modelSwitchStartsHelperBeforeFirstRequest() async throws {
+        let client = missingModelClient()
+        defer { client.shutdown() }
+        #expect(await call(client, "su3") == .failure(.model(.missingModelFiles)))
+        let oldPID = try #require(client.helperPID)
+        client.shutdown()
+
+        let replacement = missingModelClient()
+        defer { replacement.shutdown() }
+        replacement.start()
+        for _ in 0 ..< 100 {
+            if replacement.helperPID != nil, kill(oldPID, 0) != 0 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let newPID = try #require(replacement.helperPID)
+        #expect(newPID != oldPID)
+        #expect(kill(oldPID, 0) != 0)
+        #expect(await call(replacement, "su3") == .failure(.model(.missingModelFiles)))
+        #expect(replacement.helperPID == newPID)
+    }
+    #endif
+
     @Test("KX13: with the model folder installed, the helper turns u b06d83y94 into 依然卡在 (skipped when absent)",
           .enabled(if: Key2TextModelFiles.missing(in: Key2TextModelFiles.defaultDirectory()).isEmpty))
     func realModel() async throws {
