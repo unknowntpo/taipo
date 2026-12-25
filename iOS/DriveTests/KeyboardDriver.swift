@@ -312,7 +312,7 @@ final class KeyboardDriver {
             case "hostSends": out.sends = Int(node.label.dropFirst("sends ".count)) ?? 0
             case "hostCalls": out.hostCalls = node.label.isEmpty ? [] : node.label.components(separatedBy: "\n")
             case "expandPicker", "collapsePicker", "draftUndo", "voiceKey", "englishSwitchKey", "zhuyinSwitchKey",
-                 "cancelDraftReplacement", "gridCollapse", "gridDelete", "gridPreviousPage", "gridNextPage", "gridOnlyCharacters":
+                 "cancelDraftReplacement", "gridCollapse", "gridDelete", "gridPreviousPage", "gridNextPage", "gridOnlyCharacters", "gridConfirm":
                 out.buttons.append(id)
                 barButtons.append(node.frame)
             default: break

@@ -223,7 +223,11 @@ final class IOSMemoryHardeningTests: XCTestCase {
     @MainActor
     func testMemoryWarningReleasesCharacterReadingsCacheAndRebuildsLazily() throws {
         KeyboardViewController.resetAttachedControllersForTesting()
-        defer { KeyboardViewController.resetAttachedControllersForTesting() }
+        defer {
+            KeyboardViewController.resetAttachedControllersForTesting()
+            // The engine is one for the whole process: the warning would hold the model back in the next test too.
+            KeyboardModel.key2TextEngine.clearMemoryWarningHoldForNextComposition()
+        }
 
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 400))
         let vc = KeyboardViewController()
@@ -431,6 +435,7 @@ final class IOSMemoryHardeningTests: XCTestCase {
         // App A starts recording via TaipoKeyboard
         let sharedMemory = KeyboardVoiceMemory()
         var insertedInAppA: [String] = []
+        let fieldA = UUID()
         let keyboardA = KeyboardVoiceController(environment: KeyboardVoiceEnvironment(
             hasFullAccess: { true },
             store: { store },
@@ -440,7 +445,12 @@ final class IOSMemoryHardeningTests: XCTestCase {
             responders: { [.application] },
             open: { _, url in openedURLs.append(url) },
             notifier: notifier,
-            insert: { insertedInAppA.append($0); return true },
+            document: { fieldA },
+            insert: { text, into in
+                guard into == nil || into == fieldA else { return false }
+                insertedInAppA.append(text)
+                return true
+            },
             commitComposition: {}
         ), memory: sharedMemory)
         notifier.observe(.resultReady) { keyboardA.resultReadySignal() }
@@ -474,6 +484,7 @@ final class IOSMemoryHardeningTests: XCTestCase {
 
         // User switches to App B; new KeyboardVoiceController appears while recording is still active
         var insertedInAppB: [String] = []
+        let fieldB = UUID()
         let keyboardB = KeyboardVoiceController(environment: KeyboardVoiceEnvironment(
             hasFullAccess: { true },
             store: { store },
@@ -483,7 +494,12 @@ final class IOSMemoryHardeningTests: XCTestCase {
             responders: { [.application] },
             open: { _, url in openedURLs.append(url) },
             notifier: notifier,
-            insert: { insertedInAppB.append($0); return true },
+            document: { fieldB },
+            insert: { text, into in
+                guard into == nil || into == fieldB else { return false }
+                insertedInAppB.append(text)
+                return true
+            },
             commitComposition: {}
         ), memory: KeyboardVoiceMemory()) // even a fresh process memory works!
         notifier.observe(.resultReady) { keyboardB.resultReadySignal() }
@@ -841,7 +857,7 @@ final class IOSMemoryHardeningTests: XCTestCase {
 
         /// A keyboard in another App process, wired like `KeyboardModel` (reads the shared S2 switch).
         func keyboard(_ sessionID: String, inserted: @escaping (String) -> Void) -> KeyboardVoiceController {
-            let defaults = self.defaults
+            let defaults = self.defaults, field = UUID()
             let keyboard = KeyboardVoiceController(environment: KeyboardVoiceEnvironment(
                 hasFullAccess: { true },
                 store: { [unowned self] in self.store },
@@ -851,7 +867,12 @@ final class IOSMemoryHardeningTests: XCTestCase {
                 responders: { [.application] },
                 open: { [unowned self] _, url in self.openedURLs.append(url) },
                 notifier: notifier,
-                insert: { inserted($0); return true },
+                document: { field },
+                insert: { text, into in
+                    guard into == nil || into == field else { return false }
+                    inserted(text)
+                    return true
+                },
                 commitComposition: {}
             ), memory: KeyboardVoiceMemory())
             notifier.observe(.resultReady) { keyboard.resultReadySignal() }

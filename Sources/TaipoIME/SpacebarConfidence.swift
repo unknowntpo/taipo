@@ -1,4 +1,6 @@
-/// Spec 072: reuse the current model answer's confidence, without requesting another decode.
+/// Segmented commit candidate rail: reuse the current model answer's per-character confidence
+/// margins to offer a cut before the least certain grain (not spacebar flick; Spec 072 flick was
+/// withdrawn on 2026-12-22, and this scoring remains shared with Spec 062 segmented commit).
 public enum SpacebarConfidence {
     public struct GrainScore: Equatable, Sendable {
         public let index: Int

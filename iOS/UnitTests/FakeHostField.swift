@@ -35,14 +35,22 @@ class FakeHostField: NSObject, @preconcurrency UITextDocumentProxy {
     /// Every text written here, in order: marked or inserted.
     private(set) var writes: [String] = []
     private(set) var sends = 0
+    /// The text of each send, in order.
+    private(set) var sent: [String] = []
     /// UIKit fields do not count the marked text as text before the caret; other hosts do.
     var countsMarked: Bool
     /// The host made it a password field; the keyboard is not told by this alone.
     var isSecureTextEntry = false
+    /// What kind of field the host says it is.
+    var textContentType: UITextContentType!
     /// What the host tells instead of the real text before the caret.
     var tells: ((String) -> String?)?
+    /// The host says for a moment that its full field is empty (Spec 065 Behavior 13).
+    var looksEmpty = false
     /// Runs at the end of every write, before it returns: the host may change the field or call the keyboard there.
     var didWrite: (() -> Void)?
+    /// Runs when the host has told its identifier: whatever changes here, the keyboard still holds the old answer.
+    var didTellIdentifier: (() -> Void)?
 
     init(_ before: String = "", after: String = "", id: UUID? = UUID(), countsMarked: Bool = false) {
         self.before = before
@@ -53,12 +61,19 @@ class FakeHostField: NSObject, @preconcurrency UITextDocumentProxy {
 
     var text: String { before + marked + after }
 
+    /// The app empties the field, as after 傳送: the marked text goes too, and nothing is written by the keyboard.
+    func empty() {
+        (before, after, marked) = ("", "", "")
+        (writes, sent, sends) = ([], [], 0)
+    }
+
     /// The focus leaves: the host keeps the marked text as text.
     func loseFocus() {
         before += marked
         marked = ""
         writes = []
         sends = 0
+        sent = []
     }
 
     /// While the focus moves a real proxy has no identifier.
@@ -66,16 +81,20 @@ class FakeHostField: NSObject, @preconcurrency UITextDocumentProxy {
         selector == #selector(getter: UITextDocumentProxy.documentIdentifier) ? id != nil : super.responds(to: selector)
     }
 
-    var documentIdentifier: UUID { id! }
+    var documentIdentifier: UUID {
+        defer { didTellIdentifier?() }
+        return id!
+    }
     var documentContextBeforeInput: String? {
+        if looksEmpty { return nil }
         let real = countsMarked ? before + marked : before
         if let tells { return tells(real) }
         return real.isEmpty ? nil : real
     }
-    var documentContextAfterInput: String? { after.isEmpty ? nil : after }
+    var documentContextAfterInput: String? { after.isEmpty || looksEmpty ? nil : after }
     var selectedText: String? { nil }
     var documentInputMode: UITextInputMode? { nil }
-    var hasText: Bool { !text.isEmpty }
+    var hasText: Bool { !text.isEmpty && !looksEmpty }
 
     func setMarkedText(_ text: String, selectedRange: NSRange) {
         writes.append(text)
@@ -85,6 +104,7 @@ class FakeHostField: NSObject, @preconcurrency UITextDocumentProxy {
     }
     func unmarkText() {
         sends += 1
+        sent.append(marked)
         before += marked
         marked = ""
         didWrite?()
@@ -92,6 +112,7 @@ class FakeHostField: NSObject, @preconcurrency UITextDocumentProxy {
     func insertText(_ text: String) {
         writes.append(text)
         sends += 1
+        sent.append(text)
         marked = ""
         before += text
         didWrite?()
@@ -102,4 +123,22 @@ class FakeHostField: NSObject, @preconcurrency UITextDocumentProxy {
         didWrite?()
     }
     func adjustTextPosition(byCharacterOffset offset: Int) { writes.append("→\(offset)") }
+}
+
+/// Host proxy that omits `isSecureTextEntry` (so Swift observes `nil`, i.e. unknown security attribute).
+@MainActor
+final class UnknownSecurityHostProxy: NSObject, @preconcurrency UITextDocumentProxy {
+    var id: UUID = UUID()
+    var before = "hello"
+    var documentIdentifier: UUID { id }
+    var documentContextBeforeInput: String? { before }
+    var documentContextAfterInput: String? { nil }
+    var selectedText: String? { nil }
+    var documentInputMode: UITextInputMode? { nil }
+    var hasText: Bool { !before.isEmpty }
+    func insertText(_ text: String) { before += text }
+    func deleteBackward() { if !before.isEmpty { before.removeLast() } }
+    func adjustTextPosition(byCharacterOffset offset: Int) {}
+    func setMarkedText(_ markedText: String, selectedRange: NSRange) {}
+    func unmarkText() {}
 }

@@ -181,9 +181,9 @@ public struct MultiTouchRolloverTracker: Sendable {
         guard !activeTouches[idx].committed else {
             return makeResult(events: [])
         }
-        if case .char = activeTouches[idx].kind {
+        if case let .char(first) = activeTouches[idx].kind {
             if let resolution {
-                activeTouches[idx].kind = .char(resolution)
+                activeTouches[idx].kind = .char(resolution.keepingOrigin(of: first))
                 activeTouches[idx].isOffBounds = false
             } else {
                 activeTouches[idx].isOffBounds = true
@@ -205,7 +205,7 @@ public struct MultiTouchRolloverTracker: Sendable {
         switch touch.kind {
         case let .char(lastResolution):
             if !touch.committed {
-                events.append(.commitChar(resolution ?? lastResolution))
+                events.append(.commitChar(resolution?.keepingOrigin(of: lastResolution) ?? lastResolution))
             }
         case .backspace:
             if !isBackspacePressed {

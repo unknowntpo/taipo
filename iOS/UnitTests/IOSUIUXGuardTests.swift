@@ -52,17 +52,24 @@ final class IOSUIUXGuardTests: XCTestCase {
         XCTAssertFalse(InlineHomophoneGridView.emptyHint.contains("重打"), "no dead retype button or hint")
     }
 
-    func testCaretAndHighlightedTextContrast() {
+    /// Spec 080 EK9: the small digits on a keycap, at rest and pressed.
+    func testEK9DigitHintsOnKeycaps() {
+        for scheme in [ColorScheme.dark, .light] { for pressed in [false, true] {
+            let palette = GboardPalette(colorScheme: scheme)
+            let ground = drawn(pressed ? palette.keyPressedBackground : palette.keyBackground)
+            XCTAssertGreaterThanOrEqual(WCAGContrast.ratio(drawn(palette.mutedHint(pressed: pressed), over: ground), ground), 4.5,
+                                        "\(scheme) pressed \(pressed)")
+        } }
+    }
+
+    func testProminentAccentContrast() {
         for (name, palette) in Self.palettes {
             let dark = palette.colorScheme == .dark
             for increased in [false, true] {
                 let surface = Self.keyboardHostSurface(dark: dark, increased: increased)
-                let caret = GboardPalette(colorScheme: palette.colorScheme, increasedContrast: increased).draftCaretChipColors
                 let accent = KeyboardColorTokens.prominentAccent(dark: dark, increasedContrast: increased)
-                let selected = drawn(Color(uiColor: caret.accentBackground))
-                XCTAssertGreaterThanOrEqual(WCAGContrast.ratio(drawn(Color(uiColor: caret.accentBorder)), surface), 3, name)
-                let letters = drawn(Color(uiColor: caret.accentForeground))
-                XCTAssertEqual(WCAGContrast.ratio(selected, letters), ratio(accent.foreground, on: accent.background), accuracy: 0.01)
+                let selected = RGB(hex: accent.background)
+                let letters = RGB(hex: accent.foreground)
                 XCTAssertGreaterThanOrEqual(WCAGContrast.ratio(selected, letters), 4.5, name)
                 XCTAssertGreaterThanOrEqual(WCAGContrast.ratio(selected, surface), 3, name)
                 if dark { XCTAssertGreaterThanOrEqual(WCAGContrast.ratio(selected, RGB(hex: 0x202126)), 7.6) }
@@ -190,17 +197,47 @@ final class IOSUIUXGuardTests: XCTestCase {
     func testIV74TransparentKeyboardSurfaceAndTimerCopy() throws {
         let keyboard = try String(contentsOf: Self.repo("iOS/Keyboard/KeyboardView.swift"), encoding: .utf8)
         let controller = try String(contentsOf: Self.repo("iOS/Keyboard/KeyboardViewController.swift"), encoding: .utf8)
+        let engineStatus = try String(contentsOf: Self.repo("iOS/App/Settings/EngineStatusPage.swift"), encoding: .utf8)
         let recording = try String(contentsOf: Self.repo("iOS/Shared/VoiceRecordingControls.swift"), encoding: .utf8)
-        XCTAssertTrue(keyboard.contains(".frame(height: GboardKeyboardMetrics.totalHeight)\n        .background(Color.clear)"))
-        XCTAssertTrue(keyboard.contains("InlineHomophoneGridView(coordinator: model.inlineDraft, colorScheme: colorScheme)\n                    .background(Color.clear)"))
+        let suite = "taipo-keyboard-compatibility-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        // 1.1 default: unset -> opaque (true); explicitly turned off -> transparent (false); explicitly on -> opaque (true).
+        XCTAssertTrue(IOSKey2TextSettings.defaultOpaqueKeyboardCompatibility)
+        XCTAssertTrue(IOSKey2TextSettings(defaults: defaults).opaqueKeyboardCompatibility,
+                      "unset preference must default to opaque")
+        defaults.set(false, forKey: IOSKey2TextSettings.Keys.opaqueKeyboardCompatibility)
+        XCTAssertFalse(IOSKey2TextSettings(defaults: defaults).opaqueKeyboardCompatibility,
+                       "explicitly turned off preference must remain transparent")
+        defaults.set(true, forKey: IOSKey2TextSettings.Keys.opaqueKeyboardCompatibility)
+        XCTAssertTrue(IOSKey2TextSettings(defaults: defaults).opaqueKeyboardCompatibility)
+        // Host app and keyboard extension must share the exact same single default constant.
+        XCTAssertTrue(engineStatus.contains("IOSKey2TextSettings.defaultOpaqueKeyboardCompatibility"))
+        XCTAssertTrue(controller.contains("IOSKey2TextSettings.defaultOpaqueKeyboardCompatibility"))
+        XCTAssertEqual(keyboard.components(separatedBy:
+            ".background(opaqueKeyboardCompatibility ? compatibilityCanvas : Color.clear)").count, 3)
+        XCTAssertTrue(controller.contains("view.backgroundColor = opaqueKeyboardCompatibility ? UIColor"))
         XCTAssertTrue(controller.contains("super.viewDidLoad()\n        view.backgroundColor = .clear"))
         XCTAssertTrue(controller.contains("host.view.backgroundColor = .clear"))
         for name in ["InlineDraftAnchorBar", "InlineHomophoneGridView", "LightweightEmojiPanel"] {
             let source = try String(contentsOf: Self.repo("iOS/Keyboard/\(name).swift"), encoding: .utf8)
-            for background in ["railBackground", "gridBackground"] {
+            let compatibilityFills = source.split(separator: "\n").filter {
+                $0.contains(".background(") && $0.contains(".compatibility")
+            }
+            XCTAssertFalse(compatibilityFills.isEmpty, name)
+            XCTAssertTrue(compatibilityFills.allSatisfy {
+                $0.contains("opaqueKeyboardCompatibility ?") && $0.contains(": Color.clear")
+            }, name)
+            for background in ["railBackground", "gridBackground", "canvas"] {
                 XCTAssertFalse(source.contains(background), "\(name): \(background)")
             }
         }
+        let capture = try String(contentsOf: Self.repo("iOS/Keyboard/MultiTouchKeyGrid.swift"), encoding: .utf8)
+        XCTAssertEqual(capture.components(separatedBy: "backgroundColor = ").count, 2)
+        XCTAssertTrue(capture.contains("backgroundColor = UIColor.black.withAlphaComponent(1.0 / 255.0)"))
+        XCTAssertTrue(capture.contains("remote keyboard can skip hitTest"))
+        XCTAssertTrue(keyboard.contains(".accessibilityLabel(zhuyin)"))
+        XCTAssertTrue(keyboard.contains(".accessibilityAction { onAccessibilityTap() }"))
         XCTAssertFalse(recording.contains("離線語音"))
         XCTAssertFalse(recording.contains("Image(systemName: \"waveform\")"))
         XCTAssertTrue(recording.contains(".monospacedDigit()"))
@@ -318,6 +355,45 @@ final class IOSUIUXGuardTests: XCTestCase {
         }
     }
 
+    /// Spec 069 SH12 / B2: bottom-right picker 「確認」 button is in slot 5 (no duplicate collapse key),
+    /// carries the action-first VoiceOver label, and meets ≥ 4.5:1 text contrast (≥ 3:1 against surfaces)
+    /// across light/dark and normal/increased-contrast appearances.
+    func testSH12PickerConfirmButtonContrastAndAccessibility() {
+        let tools = InlineHomophoneGridView.Tool.allCases
+        XCTAssertEqual(tools.map(\.id), ["gridPreviousPage", "gridNextPage", "gridDelete", "gridOnlyCharacters", "gridConfirm"])
+        XCTAssertEqual(tools.last?.label, "確認，將整句輸入目前欄位")
+        for (name, palette) in Self.palettes {
+            let dark = palette.colorScheme == .dark
+            for increased in [false, true] {
+                let colors = KeyboardColorTokens.prominentAccent(dark: dark, increasedContrast: increased)
+                let textRatio = ratio(colors.foreground, on: colors.background)
+                XCTAssertGreaterThanOrEqual(textRatio, 4.5, "\(name) increased=\(increased): \(textRatio)")
+                let host = Self.keyboardHostSurface(dark: dark, increased: increased)
+                XCTAssertGreaterThanOrEqual(WCAGContrast.ratio(RGB(hex: colors.background), host), 3.0, "\(name) host")
+                XCTAssertGreaterThanOrEqual(WCAGContrast.ratio(RGB(hex: colors.background), drawn(palette.compatibilityRail)), 3.0, "\(name) rail")
+            }
+        }
+    }
+
+    /// Spec 037 IV78: the text of 「插入語音結果」 ≥ 4.5:1 on its capsule, over the host and over the opaque rail; the
+    /// button is large enough for a finger.
+    func testIV78InsertResultButtonContrastAndSize() {
+        for (name, palette) in Self.palettes {
+            let dark = palette.colorScheme == .dark
+            for increased in [false, true] {
+                let keys = GboardPalette(colorScheme: palette.colorScheme, increasedContrast: increased)
+                let host = Self.keyboardHostSurface(dark: dark, increased: increased)
+                for (place, ground) in [("host", host), ("rail", drawn(palette.compatibilityRail, over: host))] {
+                    let capsule = drawn(keys.accentPillBackground, over: ground)
+                    let text = drawn(InlineDraftAnchorBar.insertResultForeground(keys), over: capsule)
+                    let contrast = WCAGContrast.ratio(text, capsule)
+                    XCTAssertGreaterThanOrEqual(contrast, 4.5, "\(name) increased=\(increased) \(place): \(contrast)")
+                }
+            }
+        }
+        XCTAssertGreaterThanOrEqual(InlineDraftAnchorBar.insertResultMinHeight, 24)
+    }
+
     // MARK: Hit areas
 
     /// Spec 068 NR13: five readings fill the key area, each large enough for a finger; VoiceOver says what they are.
@@ -412,6 +488,7 @@ final class IOSUIUXGuardTests: XCTestCase {
             XCTAssertFalse(text.contains("『") || text.contains("』"), "\(file): use 「」")
             XCTAssertFalse(text.contains("共用容器"), "\(file): engineering jargon")
             XCTAssertFalse(text.contains("按「說」") || text.contains("按『說』"), "\(file): the key is the mic icon now")
+            XCTAssertFalse(text.contains("按「停」"), "\(file): the button that ends a recording is 「完成」 now")
         }
     }
 

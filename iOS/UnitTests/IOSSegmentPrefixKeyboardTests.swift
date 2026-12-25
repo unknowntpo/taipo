@@ -611,7 +611,7 @@ final class IOSSegmentPrefixKeyboardTests: XCTestCase {
     }
 
     /// CX2: after a pick the picker stays open, so `⌃` stays too and brings the keys back; with the trial off the pick
-    /// closes the grid. Spec 069 SH14: nothing is right of `⌃`: the sentence has the place of `EN`.
+    /// closes the grid. Spec 069 SH14, Spec 080: nothing is right of `⌄` or `⌃`.
     func testCX2CollapseKeyStaysAfterAPick() throws {
         _ = try requireBundledKey2TextV4()
         var frames: [Bool: CGRect] = [:]
@@ -628,7 +628,7 @@ final class IOSSegmentPrefixKeyboardTests: XCTestCase {
         XCTAssertTrue(InlineDraftAnchorBar.showsCollapseKey(model: model, coordinator: model.inlineDraft))
         let collapse = try XCTUnwrap(frames[true])
         XCTAssertEqual(collapse.maxX, 402 - 6, accuracy: 1)
-        XCTAssertGreaterThan(collapse.maxX, expand.maxX)
+        XCTAssertEqual(collapse.maxX, expand.maxX, accuracy: 1)
         XCTAssertGreaterThanOrEqual(min(collapse.width, collapse.height), 24)
         model.inlineDraft.showSentenceCandidates()
         XCTAssertFalse(model.candidates.isEmpty, "Spec 069 SH18: the sentences of the rest")
@@ -1455,45 +1455,6 @@ final class IOSSegmentPrefixKeyboardTests: XCTestCase {
         }
     }
 
-    func testSC8UnframedBackspaceAtTheEndDeletesOneKeyAfterFramedPunctuation() throws {
-        _ = try requireBundledKey2TextV4()
-        let feature = GboardTrialFeature.punctuationStays
-        let previous = IOSAppGroup.defaults.object(forKey: feature.defaultsKey)
-        let previousCaret = IOSAppGroup.defaults.object(forKey: GboardTrialFeature.spacebarCorrection.defaultsKey)
-        defer {
-            IOSAppGroup.defaults.set(previous, forKey: feature.defaultsKey)
-            IOSAppGroup.defaults.set(previousCaret, forKey: GboardTrialFeature.spacebarCorrection.defaultsKey)
-        }
-        trials.setEnabled(feature, true)
-        trials.setEnabled(.spacebarCorrection, true)
-
-        for (keys, original, afterSecond) in [
-            ("2026", "2026", "202"), ("lunch", "lunch", nil), ("ji3", "我", nil)
-        ] as [(String, String, String?)] {
-            let field = FakeHostField()
-            hostField = field
-            let model = try show(trial: false, keys: "", sentence: "")
-            let bridge = try XCTUnwrap(model.bridge)
-            for key in keys { model.press(.char(key)) }
-            _ = bridge.insertGenerated([original], ifBuffer: bridge.session.key2TextInput)
-            model.update()
-            model.pressPunctuation("。")
-            XCTAssertEqual(field.marked, original + "。")
-            model.slideDraftCaret(by: 0)
-            XCTAssertEqual(model.draftCaret?.isFramed, true)
-            model.press(.backspace)
-            XCTAssertEqual(field.marked, original)
-            XCTAssertNotEqual(model.draftCaret?.isFramed, true)
-
-            model.press(.backspace)
-
-            XCTAssertEqual(bridge.session.buffer, String(keys.dropLast()), original)
-            if let afterSecond { XCTAssertEqual(field.marked, afterSecond) }
-            XCTAssertNil(model.draftCaret)
-            window.isHidden = true
-        }
-    }
-
     func testSC21SwitchingSegmentsOffClearsCachedPrefixesBeforeTheNextTap() throws {
         _ = try requireBundledKey2TextV4()
         let model = try showThings()
@@ -1534,7 +1495,7 @@ final class IOSSegmentPrefixKeyboardTests: XCTestCase {
         XCTAssertEqual(second.sends, 0)
     }
 
-    func testSC20LockedPrefixKeepsTheCaretAndTapOnTheUnconfirmedText() throws {
+    func testLockedPrefixKeepsUnconfirmedRailAndBackspaceReopens() throws {
         _ = try requireBundledKey2TextV4()
         let field = FakeHostField()
         hostField = field
@@ -1544,75 +1505,14 @@ final class IOSSegmentPrefixKeyboardTests: XCTestCase {
         XCTAssertEqual(model.lockedText, "之前的東西")
         XCTAssertEqual(model.candidateRailCurrentDraft, "在那沒有上線")
         XCTAssertEqual(field.sends, 0)
-        if model.isTrialEnabled(.spacebarCorrection) {
-            model.slideDraftCaret(by: -30)
-            XCTAssertEqual(model.draftCaret?.position, 5)
-            XCTAssertNil(model.draftCaret?.leftIndex)
-            model.press(.backspace)
-            XCTAssertNil(model.lockedText, "Backspace reopens the confirmed prefix")
-            XCTAssertEqual(model.draftCaret?.position, 5, "Backspace does not move the caret")
-            XCTAssertEqual(model.draftCaret?.lowerBound, 0)
-            XCTAssertEqual(field.marked, Self.things)
-            XCTAssertEqual(model.bridge?.session.buffer, Self.thingsKeys)
-            XCTAssertEqual(field.sends, 0)
-        }
-    }
-
-    func testSC20BackspaceAtTheBoundaryOnlyReopensTheLatestSegment() throws {
-        _ = try requireBundledKey2TextV4()
-        let key = GboardTrialFeature.spacebarCorrection.defaultsKey
-        let setting = IOSAppGroup.defaults.object(forKey: key)
-        defer { IOSAppGroup.defaults.set(setting, forKey: key) }
-        trials.setEnabled(.spacebarCorrection, true)
-        let field = FakeHostField()
-        hostField = field
-        let model = try showThings()
-        let first = try XCTUnwrap(model.segmentPrefixes.first { $0.text == "之前的東西" })
-        model.tapSegmentPrefix(first)
-        let next = try XCTUnwrap(model.segmentPrefixes.first { !$0.replacesFirstCharacter && !$0.tailText.isEmpty })
-        model.tapSegmentPrefix(next)
-        let session = try XCTUnwrap(model.bridge?.session)
-        let reopenedBoundary = session.confirmedDraftPrefixCount
-        XCTAssertGreaterThan(reopenedBoundary, 5)
-        model.slideDraftCaret(by: -30)
-        XCTAssertEqual(model.draftCaret?.position, reopenedBoundary)
-
         model.press(.backspace)
-
-        XCTAssertEqual(session.confirmedDraftText, first.text)
-        XCTAssertEqual(model.draftCaret?.lowerBound, 5)
-        XCTAssertEqual(model.draftCaret?.position, reopenedBoundary)
-        XCTAssertFalse(model.draftCaret?.isFramed ?? true)
+        XCTAssertNil(model.lockedText, "Backspace reopens the confirmed prefix")
         XCTAssertEqual(field.marked, Self.things)
-        XCTAssertEqual(session.buffer, Self.thingsKeys)
+        XCTAssertEqual(model.bridge?.session.buffer, Self.thingsKeys)
         XCTAssertEqual(field.sends, 0)
     }
 
-    func testSC20ReopeningEnglishPrefixKeepsTheCaretAfterItsSeparator() throws {
-        _ = try requireBundledKey2TextV4()
-        let key = GboardTrialFeature.spacebarCorrection.defaultsKey
-        let setting = IOSAppGroup.defaults.object(forKey: key)
-        defer { IOSAppGroup.defaults.set(setting, forKey: key) }
-        trials.setEnabled(.spacebarCorrection, true)
-        let field = FakeHostField()
-        hostField = field
-        let model = try show(trial: true, keys: "taipo u vu84", sentence: "taipo 一下")
-        let prefix = try XCTUnwrap(model.segmentPrefixes.first { $0.text == "taipo" })
-        model.tapSegmentPrefix(prefix)
-        model.slideDraftCaret(by: -30)
-        let selection = field.lastMarkedSelection
-        XCTAssertEqual(selection, NSRange(location: 6, length: 0))
-
-        model.press(.backspace)
-
-        XCTAssertEqual(model.draftCaret?.position, 1)
-        XCTAssertEqual(model.draftCaret?.lowerBound, 0)
-        XCTAssertEqual(field.lastMarkedSelection, selection)
-        XCTAssertEqual(field.marked, "taipo 一下")
-        XCTAssertEqual(field.sends, 0)
-    }
-
-    func testSC21PauseShowsTheLongModelSentenceAndConfirmationSendsItOnce() throws {
+    func testPauseShowsTheLongModelSentenceAndConfirmationSendsItOnce() throws {
         _ = try requireBundledKey2TextV4()
         let keys = "rup wu0 wu0 fu4cp3cl3ji3ap7vu84j3ul41j6ul4u fu3fm4ej/ m06y.3y.3"
         let expected = "今天天氣很好我們下午要不要一起去公園走走"
@@ -1634,12 +1534,8 @@ final class IOSSegmentPrefixKeyboardTests: XCTestCase {
         XCTAssertEqual(field.sends, 1)
     }
 
-    func testSC21PauseUpdatesTheHostAndRejectsCaretReplacementAndFieldChanges() throws {
+    func testPauseUpdatesTheHostAndRejectsFieldChanges() throws {
         _ = try requireBundledKey2TextV4()
-        let key = GboardTrialFeature.spacebarCorrection.defaultsKey
-        let saved = IOSAppGroup.defaults.object(forKey: key)
-        defer { IOSAppGroup.defaults.set(saved, forKey: key) }
-        trials.setEnabled(.spacebarCorrection, true)
         let field = FakeHostField()
         hostField = field
         let keys = "e; y94 xj4 g;4"
@@ -1652,24 +1548,9 @@ final class IOSSegmentPrefixKeyboardTests: XCTestCase {
 
         XCTAssertEqual(field.marked, "剛在路上")
         XCTAssertEqual(model.railCandidates.first?.text, field.marked)
-        let newer = try XCTUnwrap(model.currentDraftTapOrigin)
+        let beforeSwitch = try XCTUnwrap(model.currentDraftTapOrigin)
         let alternate = IOSKey2TextConversion(keys: keys, candidates: [.init(text: "剛在陸上", score: 0)],
                                               latencyMs: 0, footprintMiB: 0, beamSize: 1)
-        model.slideDraftCaret(by: -1)
-        XCTAssertEqual(model.draftCaret?.isFramed, true)
-        model.applyPauseConversion(alternate, from: newer)
-        XCTAssertEqual(field.marked, "剛在路上")
-
-        model.press(.char("m"))
-        XCTAssertEqual(model.bridge?.session.isDraftRetyping, true)
-        let retyping = field.marked
-        model.applyPauseConversion(alternate, from: newer)
-        XCTAssertEqual(field.marked, retyping)
-
-        model.cancelDraftReplacement()
-        model.press(.space)
-        XCTAssertEqual(field.marked, "剛在路上")
-        let beforeSwitch = try XCTUnwrap(model.currentDraftTapOrigin)
         let second = FakeHostField("乙欄")
         vc.hostProxyForTesting = second
         model.applyPauseConversion(alternate, from: beforeSwitch)
@@ -1786,36 +1667,7 @@ final class IOSSegmentPrefixKeyboardTests: XCTestCase {
         XCTAssertEqual(field.marked, "")
     }
 
-    func testSC25ReturnAfterReplacingOrFlickingOnlyInserts() throws {
-        _ = try requireBundledKey2TextV4()
-        let setting = GboardTrialFeature.spacebarCorrection.defaultsKey
-        let saved = IOSAppGroup.defaults.object(forKey: setting)
-        defer { IOSAppGroup.defaults.set(saved, forKey: setting) }
-        IOSAppGroup.defaults.set(true, forKey: setting)
-        for replace in [false, true] {
-            let field = FakeHostField("前文")
-            hostField = field
-            let model = try show(trial: true, keys: "e; y94 xj4 g;4", sentence: "剛在陸上")
-            let session = try XCTUnwrap(model.bridge?.session)
-            model.keepSpacebarScores([.init(index: 2, margin: 0)], in: session)
-            if replace {
-                model.flickSpacebar(.left)
-                model.press(.char("2"))
-                XCTAssertTrue(session.isDraftRetyping)
-            } else {
-                model.flickSpacebar(.up)
-                XCTAssertEqual(field.marked, "剛在路上")
-            }
-            let displayed = field.marked
-            writes = []
-            model.pressDirectReturn()
-            XCTAssertEqual(writes, ["insertText"])
-            XCTAssertEqual(field.text, "前文" + displayed)
-            XCTAssertEqual(field.marked, "")
-        }
-    }
-
-    func testSC25PunctuationAndEnglishSwitchOnlyInsert() throws {
+    func testPunctuationAndEnglishSwitchOnlyInsert() throws {
         _ = try requireBundledKey2TextV4()
         let setting = GboardTrialFeature.punctuationStays.defaultsKey
         let saved = IOSAppGroup.defaults.object(forKey: setting)
@@ -1855,25 +1707,7 @@ final class IOSSegmentPrefixKeyboardTests: XCTestCase {
         XCTAssertEqual(field.marked, "")
     }
 
-    func testSC22RecentCharacterKeyTurnsAFlickIntoSpace() throws {
-        _ = try requireBundledKey2TextV4()
-        let model = try showThings()
-        let session = try XCTUnwrap(model.bridge?.session)
-        let original = session.buffer
-        model.lastDraftCharacterKeyAt = 10
-        for direction in SpacebarFlickDirection.allCases {
-            XCTAssertFalse(model.handleSpacebarShortFlick(direction, now: 10.39))
-            XCTAssertNil(model.draftCaret)
-            XCTAssertEqual(session.buffer, original)
-        }
-        model.press(.space)
-        XCTAssertEqual(session.buffer, original + " ")
-        XCTAssertEqual(model.lastDraftCharacterKeyAt, 10)
-        XCTAssertTrue(model.handleSpacebarShortFlick(.left, now: 10.41))
-        XCTAssertNotNil(model.draftCaret)
-    }
-
-    func testSC24LastHomophoneCommitsTheWholeDraftOnce() throws {
+    func testLastHomophoneCommitsTheWholeDraftOnce() throws {
         _ = try requireBundledKey2TextV4()
         let field = FakeHostField()
         hostField = field

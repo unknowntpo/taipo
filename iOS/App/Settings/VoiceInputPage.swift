@@ -28,7 +28,7 @@ struct VoiceInputPage: View {
                 modelRows
             } footer: {
                 if case .ready = manager.state {
-                    MicKeyHint(text: "語音鍵：開始離線語音。錄音中可切回原 App 繼續講，說完按「停」上字")
+                    MicKeyHint(text: "語音鍵：開始離線語音。錄音中可切回原 App 繼續講，說完按「完成」上字")
                         .font(.footnote)
                         .foregroundStyle(.settingsSecondaryText)
                 }

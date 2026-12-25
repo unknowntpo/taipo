@@ -44,7 +44,8 @@ extension KeyboardModel {
 extension KeyboardModel {
     /// EXP-TRIAL-1P1 Behavior 12: hold Backspace and slide left. Each word step ticks; release
     /// deletes that many words before the cursor. Off while composing (Backspace edits the draft).
-    func backspaceSwipe(words: Int, ended: Bool) {
+    /// `origin`: where the finger went down on `⌫`; in another field it deletes nothing (Spec 080 Behavior 14).
+    func backspaceSwipe(words: Int, ended: Bool, from origin: KeyTouchOrigin? = nil) {
         guard enter(.user), isTrialEnabled(.backspaceSwipeDelete), !isComposing, !isEnglishComposing else { return }
         guard ended else {
             if trialHapticsEnabled {
@@ -53,11 +54,12 @@ extension KeyboardModel {
             }
             return
         }
+        if let origin, focusGate.hasLeft(origin) { return }
         let context = controller?.hostProxy.documentContextBeforeInput ?? ""
         let count = BackspaceSwipeDelete.characterCount(toDelete: words, before: context)
         guard count > 0 else { return }
         if trialHapticsEnabled { TrialHaptics.light.impactOccurred() }
-        deleteBeforeCaret(count)
+        focusGate.during(origin) { deleteBeforeCaret(count) }
     }
 }
 

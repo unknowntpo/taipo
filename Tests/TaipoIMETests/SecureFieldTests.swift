@@ -72,7 +72,8 @@ private final class Keyboard: DraftFocusOwner {
         let decoder = try Decoder(lexicon: sharedLexicon.get(), userDictionaryURL: FileManager.default.temporaryDirectory
             .appendingPathComponent("taipo-065-\(UUID().uuidString)/user.json"))
         bridge = KeyboardBridge(session: CompositionSession(decoder: decoder, isLearningEnabled: { false }, wholeSentenceKey2Text: { true },
-                                                            isSecureInput: { [unowned self] in MainActor.assumeIsolated { gate?.isSecure ?? false } }),
+                                                            isSecureInput: { [unowned self] in MainActor.assumeIsolated { gate?.isSecure ?? false } },
+                                                            keepsShownTextWhileEditing: true),
                                 target: outlet)
         connect()
         gate.match()
@@ -93,7 +94,8 @@ private final class Keyboard: DraftFocusOwner {
     func dropDraft() { bridge.discardComposition(); gate.wrote("") }
     func fieldBecameSecure() { secured += 1; dropDraft() }
     func fieldBecameOrdinary() { ordinary += 1 }
-    func resumeDraft() {
+    func resumeDraft(rewrite: Bool) {
+        if rewrite { bridge.reassertMarked() }
         bridge.syncMarkedText()
         if !isDraftOpen { gate.wrote("") }
     }
@@ -107,6 +109,7 @@ private final class Keyboard: DraftFocusOwner {
         if gate.waits({ [unowned self] in press(key) }) { return }
         gate.match()
         if gate.isSecure { return asItIs(key) }
+        if [.enter, .punctuation("，")].contains(key), gate.keepsDraftFromSending() { return }
         beforeWrite?()
         if outlet.losesKey({ bridge.press(key) }) { asItIs(key) }
         gate.wrote(session.markedText)
@@ -140,12 +143,17 @@ struct SecureFieldTests {
         ("waits", { _ = $0.gate.waits {} }),
         ("mayWriteNow", { _ = $0.gate.mayWriteNow() }),
         ("mayTap", { _ = $0.gate.mayTap() }),
+        ("maySendNow", { _ = $0.gate.maySendNow() }),
+        ("mayTapToSend", { _ = $0.gate.mayTapToSend() }),
+        ("mayInsertResult", { _ = $0.gate.mayInsertResult() }),
+        ("keepsDraftFromSending", { _ = $0.gate.keepsDraftFromSending() }),
         ("mayEdit", { _ = $0.gate.mayEdit() }),
         ("mayWriteLate", { _ = $0.gate.mayWriteLate() }),
         ("mayWriteLate, no identifier at the first key", { _ = $0.gate.mayWriteLate(startedIn: nil) }),
         ("mayWriteLate, another identifier", { _ = $0.gate.mayWriteLate(startedIn: UUID()) }),
         ("mayWriteOnClose", { _ = $0.gate.mayWriteOnClose() }),
         ("ordinaryField", { _ = $0.gate.ordinaryField() }),
+        ("takesKey", { keyboard in keyboard.gate.during(keyboard.gate.touchOrigin()) { _ = keyboard.gate.takesKey() } }),
     ]
 
     @Test("DF9, DF10: whatever is asked first finds the password field, also without an identifier; the change is made once and writes nothing")
@@ -175,11 +183,16 @@ struct SecureFieldTests {
     func theGateHasNoOtherQuestion() throws {
         let source = try String(contentsOf: repoRoot.appendingPathComponent("Sources/TaipoIME/DraftFocusGate.swift"), encoding: .utf8)
         // What the keyboard tells the gate; nothing is decided there.
-        let told = ["hostChanged", "closed", "willWrite", "edited", "wrote"]
+        let told = ["hostChanged", "selectionChanged", "closed", "willWrite", "edited", "wrote"]
         let names = source.matches(of: #/public func (\w+)\(/#).map { String($0.1) }
+        // Asked after the entrance, of the field it found.
+        let afterEntrance = ["touchOrigin": "every caller enters first", "userActs": "every caller enters first",
+                             "hasLeft": "a key asks for the field first; a late record checks the secure state and the field itself",
+                             "during": "whose key it is; nothing is asked", "isSameField": "compares two fingers",
+                             "mayWriteKey": "HostOutlet asked ordinaryField for this write; the host is not asked again"]
         let asked = Set(Self.questions.map { String($0.name.prefix { $0 != "," }) })
-        #expect(Set(names).subtracting(told) == asked)
-        #expect(Set(told).isSubset(of: names), "an old name in the list")
+        #expect(Set(names).subtracting(told).subtracting(afterEntrance.keys) == asked)
+        #expect(Set(told).union(afterEntrance.keys).isSubset(of: names), "an old name in the list")
     }
 
     @Test("DF9: while the identifier of a password field is gone, or the keyboard closes, the field does not become an ordinary one")
@@ -251,6 +264,85 @@ struct SecureFieldTests {
         keyboard.outlet.writeDraft([.marked(""), .unmark, .insert("我們")])
         #expect(keyboard.secured == 1 && keyboard.ordinary == 1)
         #expect(host.calls == calls + ["mark "])
+    }
+
+    @Test("DF11: re-entrant switch to a password field during document() blocks the write before it reaches the host")
+    func documentReentrancyToSecureBlocksWrite() {
+        let host = HostField()
+        var isSecure = false
+        var reasons: [HostOutlet.Refusal] = []
+        let outlet = HostOutlet(
+            host: host,
+            ordinaryField: { isSecure ? nil : 1 },
+            document: {
+                isSecure = true
+                return host.id
+            }
+        )
+        outlet.onRefusal = { reasons.append($0) }
+        #expect(!outlet.writeDraft([.insert("VOICE")]))
+        #expect(host.calls.isEmpty)
+        #expect(reasons == [.notOrdinary])
+    }
+
+    @Test("DF11: a password field with another identifier is refused as a password field, so nothing is recorded about it")
+    func passwordFieldWinsOverAnotherDocument() {
+        let host = HostField()
+        var asked = 0
+        var reasons: [HostOutlet.Refusal] = []
+        let outlet = HostOutlet(host: host, ordinaryField: { asked > 1 ? nil : 1 }, document: { asked += 1; return UUID() })
+        outlet.onRefusal = { reasons.append($0) }
+        #expect(!outlet.writeDraft([.insert("A"), .insert("B")]))
+        #expect(host.calls == ["insert A"])
+        #expect(reasons == [.notOrdinary])
+    }
+
+    @Test("DF17: a tap sends the draft only into the field it was made in; a refusal leaves the draft, its field takes it once",
+          arguments: [true, false])
+    func aRefusedDraftIsKept(asEnter: Bool) throws {
+        let cases: [(name: String, now: UUID?, reason: HostOutlet.Refusal)] = [
+            ("another field", UUID(), .documentMismatch), ("no identifier", nil, .documentUnknown),
+        ]
+        for (name, now, reason) in cases {
+            let host = HostField(), start = host.id, keyboard = try Keyboard(host, "ji3"), calls = host.calls
+            let draft = (keys: keyboard.session.buffer, text: keyboard.session.markedText, revision: keyboard.session.draftRevision)
+            var reasons: [HostOutlet.Refusal] = []
+            keyboard.outlet.onRefusal = { reasons.append($0) }
+            host.id = now
+            #expect(!keyboard.bridge.sendDraft(from: start, asEnter: asEnter), "\(name)")
+            #expect(reasons == [reason], "\(name)")
+            #expect(host.calls == calls, "\(name): nothing was written")
+            #expect(keyboard.session.buffer == draft.keys && keyboard.session.markedText == draft.text, "\(name)")
+            #expect(keyboard.session.draftRevision == draft.revision, "\(name): the draft was not touched")
+            host.id = start
+            #expect(keyboard.bridge.sendDraft(from: start, asEnter: asEnter), "\(name)")
+            #expect(host.calls == calls + ["insert \(draft.text)"], "\(name): once")
+            #expect(keyboard.session.buffer == "" && reasons.count == 1, "\(name)")
+        }
+    }
+
+    @Test("DF17: a host that never tells an identifier takes the draft; one that tells it only after the tap does not")
+    func aHostWithoutIdentifiers() throws {
+        let host = HostField(id: nil), keyboard = try Keyboard(host, "ji3"), text = keyboard.session.markedText
+        host.id = UUID()
+        #expect(!keyboard.bridge.sendDraft(from: nil, asEnter: true))
+        #expect(host.text == "" && keyboard.session.markedText == text)
+        host.id = nil
+        #expect(keyboard.bridge.sendDraft(from: nil, asEnter: true))
+        #expect(host.text == text && keyboard.session.buffer == "")
+    }
+
+    @Test("DF17: a password field takes nothing of the draft, whatever its identifier")
+    func aPasswordFieldTakesNoDraft() throws {
+        for changesDocument in [false, true] {
+            let host = HostField(), start = host.id, keyboard = try Keyboard(host, "ji3"), calls = host.calls
+            var reasons: [HostOutlet.Refusal] = []
+            keyboard.outlet.onRefusal = { reasons.append($0) }
+            host.isSecure = true
+            if changesDocument { host.id = UUID() }
+            #expect(!keyboard.bridge.sendDraft(from: start, asEnter: true))
+            #expect(host.calls == calls && reasons == [.notOrdinary])
+        }
     }
 
     @Test("DF11: the key of the user goes in once when the field changes after the checks, and is not typed twice when it is already there")
@@ -406,6 +498,48 @@ struct SecureFieldTests {
         a.id = id
         keyboard.report()
         #expect(a.calls == calls + ["mark ", "mark u"])
+    }
+
+    @Test("DF16: the wait is over and no field is known: the draft is not sent; back in its field it is written once more, and sent once")
+    func noFieldToSendTo() throws {
+        for told in [true, false] {
+            func lost() throws -> (Keyboard, HostField, HostField, [String]) {
+                let a = HostField(), nowhere = HostField(id: nil), keyboard = try Keyboard(a, "ji3"), calls = a.calls
+                keyboard.go(to: nowhere)
+                keyboard.timeIsUp()
+                for key in "ji3" { keyboard.press(.char(key)) }
+                #expect(keyboard.session.buffer == "ji3ji3" && nowhere.calls.count == 3, "positive control: the keys go on")
+                let written = nowhere.calls
+                for key in [Key.enter, .punctuation("，")] { keyboard.press(key) }
+                #expect(!keyboard.gate.maySendNow() && !keyboard.gate.mayTapToSend() && keyboard.gate.mayTap(), "a tap may change the draft, not send it")
+                #expect(keyboard.session.buffer == "ji3ji3" && nowhere.calls == written, "told \(told)")
+                return (keyboard, a, nowhere, calls)
+            }
+            var (keyboard, a, _, calls) = try lost()
+            let draft = keyboard.session.markedText
+            keyboard.host = a
+            for _ in 0 ..< 3 { if told { keyboard.report() } else { keyboard.gate.match() } }
+            #expect(a.calls == calls + ["mark \(draft)"], "told \(told): once")
+            #expect(keyboard.gate.mayTapToSend())
+            keyboard.press(.enter)
+            #expect(a.calls == calls + ["mark \(draft)", "insert \(draft)"] && a.text == draft, "told \(told)")
+
+            (keyboard, a, _, calls) = try lost()
+            let b = HostField()
+            keyboard.host = b
+            for _ in 0 ..< 3 { if told { keyboard.report() } else { keyboard.gate.match() } }
+            #expect(a.calls == calls && b.calls == [] && keyboard.session.buffer == "", "told \(told): another field")
+        }
+        // No draft: Enter is a key like any other. A host that never told an identifier: every send goes out at once.
+        let a = HostField(), nowhere = HostField(id: nil), empty = try Keyboard(a)
+        empty.go(to: nowhere)
+        empty.press(.enter)
+        empty.timeIsUp()
+        #expect(nowhere.calls == ["insert \n"])
+        let without = HostField(id: nil), keyboard = try Keyboard(without, "ji3")
+        #expect(keyboard.gate.mayTapToSend())
+        keyboard.press(.enter)
+        #expect(without.text == "我")
     }
 
     @Test("DF12: the focus goes on to another field while the keys go in: the rest goes nowhere")
@@ -569,6 +703,117 @@ struct SecureFieldTests {
         }
     }
 
+    @Test("EK19: a letter goes only into the field where the finger went down; one pressed on the way goes into the next field")
+    func aLetterHasOneField() throws {
+        let a = HostField(), own = a.id, keyboard = try Keyboard(a), gate = keyboard.gate!
+        func origin() -> KeyTouchOrigin { gate.enter(); gate.match(); return gate.touchOrigin() }
+        func asks(_ letter: KeyTouchOrigin?) -> Bool { var answer = false; gate.during(letter) { answer = gate.takesKey() }; return answer }
+        func takes(_ letter: KeyTouchOrigin) -> Bool { gate.enter(); gate.match(); return asks(letter) }
+        let letter = origin()
+        #expect(takes(letter) && asks(nil), "the same field")
+        keyboard.host = HostField()
+        #expect(!takes(letter) && asks(nil), "another field; a key without an origin is not asked")
+        keyboard.host = a
+        a.isSecure = true
+        #expect(!takes(letter), "it became a password field")
+        let secret = origin()
+        #expect(takes(secret))
+        a.isSecure = false
+        #expect(!takes(secret) && !takes(letter), "an ordinary one again: neither")
+
+        let second = origin()
+        a.id = nil
+        #expect(!takes(second), "no field is known, and there is no draft of its own")
+        let onTheWay = origin(), b = HostField()
+        keyboard.host = b
+        #expect(takes(onTheWay))
+        b.isSecure = true
+        #expect(takes(onTheWay), "the next field is a password field")
+        keyboard.host = HostField()
+        #expect(!takes(onTheWay), "the password field was left")
+
+        // The wait is over: the letter joins the draft of its own field only.
+        let c = HostField(id: own), typing = try Keyboard(c, "ji"), ours = { typing.gate.enter(); typing.gate.match(); return typing.gate.touchOrigin() }()
+        c.id = nil
+        typing.report()
+        typing.timeIsUp()
+        typing.gate.during(ours) { #expect(!typing.gate.waits {} && typing.gate.takesKey()) }
+    }
+
+    /// Spec 080 Behavior 13: the answer of the last question before the write decides, for every kind of write.
+    @Test("EK19: the outlet writes the key of a finger only into its field, by the identifier it read last")
+    func theOutletAsksForTheFinger() throws {
+        let a = HostField(), own = a.id, keyboard = try Keyboard(a), gate = keyboard.gate!
+        var told: UUID? = own, reasons: [HostOutlet.Refusal] = []
+        let host = HostField()
+        let outlet = HostOutlet(host: host, ordinaryField: { gate.ordinaryField() }, document: { told }, mayTakeKey: { gate.mayWriteKey(into: $0) })
+        outlet.onRefusal = { reasons.append($0) }
+        gate.enter()
+        gate.match()
+        let letter = gate.touchOrigin()
+        let writes: [() -> Void] = [{ outlet.insert("a") }, { outlet.deleteBackward() }, { outlet.moveCursor(by: 1) }, { outlet.setMarked("a") }]
+        for write in writes {
+            var before = host.calls.count
+            told = own
+            gate.during(letter, write)
+            #expect(host.calls.count == before + 1, "its field")
+            before = host.calls.count
+            for (other, reason) in [(UUID(), HostOutlet.Refusal.documentMismatch), (nil, .documentUnknown)] as [(UUID?, HostOutlet.Refusal)] {
+                (told, reasons) = (other, [])
+                gate.during(letter) { #expect(outlet.losesKey(write), "the caller sends it again, and that is refused too") }
+                #expect(host.calls.count == before && reasons == [reason])
+            }
+            told = UUID()
+            write()
+            #expect(host.calls.count == before + 1, "a key without a finger is not asked")
+        }
+    }
+
+    @Test("EK21: a letter that may move on goes into the next ordinary field, also after a wait, and into no password field or unknown field")
+    func aLetterMayMoveOn() throws {
+        for mayMoveOn in [true, false] {
+            let a = HostField(), keyboard = try Keyboard(a), gate = keyboard.gate!
+            func takes(_ letter: KeyTouchOrigin) -> Bool { var answer = false; gate.during(letter) { answer = gate.takesKey() && gate.mayWriteKey(into: keyboard.hostDocument) }; return answer }
+            gate.enter()
+            gate.match()
+            var letter = gate.touchOrigin()
+            letter.mayMoveOn = mayMoveOn
+            #expect(takes(letter), "its own field")
+            let b = HostField()
+            keyboard.go(to: b)
+            #expect(takes(letter) == mayMoveOn && gate.hasLeft(letter), "a recording still knows that the field was left")
+            b.id = nil
+            var went = 0
+            gate.during(letter) { #expect(gate.waits { if gate.takesKey() { went += 1 } }) }
+            #expect(!takes(letter), "no field is known")
+            keyboard.go(to: HostField())
+            #expect(went == (mayMoveOn ? 1 : 0))
+            let secret = HostField()
+            secret.isSecure = true
+            keyboard.go(to: secret)
+            #expect(!takes(letter))
+            keyboard.go(to: HostField())
+            #expect(!takes(letter), "past a password field")
+        }
+    }
+
+    @Test("EK22: a key that waited belongs to its finger, whichever finger or key lets it go")
+    func aWaitingKeyKeepsItsFinger() throws {
+        for comesBack in [true, false] {
+            let a = HostField(), own = a.id, keyboard = try Keyboard(a), gate = keyboard.gate!
+            gate.enter()
+            gate.match()
+            let finger = gate.touchOrigin()
+            a.id = nil
+            var went: [String] = []
+            gate.during(finger) { #expect(gate.waits { if gate.takesKey() { went.append("finger") } }) }
+            #expect(gate.waits { if gate.takesKey() { went.append("key") } })
+            a.id = comesBack ? own : UUID()
+            gate.match()
+            #expect(went == (comesBack ? ["finger", "key"] : ["key"]))
+        }
+    }
+
     @Test("DF12: the wait ends without an identifier: the keys of a password field go into it, not into an ordinary one")
     func theEndOfTheWait() throws {
         for staysSecure in [true, false] {
@@ -586,7 +831,7 @@ struct SecureFieldTests {
 // MARK: - DF13: the source of the keyboard
 
 /// The functions of one Swift type, read from its source with the indentation of this repository.
-private struct SourceFunction {
+struct SourceFunction {
     let name: String, isPrivate: Bool, body: String
     /// Its first statement, without comments.
     let first: String
@@ -612,7 +857,7 @@ private struct SourceFunction {
     }
 }
 
-private enum KeyboardSource {
+enum KeyboardSource {
     static func read(_ path: String) throws -> String { try String(contentsOf: repoRoot.appendingPathComponent(path), encoding: .utf8) }
     static func code(_ source: String) -> [String] {
         source.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
@@ -627,8 +872,9 @@ private enum KeyboardSource {
         "update": "draws what the session holds", "deleteBeforeCaret": "called by backspaceSwipe, written by the outlet",
         "isTrialEnabled": "a question", "dismissKeyboard": "closes; disappeared follows",
         "glideStepTick": "plays haptic feedback after the checked glide step",
-        "beginSpacebarCorrection": "called after checked caret movement",
+        "keepSpacebarScores": "caches model confidence scores for segmented commit after checked replies",
         "returnKeyPresentation": "reads the cached title for drawing",
+        "traceInput": "anonymous diagnostic counter gated by developerModeEnabled and canTraceInput, writes nothing to host",
     ]
     static let coordinatorExempt = [
         "attach": "set up", "sync": "draws what the session holds", "reset": "clears", "trialEnded": "clears",
@@ -663,13 +909,15 @@ private enum KeyboardSource {
 
     /// Writes to the host that do not go through `HostOutlet`.
     static func writesPastTheOutlet(_ source: String) -> [String] {
-        let reads = ["isSecureTextEntry", "documentContextBeforeInput", "documentContextAfterInput", "returnKeyType", "selectedText"]
+        let reads = ["isSecureTextEntry", "documentContextBeforeInput", "documentContextAfterInput", "returnKeyType", "selectedText", "hasText"]
         let bare = [
             "var hostProxyForTesting: UITextDocumentProxy?",
             "var hostProxy: UITextDocumentProxy { hostProxyForTesting ?? textDocumentProxy }",
             "let host = ProxyTarget(proxy: { [weak controller] in controller?.hostProxy },",
             "guard let proxy = controller?.hostProxy as? NSObject, proxy.responds(to: selector) else { return nil }",
             "let proxy = controller?.hostProxy",
+            // This read only: the property can be set, so it is not in `reads`.
+            "let contentType: UITextContentType?? = controller.hostProxy.textContentType",
         ]
         let keys: Set = ["typeEnglishCharacter", "pressPunctuation", "insertDirect", "pressDirectBackspace", "pressDirectSpace",
                          "pressDirectReturn", "glideCursor", "directPassThrough"]
@@ -682,7 +930,8 @@ private enum KeyboardSource {
             if text.contains(#/\.(insertText|setMarkedText|unmarkText|adjustTextPosition)\(/#) { found.append(text) }
             if text.contains(#/(\w+)\??\.deleteBackward\(/#), !text.contains(#/\b(target|englishComposition)\.deleteBackward\(/#) { found.append(text) }
             if text.contains(#/\b(target|host)\.(setMarked|unmark)\(/#) || text.contains(#/\bhost\.(insert|deleteBackward|moveCursor|writeDraft)\(/#) { found.append(text) }
-            if text.contains(#/\b(hostProxy\w*|textDocumentProxy)\b/#), !bare.contains(text),
+            // The default boundary finds none in `hostProxy.text`: there a dot between letters is inside a word.
+            if text.contains(#/\b(hostProxy\w*|textDocumentProxy)\b/#.wordBoundaryKind(.simple)), !bare.contains(text),
                !reads.contains(where: { text.contains("hostProxy.\($0)") }) { found.append(text) }
         }
         for f in SourceFunction.all(in: rest) where !keys.contains(f.name) {
@@ -733,12 +982,13 @@ struct KeyboardSourceTests {
         #expect(KeyboardSource.ownTimers(coordinator, allowed: ["flash"]) == [])
         #expect(KeyboardSource.ownReplies(model) == [])
         #expect(model.components(separatedBy: "completion: reply {").count + model.components(separatedBy: "completion: model.reply {").count == 6,
-                "positive control: two of each")
+                "positive control: every async reply enters via reply")
         let functions = SourceFunction.all(in: model)
         for name in ["later", "reply", "bannerDidChange"] {
             #expect(functions.contains { $0.name == name && $0.body.contains("enter(.later)") }, "\(name)")
         }
-        #expect(model.contains("mayInsert: { [weak self] in self?.enter(.later) ?? false }"), "IV69: a voice result")
+        #expect(model.contains("mayInsert: { [weak self] in (self?.enter(.later) ?? false) && (self?.focusGate.mayInsertResult() ?? false) }"),
+                "IV69: a voice result")
         #expect(SourceFunction.all(in: coordinator).contains { $0.name == "finish" && $0.first.hasPrefix("guard enter(false)") }, "answers for the picker")
 
         // The worker of the engine writes diagnostics only after it asked.
@@ -746,15 +996,6 @@ struct KeyboardSourceTests {
         let writes = engine.indices.filter { engine[$0].contains("IOSMemoryFlightRecorder.shared.") }
         #expect(writes.count >= 8, "positive control")
         for i in writes { #expect(engine[(i - 2) ... i].contains { $0.contains("diagnose {") }, "\(engine[i])") }
-    }
-
-    @Test("SC4: late model replies leave the navigated draft and caret in place")
-    func lateResultsCheckTheCaret() throws {
-        let functions = SourceFunction.all(in: model)
-        for name in ["schedulePauseConversion", "applyPauseConversion", "applyForcedDecode", "finishInlineRecompute"] {
-            let callback = try #require(functions.first { $0.name == name })
-            #expect(callback.body.contains("spacebarCaret == nil"), "\(name)")
-        }
     }
 
     @Test("DF12, DF13: a touch is recorded only after its key no longer waits: it may land in a password field")
@@ -798,7 +1039,7 @@ struct KeyboardSourceTests {
         let before = KeyboardSource.writesPastTheOutlet(controller).count
         for code in ["        controller?.hostProxy.deleteBackward()", "        controller?.hostProxy.insertText(\"\")",
                      "        let field = controller?.hostProxy", "        target.insert(text)", "        target.setMarked(\"\")",
-                     "        host.insert(\"\")", "        proxy?.setMarkedText(\"\", selectedRange: NSRange())"] {
+                     "        controller?.hostProxy.textContentType = .name", "        host.insert(\"\")", "        proxy?.setMarkedText(\"\", selectedRange: NSRange())"] {
             let changed = controller + "\nextension KeyboardModel {\n    private func paste(_ text: String) {\n\(code)\n    }\n}\n"
             #expect(KeyboardSource.writesPastTheOutlet(changed).count > before, "\(code)")
         }

@@ -6,58 +6,42 @@ import TaipoKey2TextCoreML
 import UIKit
 import XCTest
 
-/// Single-model Key2Text v4 verification (iOS 1.0.0: v3.1 removed) and EN 26-key slip rescue.
+/// Spec 054 with the real CoreML models: one resident model, the switch between v2p9a-30k and v4.2, and the EN 26-key
+/// slip rescue. The default model is checked without weights in `IOSKey2TextDefaultModelTests`.
 final class IOSKey2TextABTests: XCTestCase {
-    // MARK: - AB7 settings (Single v4 Lock)
+    // MARK: - AB7 settings
 
-    func testAB7_modelVariantSingleV4LockLegacyFallbackAndENTogglePersistence() throws {
+    func testAB7_variantTableAndENTogglePersistence() throws {
         let suite = "com.unknowntpo.taipo.ios.test.ab.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = IOSKey2TextSettings(defaults: defaults)
 
-        // v4 is the default and the only bundled model; v5 exists only as a TestFlight experiment
-        // that a default build (TAIPO_BUNDLE_V5_EXP unset) never bundles.
-        XCTAssertEqual(IOSKey2TextModelVariant.allCases, [.v4, .v5, .l2c])
-        XCTAssertEqual(IOSKey2TextModelVariant.defaultVariant, .v4)
+        // v5 exists only as a TestFlight experiment that a default build (TAIPO_BUNDLE_V5_EXP unset) never bundles.
         // The bundled set is checked in IOSKey2TextSmokeTests.testBundledModelSubsetExcludesDesktopB4.
-        XCTAssertEqual(IOSKey2TextModelVariant.v5.bundledFolderName, "key2text-v5")
-        XCTAssertEqual(IOSKey2TextModelVariant(telemetryCode: 5), .v5)
-        settings.storedModelVariant = .v5
-        XCTAssertEqual(settings.modelVariant(bundled: [.v4]), .v4, "a stored v5 falls back to v4 when v5 is not bundled")
-        XCTAssertEqual(settings.modelVariant(bundled: [.v4, .v5]), .v5)
-        settings.storedModelVariant = .l2c
-        XCTAssertEqual(settings.modelVariant(bundled: [.v4]), .v4)
-        XCTAssertEqual(settings.modelVariant(bundled: [.v4, .l2c]), .l2c)
-        XCTAssertEqual(IOSKey2TextModelVariant(telemetryCode: IOSKey2TextModelVariant.l2c.telemetryCode), .l2c)
+        XCTAssertEqual(IOSKey2TextModelVariant.allCases, [.v2p9a, .v4, .v5])
+        XCTAssertEqual(IOSKey2TextModelVariant.allCases.map(\.bundledFolderName), ["key2text-v2p9a-30k", "key2text-v4", "key2text-v5"])
+        XCTAssertEqual(IOSKey2TextModelVariant.allCases.map(\.telemetryCode), [10, 4, 5])
+        for variant in IOSKey2TextModelVariant.allCases {
+            XCTAssertEqual(IOSKey2TextModelVariant(telemetryCode: variant.telemetryCode), variant)
+            settings.storedModelVariant = variant
+            XCTAssertEqual(IOSKey2TextSettings(defaults: defaults).storedModelVariant, variant)
+        }
         settings.storedModelVariant = nil
         XCTAssertNil(settings.storedModelVariant)
-        XCTAssertEqual(settings.modelVariant(bundled: [.v4]), .v4)
-        XCTAssertNil(settings.modelVariant(bundled: []))
-
-        // Stored v4 persists; legacy "v3.1" or unknown values safely resolve to v4.
-        settings.storedModelVariant = .v4
-        XCTAssertEqual(IOSKey2TextSettings(defaults: defaults).storedModelVariant, .v4)
-        defaults.set("v3.1", forKey: IOSKey2TextSettings.Keys.modelVariant)
-        XCTAssertNil(settings.storedModelVariant)
-        XCTAssertEqual(settings.modelVariant(bundled: [.v4]), .v4)
-        defaults.set("v9", forKey: IOSKey2TextSettings.Keys.modelVariant)
-        XCTAssertNil(settings.storedModelVariant)
-        XCTAssertEqual(settings.modelVariant(bundled: [.v4]), .v4)
 
         // EN 26-key Key2Text defaults on and persists.
         XCTAssertTrue(settings.enKey2TextEnabled)
         settings.enKey2TextEnabled = false
         XCTAssertFalse(IOSKey2TextSettings(defaults: defaults).enKey2TextEnabled)
 
-        // Telemetry carries only the variant code (IV29); legacy 31 and unknown codes read as 0.
-        var telemetry = IOSKey2TextTelemetry(state: .ready, activeVariantCode: 4)
-        settings.writeTelemetry(telemetry)
-        XCTAssertEqual(settings.readTelemetry().activeVariantCode, 4)
-        XCTAssertEqual(IOSKey2TextTelemetry(activeVariantCode: 31).activeVariantCode, 0)
-        telemetry = IOSKey2TextTelemetry(activeVariantCode: 7)
-        XCTAssertEqual(telemetry.activeVariantCode, 0)
-        XCTAssertEqual(IOSKey2TextModelVariant.v4.bundledFolderName, "key2text-v4")
+        // Telemetry carries only the variant code (IV29); v3.1's 31, build 27 L2C's 6, v2p5-30k's 7, v2p6-30k's 8 and
+        // v2p7-30k's 9 read as 0.
+        for code in [4, 10] {
+            settings.writeTelemetry(IOSKey2TextTelemetry(state: .ready, activeVariantCode: code))
+            XCTAssertEqual(settings.readTelemetry().activeVariantCode, code)
+        }
+        for code in [31, 6, 7, 8, 9] { XCTAssertEqual(IOSKey2TextTelemetry(activeVariantCode: code).activeVariantCode, 0) }
     }
 
     // MARK: - AB8 one resident model
@@ -84,10 +68,11 @@ final class IOSKey2TextABTests: XCTestCase {
         }
     }
 
+    /// Every model a default build bundles.
     private func requireV4Model() throws -> [IOSKey2TextModelVariant: URL] {
         let dirs = IOSKey2TextEngine.bundledModelDirectories
-        guard dirs[.v4] != nil else {
-            throw XCTSkip("iOS 1.0.0 requires iOS/Vendor/key2text-v4 bundled")
+        guard dirs[.v4] != nil, dirs[.v2p9a] != nil else {
+            throw XCTSkip("needs iOS/Vendor/key2text-v2p9a-30k and key2text-v4 bundled (scripts/ios/prepare-assets.sh)")
         }
         return dirs
     }
@@ -127,20 +112,19 @@ final class IOSKey2TextABTests: XCTestCase {
         XCTAssertEqual(tracker.maxLiveAtLoad, 0)
     }
 
-    // MARK: - AB11 v4.2 ↔ L2C switch keeps one model resident
+    // MARK: - AB11 v4.2 ↔ v2p9a-30k switch keeps one model resident
 
-    /// Use the real L2C bundle when staged. Default builds exercise the same switches using v4 weights.
     func testAB11_variantSwitchReleasesOldModelBeforeLoadingNew() throws {
         let dirs = try requireV4Model()
         let v4 = try XCTUnwrap(dirs[.v4])
-        let l2c = dirs[.l2c] ?? v4
+        let v2p9a = try XCTUnwrap(dirs[.v2p9a])
         let tracker = LoadTracker()
         let suite = "com.unknowntpo.taipo.ios.test.ab.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = IOSKey2TextSettings(defaults: defaults)
         let engine = IOSKey2TextEngine(
-            modelDirectories: [.v4: v4, .l2c: l2c],
+            modelDirectories: [.v4: v4, .v2p9a: v2p9a],
             initialVariant: .v4,
             settings: settings,
             converterLoader: { try tracker.load($0, $1) }
@@ -150,7 +134,7 @@ final class IOSKey2TextABTests: XCTestCase {
         XCTAssertEqual(engine.loadedModelVariant, .v4)
         XCTAssertEqual(tracker.liveCount, 1)
 
-        let variants: [IOSKey2TextModelVariant] = [.l2c, .v4, .l2c]
+        let variants: [IOSKey2TextModelVariant] = [.v2p9a, .v4, .v2p9a]
         for (step, variant) in variants.enumerated() {
             engine.setSecureInputActive(true)
             let writesBeforeSwitch = engine.telemetryWriteCountForTesting
@@ -159,7 +143,7 @@ final class IOSKey2TextABTests: XCTestCase {
             XCTAssertNil(engine.loadedModelVariant)
             XCTAssertEqual(tracker.liveCount, 0)
             XCTAssertEqual(tracker.loads.count, step + 1, "selecting never loads a model")
-            print(String(format: "[L2C_SWITCH] target=%@ unloaded_mib=%.2f live=%d",
+            print(String(format: "[K2T_SWITCH] target=%@ unloaded_mib=%.2f live=%d",
                          variant.displayTag, iosPhysFootprintMiB(), tracker.liveCount))
             XCTAssertEqual(engine.telemetryWriteCountForTesting, writesBeforeSwitch, "switching in Secure Input writes no telemetry")
 
@@ -170,19 +154,17 @@ final class IOSKey2TextABTests: XCTestCase {
             XCTAssertEqual(engine.currentTelemetry().activeVariantCode, variant.telemetryCode)
             XCTAssertEqual(tracker.maxLiveAtLoad, 0)
             XCTAssertEqual(tracker.liveCount, 1)
-            if variant == .l2c, dirs[.l2c] != nil {
-                XCTAssertTrue(engine.supportsSoftKeyMix, "L2C must expose its 3-way soft-key input")
-            }
+            XCTAssertTrue(engine.supportsSoftKeyMix, "\(variant) must expose its 3-way soft-key input")
             let loadedMiB = iosPhysFootprintMiB()
             let conversion = try XCTUnwrap(engine.convertSync(keys: "su3cl3", beamSize: 1, timeout: 60))
             let text = try XCTUnwrap(conversion.candidates.first?.text)
             XCTAssertTrue(text.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) },
                           "expected Chinese text from the synthetic Zhuyin input")
-            print(String(format: "[L2C_SWITCH] target=%@ folder=%@ loaded_mib=%.2f decoded_mib=%.2f live=%d live_at_load=%d zhuyin_output=%@",
+            print(String(format: "[K2T_SWITCH] target=%@ folder=%@ loaded_mib=%.2f decoded_mib=%.2f live=%d live_at_load=%d zhuyin_output=%@",
                          variant.displayTag, tracker.loads[step + 1], loadedMiB,
                          conversion.footprintMiB, tracker.liveCount, tracker.maxLiveAtLoad, text))
         }
-        XCTAssertEqual(tracker.loads, [v4, l2c, v4, l2c].map(\.lastPathComponent))
+        XCTAssertEqual(tracker.loads, [v4, v2p9a, v4, v2p9a].map(\.lastPathComponent))
     }
 
     func testSwitchBackWhilePrewarmingDiscardsTheEarlierLoad() throws {
@@ -192,7 +174,7 @@ final class IOSKey2TextABTests: XCTestCase {
         let resume = DispatchSemaphore(value: 0)
         let tracker = LoadTracker()
         let engine = IOSKey2TextEngine(
-            modelDirectories: [.v4: v4, .l2c: v4],
+            modelDirectories: [.v4: v4, .v2p9a: v4],
             initialVariant: .v4,
             settings: nil,
             converterLoader: { directory, units in
@@ -204,7 +186,7 @@ final class IOSKey2TextABTests: XCTestCase {
         engine.prewarmIfNeeded()
         let didStart = started.wait(timeout: .now() + 10)
         if didStart == .success {
-            XCTAssertTrue(engine.selectModelVariant(.l2c))
+            XCTAssertTrue(engine.selectModelVariant(.v2p9a))
             XCTAssertTrue(engine.selectModelVariant(.v4))
         }
         resume.signal()
@@ -218,7 +200,7 @@ final class IOSKey2TextABTests: XCTestCase {
         XCTAssertEqual(tracker.liveCount, 0)
     }
 
-    func testL2CPackageRequiresNormalizedSingleStepDecoderConfig() throws {
+    func testV2p9aPackageRequiresNormalizedSingleStepDecoderConfig() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -230,15 +212,15 @@ final class IOSKey2TextABTests: XCTestCase {
         }
         let config = directory.appendingPathComponent(Key2TextModelFiles.config)
         try Data(#"{"has_decoder_b4":true}"#.utf8).write(to: config)
-        XCTAssertFalse(IOSKey2TextEngine.isPackagedModelValid(.l2c, directory: directory))
+        XCTAssertFalse(IOSKey2TextEngine.isPackagedModelValid(.v2p9a, directory: directory))
         try Data(#"{"has_decoder_b4":false}"#.utf8).write(to: config)
-        XCTAssertTrue(IOSKey2TextEngine.isPackagedModelValid(.l2c, directory: directory))
+        XCTAssertTrue(IOSKey2TextEngine.isPackagedModelValid(.v2p9a, directory: directory))
         let b4 = directory.appendingPathComponent(Key2TextModelFiles.decoderB4)
         try FileManager.default.createDirectory(at: b4, withIntermediateDirectories: false)
-        XCTAssertFalse(IOSKey2TextEngine.isPackagedModelValid(.l2c, directory: directory))
+        XCTAssertFalse(IOSKey2TextEngine.isPackagedModelValid(.v2p9a, directory: directory))
     }
 
-    // MARK: - AB10 real CoreML v4 English
+    // MARK: - AB10 real CoreML English
 
     private static let width = 402.0
 
@@ -270,7 +252,17 @@ final class IOSKey2TextABTests: XCTestCase {
 
     func testAB10_realCoreMLv4FixesEnglishSlips() throws {
         let dirs = try requireV4Model()
-        let engine = IOSKey2TextEngine(modelDirectories: dirs, initialVariant: .v4, settings: nil)
+        try checkEnglishSlips(.v4, dirs)
+    }
+
+    /// Spec 054 Behavior 18: the default model corrects English too.
+    func testAB10_realCoreMLv2p9aFixesEnglishSlips() throws {
+        let dirs = try requireV4Model()
+        try checkEnglishSlips(.v2p9a, dirs)
+    }
+
+    private func checkEnglishSlips(_ variant: IOSKey2TextModelVariant, _ dirs: [IOSKey2TextModelVariant: URL]) throws {
+        let engine = IOSKey2TextEngine(modelDirectories: dirs, initialVariant: variant, settings: nil)
         let beam = KeyboardModel.englishPauseBeamSize
         let cases: [(name: String, composition: EnglishKey2TextComposition, mustContain: String)] = [
             ("hello_world", Self.compose("hello world"), "hello world"),
@@ -286,14 +278,14 @@ final class IOSKey2TextABTests: XCTestCase {
             let beamResult = try XCTUnwrap(engine.convertSync(keys: keys, softKeys: composition.softKeys, beamSize: beam, timeout: 60))
             let greedy = engine.convertSync(keys: keys, softKeys: composition.softKeys, beamSize: 1, timeout: 60)
             composition.applyConversion(beamResult.text, forKeys: keys)
-            print("[AB10] \(item.name) keys=\(keys) beam\(beam)=\(beamResult.text) beam1=\(greedy?.text ?? "nil") commit=\(composition.commitText) \(String(format: "%.0f ms", beamResult.latencyMs))")
+            print("[AB10] \(variant.displayTag) \(item.name) keys=\(keys) beam\(beam)=\(beamResult.text) beam1=\(greedy?.text ?? "nil") commit=\(composition.commitText) \(String(format: "%.0f ms", beamResult.latencyMs))")
             XCTAssertTrue(composition.commitText.contains(item.mustContain), "\(item.name): \(composition.commitText)")
             XCTAssertTrue(composition.commitText.unicodeScalars.allSatisfy(\.isASCII), "\(item.name) hallucinated non-ASCII")
             if composition.commitText.contains(item.mustContain) { passed += 1 }
         }
-        XCTAssertEqual(engine.loadedModelVariant, .v4)
+        XCTAssertEqual(engine.loadedModelVariant, variant)
         XCTAssertTrue(engine.supportsSoftKeyMix)
-        print("[AB10] passed \(passed)/\(cases.count)")
+        print("[AB10] \(variant.displayTag) passed \(passed)/\(cases.count)")
     }
 }
 
@@ -307,8 +299,8 @@ final class IOSKeyboardEnglishRoutingTests: XCTestCase {
         // Spec 053 MF14: the attached-keyboard pool is process-wide; start empty.
         KeyboardViewController.resetAttachedControllersForTesting()
         saved = (settings.enKey2TextEnabled, settings.key2textEnabled, settings.storedModelVariant)
-        guard IOSKey2TextEngine.bundledVariants.contains(.v4) else {
-            throw XCTSkip("Spec 054 AB9 needs iOS/Vendor/key2text-v4 bundled")
+        guard IOSKey2TextEngine.bundledVariants.isSuperset(of: [.v2p9a, .v4]) else {
+            throw XCTSkip("Spec 054 AB9 needs iOS/Vendor/key2text-v2p9a-30k and key2text-v4 bundled")
         }
     }
 
@@ -360,8 +352,13 @@ final class IOSKeyboardEnglishRoutingTests: XCTestCase {
         model.switchPage(.english)
         XCTAssertEqual(KeyboardModel.key2TextEngine.selectedModelVariant, .v4)
         XCTAssertTrue(model.isKey2TextActiveForEnglish)
+        // Never chosen: the default model corrects English too (Behavior 18).
+        settings.storedModelVariant = nil
+        model.appeared()
+        XCTAssertEqual(KeyboardModel.key2TextEngine.selectedModelVariant, .v2p9a)
+        XCTAssertTrue(model.isKey2TextActiveForEnglish)
 
-        // Enabled, non-secure, v4: letters and Space compose; Return commits.
+        // Enabled, non-secure: letters and Space compose; Return commits.
         model.typeEnglishCharacter("H")
         model.typeEnglishCharacter("i")
         model.pressDirectSpace()

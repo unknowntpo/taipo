@@ -5,11 +5,13 @@
 # ///
 """Back up one iOS .xcarchive to a private Hugging Face model repository.
 
-Usage: scripts/ios/backup-archive.py PATH.xcarchive | --check-settings
+Usage: scripts/ios/backup-archive.py PATH.xcarchive | --check-settings | --check-names
 
 Settings (environment, or KEY=VALUE lines in private/release/archive-backup.env), what this protects against,
 and what it does not: docs/ios-testflight-setup.md, Step C. A second run writes nothing to the repository: it
 checks the backup that is there. Any doubt is an error for a person to look at.
+--check-settings: the token is in the Keychain, and it opens a repository that is private.
+--check-names: only that the settings are there; no Keychain and no network.
 """
 import hashlib
 import json
@@ -192,11 +194,15 @@ def backup(archive, record_dir, api, repo, folder):
 def main(argv, env=os.environ, config_file=CONFIG_FILE):
     try:
         if len(argv) != 1:
-            raise BackupError("usage: backup-archive.py PATH.xcarchive | --check-settings")
+            raise BackupError("usage: backup-archive.py PATH.xcarchive | --check-settings | --check-names")
         repo, service, record_dir = load_settings(env, config_file)
+        if argv[0] == "--check-names":
+            return 0
         token = keychain_token(service)
-        if argv[0] != "--check-settings":
-            from huggingface_hub import HfApi
+        from huggingface_hub import HfApi
+        if argv[0] == "--check-settings":
+            look(HfApi(token=token), repo)
+        else:
             with tempfile.TemporaryDirectory(prefix="taipo-backup-") as folder:
                 backup(Path(argv[0]).resolve(), record_dir, HfApi(token=token), repo, Path(folder))
         return 0

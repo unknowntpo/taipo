@@ -42,7 +42,8 @@ private func session(_ keys: String, _ texts: String..., secure: Box = Box(), ke
     if shareRankings { decoder.fixtureRankings = try compositionFixtureRankings.get() }
     let s = CompositionSession(decoder: decoder,
                                isLearningEnabled: { false }, punctuationStyle: { .defaults },
-                               wholeSentenceKey2Text: { true }, isSecureInput: { secure.isOn }, keepPunctuationInComposition: { keepsPunctuation })
+                               wholeSentenceKey2Text: { true }, isSecureInput: { secure.isOn }, keepPunctuationInComposition: { keepsPunctuation },
+                               keepsShownTextWhileEditing: true)
     type(s, keys)
     _ = s.insertGenerated(texts, ifBuffer: s.key2TextInput)
     guard s.markedText == texts[0] else { throw Missing() }
@@ -143,6 +144,41 @@ private let bar = (keys: "rup wu0 vu84103cjo4", text: "今天下班會")
         let last = try opened(s, 10)
         #expect(last.cells.first?.text == "限" && last.cells.contains { $0.text == "線" })
         #expect(last.cells.allSatisfy { !$0.isPhrase })
+    }
+
+    @Test("SH1 NR4: with segment picking on, phrases stay first and single characters follow homophones -> slipped -> rare")
+    func phrasesFirstThenNR4SingleCharacterOrder() throws {
+        let ranker = NearReadingRanker(syllables: try sharedLexicon.get().singleCharacterSyllables())
+        let s = try session("rup wu0 wu0 fu4c03cl3", "今天天氣很好")
+        let draft = try need(s.inlineDraft())
+        let target = try need(draft.target(at: 0))
+        let req = try need(s.nearReadingRequest(for: target, touches: [
+            .oneHot("r"), .oneHot("u"), Key2TextSoftKey(keys: ["p", "0"], probabilities: [0.6, 0.4], fallbackKey: "p"),
+        ] + " wu0 wu0 fu4c03cl3".map { .oneHot($0) }))
+        let all = Set(try sharedLexicon.get().singleCharacterSyllables().flatMap(\.characters))
+        let ids = Dictionary(uniqueKeysWithValues: all.enumerated().map { ($1, $0) })
+        var row = [Float](repeating: -16, count: all.count)
+        for (ch, score) in [("剪", -0.05), ("簡", -0.06), ("見", -0.07), ("檢", -0.08), ("間", -0.09), ("金", -2.0)] as [(Character, Float)] {
+            row[ids[ch]!] = score
+        }
+        let next = Key2TextNextCharacters(logProbabilities: row, ids: ids)
+        let choices = ranker.choices(for: req, next: next, others: ["今", "金", "埐"])
+
+        var picker = SegmentPicker()
+        try go(0, &picker, s, choices.characters)
+        // Phrases stay before single characters (except shown after shown-phrases).
+        let phrases = picker.cells.filter(\.isPhrase)
+        #expect(!phrases.isEmpty && picker.cells.first?.isPhrase == true)
+        let singles = picker.cells.filter { !$0.isPhrase }.map(\.text)
+        #expect(singles.first == "今")
+        #expect(try #require(singles.firstIndex(of: "金")) <= 3, "金 near front: \(singles.prefix(10))")
+        let n = NearReadingRanker.leadingHomophoneLimit
+        let m = NearReadingRanker.leadingSlippedLimit
+        #expect(!singles.prefix(1 + n).contains("間"), "間 must stay behind the leading \(n) homophones")
+        #expect(singles[(1 + n) ..< (1 + n + m)].contains("間"), "間 should sit in the leading \(m) slipped slots: \(singles.prefix(12))")
+        // Only-characters mode drops phrases and preserves exact single-character order.
+        picker.showOnlyCharacters(true)
+        #expect(picker.cells.map(\.text) == singles)
     }
 
     @Test("SH1: the model's other sentence gives its phrase where it differs, from the open character to the end of the difference, also after a pick dropped the sentence list")
@@ -263,7 +299,7 @@ private let bar = (keys: "rup wu0 vu84103cjo4", text: "今天下班會")
     }
 
     @Test("SH4: a cell is as wide as its text: 3 characters take one column, 4 take two; a cell that does not fit moves to the next row whole",
-          arguments: [("前", 1), ("之前的", 1), ("之前的東", 2), ("之前的東西", 2), ("threads", 2), ("thread", 1), ("還有選字的時候 threads", 4)])
+          arguments: [("前", 1), ("之前的", 1), ("之前的東", 2), ("之前的東西", 2), ("threads", 2), ("thread", 1), ("週末我們在家看 netflix", 4)])
     func widths(text: String, columns: Int) {
         let grid = SegmentPickGrid()
         #expect(grid.width(of: text) == columns)
@@ -702,10 +738,10 @@ private let bar = (keys: "rup wu0 vu84103cjo4", text: "今天下班會")
 
     // MARK: The window of the top
 
-    @Test("SH6: 還有選字的時候 threads 視野一膽: the open character is always whole, the left edge is the edge of a character, and threads is whole or not there")
+    @Test("SH6: 週末我們在家看 netflix 配鹹酥雞: the open character is always whole, the left edge is the edge of a character, and netflix is whole or not there")
     func window() {
-        let texts = ["還", "有", "選", "字", "的", "時", "候", "threads", "視", "野", "一", "膽"]
-        let widths = texts.map { $0 == "threads" ? 72.0 : 24.0 }
+        let texts = ["週", "末", "我", "們", "在", "家", "看", "netflix", "配", "鹹", "酥", "雞"]
+        let widths = texts.map { $0 == "netflix" ? 72.0 : 24.0 }
         var window: SegmentHeaderWindow?
         for open in texts.indices {
             let next = SegmentHeaderWindow.make(widths: widths, open: open, viewport: 200, previous: window)
@@ -909,7 +945,7 @@ private let bar = (keys: "rup wu0 vu84103cjo4", text: "今天下班會")
     }
 
     @Test("CR4: too long: 「…」 and the last characters, whole English words while one fits, else the end of the last one; the whole text stays for VoiceOver", arguments: [
-        ("之前的東西", "✓ …的東西"), ("的東西", "✓ 的東西"), ("還有選字的時候 threads", "✓ …hreads"), ("用 thread", "✓ …thread"), ("我的 feature 很好", "✓ …很好"), ("用 app 好", "✓ 用 app 好"),
+        ("之前的東西", "✓ …的東西"), ("的東西", "✓ 的東西"), ("週末我們在家看 netflix", "✓ …etflix"), ("用 thread", "✓ …thread"), ("我的 feature 很好", "✓ …很好"), ("用 app 好", "✓ 用 app 好"),
     ])
     func lockedLabelShortened(text: String, shown: String) throws {
         let label = try need(RailLockedLabel(lockedText: text))

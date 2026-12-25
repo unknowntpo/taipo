@@ -58,15 +58,19 @@ final class IOSSettingsCategoriesTests: XCTestCase {
         XCTAssertTrue(m.enKey2TextEnabled)
         XCTAssertEqual(m.key2TextBeamSize, 2)
         XCTAssertEqual(m.modelVariant, .defaultVariant)
+        XCTAssertNil(IOSKey2TextSettings(defaults: defaults).storedModelVariant, "Spec 054 DM1: opening the app stores no choice")
         let feel = IOSKey2TextSettings(defaults: defaults)
         XCTAssertEqual(feel.glideSpeedMode, .accelerated)
         XCTAssertEqual(feel.glideHapticStyle, .mediumFirm)
         XCTAssertTrue(feel.glideHapticCooldownEnabled)
-        XCTAssertEqual(feel.composingGlideBehavior, .openPicker)
-        // Only the six features of this change: a later one brings its own default and test.
-        let trial = GboardTrialSettings(defaults: defaults).snapshot
-        XCTAssertFalse(trial.contains(.segmentPrefixCommit))
+        // 「分段上字」 defaults on since 2026-12-22; 「打標點先不送出」 stays default off.
+        let trialSettings = GboardTrialSettings(defaults: defaults)
+        let trial = trialSettings.snapshot
+        XCTAssertTrue(trial.contains(.segmentPrefixCommit))
+        XCTAssertFalse(trial.contains(.punctuationStays))
         XCTAssertTrue(trial.isSuperset(of: [.idlePunctuationBar, .emojiPanel, .symbolsAutoReturn, .dynamicReturnKey, .backspaceSwipeDelete]))
+        trialSettings.setEnabled(.segmentPrefixCommit, false)
+        XCTAssertFalse(GboardTrialSettings(defaults: defaults).isEnabled(.segmentPrefixCommit))
     }
 
     /// HP2: each control still writes the key the keyboard reads.
@@ -283,6 +287,26 @@ final class IOSSettingsCategoriesTests: XCTestCase {
         }
         XCTAssertGreaterThanOrEqual(VoiceScreenMetrics.capsuleGap, 8)
         XCTAssertGreaterThanOrEqual(VoiceScreenMetrics.hintGap, 24)
+    }
+
+    /// HP23: the approved space above the first item.
+    func testHP23LargeTitleSpacing() {
+        XCTAssertEqual(SettingsMetrics.largeTitleScrollMargin, 12)
+    }
+
+    /// HP24: the built app has a version, a build number and the date its build script wrote, and the row shows the date.
+    func testHP24BuiltAppHasVersionDetails() throws {
+        let details = SettingsVersionDetails(info: try XCTUnwrap(Bundle.main.infoDictionary))
+        XCTAssertNotEqual(details.version, "0")
+        XCTAssertNotNil(details.build)
+        let date = try XCTUnwrap(details.updateDate, "the build script wrote no date")
+        XCTAssertNotNil(date.range(of: "^20[0-9]{2}/[0-9]{2}/[0-9]{2}$", options: .regularExpression), date)
+        func height(_ info: [String: Any]) -> CGFloat {
+            let row = SettingsVersionRow(details: SettingsVersionDetails(info: info)).environment(\.dynamicTypeSize, .accessibility3)
+            return UIHostingController(rootView: row).sizeThatFits(in: CGSize(width: 320, height: 2_000)).height
+        }
+        let version = ["CFBundleShortVersionString": "1.1", "CFBundleVersion": "29"]
+        XCTAssertGreaterThan(height(version.merging(["TaipoBuildDate": date]) { $1 }), height(version) + 10, "the row does not show the date")
     }
 
     /// HP5: the approved rows, in order.

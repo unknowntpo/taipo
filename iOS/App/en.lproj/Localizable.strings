@@ -1,0 +1,6 @@
+"settings.version.updated %@" = "Updated %@";
+"settings.version.show-build" = "Shows the build number";
+"settings.version.build" = "Build Number";
+"settings.version.copy-build" = "Copy";
+"settings.version.close" = "Close";
+"settings.version.title" = "Version";

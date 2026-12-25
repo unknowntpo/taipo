@@ -141,6 +141,8 @@ final class IOSSecureFieldTests: XCTestCase {
     /// `KeyboardSourceTests` (DF13) reads the names here: a new function of the keyboard without a row fails there.
     private static let keyWays: [Way] = [
         Way("resolveZhuyinTouch") { m in { _ = m.resolveZhuyinTouch(x: 20, y: 20, keys: geometry, keyboardWidth: 402) } },
+        Way("fingersLand") { m in { _ = m.fingersLand() } },
+        Way("beginKeyTouch") { m in { _ = m.beginKeyTouch(landed: m.fingersLand()) } },
         Way("commitResolvedZhuyinTouch", keys: ["u"]) { m in { m.commitResolvedZhuyinTouch(resolution) } },
         Way("resolveEnglishTouch", .english) { m in { _ = m.resolveEnglishTouch(x: 20, y: 20, keys: geometry, keyboardWidth: 402) } },
         Way("commitResolvedEnglishTouch", .english, keys: ["u"]) { m in { m.commitResolvedEnglishTouch(resolution) } },
@@ -148,6 +150,19 @@ final class IOSSecureFieldTests: XCTestCase {
         Way("press", keys: ["u"]) { m in { m.press(.char("u")) } },
         Way("press", keys: ["\n"]) { m in { m.press(.enter) } },
         Way("press", keys: ["⌫"]) { m in { m.press(.backspace) } },
+        // The finger went down in the ordinary field: nothing of it goes into the password field.
+        Way("holdBackspace", .none, writes: true) { m in
+            let origin = m.beginKeyTouch(landed: m.fingersLand())
+            return { _ = m.holdBackspace(from: origin) }
+        },
+        Way("holdBackspace", writes: true) { m in
+            let origin = m.beginKeyTouch(landed: m.fingersLand())
+            return { _ = m.holdBackspace(from: origin) }
+        },
+        Way("holdBackspace", .english, writes: true) { m in
+            let origin = m.beginKeyTouch(landed: m.fingersLand())
+            return { _ = m.holdBackspace(from: origin) }
+        },
         Way("pressPunctuation", keys: ["，"]) { m in { m.pressPunctuation("，") } },
         Way("insertDirect", keys: ["1"]) { m in { m.insertDirect("1") } },
         Way("insertDirect", .english, keys: ["1"]) { m in { m.insertDirect("1") } },
@@ -160,7 +175,6 @@ final class IOSSecureFieldTests: XCTestCase {
         Way("insertIdlePunctuation", keys: ["，"]) { m in { m.insertIdlePunctuation("，") } },
         Way("insertSymbol", keys: ["1"]) { m in { m.insertSymbol("1") } },
         Way("glideCursor", .none, keys: ["→1"]) { m in { m.glideCursor(by: 1) } },
-        Way("tickDraftCaret") { m in { m.tickDraftCaret(count: 1) } },
         Way("spacebarTouchDown") { m in { m.spacebarTouchDown() } },
         Way("beginSpacebarGlide") { m in { m.beginSpacebarGlide() } },
         Way("endSpacebarGlide") { m in m.beginSpacebarGlide(); return { m.endSpacebarGlide() } },
@@ -189,6 +203,13 @@ final class IOSSecureFieldTests: XCTestCase {
             let request = try XCTUnwrap(m.bridge?.session.segmentForcedDecodeRequest)
             return { m.applyForcedDecode(["碰有"], for: request) }
         },
+        // Spec 043 KX56: the answer for the syllable that Backspace opened.
+        Way("applyForcedDecode", writes: true) { m in
+            m.press(.backspace)
+            KeyboardModel.key2TextEngine.cancelPending()
+            let request = try XCTUnwrap(m.bridge?.session.backspaceForcedDecodeRequest)
+            return { m.applyForcedDecode(["有"], for: request) }
+        },
         Way("applyPauseConversion", writes: true) { m in
             let origin = try XCTUnwrap(m.currentDraftTapOrigin)
             let keys = try XCTUnwrap(m.bridge?.session.key2TextInput)
@@ -204,20 +225,8 @@ final class IOSSecureFieldTests: XCTestCase {
         Way("tapEnglishWordChip", .english, writes: true) { m in { m.tapEnglishWordChip("hello") } },
         Way("enterGrainEditing") { m in { m.inlineDraft.enterGrainEditing() } },
         Way("expand") { m in { m.inlineDraft.expand() } },
-        Way("expandSpacebarPicker") { m in
-            m.slideDraftCaret(by: 0)
-            let epoch = m.railEpoch
-            return { m.expandSpacebarPicker(epoch: epoch) }
-        },
         Way("showSentenceCandidates", .picker) { m in { m.inlineDraft.showSentenceCandidates() } },
         Way("tapGrain") { m in { m.inlineDraft.tapGrain(0) } },
-        Way("openFocusedGrain") { m in
-            m.inlineDraft.enterGrainEditing()
-            m.inlineDraft.stepSelection(by: 1, openGrid: false)
-            return { _ = m.inlineDraft.openFocusedGrain() }
-        },
-        Way("stepSelection") { m in { m.inlineDraft.stepSelection(by: 1) } },
-        Way("openSpacebarGrain") { m in { m.inlineDraft.openSpacebarGrain(0) } },
         Way("pickReading", .picker) { m in
             m.inlineDraft.askNext = { $1(nil) }
             let reading = try XCTUnwrap(m.inlineDraft.readings.last)
@@ -230,6 +239,7 @@ final class IOSSecureFieldTests: XCTestCase {
         Way("turnPage", .picker) { m in { m.inlineDraft.turnPage(by: 1) } },
         Way("showOnlyCharacters", .picker) { m in { m.inlineDraft.showOnlyCharacters(true) } },
         Way("pick", .picker, writes: true) { m in { m.inlineDraft.pick("窩") } },
+        Way("confirm", .picker, writes: true) { m in { m.inlineDraft.confirm() } },
         Way("deleteSelected", .picker, writes: true) { m in { m.inlineDraft.deleteSelected() } },
         Way("undo", .picked, writes: true) { m in { m.inlineDraft.undo() } },
     ]
@@ -302,6 +312,60 @@ final class IOSSecureFieldTests: XCTestCase {
     func testDF13NoOtherEventPutsTheDraftIntoAPasswordField() throws {
         _ = try requireBundledKey2TextV4()
         try check(Self.otherWays)
+    }
+
+    // MARK: - DF18: the same table, and no field to write to
+
+    /// The host lost the field of the draft and the wait is over. Every way in of the tables above runs once. None sends, none
+    /// ends the draft; back in the field one ✓ sends what is shown, once, and no line break.
+    private func checkWithoutAField(_ ways: [Way]) throws {
+        for way in ways where way.draft != .none {
+            let what = "\(way.name), \(way.draft), \(way.keys)"
+            let field = FakeHostField("前文"), nowhere = FakeHostField(id: nil)
+            let model = try open(field, way.draft)
+            let act = try way.prepare(model)
+            func keys() -> String { (model.bridge?.session.buffer ?? "") + model.englishComposition.keys }
+            let page = model.activePage
+            vc.hostProxyForTesting = nowhere
+            model.hostChanged()
+            run(DraftFocusGate.limit + 0.1)
+            let before = keys()
+            XCTAssertFalse(before.isEmpty, "\(what): positive control")
+            act()
+            run(0.05)
+            XCTAssertEqual(nowhere.sends, 0, what)
+            XCTAssertEqual(field.sends, 0, what)
+            // Closing is the one end: the draft goes with its keyboard (Spec 065, known limits).
+            if way.name == "disappeared" { continue }
+            let deletes = way.keys == ["⌫"] || way.name == "deleteSelected"
+            XCTAssertGreaterThanOrEqual(keys().count, deletes ? 1 : before.count - 1, "\(what): the draft is kept: \(keys())")
+            XCTAssertEqual(model.activePage, page, "\(what): the page of the draft stays")
+
+            vc.hostProxyForTesting = field
+            model.hostChanged()
+            KeyboardModel.key2TextEngine.cancelPending()
+            let shown = model.isEnglishComposing ? model.englishComposition.commitText : try XCTUnwrap(model.bridge?.session.markedText)
+            let isWhole = !model.isEnglishComposing && model.bridge?.session.draftCompletionRequest == nil
+            model.pressDirectReturn()
+            XCTAssertEqual(field.sends, 1, what)
+            XCTAssertFalse(field.text.contains("\n"), "\(what): \(field.text)")
+            XCTAssertTrue(field.text.hasPrefix("前文") && field.text.count > 2, "\(what): \(field.text)")
+            if isWhole { XCTAssertEqual(field.text, "前文" + shown, what) }
+            XCTAssertEqual(keys(), "", what)
+        }
+    }
+
+    func testDF18NoKeyEndsTheDraftWithoutAField() throws {
+        _ = try requireBundledKey2TextV4()
+        try checkWithoutAField(Self.keyWays)
+    }
+    func testDF18NoTapEndsTheDraftWithoutAField() throws {
+        _ = try requireBundledKey2TextV4()
+        try checkWithoutAField(Self.draftWays)
+    }
+    func testDF18NoOtherEventEndsTheDraftWithoutAField() throws {
+        _ = try requireBundledKey2TextV4()
+        try checkWithoutAField(Self.otherWays)
     }
 
     // MARK: - The cases of the review
@@ -650,5 +714,36 @@ final class IOSSecureFieldTests: XCTestCase {
         try publish("舊的加新的")
         XCTAssertEqual(model.voicePreviewText, "舊的加新的")
         XCTAssertEqual(field.writes, [])
+    }
+
+    /// 1.1 (29) SB27: even with Developer Mode enabled, typing in a password field must read
+    /// `documentContextBeforeInput` strictly 0 times and keep the flight recorder silent.
+    func testSB27PasswordFieldNeverReadsDocumentContextBeforeInputOnInsert() throws {
+        _ = try requireBundledKey2TextV4()
+        final class CountingSecureField: FakeHostField {
+            var beforeInputReads = 0
+            override var documentContextBeforeInput: String? {
+                beforeInputReads += 1
+                return super.documentContextBeforeInput
+            }
+        }
+        let savedDev = settings.developerModeEnabled
+        settings.developerModeEnabled = true
+        defer { settings.developerModeEnabled = savedDev }
+
+        let field = CountingSecureField("secret")
+        field.isSecureTextEntry = true
+        let model = try open(field, .none)
+        XCTAssertTrue(model.isSecureInput)
+        XCTAssertTrue(IOSMemoryFlightRecorder.shared.isSecureInputActiveForTesting)
+
+        field.beforeInputReads = 0
+        model.insertDirect("p")
+        model.insertDirect("w")
+        model.pressDirectReturn()
+        run(0.12)
+
+        XCTAssertEqual(field.beforeInputReads, 0, "SB27: insertText probe must never read documentContextBeforeInput in a password field")
+        XCTAssertTrue(IOSMemoryFlightRecorder.shared.isSecureInputActiveForTesting)
     }
 }

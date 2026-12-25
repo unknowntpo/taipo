@@ -20,10 +20,22 @@ final class MemoryContainer: VoiceContainer {
     var journal: [String] = []
     func read(_ name: String) -> Data? { reads += 1; readNames.append(name); return files[name] }
     func write(_ name: String, _ data: Data) throws { writes += 1; files[name] = data; journal.append("write \(name)") }
-    func remove(_ name: String) { removes += 1; files[name] = nil; journal.append("remove \(name)") }
+    func remove(_ name: String) { 
+        removes += 1
+        guard !stuck.contains(name) else { return }
+        files[name] = nil
+        journal.append("remove \(name)")
+        didRemove(name)
+    }
     func names() -> [String] { Array(files.keys) }
     var accesses: Int { reads + writes + removes }
+    /// Files that cannot be deleted.
+    var stuck: Set<String> = []
+    /// Runs after a file was deleted: what another keyboard does at that moment.
+    var didRemove: (String) -> Void = { _ in }
 }
+
+private final class WeakKeyboard { weak var value: KeyboardVoiceController? }
 
 final class FakeNotifier: VoiceNotifier {
     var posted: [VoiceSignal] = []
@@ -141,6 +153,15 @@ final class Harness {
     var fieldIsSecure = false
     /// The field becomes a password field after `mayInsert`: the outlet refuses the text (IV71).
     var fieldRefuses = false
+    /// The identifier of the field that has the focus. Nil: the host tells none.
+    var field: UUID? = UUID()
+    /// Runs after the host told its identifier; the keyboard still holds that answer.
+    var didTellField: () -> Void = {}
+    /// Runs after the keyboard compared the fields and before the text is written (IV77).
+    var beforeWrite: () -> Void = {}
+    var onDiagnostic: (KeyboardVoiceDiagnosticEvent) -> Void = { _ in }
+    /// The keyboard holds keys that are not sent yet.
+    var hasDraft = false
     /// Keyboard events in order: "commit", "insert".
     var keyboardEvents: [String] = []
     var logs: [String] = []
@@ -149,7 +170,8 @@ final class Harness {
     lazy var keyboard = makeKeyboard()
     /// A keyboard controller; a fresh `memory` stands for a new keyboard process.
     func makeKeyboard(memory: KeyboardVoiceMemory = KeyboardVoiceMemory()) -> KeyboardVoiceController {
-        KeyboardVoiceController(environment: KeyboardVoiceEnvironment(
+        let made = WeakKeyboard()
+        let keyboard = KeyboardVoiceController(environment: KeyboardVoiceEnvironment(
         hasFullAccess: { [unowned self] in hasFullAccess },
         store: { [unowned self] in storeCalls += 1; return containerAvailable ? store : nil },
         s2Enabled: { [unowned self] in s2Enabled },
@@ -158,16 +180,26 @@ final class Harness {
         responders: { [unowned self] in responders },
         open: { [unowned self] route, url in keyboardOpens.append((route, url)) },
         notifier: keyboardNotifier,
-        insert: { [unowned self] text in
-            guard !fieldRefuses else { return false }
+        document: { [unowned self] in
+            defer { didTellField() }
+            return field
+        },
+        insert: { [unowned self] text, into in
+            beforeWrite()
+            // The last question of the outlet, as in `performVoiceInsert`.
+            guard !fieldRefuses, into == nil || into == field, made.value?.mayStillWrite == true else { return false }
             inserted.append(text)
             keyboardEvents.append("insert")
             return true
         },
         commitComposition: { [unowned self] in keyboardEvents.append("commit \(container.files[VoiceStore.File.command] == nil)") },
         log: { [unowned self] in logs.append($0) },
-        mayInsert: { [unowned self] in !fieldIsSecure }
+        mayInsert: { [unowned self] in !fieldIsSecure },
+        hasDraft: { [unowned self] in hasDraft },
+        onDiagnostic: { [unowned self] in onDiagnostic($0) }
         ), memory: memory)
+        made.value = keyboard
+        return keyboard
     }
     lazy var app = VoiceSessionController(environment: VoiceAppEnvironment(
         store: containerAvailable ? store : nil,
@@ -225,6 +257,15 @@ final class Harness {
         keyboardOpens.removeAll()
     }
 
+    /// Makes the keyboard the one where the user finished `session`, with 「完成」, in the field of now. It stays up.
+    func keyboardFinishes(_ session: String) throws {
+        try store.write(VoiceState(code: .recording, session: session, heartbeat: clock.now))
+        keyboard.viewWillAppear()
+        keyboard.voiceKeyTapped()
+        #expect(store.command == VoiceCommand(action: .stop, session: session, createdAt: clock.now), "precondition: finished on the keyboard")
+        try store.write(VoiceState(code: .ready, session: session, heartbeat: clock.now))
+    }
+
     func run(_ step: String, inForeground: Bool = true) {
         switch step {
         case "start": app.handle(url: VoiceURL.start(session: "S1"), inForeground: true)
@@ -270,10 +311,10 @@ struct IOSVoiceCase: Sendable, CustomTestStringConvertible {
     }
 }
 
-@Test("IV6/IV9/IV10/IV11/IV12/IV40/IV44/IV45/IV54: the result case file loads with both sides of every boundary")
+@Test("IV6/IV9/IV10/IV11/IV12/IV40/IV44/IV45/IV54/IV75: the result case file loads with both sides of every boundary")
 func iosResultCaseFileLoads() {
     let cases = IOSVoiceCase.load("ios-voice-result-cases")
-    #expect(cases.count == 17)
+    #expect(cases.count == 18)
     let ages = Set(cases.compactMap { $0.numbers["age"] })
     #expect(ages.isSuperset(of: [119.9, 120.1, 599.9, 600.1]))
 }
@@ -286,13 +327,19 @@ func iosSessionCaseFileLoads() {
     #expect(Set(cases.compactMap { $0.numbers["heartbeatAge"] }).isSuperset(of: [4.9, 5.1]))
 }
 
-@Test("IV6, IV9-IV12, IV40, IV44, IV45, IV54: keyboard result handling", arguments: IOSVoiceCase.load("ios-voice-result-cases"))
+@Test("IV6, IV9-IV12, IV40, IV44, IV45, IV54, IV75: keyboard result handling", arguments: IOSVoiceCase.load("ios-voice-result-cases"))
 func iosResultCase(_ c: IOSVoiceCase) throws {
     let h = Harness()
     h.clock.now = 1000
     if let latest = c.string("latest") { h.keyboardStarts(latest) }
     try h.placeResult(session: try #require(c.string("resultSession")), age: try #require(c.numbers["age"]))
     let readsBefore = h.container.reads
+    /// The user finished `latest` on the keyboard; the result comes after that.
+    func finish() throws {
+        h.store.removeResult()
+        try h.keyboardFinishes(try #require(c.string("latest")))
+        try h.placeResult(session: try #require(c.string("resultSession")), age: try #require(c.numbers["age"]))
+    }
     switch try #require(c.string("event")) {
     case "tapLater", "refreshLater":
         // OD18: the button is shown at 200 s; the clock then runs to `age` while the keyboard stays up.
@@ -306,28 +353,34 @@ func iosResultCase(_ c: IOSVoiceCase) throws {
         h.keyboard.viewWillAppear()
         #expect(h.keyboard.banner == .insertResult, "precondition: the button is shown")
         h.keyboard.insertButtonTapped()
-    case "signalThenAppear":
-        h.keyboard.viewWillAppear()
+    case "finishedSignal":
+        try finish()
         h.keyboard.resultReadySignal()
+    case "signalThenAppear":
+        try finish()
+        h.keyboard.resultReadySignal()
+        h.keyboard.viewDidDisappear()
         h.keyboard.viewWillAppear()
     case "appearThenSignal":
+        try finish()
+        h.keyboard.viewDidDisappear()
         h.keyboard.viewWillAppear()
         h.keyboard.resultReadySignal()
+        #expect(h.inserted.isEmpty && h.keyboard.banner == .insertResult, "only the button")
+        h.keyboard.insertButtonTapped()
     case "hiddenSignal":
         h.keyboard.resultReadySignal()
         #expect(h.container.reads == readsBefore, "a hidden keyboard reads nothing")
     case "visibleSignal":
-        h.store.removeResult()
-        h.keyboard.viewWillAppear()
-        #expect(h.inserted.isEmpty, "precondition: nothing to insert on appear")
-        try h.placeResult(session: c.string("resultSession")!, age: c.numbers["age"]!)
+        try finish()
+        #expect(h.inserted.isEmpty, "precondition: nothing goes in before the signal")
         h.keyboard.resultReadySignal()
     case "voiceKey":
         h.keyboard.viewWillAppear()
         #expect(h.keyboard.banner == .insertResult, "precondition: the old result is offered")
         h.container.journal.removeAll()
         h.keyboard.voiceKeyTapped()
-        #expect(h.container.journal.prefix(2) == ["remove result.json", "write command.json"])
+        #expect(h.container.journal.first == "write command.json" && !h.container.journal.contains("remove result.json"))
         #expect(h.keyboardOpens.count == 1, "the new session starts")
     default: Issue.record("unknown event")
     }
@@ -464,14 +517,724 @@ func iv5RecognitionAndPostProcessing() throws {
     #expect(RecognizerSettings.mvp == RecognizerSettings(provider: "cpu", threads: 4, language: "zh", useITN: true))
 }
 
-@Test("IV6: auto insert compares only the session ID — the text field may have changed in between (OD8)")
-func iv6NoFieldComparison() throws {
+@Test("IV6: a result goes in by itself only into the field where the user finished it; elsewhere the button offers it")
+func iv6OnlyTheFieldOfTheFinish() throws {
+    for moves in [false, true] {
+        let h = Harness()
+        try h.keyboardFinishes("A")
+        try h.placeResult(session: "A", age: 3)
+        if moves { h.field = UUID() }
+        h.keyboard.resultReadySignal()
+        #expect(h.inserted == (moves ? [] : ["示意結果"]))
+        #expect((h.store.result != nil) == moves)
+        #expect(h.keyboard.banner == (moves ? .insertResult : .none))
+        h.keyboard.insertButtonTapped()
+        h.keyboard.insertButtonTapped()
+        #expect(h.inserted == ["示意結果"], "moves \(moves): once, by the button after a move")
+        #expect(h.store.result == nil && h.keyboard.banner == .none)
+    }
+}
+
+@Test("IV75: after 「完成」 on the keyboard, another field, no identifier or a keyboard that came back leaves the result to the button",
+      arguments: ["another field", "no identifier now", "no identifier at the finish", "the keyboard came back in the same field"])
+func iv75NotSurelyTheSameField(_ what: String) throws {
     let h = Harness()
-    h.keyboardStarts("A")
+    let field = h.field
+    if what == "no identifier at the finish" { h.field = nil }
+    try h.keyboardFinishes("A")
     try h.placeResult(session: "A", age: 3)
-    h.keyboard.viewWillAppear()   // a different field: the keyboard knows nothing about fields
-    #expect(h.inserted == ["示意結果"])
+    let result = h.store.result
+    switch what {
+    case "another field": h.field = UUID()
+    case "no identifier now": h.field = nil
+    case "no identifier at the finish": h.field = field
+    default:
+        h.keyboard.viewDidDisappear()
+        h.keyboard.viewWillAppear()
+    }
+    h.keyboard.resultReadySignal()
+    #expect(h.inserted.isEmpty && h.store.result == result && h.keyboard.banner == .insertResult)
+    h.keyboard.insertButtonTapped()
+    #expect(h.inserted == ["示意結果"] && h.store.result == nil && h.keyboard.banner == .none, "the button inserts it")
+}
+
+@Test("IV75: no identifier at the finish and none now are not the same field")
+func iv75TwoUnknownFieldsAreNotTheSame() throws {
+    let h = Harness()
+    h.field = nil
+    try h.keyboardFinishes("A")
+    try h.placeResult(session: "A", age: 3)
+    h.keyboard.resultReadySignal()
+    #expect(h.inserted.isEmpty && h.keyboard.banner == .insertResult)
+}
+
+@Test("IV75: a recording that ended without 「完成」 on the keyboard is left to the button, also when the field never changed",
+      arguments: ["stop", "limit", "interrupt", "keyboard"], [false, true])
+func iv75EndedElsewhere(_ end: String, s2: Bool) throws {
+    let h = Harness()
+    h.s2Enabled = s2
+    // A finish before this one in the same field: it must not count for the next recording.
+    try h.keyboardFinishes("S0")
+    if s2 { try h.store.write(VoiceS2Session(session: "S0", startedAt: h.clock.now, heartbeat: h.clock.now)) }
+    h.keyboard.voiceKeyTapped()
+    let session = try #require(h.store.command?.session)
+    #expect(h.store.command?.action == .start && h.keyboard.latestSession == session)
+    h.app.handle(url: VoiceURL.start(session: session), inForeground: true)
+    #expect(h.app.recordingSession == session)
+    h.keyboard.refreshStatus()
+    switch end {
+    case "stop": h.app.stopTapped()
+    case "interrupt": h.app.interrupted()
+    case "limit":
+        h.clock.now += VoiceTiming.s1MaximumSeconds
+        h.app.tick()
+    default:
+        h.keyboard.voiceKeyTapped()
+        h.app.commandSignal(inForeground: false)
+    }
+    #expect(h.store.result?.session == session, "precondition: a result")
+    h.keyboard.resultReadySignal()
+    if end == "keyboard" {
+        #expect(h.inserted.count == 1 && h.store.result == nil, "control: finished on the keyboard")
+    } else {
+        #expect(h.inserted.isEmpty && h.keyboard.banner == .insertResult)
+        h.keyboard.insertButtonTapped()
+        #expect(h.inserted.count == 1 && h.store.result == nil)
+    }
+}
+
+/// Two keyboards of one process, both sure they are on screen: iOS does not always tell the older one that it went away.
+private func twoKeyboards(_ h: Harness, s2Enabled: Bool = false) -> (a: KeyboardVoiceController, b: KeyboardVoiceController, inA: () -> [String], inB: () -> [String]) {
+    var inA: [String] = [], inB: [String] = []
+    let fieldA = UUID(), fieldB = UUID(), memory = KeyboardVoiceMemory()
+    func make(_ field: UUID, _ write: @escaping (String) -> Void) -> KeyboardVoiceController {
+        KeyboardVoiceController(environment: KeyboardVoiceEnvironment(
+            hasFullAccess: { true }, store: { h.store }, s2Enabled: { s2Enabled }, now: { h.clock.now },
+            newSessionID: { "S" }, responders: { [.application] }, open: { _, _ in }, notifier: FakeNotifier(),
+            document: {
+                defer { h.didTellField() }
+                return field
+            }, insert: { text, into in
+                guard into == nil || into == field else { return false }
+                write(text)
+                return true
+            }, commitComposition: {}), memory: memory)
+    }
+    return (make(fieldA) { inA.append($0) }, make(fieldB) { inB.append($0) }, { inA }, { inB })
+}
+
+@Test("IV76: started in A, finished in B: the text goes into B once, whichever keyboard hears of it first",
+      arguments: ["B comes up", "B was up before A and hears nothing", "「完成」 in A too, before B"], [true, false])
+func iv76StartedInAFinishedInB(how: String, olderFirst: Bool) throws {
+    let h = Harness()
+    let (a, b, inA, inB) = twoKeyboards(h)
+    if how != "B comes up" { b.viewWillAppear() }
+    a.viewWillAppear()
+    a.voiceKeyTapped()
+    #expect(h.store.command?.action == .start, "precondition")
+    try h.store.write(VoiceState(code: .recording, session: "S", heartbeat: h.clock.now))
+    if how == "B comes up" { b.viewWillAppear() }
+    if how == "「完成」 in A too, before B" { a.voiceKeyTapped() }
+    b.voiceKeyTapped()
+    #expect(h.store.command?.action == .stop)
+    try h.placeResult(session: "S", age: 1)
+    for keyboard in olderFirst ? [a, b, a] : [b, a, b] { keyboard.resultReadySignal() }
+    #expect(inB() == ["示意結果"] && inA().isEmpty)
     #expect(h.store.result == nil)
+}
+
+@Test("IV76: finished in A, then B appears: neither takes the result by itself, the button in B inserts it once", arguments: [true, false])
+func iv76FinishedInAThenB(olderFirst: Bool) throws {
+    let h = Harness()
+    let (a, b, inA, inB) = twoKeyboards(h)
+    a.viewWillAppear()
+    try h.store.write(VoiceState(code: .recording, session: "S", heartbeat: h.clock.now))
+    a.voiceKeyTapped()
+    b.viewWillAppear()
+    try h.placeResult(session: "S", age: 1)
+    for keyboard in olderFirst ? [a, b] : [b, a] { keyboard.resultReadySignal() }
+    #expect(inA().isEmpty && inB().isEmpty && h.store.result != nil)
+    #expect(b.banner == .insertResult)
+    b.insertButtonTapped()
+    a.resultReadySignal()
+    a.insertButtonTapped()
+    #expect(inB() == ["示意結果"] && inA().isEmpty && h.store.result == nil)
+}
+
+/// iOS does not always tell a keyboard that the user is back in its app.
+@Test("IV76: A, then B came up, and the user is back in A, which hears nothing of it: finished in A, two recordings go into A by themselves, once each",
+      arguments: [true, false], [true, false])
+func iv76FinishedInTheOlderKeyboard(standby: Bool, olderFirst: Bool) throws {
+    let h = Harness()
+    let (a, b, inA, inB) = twoKeyboards(h, s2Enabled: standby)
+    a.viewWillAppear()
+    b.viewWillAppear()
+    for round in 1 ... 2 {
+        let session = "S\(round)"
+        if standby { try h.store.write(VoiceS2Session(session: "S0", startedAt: h.clock.now, heartbeat: h.clock.now)) }
+        try h.store.write(VoiceState(code: .recording, session: session, heartbeat: h.clock.now))
+        a.voiceKeyTapped()
+        #expect(h.store.command == VoiceCommand(action: .stop, session: session, createdAt: h.clock.now), "precondition")
+        try h.store.write(VoiceState(code: .ready, session: session, heartbeat: h.clock.now))
+        try h.placeResult(session: session, age: 1, text: session)
+        for keyboard in olderFirst ? [a, b, a] : [b, a, b] {
+            keyboard.refreshStatus()
+            keyboard.resultReadySignal()
+        }
+        #expect(inA() == Array(["S1", "S2"].prefix(round)) && inB().isEmpty, "recording \(round)")
+        #expect(h.store.result == nil && a.banner == .none && b.banner == .none, "recording \(round)")
+    }
+}
+
+@Test("IV76: finished in A, the older keyboard: after B came up, or after A went away and came back, nothing goes in by itself",
+      arguments: [true, false], [true, false])
+func iv76FinishedInTheOlderKeyboardThenLeft(bComesUp: Bool, olderFirst: Bool) throws {
+    let h = Harness()
+    let (a, b, inA, inB) = twoKeyboards(h)
+    a.viewWillAppear()
+    b.viewWillAppear()
+    try h.store.write(VoiceState(code: .recording, session: "S", heartbeat: h.clock.now))
+    a.voiceKeyTapped()
+    if bComesUp {
+        b.viewWillAppear()
+    } else {
+        a.viewDidDisappear()
+        a.viewWillAppear()
+    }
+    try h.store.write(VoiceState(code: .ready, session: "S", heartbeat: h.clock.now))
+    try h.placeResult(session: "S", age: 1)
+    for keyboard in olderFirst ? [a, b, a] : [b, a, b] { keyboard.resultReadySignal() }
+    #expect(inA().isEmpty && inB().isEmpty && h.store.result != nil)
+    let shown = bComesUp ? b : a
+    #expect(shown.banner == .insertResult)
+    shown.insertButtonTapped()
+    #expect((bComesUp ? inB() : inA()) == ["示意結果"] && (bComesUp ? inA() : inB()).isEmpty && h.store.result == nil)
+}
+
+@Test("IV76: B comes up while the host tells A its field for 「完成」: A does not take the result by itself, also when B had come up before",
+      arguments: [true, false])
+func iv76AnotherKeyboardComesUpDuringTheFinish(bWasUpBefore: Bool) throws {
+    let h = Harness()
+    let (a, b, inA, inB) = twoKeyboards(h)
+    a.viewWillAppear()
+    if bWasUpBefore { b.viewWillAppear() }
+    try h.store.write(VoiceState(code: .recording, session: "S", heartbeat: h.clock.now))
+    var came = 0
+    h.didTellField = {
+        guard came == 0 else { return }
+        came += 1
+        b.viewWillAppear()
+    }
+    a.voiceKeyTapped()
+    h.didTellField = {}
+    #expect(came == 1 && h.store.command?.action == .stop, "precondition")
+    try h.store.write(VoiceState(code: .ready, session: "S", heartbeat: h.clock.now))
+    try h.placeResult(session: "S", age: 1)
+    a.resultReadySignal()
+    b.resultReadySignal()
+    #expect(inA().isEmpty && inB().isEmpty && h.store.result != nil && b.banner == .insertResult)
+    b.insertButtonTapped()
+    a.resultReadySignal()
+    #expect(inB() == ["示意結果"] && inA().isEmpty && h.store.result == nil)
+}
+
+@Test("IV77: the field changes after it was compared and before the write: the new one gets nothing, the result waits for the button")
+func iv77ComparedAgainAtTheWrite() throws {
+    let h = Harness()
+    let first = h.field
+    try h.keyboardFinishes("A")
+    try h.placeResult(session: "A", age: 3)
+    let result = h.store.result
+    h.beforeWrite = { h.field = UUID() }
+    h.keyboard.resultReadySignal()
+    #expect(h.inserted.isEmpty && h.store.result == result && h.keyboard.banner == .insertResult)
+    #expect(!h.keyboard.memory.inserted.contains("A"))
+    // What was held once never goes in by itself, not even where it was finished.
+    h.beforeWrite = {}
+    h.field = first
+    h.keyboard.resultReadySignal()
+    #expect(h.inserted.isEmpty && h.store.result == result)
+    h.keyboard.insertButtonTapped()
+    #expect(h.inserted == ["示意結果"] && h.store.result == nil)
+}
+
+@Test("IV76: B comes up after A took the result and before A writes: A, whose field still answers, gets nothing; B offers the button", arguments: [false, true])
+func iv76AnotherKeyboardComesUpBeforeTheWrite(bAlreadyLooked: Bool) throws {
+    let h = Harness()
+    let (a, b, inA, inB) = twoKeyboards(h)
+    a.viewWillAppear()
+    try h.store.write(VoiceState(code: .recording, session: "S", heartbeat: h.clock.now))
+    a.voiceKeyTapped()
+    try h.store.write(VoiceState(code: .ready, session: "S", heartbeat: h.clock.now))
+    try h.placeResult(session: "S", age: 1)
+    let result = h.store.result
+    var came = 0
+    h.container.didRemove = { name in
+        guard name == VoiceStore.File.result, came == 0 else { return }
+        came += 1
+        b.viewWillAppear()
+        if bAlreadyLooked { b.resultReadySignal() }
+    }
+    a.resultReadySignal()
+    #expect(came == 1, "precondition: A took the result, B looked at an empty container")
+    #expect(inA().isEmpty && inB().isEmpty && h.store.result == result)
+    b.refreshStatus()  // the timer of the keyboard on screen
+    #expect(b.banner == .insertResult)
+    b.insertButtonTapped()
+    a.resultReadySignal()
+    #expect(inB() == ["示意結果"] && inA().isEmpty && h.store.result == nil)
+}
+
+@Test("IV75: a result that was held back once does not go in by itself when the user is back in the first field",
+      arguments: ["another field", "password field", "no identifier", "draft"])
+func iv75HeldOnceOnlyTheButton(_ what: String) throws {
+    let h = Harness()
+    let first = h.field
+    try h.keyboardFinishes("A")
+    try h.placeResult(session: "A", age: 3)
+    switch what {
+    case "another field": h.field = UUID()
+    case "password field": h.fieldIsSecure = true
+    case "no identifier": h.field = nil
+    default: h.hasDraft = true
+    }
+    h.keyboard.resultReadySignal()
+    #expect(h.inserted.isEmpty && h.keyboard.banner == .insertResult, "precondition: held back")
+    h.field = first
+    h.fieldIsSecure = false
+    h.hasDraft = false
+    h.keyboard.resultReadySignal()
+    h.keyboard.refreshStatus()
+    #expect(h.inserted.isEmpty && h.keyboard.banner == .insertResult)
+    h.keyboard.insertButtonTapped()
+    #expect(h.inserted == ["示意結果"])
+}
+
+@Test("IV75: the 1 s refresh sees the result while the keyboard is elsewhere: back in the first field it does not go in by itself",
+      arguments: ["the same field", "another field", "password field", "no identifier", "draft"], [false, true])
+func iv75RefreshSeesTheResultFirst(_ what: String, buttonIsShown: Bool) throws {
+    let h = Harness()
+    let first = h.field
+    try h.keyboardFinishes("A")
+    try h.placeResult(session: "A", age: 3)
+    if buttonIsShown {
+        h.keyboard.refreshStatus()
+        #expect(h.keyboard.banner == .insertResult, "precondition: seen in the first field")
+    }
+    switch what {
+    case "the same field": break
+    case "another field": h.field = UUID()
+    case "password field": h.fieldIsSecure = true
+    case "no identifier": h.field = nil
+    default: h.hasDraft = true
+    }
+    h.keyboard.refreshStatus()
+    #expect(h.inserted.isEmpty && h.keyboard.banner == .insertResult, "the refresh never inserts")
+    h.field = first
+    h.fieldIsSecure = false
+    h.hasDraft = false
+    h.keyboard.resultReadySignal()
+    if what == "the same field" {
+        #expect(h.inserted == ["示意結果"] && h.store.result == nil && h.keyboard.banner == .none, "control")
+        return
+    }
+    #expect(h.inserted.isEmpty && h.store.result != nil && h.keyboard.banner == .insertResult)
+    h.keyboard.insertButtonTapped()
+    #expect(h.inserted == ["示意結果"] && h.store.result == nil)
+}
+
+@Test("IV75: a waiting result of another recording does not take the finish of this one away")
+func iv75OtherResultKeepsTheFinish() throws {
+    let h = Harness()
+    try h.keyboardFinishes("A")
+    try h.placeResult(session: "OLD", age: 30, text: "舊示意")
+    h.keyboard.resultReadySignal()
+    #expect(h.inserted.isEmpty && h.keyboard.banner == .insertResult)
+    try h.placeResult(session: "A", age: 1)
+    h.keyboard.resultReadySignal()
+    #expect(h.inserted == ["示意結果"])
+}
+
+@Test("IV79: a draft in the keyboard: no result goes in, by itself or by the button, until the draft is sent")
+func iv79DraftHoldsTheResult() throws {
+    let h = Harness()
+    try h.keyboardFinishes("A")
+    try h.placeResult(session: "A", age: 3)
+    let result = h.store.result
+    h.hasDraft = true
+    h.keyboard.resultReadySignal()
+    h.keyboard.insertButtonTapped()
+    #expect(h.inserted.isEmpty && h.store.result == result && h.keyboard.banner == .insertResult)
+    h.hasDraft = false
+    h.keyboard.insertButtonTapped()
+    #expect(h.inserted == ["示意結果"] && h.store.result == nil)
+}
+
+/// The user finished A here; `automatic`: its result goes in by itself, else by the button.
+private func writeResultOfA(_ h: Harness, automatic: Bool) throws {
+    try h.keyboardFinishes("A")
+    try h.placeResult(session: "A", age: 3)
+    if automatic { h.keyboard.resultReadySignal() } else { h.keyboard.insertButtonTapped() }
+}
+
+@Test("IV79: a draft that begins right before the write goes first; the result is back and waits", arguments: [true, false])
+func iv79DraftRightBeforeTheWrite(automatic: Bool) throws {
+    let h = Harness()
+    var asked = 0
+    h.beforeWrite = { asked += 1; h.hasDraft = true }
+    try writeResultOfA(h, automatic: automatic)
+    #expect(asked == 1, "precondition: it came to the write")
+    #expect(h.inserted.isEmpty && h.store.result?.session == "A" && h.keyboard.banner == .insertResult)
+    h.beforeWrite = {}
+    h.hasDraft = false
+    h.keyboard.resultReadySignal()
+    #expect(h.inserted.isEmpty, "held once")
+    h.keyboard.insertButtonTapped()
+    #expect(h.inserted == ["示意結果"] && h.store.result == nil)
+}
+
+@Test("IV80: a cancel right before the write: nothing goes in, nothing comes back", arguments: [true, false])
+func iv80CancelRightBeforeTheWrite(automatic: Bool) throws {
+    let h = Harness()
+    var asked = 0
+    h.beforeWrite = { asked += 1; h.keyboard.cancelVoiceTapped() }
+    try writeResultOfA(h, automatic: automatic)
+    #expect(asked == 1, "precondition: it came to the write")
+    #expect(h.inserted.isEmpty && h.store.result == nil && h.keyboard.banner == .none)
+    h.keyboard.resultReadySignal()
+    h.keyboard.refreshStatus()
+    #expect(h.inserted.isEmpty && h.keyboard.banner == .none)
+}
+
+@Test("IV80: the records of cancelled and inserted recordings stay few, and the newest ones count")
+func iv80RecordsStayFew() throws {
+    let h = Harness()
+    for n in 0 ..< 100 {
+        try h.keyboardFinishes("C\(n)")
+        h.keyboard.cancelVoiceTapped()
+        try h.keyboardFinishes("I\(n)")
+        try h.placeResult(session: "I\(n)", age: 1)
+        h.keyboard.resultReadySignal()
+    }
+    #expect(h.inserted.count == 100, "precondition")
+    #expect(h.keyboard.memory.inserted.count <= 32)
+    for session in ["C99", "I99", "C95", "I95"] {
+        try h.placeResult(session: session, age: 1)
+        h.keyboard.insertButtonTapped()
+        #expect(h.inserted.count == 100 && h.store.result == nil, "\(session)")
+    }
+    // The app: a cancel that names no recording it knows is forgotten when nothing is recognized any more.
+    h.transcriber.deferred = true
+    h.run("start")
+    h.run("stop")
+    try h.store.write(VoiceCommand(action: .cancel, session: "UNKNOWN", createdAt: 1))
+    h.app.commandSignal(inForeground: false)
+    #expect(h.app.cancelledRecognitions == ["UNKNOWN"], "precondition")
+    h.transcriber.finish()
+    #expect(h.app.cancelledRecognitions.isEmpty)
+}
+
+@Test("IV80: 「取消」 after 「完成」: the late text of that recording is not written, not inserted and not offered",
+      arguments: ["keyboard", "app"], [false, true])
+func iv80CancelDuringRecognition(from: String, s2: Bool) throws {
+    let h = Harness()
+    h.ids.removeFirst()  // `run("start")` is S1
+    h.s2Enabled = s2
+    h.transcriber.deferred = true
+    h.run("start")
+    h.keyboard.viewWillAppear()
+    h.keyboard.voiceKeyTapped()
+    h.app.commandSignal(inForeground: false)
+    #expect(h.store.state?.code == .recognizing, "precondition: the recognition runs")
+    if from == "keyboard" {
+        h.keyboard.cancelVoiceTapped()
+        #expect(h.store.command == VoiceCommand(action: .cancel, session: "S1", createdAt: h.clock.now))
+        h.app.commandSignal(inForeground: false)
+    } else {
+        h.app.cancelTapped()
+    }
+    h.transcriber.finish()
+    #expect(h.store.result == nil && h.store.state?.code == .idle)
+    h.keyboard.resultReadySignal()
+    h.keyboard.refreshStatus()
+    #expect(h.inserted.isEmpty && h.keyboard.banner == .none)
+    // The next recording is not cancelled.
+    h.keyboard.voiceKeyTapped()
+    if s2 { h.app.commandSignal(inForeground: false) } else { h.app.handle(url: VoiceURL.start(session: try #require(h.store.command?.session)), inForeground: true) }
+    #expect(h.app.recordingSession != nil)
+    h.keyboard.refreshStatus()
+    h.keyboard.voiceKeyTapped()
+    h.app.commandSignal(inForeground: false)
+    h.transcriber.finish()
+    h.keyboard.resultReadySignal()
+    #expect(h.inserted.count == 1)
+}
+
+@Test("IV80: the app wrote the result before it heard of the cancel: the keyboard neither inserts nor offers it")
+func iv80CancelAfterTheResultWasWritten() throws {
+    let h = Harness()
+    try h.keyboardFinishes("A")
+    h.keyboard.cancelVoiceTapped()
+    try h.placeResult(session: "A", age: 0)
+    h.keyboard.resultReadySignal()
+    #expect(h.inserted.isEmpty && h.store.result == nil && h.keyboard.banner == .none)
+}
+
+@Test("IV80: 「取消」 right after a start in place names the new recording, not the one before")
+func iv80CancelNamesTheRightRecording() throws {
+    let h = Harness()
+    h.ids.removeFirst()  // `run("start")` is S1
+    h.s2Enabled = true
+    h.run("start")
+    h.run("stop")
+    h.keyboard.viewWillAppear()
+    #expect(h.keyboard.banner == .insertResult, "precondition: the first one waits")
+    h.keyboard.voiceKeyTapped()
+    let second = try #require(h.keyboard.latestSession)
+    #expect(h.store.state?.session == "S1", "precondition: the app has not started yet")
+    h.keyboard.cancelVoiceTapped()
+    #expect(h.store.command?.action == .cancel && h.store.command?.session == second && second != "S1")
+    h.app.commandSignal(inForeground: false)
+    #expect(h.store.result?.session == "S1")
+}
+
+@Test("IV81: the first recording waits for the button; a second one that gives no text leaves it there, one with text replaces it",
+      arguments: ["cancel on the keyboard", "cancel while recognizing", "cancel heard after the recognition", "cancel in the app", "failed", "empty", "text"], [false, true])
+func iv81SecondRecordingAndTheWaitingResult(_ second: String, s2: Bool) throws {
+    let h = Harness(recognizer: .text("第一段示意"))
+    h.ids.removeFirst()  // `run("start")` is S1
+    h.s2Enabled = s2
+    h.run("start")
+    h.run("stop")  // in the app: only the button
+    h.keyboard.viewWillAppear()
+    let first = try #require(h.store.result)
+    #expect(h.keyboard.banner == .insertResult, "precondition: the first one waits")
+    h.transcriber.deferred = true
+    h.transcriber.mode = second == "failed" ? .fail : .text(second == "empty" ? "" : "第二段示意")
+    h.keyboard.voiceKeyTapped()
+    let session = try #require(h.store.command?.session)
+    if s2 { h.app.commandSignal(inForeground: false) } else { h.app.handle(url: VoiceURL.start(session: session), inForeground: true) }
+    #expect(h.app.recordingSession == session && h.store.result == first)
+    h.keyboard.refreshStatus()
+    switch second {
+    case "cancel on the keyboard":
+        h.keyboard.cancelVoiceTapped()
+        h.app.commandSignal(inForeground: false)
+    case "cancel in the app": h.app.cancelTapped()
+    default:
+        h.keyboard.voiceKeyTapped()
+        h.app.commandSignal(inForeground: false)
+        #expect(h.store.result == first, "the first one is there until the second has text")
+        if second.hasPrefix("cancel") { h.keyboard.cancelVoiceTapped() }
+        if second == "cancel while recognizing" { h.app.commandSignal(inForeground: false) }
+        h.transcriber.finish()
+        if second == "cancel heard after the recognition" { h.app.commandSignal(inForeground: false) }
+        h.keyboard.resultReadySignal()
+    }
+    if second == "text" {
+        #expect(h.inserted == ["第二段示意"] && h.store.result == nil)
+        return
+    }
+    #expect(h.inserted.isEmpty && h.store.result == first, "same text, same time")
+    // What went wrong is shown first, whatever comes late meanwhile; then the button is back.
+    let problem: KeyboardVoiceBanner? = second == "failed" ? .error(.modelUnavailable) : second == "empty" ? .error(.empty) : nil
+    let failedAt = h.clock.now
+    for _ in 0 ..< 2 where problem != nil {
+        h.keyboard.refreshStatus()
+        #expect(h.keyboard.banner == problem)
+        h.clock.now += 1.9
+        h.keyboard.resultReadySignal()
+        #expect(h.keyboard.banner == problem, "a late signal")
+    }
+    h.clock.now = failedAt + 4
+    h.keyboard.refreshStatus()
+    #expect(h.keyboard.banner == .insertResult)
+    h.keyboard.insertButtonTapped()
+    #expect(h.inserted == ["第一段示意"] && h.store.result == nil)
+    h.keyboard.refreshStatus()
+    #expect(h.keyboard.banner == .none, "what went wrong before does not come back")
+}
+
+@Test("IV81: when what went wrong is closed early, the button is there at once; the same problem does not come back, a new one does",
+      arguments: ["failed", "interrupted"], [false, true])
+func iv81ClosedProblem(_ what: String, waits: Bool) throws {
+    let h = Harness()
+    h.clock.now = 1000
+    h.keyboardStarts("B")
+    if waits { try h.placeResult(session: "A", age: 30) }
+    let isStale = what == "interrupted", problem: KeyboardVoiceBanner = isStale ? .interrupted : .error(.empty)
+    /// The app wrote it `ago` seconds after the first moment at which the keyboard can tell.
+    func goesWrong(ago: Double) throws {
+        try h.store.write(VoiceState(code: isStale ? .recording : .empty, session: "B", heartbeat: h.clock.now - ago - (isStale ? 5 : 0)))
+    }
+    try goesWrong(ago: 0.1)
+    h.keyboard.viewWillAppear()
+    h.keyboard.refreshStatus()
+    #expect(h.keyboard.banner == problem)
+    h.keyboard.closeProblem()
+    let after: KeyboardVoiceBanner = waits ? .insertResult : .none
+    #expect(h.keyboard.banner == after)
+    h.keyboard.refreshStatus()
+    h.keyboard.resultReadySignal()
+    #expect(h.keyboard.banner == after, "not again")
+    h.clock.now += 1
+    try goesWrong(ago: 0.1)
+    h.keyboard.refreshStatus()
+    #expect(h.keyboard.banner == problem, "a new one")
+    h.clock.now += 3.8
+    h.keyboard.refreshStatus()
+    #expect(h.keyboard.banner == problem)
+    h.clock.now += 0.2
+    h.keyboard.refreshStatus()
+    #expect(h.keyboard.banner == (waits ? .insertResult : problem), "with nothing to offer it stays until its notice is gone")
+    #expect((h.store.result != nil) == waits && h.inserted.isEmpty)
+    if waits { h.keyboard.insertButtonTapped() } else { h.keyboard.closeProblem() }
+    h.keyboard.refreshStatus()
+    #expect(h.keyboard.banner == .none)
+    #expect(h.inserted.count == (waits ? 1 : 0))
+}
+
+@Test("IV81: the cancel of the second recording comes while the app prepares its text: the first one stays", arguments: [false, true], [false, true])
+func iv81CancelWhileTheTextIsPrepared(isHeard: Bool, s2: Bool) throws {
+    var whilePreparing: () -> Void = {}
+    let h = Harness(recognizer: .text("第一段示意"), postProcess: { whilePreparing(); return $0 })
+    h.ids.removeFirst()  // `run("start")` is S1
+    h.s2Enabled = s2
+    h.run("start")
+    h.run("stop")
+    h.keyboard.viewWillAppear()
+    let first = try #require(h.store.result)
+    h.keyboard.voiceKeyTapped()
+    let session = try #require(h.store.command?.session)
+    if s2 { h.app.commandSignal(inForeground: false) } else { h.app.handle(url: VoiceURL.start(session: session), inForeground: true) }
+    h.keyboard.refreshStatus()
+    h.keyboard.voiceKeyTapped()
+    var prepared = 0
+    whilePreparing = {
+        prepared += 1
+        h.keyboard.cancelVoiceTapped()
+        if isHeard { h.app.commandSignal(inForeground: false) }
+    }
+    h.app.commandSignal(inForeground: false)
+    if !isHeard { h.app.commandSignal(inForeground: false) }
+    #expect(prepared == 1, "precondition")
+    #expect(h.store.result == first && h.store.state?.code == .idle)
+    h.keyboard.resultReadySignal()
+    #expect(h.inserted.isEmpty && h.keyboard.banner == .insertResult)
+    h.keyboard.insertButtonTapped()
+    #expect(h.inserted == ["第一段示意"] && h.store.result == nil)
+}
+
+@Test("IV82: a result file that cannot be deleted is not inserted; once it can, it goes in once", arguments: [true, false])
+func iv82StuckFile(automatic: Bool) throws {
+    let h = Harness()
+    if automatic { try h.keyboardFinishes("A") } else { h.keyboard.viewWillAppear() }
+    try h.placeResult(session: "A", age: 3)
+    let result = h.store.result
+    h.container.stuck = [VoiceStore.File.result]
+    if automatic { h.keyboard.resultReadySignal() }
+    h.keyboard.insertButtonTapped()
+    h.keyboard.resultReadySignal()
+    #expect(h.inserted.isEmpty && h.store.result == result && h.keyboard.banner == .insertResult)
+    h.container.stuck = []
+    h.keyboard.insertButtonTapped()
+    h.keyboard.insertButtonTapped()
+    #expect(h.inserted == ["示意結果"] && h.store.result == nil)
+}
+
+@Test("IV82: the button is tapped while the host tells its field for the automatic insertion: the text goes in once")
+func iv82ButtonDuringTheAutomaticInsertion() throws {
+    let h = Harness()
+    try h.keyboardFinishes("A")
+    try h.placeResult(session: "A", age: 3)
+    var taps = 0
+    h.didTellField = {
+        guard taps == 0 else { return }
+        taps += 1
+        h.keyboard.insertButtonTapped()
+    }
+    h.keyboard.resultReadySignal()
+    #expect(taps == 1, "precondition")
+    #expect(h.inserted == ["示意結果"] && h.store.result == nil && h.keyboard.banner == .none)
+}
+
+@Test("IV82: somebody else took the file while the host told its field: nothing goes in, nothing comes back")
+func iv82FileTakenMeanwhile() throws {
+    let h = Harness()
+    try h.keyboardFinishes("A")
+    try h.placeResult(session: "A", age: 3)
+    h.didTellField = { h.container.files[VoiceStore.File.result] = nil }
+    h.keyboard.resultReadySignal()
+    #expect(h.inserted.isEmpty && h.store.result == nil && h.keyboard.banner == .none)
+}
+
+@Test("IV82: deleting tells apart: deleted now, was not there, cannot be deleted; in memory and on disk")
+func iv82DeleteTellsWhatHappened() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("taipo-iv82-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let memory = MemoryContainer(), disk = DirectoryContainer(url: dir)
+    for container in [memory, disk] as [VoiceContainer] {
+        let store = VoiceStore(container: container)
+        #expect(try store.deleteResult() == false, "no folder or file yet")
+        try store.write(VoiceResult(session: "A", text: "示意", createdAt: 0))
+        #expect(try store.deleteResult())
+        #expect(store.result == nil)
+        #expect(try store.deleteResult() == false)
+    }
+    try memory.write(VoiceStore.File.result, Data())
+    memory.stuck = [VoiceStore.File.result]
+    // `unlink` refuses a folder.
+    try FileManager.default.createDirectory(at: dir.appendingPathComponent(VoiceStore.File.result), withIntermediateDirectories: true)
+    for container in [memory, disk] as [VoiceContainer] {
+        #expect(throws: (any Error).self) { try container.delete(VoiceStore.File.result) }
+    }
+}
+
+@Test("IV82: the button does not insert what went in already, by itself or by the button", arguments: [true, false])
+func iv82ButtonKnowsWhatWentIn(automatic: Bool) throws {
+    let h = Harness()
+    try h.keyboardFinishes("A")
+    try h.placeResult(session: "A", age: 3)
+    if automatic { h.keyboard.resultReadySignal() } else { h.keyboard.insertButtonTapped() }
+    #expect(h.inserted.count == 1, "precondition")
+    try h.placeResult(session: "A", age: 3)
+    h.keyboard.insertButtonTapped()
+    #expect(h.inserted.count == 1 && h.store.result == nil && h.keyboard.banner == .none)
+}
+
+@Test("IV77: another keyboard comes up while the first one asks: its text does not go into that field as if the button was tapped")
+func iv77AnotherKeyboardComesUpBeforeTheWrite() throws {
+    let h = Harness()
+    try h.keyboardFinishes("A")
+    try h.placeResult(session: "A", age: 3)
+    let result = h.store.result
+    let other = h.makeKeyboard(memory: h.keyboard.memory)
+    h.onDiagnostic = { [unowned h] event in
+        guard case .insertAttempt(mode: .auto, _) = event else { return }
+        h.field = UUID()
+        other.viewWillAppear()
+    }
+    h.keyboard.resultReadySignal()
+    #expect(h.inserted.isEmpty && h.store.result == result && h.keyboard.banner == .insertResult)
+}
+
+@Test("IV77: the identifier of the field is in no log, diagnostic event or file")
+func iv77IdentifierStaysInMemory() throws {
+    let h = Harness()
+    let id = try #require(h.field).uuidString
+    var events: [KeyboardVoiceDiagnosticEvent] = []
+    h.onDiagnostic = { events.append($0) }
+    for moves in [false, true] {
+        try h.keyboardFinishes("A\(moves)")
+        try h.placeResult(session: "A\(moves)", age: 3)
+        if moves { h.field = UUID() }
+        h.keyboard.resultReadySignal()
+    }
+    #expect(h.inserted.count == 1 && h.keyboard.banner == .insertResult, "control: the identifier was used")
+    let files = h.container.files.values.map { String(decoding: $0, as: UTF8.self) }
+    #expect(!h.logs.isEmpty && !events.isEmpty && !files.isEmpty)
+    let all = (h.logs + ["\(events)"] + files).joined().lowercased()
+    for secret in [id, try #require(h.field).uuidString] { #expect(!all.contains(secret.lowercased())) }
 }
 
 @Test("IV7: S2 switch on — while a session is alive the voice key only signals; after it ends it opens the app")
@@ -611,9 +1374,9 @@ func iv36KeyboardHeight() {
 @Test("IV13: after insertion no file in the container holds the recognized text")
 func iv13NoTextLeftAfterConsume() throws {
     let h = Harness()
-    h.keyboardStarts("A")
+    try h.keyboardFinishes("A")
     try h.placeResult(session: "A", age: 1, text: "獨特示意")
-    h.keyboard.viewWillAppear()
+    h.keyboard.resultReadySignal()
     #expect(h.inserted == ["獨特示意"])
     for (_, data) in h.container.files {
         #expect(!String(decoding: data, as: UTF8.self).contains("獨特示意"))
@@ -683,6 +1446,8 @@ func iv38OpenFails() throws {
     #expect(h.app.returnStatus == .manualReturn)
     #expect(h.store.result != nil)
     h.keyboard.viewWillAppear()
+    #expect(h.inserted.isEmpty && h.keyboard.banner == .insertResult)
+    h.keyboard.insertButtonTapped()
     #expect(h.inserted.count == 1)
 }
 
@@ -757,6 +1522,7 @@ func iv28NoTextInLogsOrFiles() throws {
     h.app.tick()
     h.app.stopTapped()
     h.keyboard.viewWillAppear()
+    h.keyboard.insertButtonTapped()
     #expect(h.inserted == [text], "positive control: the text did travel")
     #expect(!h.logs.isEmpty, "positive control: something was logged")
     let files = [VoiceStore.File.state, VoiceStore.File.command].compactMap { h.container.files[$0] }
@@ -897,38 +1663,37 @@ func iv7DarwinNotifierRoundTrip() async throws {
     withExtendedLifetime(receiver) {}
 }
 
-@Test("IV6: the keyboard view is rebuilt on return (Stage 0 report 3, E1); a new controller in the same process still auto inserts")
-func iv6SurvivesControllerRebuild() throws {
+@Test("IV6: a keyboard that was rebuilt after 「完成」 (Stage 0 report 3, E1), in the same process or a new one, only offers the button")
+func iv6RebuiltKeyboardOffersTheButton() throws {
+    for newProcess in [false, true] {
+        let h = Harness()
+        try h.keyboardFinishes("A")
+        try h.placeResult(session: "A", age: 3)
+        h.keyboard = h.makeKeyboard(memory: newProcess ? KeyboardVoiceMemory() : h.keyboard.memory)
+        h.keyboard.viewWillAppear()
+        h.keyboard.resultReadySignal()
+        #expect(h.inserted.isEmpty && h.keyboard.banner == .insertResult, "new process \(newProcess)")
+        h.keyboard.insertButtonTapped()
+        #expect(h.inserted == ["示意結果"])
+    }
+    // Control: the rebuilt keyboard is the one where the user finishes.
     let h = Harness()
     h.keyboardStarts("A")
-    let memory = h.keyboard.memory
-    var inserted: [String] = []
-    let rebuilt = KeyboardVoiceController(environment: KeyboardVoiceEnvironment(
-        hasFullAccess: { true }, store: { h.store }, s2Enabled: { false }, now: { h.clock.now },
-        newSessionID: { "X" }, responders: { [.application] }, open: { _, _ in }, notifier: FakeNotifier(),
-        insert: { inserted.append($0); return true }, commitComposition: {}), memory: memory)
+    h.keyboard = h.makeKeyboard(memory: h.keyboard.memory)
+    try h.keyboardFinishes("A")
     try h.placeResult(session: "A", age: 3)
-    rebuilt.viewWillAppear()
-    #expect(inserted == ["示意結果"])
-    // Positive control: a controller with fresh memory (a new process) only offers the button.
-    try h.placeResult(session: "A", age: 3)
-    let fresh = KeyboardVoiceController(environment: KeyboardVoiceEnvironment(
-        hasFullAccess: { true }, store: { h.store }, s2Enabled: { false }, now: { h.clock.now },
-        newSessionID: { "Y" }, responders: { [.application] }, open: { _, _ in }, notifier: FakeNotifier(),
-        insert: { inserted.append($0); return true }, commitComposition: {}))
-    fresh.viewWillAppear()
-    #expect(inserted.count == 1)
-    #expect(fresh.banner == .insertResult)
+    h.keyboard.resultReadySignal()
+    #expect(h.inserted == ["示意結果"])
 }
 
-@Test("IV69: a password field takes no voice result, automatic or by the button; the result waits and goes in once, in the next ordinary field")
+@Test("IV69: a password field takes no voice result, automatic or by the button; the result waits, never goes in by itself later, and the button inserts it once")
 func iv69PasswordFieldTakesNoVoiceResult() throws {
     let h = Harness()
-    h.keyboardStarts("A")
+    try h.keyboardFinishes("A")
     try h.placeResult(session: "A", age: 3)
-    h.fieldIsSecure = true
-    h.keyboard.viewWillAppear()     // the automatic path
-    h.keyboard.resultReadySignal()  // the same, while the keyboard shows
+    h.fieldIsSecure = true          // the same field: only the password check holds the text back
+    h.keyboard.resultReadySignal()  // the automatic path
+    h.keyboard.viewWillAppear()     // the keyboard comes back there
     h.keyboard.insertButtonTapped() // the button
     #expect(h.inserted.isEmpty, "nothing goes into the password field")
     #expect(h.store.result?.session == "A", "the result is kept")
@@ -943,29 +1708,40 @@ func iv69PasswordFieldTakesNoVoiceResult() throws {
     #expect(h.keyboard.memory.inserted.contains("A"))
     #expect(h.keyboard.banner == .none)
 
-    // The same result, when the keyboard comes back in an ordinary field: the automatic path, once.
-    let other = Harness()
-    other.keyboardStarts("B")
-    try other.placeResult(session: "B", age: 3)
-    other.fieldIsSecure = true
-    other.keyboard.viewWillAppear()
-    other.keyboard.viewDidDisappear()
-    other.fieldIsSecure = false
-    other.keyboard.viewWillAppear()
-    #expect(other.inserted == ["示意結果"])
+    // Held once, the result never goes in by itself: not in the same field, not in another one, not when the keyboard comes back.
+    for place in ["the same field", "another field", "the keyboard comes back in another field"] {
+        let other = Harness()
+        try other.keyboardFinishes("B")
+        try other.placeResult(session: "B", age: 3)
+        other.fieldIsSecure = true
+        other.keyboard.resultReadySignal()
+        #expect(other.inserted.isEmpty && other.keyboard.banner == .insertResult, "precondition: held")
+        other.fieldIsSecure = false
+        if place != "the same field" { other.field = UUID() }
+        if place.contains("comes back") {
+            other.keyboard.viewDidDisappear()
+            other.keyboard.viewWillAppear()
+        }
+        other.keyboard.resultReadySignal()
+        #expect(other.inserted.isEmpty && other.store.result != nil && other.keyboard.banner == .insertResult, "\(place)")
+        other.keyboard.insertButtonTapped()
+        #expect(other.inserted == ["示意結果"], "\(place): by the button")
+    }
 }
 
 @Test("IV71: the field refuses the text after it was asked: the result is back, not recorded as inserted, and goes in once later")
 func iv71RefusedVoiceResultComesBack() throws {
     for automatic in [true, false] {
         let h = Harness()
-        if automatic { h.keyboardStarts("A") }
+        if automatic { try h.keyboardFinishes("A") } else { h.keyboard.viewWillAppear() }
         try h.placeResult(session: "A", age: 3)
         let result = h.store.result
-        h.keyboard.viewWillAppear()
-        if automatic { #expect(h.inserted.count == 1); try h.placeResult(session: "A", age: 3); h.keyboard.memory.inserted = []; h.inserted = [] }
+        var asked = 0
+        h.beforeWrite = { asked += 1 }
         h.fieldRefuses = true
-        if automatic { h.keyboard.resultReadySignal() }
+        if automatic { h.keyboard.resultReadySignal() } else { h.keyboard.insertButtonTapped() }
+        #expect(asked == 1, "automatic \(automatic): the write was tried")
+        #expect(h.inserted.isEmpty && h.store.result == result, "automatic \(automatic): refused")
         h.keyboard.insertButtonTapped()
         #expect(h.inserted.isEmpty && h.store.result == result, "automatic \(automatic): the same result, with its age")
         #expect(!h.keyboard.memory.inserted.contains("A") && h.keyboard.banner == .insertResult, "automatic \(automatic)")
@@ -1014,26 +1790,21 @@ func iv70PasswordFieldForgetsThePreview() throws {
 @Test("IV12: a result whose session was already inserted is not inserted again (e.g. its delete failed)")
 func iv12AlreadyInsertedSession() throws {
     let h = Harness()
-    h.keyboardStarts("A")
+    try h.keyboardFinishes("A")
     try h.placeResult(session: "A", age: 3)
-    h.keyboard.viewWillAppear()
+    h.keyboard.resultReadySignal()
     #expect(h.inserted.count == 1)
     try h.placeResult(session: "A", age: 3)
     h.keyboard.resultReadySignal()
     h.keyboard.viewDidDisappear()
     h.keyboard.viewWillAppear()
     #expect(h.inserted.count == 1)
-    // Positive control: the same result with the same latest session but no "inserted" record inserts.
-    let memory = KeyboardVoiceMemory()
+    // Positive control: the same result again, finished again, but with no "inserted" record, goes in.
+    h.keyboard.memory.inserted = []
+    try h.keyboardFinishes("A")
     try h.placeResult(session: "A", age: 3)
-    memory.latestSession = "A"
-    var again: [String] = []
-    let other = KeyboardVoiceController(environment: KeyboardVoiceEnvironment(
-        hasFullAccess: { true }, store: { h.store }, s2Enabled: { false }, now: { h.clock.now },
-        newSessionID: { "X" }, responders: { [.application] }, open: { _, _ in }, notifier: FakeNotifier(),
-        insert: { again.append($0); return true }, commitComposition: {}), memory: memory)
-    other.viewWillAppear()
-    #expect(again.count == 1)
+    h.keyboard.resultReadySignal()
+    #expect(h.inserted.count == 2)
 }
 
 @Test("IV7: the app handles each command once; a repeated Darwin signal does not start recording again")
@@ -1354,11 +2125,16 @@ func iv61KeyLabelFollowsRecording() throws {
         try h.store.write(VoiceState(code: .recording, session: "S0", heartbeat: h.clock.now - age))
         h.keyboard.viewWillAppear()
         h.keyboard.refreshStatus()
-        #expect(h.keyboard.banner == .insertResult, "the button stays")
+        // A heartbeat that is too old: the recording broke off, which is told for 4 s before the button (IV81).
+        #expect(h.keyboard.banner == (live ? .insertResult : .interrupted), "heartbeat \(age) s")
         #expect(h.keyboard.isRecordingLive == live, "heartbeat \(age) s")
         if live {
             h.keyboard.voiceKeyTapped()
             #expect(h.store.command?.action == .stop && h.store.command?.session == "S0")
+        } else {
+            h.clock.now += VoiceTiming.problemNotice
+            h.keyboard.refreshStatus()
+            #expect(h.keyboard.banner == .insertResult && h.store.result?.session == "B", "then the button is there")
         }
     }
 }
@@ -1624,6 +2400,7 @@ func iv65NewResultReplacesOffered() throws {
     #expect(h.keyboard.isRecordingLive, "precondition: the key is 停")
     h.keyboard.voiceKeyTapped()
     #expect(h.keyboard.banner == .recording, "the button is hidden")
+    #expect(h.store.result?.session == "OLD", "kept until the new one has text")
     h.app.commandSignal(inForeground: false)
     #expect(h.store.result?.session == "S1", "the new result replaced the old one")
     h.keyboard.resultReadySignal()
@@ -1648,27 +2425,29 @@ private func offerOldResultWhileRecording(_ h: Harness) throws {
     #expect(h.keyboard.banner == .insertResult, "precondition: the old result is offered")
 }
 
-@Test("IV65: 停 deletes the offered result; the keyboard reappearing before the new result shows no button")
-func iv65StopDeletesOffered() throws {
+@Test("IV65: 停 keeps the offered result until the new one replaces it")
+func iv65StopKeepsOffered() throws {
     let h = Harness()
     h.transcriber.deferred = true
     try offerOldResultWhileRecording(h)
     h.container.journal.removeAll()
     h.keyboard.voiceKeyTapped()
-    #expect(h.store.result == nil, "the old result is deleted on 停")
-    #expect(h.container.journal.prefix(2) == ["remove result.json", "write command.json"], "delete before the stop command")
+    #expect(h.store.result?.session == "OLD", "停 deletes nothing")
+    #expect(h.container.journal == ["write command.json"])
     h.app.commandSignal(inForeground: false)
     h.keyboard.viewDidDisappear()
     h.keyboard.viewWillAppear()
     h.keyboard.refreshStatus()
-    #expect(h.keyboard.banner != .insertResult, "no button before the new result")
+    #expect(h.keyboard.banner == .insertResult, "the old one can still be inserted")
     h.transcriber.finish()
     h.keyboard.resultReadySignal()
+    #expect(h.inserted.isEmpty && h.keyboard.banner == .insertResult, "the keyboard came back after 停: the button offers the new result")
+    h.keyboard.insertButtonTapped()
     #expect(h.inserted.count == 1)
     #expect(!h.inserted.contains("舊示意"))
 }
 
-@Test("IV65: after 停, a failed or empty recognition inserts nothing and the old button does not come back")
+@Test("IV65: after 停, a failed or empty recognition inserts nothing and the old result is still offered")
 func iv65StopThenNoResult() throws {
     for mode in [FakeTranscriber.Mode.fail, .text("")] {
         let h = Harness(recognizer: mode)
@@ -1680,13 +2459,23 @@ func iv65StopThenNoResult() throws {
         h.keyboard.viewWillAppear()
         h.keyboard.refreshStatus()
         #expect(h.inserted.isEmpty)
-        #expect(h.keyboard.banner != .insertResult)
-        #expect(h.store.result == nil)
+        let code = try #require(h.store.state?.code)
+        #expect([.modelUnavailable, .empty].contains(code) && h.keyboard.banner == .error(code), "what went wrong first")
+        let failedAt = h.clock.now
+        h.clock.now = failedAt + 3.9
+        h.keyboard.refreshStatus()
+        #expect(h.keyboard.banner == .error(code))
+        h.clock.now = failedAt + 4
+        h.keyboard.refreshStatus()
+        #expect(h.keyboard.banner == .insertResult)
+        #expect(h.store.result?.session == "OLD")
+        h.keyboard.insertButtonTapped()
+        #expect(h.inserted == ["舊示意"])
     }
 }
 
-@Test("IV65: inside S2, 停 also deletes the offered result")
-func iv65S2StopDeletesOffered() throws {
+@Test("IV65: inside S2, 停 also keeps the offered result")
+func iv65S2StopKeepsOffered() throws {
     let h = Harness()
     h.s2Enabled = true
     h.run("start")
@@ -1698,8 +2487,8 @@ func iv65S2StopDeletesOffered() throws {
     h.container.journal.removeAll()
     h.keyboard.voiceKeyTapped()
     #expect(h.store.command?.action == .stop)
-    #expect(h.store.result == nil)
-    #expect(h.container.journal.prefix(2) == ["remove result.json", "write command.json"], "delete before the stop command")
+    #expect(h.store.result?.session == "OLD")
+    #expect(h.container.journal == ["write command.json"])
 }
 
 @Test("IV60: an S1 late completion does not release the recorder inside an S2 session")
@@ -2137,4 +2926,285 @@ func iv68FinishedResultStays() {
     #expect(h.store.result != nil)
     h.app.discardRecordings()
     #expect(h.store.result != nil && h.app.lastCode == .ready)
+}
+
+// MARK: - 1.1 (29) Anonymous Voice Diagnostic Callbacks
+
+private final class FailingResultWriteContainer: VoiceContainer {
+    var files: [String: Data] = [:]
+    var failWriteResult = false
+    func read(_ name: String) -> Data? { files[name] }
+    func write(_ name: String, _ data: Data) throws {
+        if failWriteResult && name == VoiceStore.File.result {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        files[name] = data
+    }
+    func remove(_ name: String) { files[name] = nil }
+    func names() -> [String] { Array(files.keys) }
+}
+
+@Test("1.1 (29): voice anonymous diagnostic callbacks cover happy auto-claim path without text or session IDs")
+func voiceAnonymousDiagnosticHappyPath() {
+    let container = MemoryContainer()
+    let store = VoiceStore(container: container)
+    let clock = FakeClock()
+    let appNotifier = FakeNotifier()
+    let kbNotifier = FakeNotifier()
+    var appEvents: [VoiceAppDiagnosticEvent] = []
+    var kbEvents: [KeyboardVoiceDiagnosticEvent] = []
+    var inserted: [String] = []
+    let field = UUID()
+
+    let app = VoiceSessionController(environment: VoiceAppEnvironment(
+        store: store,
+        recorder: PhoneRecorder(),
+        transcriber: FakeTranscriber(.text("SECRET_VOICE_CANARY_42")),
+        postProcess: { $0 },
+        now: { clock.now },
+        notifier: appNotifier,
+        resolver: FixedResolver(.none),
+        open: { _, done in done(false) },
+        s2Enabled: { false },
+        requestMicrophone: { $0(true) },
+        onDiagnostic: { appEvents.append($0) }
+    ))
+    let memory = KeyboardVoiceMemory()
+    let kb = KeyboardVoiceController(environment: KeyboardVoiceEnvironment(
+        hasFullAccess: { true },
+        store: { store },
+        s2Enabled: { false },
+        now: { clock.now },
+        newSessionID: { "SESSION_SECRET_999" },
+        responders: { [.application] },
+        open: { _, url in app.handle(url: url, inForeground: true) },
+        notifier: kbNotifier,
+        document: { field },
+        insert: { text, _ in inserted.append(text); return true },
+        commitComposition: {},
+        mayInsert: { true },
+        onDiagnostic: { kbEvents.append($0) }
+    ), memory: memory)
+
+    kb.viewWillAppear()
+    kb.voiceKeyTapped()
+    clock.now += 2
+    app.tick()
+    kb.voiceKeyTapped()  // finished on the keyboard, so the result goes in by itself
+    app.commandSignal(inForeground: false)
+    clock.now += 3
+    kb.resultReadySignal()
+
+    let expectedLen = "SECRET_VOICE_CANARY_42".utf16.count
+    #expect(appEvents == [.resultWritten(utf16Len: expectedLen)])
+    #expect(kbEvents == [
+        .checkResult(outcome: .noFile, ageSec: nil),
+        .notifyReceived(isVisible: true),
+        .checkResult(outcome: .autoClaiming, ageSec: 3),
+        .resultRemoved(mode: .auto, utf16Len: expectedLen),
+        .insertAttempt(mode: .auto, utf16Len: expectedLen),
+        .insertReturned(mode: .auto, utf16Len: expectedLen),
+    ])
+    #expect(inserted == ["SECRET_VOICE_CANARY_42"])
+    let serialized = "\(appEvents) \(kbEvents)"
+    #expect(!serialized.contains("SECRET_VOICE_CANARY"))
+    #expect(!serialized.contains("SESSION_SECRET"))
+    #expect(!serialized.contains(field.uuidString))
+}
+
+@Test("1.1 (29): voice anonymous diagnostic callbacks cover check outcomes, rejection, and restore success/failure")
+func voiceAnonymousDiagnosticEdgeAndFailurePaths() throws {
+    let container = FailingResultWriteContainer()
+    let store = VoiceStore(container: container)
+    let clock = FakeClock()
+    var hasFullAccess = false
+    var mayInsert = true
+    var insertAccepts = true
+    var kbEvents: [KeyboardVoiceDiagnosticEvent] = []
+    let memory = KeyboardVoiceMemory()
+    let kb = KeyboardVoiceController(environment: KeyboardVoiceEnvironment(
+        hasFullAccess: { hasFullAccess },
+        store: { store },
+        s2Enabled: { false },
+        now: { clock.now },
+        newSessionID: { "S-NEW" },
+        responders: { [.application] },
+        open: { _, _ in },
+        notifier: FakeNotifier(),
+        document: { nil },
+        insert: { _, _ in insertAccepts },
+        commitComposition: {},
+        mayInsert: { mayInsert },
+        onDiagnostic: { kbEvents.append($0) }
+    ), memory: memory)
+
+    // Hidden notify + no full access
+    kb.resultReadySignal()
+    kb.viewWillAppear()
+    #expect(kbEvents == [
+        .notifyReceived(isVisible: false),
+        .checkResult(outcome: .skippedNoFullAccess, ageSec: nil),
+    ])
+
+    // Deferred to button (unknown session), then secure skip, then manual reject + restoreSucceeded, then restoreFailed
+    hasFullAccess = true
+    kbEvents.removeAll()
+    try store.write(VoiceResult(session: "OTHER-S", text: "語音測試", createdAt: 10))
+    clock.now = 15
+    kb.resultReadySignal()
+    #expect(kbEvents == [
+        .notifyReceived(isVisible: true),
+        .checkResult(outcome: .deferredToButton, ageSec: 5),
+    ])
+
+    // Manual button while secure (mayInsert == false)
+    kbEvents.removeAll()
+    mayInsert = false
+    kb.insertButtonTapped()
+    #expect(kbEvents == [
+        .checkResult(outcome: .skippedSecure, ageSec: 5),
+        .insertRejected(mode: .manual, utf16Len: 4),
+    ])
+
+    // Manual button: env.insert refuses -> restoreSucceeded
+    kbEvents.removeAll()
+    mayInsert = true
+    insertAccepts = false
+    kb.insertButtonTapped()
+    #expect(kbEvents == [
+        .checkResult(outcome: .manualClaiming, ageSec: 5),
+        .resultRemoved(mode: .manual, utf16Len: 4),
+        .insertAttempt(mode: .manual, utf16Len: 4),
+        .insertRejected(mode: .manual, utf16Len: 4),
+        .restoreSucceeded(mode: .manual),
+    ])
+
+    // Manual button: env.insert refuses and store.write fails -> restoreFailed
+    kbEvents.removeAll()
+    container.failWriteResult = true
+    kb.insertButtonTapped()
+    #expect(kbEvents == [
+        .checkResult(outcome: .manualClaiming, ageSec: 5),
+        .resultRemoved(mode: .manual, utf16Len: 4),
+        .insertAttempt(mode: .manual, utf16Len: 4),
+        .insertRejected(mode: .manual, utf16Len: 4),
+        .restoreFailed(mode: .manual),
+    ])
+    #expect(kb.banner == .containerUnavailable)
+
+    // Stale expired + alreadyInserted
+    container.failWriteResult = false
+    kbEvents.removeAll()
+    try store.write(VoiceResult(session: "DUP-S", text: "重複", createdAt: 10))
+    memory.inserted = ["DUP-S"]
+    kb.resultReadySignal()
+    #expect(kbEvents.contains(.checkResult(outcome: .alreadyInserted, ageSec: 5)))
+
+    kbEvents.removeAll()
+    try store.write(VoiceResult(session: "OLD-S", text: "過期", createdAt: 10))
+    clock.now = 10 + VoiceTiming.resultLifetime + 10
+    kb.resultReadySignal()
+    #expect(kbEvents.contains(.checkResult(outcome: .staleExpired, ageSec: Int(VoiceTiming.resultLifetime + 10))))
+}
+
+@Test("1.1 (29) R2 Item 3: App voice diagnostic runs only after resultReady notification and autoReturn")
+func voiceAppDiagnosticRunsAfterNotifyAndAutoReturn() {
+    let container = MemoryContainer()
+    let store = VoiceStore(container: container)
+    let clock = FakeClock()
+    var order: [String] = []
+
+    final class RecordingNotifier: VoiceNotifier {
+        let onPost: (VoiceSignal) -> Void
+        init(_ onPost: @escaping (VoiceSignal) -> Void) { self.onPost = onPost }
+        func post(_ signal: VoiceSignal) { onPost(signal) }
+    }
+
+    let app = VoiceSessionController(environment: VoiceAppEnvironment(
+        store: store,
+        recorder: PhoneRecorder(),
+        transcriber: FakeTranscriber(.text("測試語音")),
+        postProcess: { $0 },
+        now: { clock.now },
+        notifier: RecordingNotifier { order.append("notify:\($0.rawValue)") },
+        resolver: FixedResolver(.url(URL(string: "testapp://back")!)),
+        open: { _, done in
+            order.append("autoReturn")
+            done(true)
+        },
+        s2Enabled: { false },
+        requestMicrophone: { $0(true) },
+        onDiagnostic: { _ in order.append("diag") }
+    ))
+
+    app.handle(url: VoiceURL.start(session: "S-ORDER"), inForeground: true)
+    clock.now += 1
+    app.stopTapped()
+
+    #expect(order == ["notify:\(VoiceSignal.resultReady.rawValue)", "autoReturn", "diag"])
+}
+
+@Test("1.1 (29) R2 Item 4: out-of-range VoiceResult.createdAt never crashes with or without diagnostic observer")
+func voiceOutOfRangeCreatedAtNeverCrashes() throws {
+    for createdAt in [-1e30, -Double.greatestFiniteMagnitude, 1e30] {
+        // Without observer (diagnostic disabled): must still not crash!
+        do {
+            let store = VoiceStore(container: MemoryContainer())
+            try store.write(VoiceResult(session: "S-NIL-\(createdAt)", text: "語音", createdAt: createdAt))
+            let kb = KeyboardVoiceController(environment: KeyboardVoiceEnvironment(
+                hasFullAccess: { true },
+                store: { store },
+                s2Enabled: { false },
+                now: { 1_800_000_000 },
+                newSessionID: { "S-KB" },
+                responders: { [.application] },
+                open: { _, _ in },
+                notifier: FakeNotifier(),
+                document: { nil },
+                insert: { _, _ in true },
+                commitComposition: {},
+                mayInsert: { true },
+                onDiagnostic: nil
+            ))
+            kb.viewWillAppear()
+            try store.write(VoiceResult(session: "S-NIL-BTN-\(createdAt)", text: "語音", createdAt: createdAt))
+            kb.insertButtonTapped()
+        }
+
+        // With observer: out-of-range ageSec reports nil (never traps); negative age clamps to 0.
+        do {
+            let store = VoiceStore(container: MemoryContainer())
+            var events: [KeyboardVoiceDiagnosticEvent] = []
+            try store.write(VoiceResult(session: "S-OBS-\(createdAt)", text: "語音", createdAt: createdAt))
+            let kb = KeyboardVoiceController(environment: KeyboardVoiceEnvironment(
+                hasFullAccess: { true },
+                store: { store },
+                s2Enabled: { false },
+                now: { 1_800_000_000 },
+                newSessionID: { "S-KB" },
+                responders: { [.application] },
+                open: { _, _ in },
+                notifier: FakeNotifier(),
+                document: { nil },
+                insert: { _, _ in true },
+                commitComposition: {},
+                mayInsert: { true },
+                onDiagnostic: { events.append($0) }
+            ))
+            kb.viewWillAppear()
+            if createdAt < 0 {
+                #expect(events.contains(.checkResult(outcome: .staleExpired, ageSec: nil)))
+                #expect(store.result == nil)
+            } else {
+                #expect(events.contains(.checkResult(outcome: .deferredToButton, ageSec: 0)))
+            }
+            events.removeAll()
+            try store.write(VoiceResult(session: "S-OBS-BTN-\(createdAt)", text: "語音", createdAt: createdAt))
+            kb.insertButtonTapped()
+            if createdAt < 0 {
+                #expect(events.contains(.checkResult(outcome: .staleExpired, ageSec: nil)))
+                #expect(store.result == nil)
+            }
+        }
+    }
 }

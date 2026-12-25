@@ -1,7 +1,7 @@
 import Foundation
 
-// Spec 061 GL1–GL4: developer trial flags for the spacebar glide, stored in the App Group through
-// `IOSKey2TextSettings`. Only `UIFeedbackGenerator` styles are used (no CoreHaptics engine).
+// Spec 061 GL1–GL3: developer trial flags for the idle spacebar cursor glide, stored in the App Group
+// through `IOSKey2TextSettings`. Only `UIFeedbackGenerator` styles are used (no CoreHaptics engine).
 
 /// GL1: how far the finger travels per cursor or grain step.
 public enum SpacebarGlideSpeedMode: String, CaseIterable, Equatable, Sendable {
@@ -66,21 +66,23 @@ public enum SpacebarGlideHapticStyle: String, CaseIterable, Equatable, Sendable 
     }
 }
 
-/// GL4: what a spacebar glide does while composing on the sentence candidates.
-public enum ComposingGlideBehavior: String, CaseIterable, Equatable, Sendable {
-    /// Spec 060 SG3: open the homophone grid of each grain the glide reaches.
-    case openPicker
-    /// Only move the highlight on the top rail; the grid opens on a tap.
-    case previewFocusOnly
+/// Tracks one spacebar touch while composing (when cursor glide is disabled).
+/// Any flick or slide whose 2D travel reaches `tapRadius` in any direction suppresses the release
+/// tap so it neither edits the draft nor inserts a stray space / first tone.
+public struct SpacebarComposingTouch: Equatable, Sendable {
+    public static let defaultTapRadius: Double = 12
+    public let tapRadius: Double
+    public private(set) var exceededTapRadius = false
 
-    public static let defaultBehavior: ComposingGlideBehavior = .openPicker
-
-    public var displayTitle: String {
-        switch self {
-        case .openPicker: "直接展開同音選字格"
-        case .previewFocusOnly: "只移頂軌焦點（不遮鍵盤）"
-        }
+    public init(tapRadius: Double = Self.defaultTapRadius) {
+        self.tapRadius = tapRadius
     }
+
+    public mutating func update(dx: Double, dy: Double) {
+        if hypot(dx, dy) >= tapRadius { exceededTapRadius = true }
+    }
+
+    public var shouldTapOnRelease: Bool { !exceededTapRadius }
 }
 
 /// GL1: turns the horizontal drag of one spacebar touch into signed steps. Pure value type so the

@@ -21,7 +21,7 @@ private func session(_ keys: String, _ text: String) throws -> CompositionSessio
     let file = FileManager.default.temporaryDirectory.appendingPathComponent("taipo-068p-\(UUID().uuidString)/user.json")
     let s = CompositionSession(decoder: try Decoder(lexicon: sharedLexicon.get(), userDictionaryURL: file),
                                isLearningEnabled: { false }, punctuationStyle: { .defaults },
-                               wholeSentenceKey2Text: { true }, keepPunctuationInComposition: { true })
+                               wholeSentenceKey2Text: { true }, keepPunctuationInComposition: { true }, keepsShownTextWhileEditing: true)
     for ch in keys { _ = s.handle(ch == " " ? .space : .char(ch)) }
     _ = s.insertGenerated([text], ifBuffer: s.key2TextInput)
     guard s.markedText == text else { throw Missing() }

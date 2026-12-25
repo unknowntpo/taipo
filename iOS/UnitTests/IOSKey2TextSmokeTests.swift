@@ -6,17 +6,18 @@ import TaipoKey2Text
 import TaipoKey2TextCoreML
 import XCTest
 
-/// Skips a test that needs the real Key2Text v4 CoreML model when it is not bundled: the public ios-sim CI job
-/// (Spec 019 G42) builds without iOS/Vendor/. Releases check the bundled model in scripts/ios/upload-testflight.sh.
+/// Skips a test that needs the real default Key2Text CoreML model when it is not bundled: the public ios-sim CI job
+/// (Spec 019 G42) builds without iOS/Vendor/. Every other build fails without the default model (Spec 054 Behavior 19).
+/// The name is from when v4 was the default; about 200 tests and scripts/test_ci_matrix.py use it.
 func requireBundledKey2TextV4() throws -> URL {
     guard let directory = IOSKey2TextEngine.bundledModelDirectory else {
-        throw XCTSkip("needs iOS/Vendor/key2text-v4 bundled (scripts/ios/prepare-assets.sh)")
+        throw XCTSkip("needs iOS/Vendor/key2text-v2p9a-30k bundled (scripts/ios/prepare-assets.sh)")
     }
     return directory
 }
 
 /// Real CoreML Smoke Benchmark & Integration Tests running on iOS Simulator.
-/// Verifies the bundled 5-file Key2Text subset (~26.58 MiB), measures real latency (ms)
+/// Verifies the bundled 5-file Key2Text subset (26.6–28.8 MiB), measures real latency (ms)
 /// and `phys_footprint` (MiB) for Beam=1 (Greedy) and Beam=2, and tests memory-warning unload.
 final class IOSKey2TextSmokeTests: XCTestCase {
     private final class MockTarget: TextTarget {
@@ -31,29 +32,37 @@ final class IOSKey2TextSmokeTests: XCTestCase {
 
     func testBundledModelSubsetExcludesDesktopB4() throws {
         let modelDir = try requireBundledKey2TextV4()
-        XCTAssertEqual(modelDir.lastPathComponent, "key2text-v4")
-        let variants = IOSKey2TextEngine.bundledVariants
-        let l2cDirectory = modelDir.deletingLastPathComponent().appendingPathComponent("key2text-l2c")
-        if FileManager.default.fileExists(atPath: l2cDirectory.path) {
-            XCTAssertEqual(variants, [.v4, .l2c])
-            XCTAssertTrue(IOSKey2TextEngine.isPackagedModelValid(.l2c, directory: l2cDirectory))
-        } else {
-            XCTAssertEqual(variants, [.v4])
-        }
-        XCTAssertTrue(Key2TextModelFiles.missing(in: modelDir).isEmpty)
+        XCTAssertEqual(modelDir.lastPathComponent, "key2text-v2p9a-30k")
+        XCTAssertEqual(IOSKey2TextEngine.bundledVariants, [.v2p9a, .v4], "the default and the fallback, nothing else")
 
         // Legacy v3.1 (key2text-v2) MUST NOT be bundled in iOS 1.0.0 (~25 MB IPA reduction).
         let legacyDir = modelDir.deletingLastPathComponent().appendingPathComponent("key2text-v2")
         XCTAssertFalse(FileManager.default.fileExists(atPath: legacyDir.path), "Legacy v3.1 key2text-v2 must not be bundled in iOS 1.0.0")
 
-        // Explicitly verify desktop-only SharedDecoderStepB4.mlmodelc is NOT shipped in iOS bundle.
-        let b4Path = modelDir.appendingPathComponent(Key2TextModelFiles.decoderB4).path
-        XCTAssertFalse(FileManager.default.fileExists(atPath: b4Path), "Desktop-only SharedDecoderStepB4.mlmodelc must not be bundled in iOS")
+        for (variant, directory) in IOSKey2TextEngine.bundledModelDirectories {
+            XCTAssertTrue(Key2TextModelFiles.missing(in: directory).isEmpty)
+            // Explicitly verify desktop-only SharedDecoderStepB4.mlmodelc is NOT shipped in iOS bundle.
+            let b4Path = directory.appendingPathComponent(Key2TextModelFiles.decoderB4).path
+            XCTAssertFalse(FileManager.default.fileExists(atPath: b4Path), "Desktop-only SharedDecoderStepB4.mlmodelc must not be bundled in iOS")
 
-        let sizeMiB = try XCTUnwrap(IOSKey2TextEngine.bundledModelSizeMiB(directory: modelDir))
-        XCTAssertGreaterThan(sizeMiB, 20.0)
-        XCTAssertLessThan(sizeMiB, 32.0)
-        print(String(format: "[IOS_BENCH] bundled_model_size_mib=%.2f", sizeMiB))
+            let sizeMiB = try XCTUnwrap(IOSKey2TextEngine.bundledModelSizeMiB(directory: directory))
+            XCTAssertGreaterThan(sizeMiB, 20.0)
+            XCTAssertLessThan(sizeMiB, 32.0)
+            print(String(format: "[IOS_BENCH] %@ bundled_model_size_mib=%.2f", variant.displayTag, sizeMiB))
+        }
+    }
+
+    func testBuild27L2CSelectionFallsBackWithoutChangingAppGroupPreferences() throws {
+        let suite = "taipo-l2c-upgrade-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("l2c", forKey: IOSKey2TextSettings.Keys.modelVariant)
+        defaults.set(true, forKey: IOSKey2TextSettings.Keys.opaqueKeyboardCompatibility)
+        let settings = IOSKey2TextSettings(defaults: defaults)
+        XCTAssertNil(settings.storedModelVariant)
+        XCTAssertEqual(settings.modelVariant(bundled: [.v2p9a, .v4]), .v2p9a)
+        XCTAssertEqual(defaults.string(forKey: IOSKey2TextSettings.Keys.modelVariant), "l2c")
+        XCTAssertTrue(settings.opaqueKeyboardCompatibility)
     }
 
     func testTelemetrySoftKeyPersistenceAndDynamicDisplayTitles() throws {
@@ -76,10 +85,11 @@ final class IOSKey2TextSmokeTests: XCTestCase {
         let readBack = settings.readTelemetry()
         XCTAssertEqual(readBack, written)
 
-        XCTAssertEqual(IOSKey2TextEngineState.ready.displayTitle(supportsSoftKeyMix: true), "Key2Text v3 軟鍵就緒")
-        XCTAssertEqual(IOSKey2TextEngineState.ready.displayTitle(supportsSoftKeyMix: false), "Key2Text v2.0 就緒")
-        XCTAssertEqual(IOSKey2TextEngineState.unloaded.displayTitle(supportsSoftKeyMix: true), "Key2Text v3 待命（懶載入）")
-        XCTAssertEqual(IOSKey2TextEngineState.unloaded.displayTitle(supportsSoftKeyMix: false), "Key2Text v2.0 待命（懶載入）")
+        XCTAssertEqual(IOSKey2TextEngineState.ready.displayTitle(variant: .v4), "Key2Text v4.2 就緒")
+        XCTAssertEqual(IOSKey2TextEngineState.ready.displayTitle, "Key2Text 就緒")
+        XCTAssertEqual(IOSKey2TextEngineState.loading.displayTitle, "Key2Text 載入中…")
+        XCTAssertEqual(IOSKey2TextEngineState.unloaded.displayTitle(variant: .v4), "Key2Text v4.2 待命（懶載入）")
+        XCTAssertEqual(IOSKey2TextEngineState.unloaded.displayTitle, "Key2Text 待命（懶載入）")
     }
 
     func testCoreMLSmokeBenchmarkBeam1AndBeam2() throws {
@@ -222,7 +232,8 @@ final class IOSKey2TextSmokeTests: XCTestCase {
         let session = CompositionSession(
             decoder: decoder,
             isLearningEnabled: { false },
-            wholeSentenceKey2Text: { true }
+            wholeSentenceKey2Text: { true },
+            keepsShownTextWhileEditing: true
         )
         let bridge = KeyboardBridge(session: session, target: target)
         for ch in "ji3ap7rup wu0 ul41j4gj3 api 2l4 prod" {

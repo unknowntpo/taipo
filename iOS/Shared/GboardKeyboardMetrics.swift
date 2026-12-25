@@ -136,100 +136,78 @@ public enum GboardKeyboardMetrics {
         GboardEnglishGeometry.backspaceFrame(forKeyboardWidth: Double(width))
     }
 
-    // MARK: - Top-Right Language Switch, Voice Button & Row 5 Bottom Utility Bar Layouts
+    // MARK: - Voice Button & Bottom Row Layouts
 
-    /// Fixed top-right corner `EN / 注` thumb button size (>= 44 pt HIG target, pinned in both idle & composing bars).
-    public static let topRightLanguageSwitchWidth: CGFloat = 48
-    public static let topRightLanguageSwitchHeight: CGFloat = 34
     /// Generous top-bar voice pill dimensions so `🎤 說` / `⏹ 停` is effortless to hit with a thumb.
     public static let voiceButtonMinWidth: CGFloat = 78
     public static let voiceButtonRecordingMinWidth: CGFloat = 96
     public static let voiceButtonHeight: CGFloat = 34
 
-    /// Zhuyin Row 5 bottom utility bar widths:
-    /// `[?123] [，] [🌐?] [        空白        ] [。] [確認/↵]`
-    /// With `EN / 注` pinned in the top-right corner, Row 5 restores clean Gboard proportions and a generous spacebar.
+    /// Spec 080: the bottom row of the Zhuyin and English pages, the same on both so a thumb finds `EN` and `注` in one
+    /// place: `[?123] [EN／注] [，] [🌐?] [        空白        ] [。] [確認/↵]`.
     public struct Row5Layout: Equatable, Sendable {
         public let spacing: CGFloat
         public let symbolsWidth: CGFloat
-        public let globeWidth: CGFloat
+        public let languageWidth: CGFloat
         public let commaWidth: CGFloat
+        public let globeWidth: CGFloat
+        public let spacebarWidth: CGFloat
         public let periodWidth: CGFloat
         public let returnWidth: CGFloat
-        public let spacebarWidth: CGFloat
+        /// Grid keycaps are one column wide, so the key says `123`.
+        public let symbolsLabel: String
     }
 
     public static func row5Layout(
         forKeyboardWidth width: CGFloat,
-        showGlobe: Bool
+        showGlobe: Bool,
+        alignment: IOSZhuyinLayoutAlignment = .standard
     ) -> Row5Layout {
         let usable = usableWidth(forKeyboardWidth: width)
-        let spacing = keySpacing
-        // The spacebar takes exactly the remaining width so Row 5 never overflows `usable`
-        // (a fixed floor would overflow at 320 pt with the globe key).
-
-        // Spec 060 SG4: the side keys give the spacebar 14 pt (globe) / 17 pt (no globe) over the
-        // Spec 057 widths (42/32/32/32/52 and 46/34/34/58), for easier thumb taps and glides.
-        if showGlobe {
-            let symbols: CGFloat = 38
-            let comma: CGFloat = 30
-            let globe: CGFloat = 30
-            let period: CGFloat = 30
-            let ret: CGFloat = 48
-            let fixed = symbols + comma + globe + period + ret + spacing * 5
-            return Row5Layout(
-                spacing: spacing,
-                symbolsWidth: symbols,
-                globeWidth: globe,
-                commaWidth: comma,
-                periodWidth: period,
-                returnWidth: ret,
-                spacebarWidth: max(usable - fixed, 0)
-            )
-        } else {
-            let symbols: CGFloat = 39
-            let comma: CGFloat = 32
-            let period: CGFloat = 32
-            let ret: CGFloat = 52
-            let fixed = symbols + comma + period + ret + spacing * 4
-            return Row5Layout(
-                spacing: spacing,
-                symbolsWidth: symbols,
-                globeWidth: 0,
-                commaWidth: comma,
-                periodWidth: period,
-                returnWidth: ret,
-                spacebarWidth: max(usable - fixed, 0)
-            )
+        let widths: (symbols: CGFloat, language: CGFloat, comma: CGFloat, globe: CGFloat, period: CGFloat, ret: CGFloat)
+        switch alignment {
+        case .standard:
+            // Spec 060 SG4 widths; `EN` takes its place from the spacebar.
+            widths = showGlobe ? (38, 34, 30, 30, 30, 48) : (39, 36, 32, 0, 32, 52)
+        case .grid:
+            // Under the 11 columns of rows 1–4: one column each, two for Return.
+            let unit = unitKeyWidth(forKeyboardWidth: width)
+            widths = (unit, unit, unit, showGlobe ? unit : 0, unit, unit * 2 + keySpacing)
         }
-    }
-
-    /// 26-Key English QWERTY Row 5 bottom utility bar widths:
-    /// `[?123] [,] [🌐?] [        space        ] [.] [↵]`
-    /// Mirrors Zhuyin Row 5 pixel-for-pixel so bottom-row muscle memory never shifts across `EN <-> 注`.
-    public struct EnglishRow5Layout: Equatable, Sendable {
-        public let spacing: CGFloat
-        public let symbolsWidth: CGFloat
-        public let globeWidth: CGFloat
-        public let commaWidth: CGFloat
-        public let periodWidth: CGFloat
-        public let returnWidth: CGFloat
-        public let spacebarWidth: CGFloat
-    }
-
-    public static func englishRow5Layout(
-        forKeyboardWidth width: CGFloat,
-        showGlobe: Bool
-    ) -> EnglishRow5Layout {
-        let zh = row5Layout(forKeyboardWidth: width, showGlobe: showGlobe)
-        return EnglishRow5Layout(
-            spacing: zh.spacing,
-            symbolsWidth: zh.symbolsWidth,
-            globeWidth: zh.globeWidth,
-            commaWidth: zh.commaWidth,
-            periodWidth: zh.periodWidth,
-            returnWidth: zh.returnWidth,
-            spacebarWidth: zh.spacebarWidth
+        // The spacebar takes exactly the rest, so the row never overflows (320 pt with the globe key).
+        let fixed = widths.symbols + widths.language + widths.comma + widths.globe + widths.period + widths.ret
+            + keySpacing * (showGlobe ? 6 : 5)
+        return Row5Layout(
+            spacing: keySpacing,
+            symbolsWidth: widths.symbols,
+            languageWidth: widths.language,
+            commaWidth: widths.comma,
+            globeWidth: widths.globe,
+            spacebarWidth: max(usable - fixed, 0),
+            periodWidth: widths.period,
+            returnWidth: widths.ret,
+            symbolsLabel: alignment == .grid ? "123" : "?123"
         )
+    }
+
+    /// The last row of the symbol pages: `[注] [🌐?] [ABC] [     空白     ] [↵]`; the spacebar takes the rest.
+    public struct SymbolsRowLayout: Equatable, Sendable {
+        public let spacing: CGFloat
+        public let zhuyinWidth: CGFloat
+        public let globeWidth: CGFloat
+        public let englishWidth: CGFloat
+        public let returnWidth: CGFloat
+    }
+
+    /// Spec 080: in Grid the row stands under the 10 columns of the symbol rows above it.
+    public static func symbolsRowLayout(forKeyboardWidth width: CGFloat, alignment: IOSZhuyinLayoutAlignment) -> SymbolsRowLayout {
+        switch alignment {
+        case .standard:
+            return SymbolsRowLayout(spacing: 5, zhuyinWidth: 52, globeWidth: 40, englishWidth: 46, returnWidth: 64)
+        case .grid:
+            let unit = (usableWidth(forKeyboardWidth: width) - keySpacing * 9) / 10
+            return SymbolsRowLayout(spacing: keySpacing, zhuyinWidth: unit, globeWidth: unit, englishWidth: unit,
+                                    returnWidth: unit * 2 + keySpacing)
+        }
     }
 }

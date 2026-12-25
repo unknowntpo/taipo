@@ -29,7 +29,8 @@ final class IOSTrialDraftRailTests: XCTestCase {
         -> (InlineDraftCoordinator, KeyboardBridge, RecordingTarget, Decoder) {
         let decoder = try Decoder(lexicon: Self.lexicon.get(), userDictionaryURL: FileManager.default.temporaryDirectory
             .appendingPathComponent("taipo-057-ios-\(UUID().uuidString)/user.json"))
-        let session = CompositionSession(decoder: decoder, isLearningEnabled: { false }, wholeSentenceKey2Text: { true })
+        let session = CompositionSession(decoder: decoder, isLearningEnabled: { false }, wholeSentenceKey2Text: { true },
+                                         keepsShownTextWhileEditing: true)
         let target = RecordingTarget()
         let bridge = KeyboardBridge(session: session, target: target)
         for ch in keys { bridge.press(ch == " " ? .space : .char(ch)) }
@@ -279,113 +280,86 @@ final class IOSTrialDraftRailTests: XCTestCase {
         XCTAssertEqual(bridge.session.markedText, "有人研界了嗎")
         XCTAssertEqual(target.marked, "有人研界了嗎")
         XCTAssertFalse(rail.canUndo, "one step only")
-        XCTAssertEqual(Set([InlineDraftCoordinator.Mode.idle, .focusing, .picking]).count, 3)
+        XCTAssertEqual(Set([InlineDraftCoordinator.Mode.idle, .picking]).count, 2)
     }
 
-    /// DR18: a spacebar glide steps the selected grain over editable grains only (punctuation is
-    /// skipped), stops at both ends, starts on the last grain (left) or the first (right) when
-    /// none is open, and mixes with direct taps; every step opens that grain's grid.
-    func testDR18SpacebarGlideStepsDraftGrains() throws {
-        let (rail, bridge, _, _) = try makeRail("rup wu0 u4", generated: "今天，意")
-        defer { withExtendedLifetime(bridge) {} }
-        let texts = rail.tokens.map(\.text)
-        XCTAssertEqual(texts.count, 4, "\(texts)")
-        XCTAssertEqual(rail.tokens.map(\.isEditable), [true, true, false, true], "\(texts)")
-        rail.enterGrainEditing()
-
-        rail.stepSelection(by: -1)
-        XCTAssertEqual(rail.mode, .picking, "a left glide opens the last editable grain")
-        XCTAssertEqual(rail.selectedIndex, 3)
-        XCTAssertFalse(rail.grid.isEmpty)
-        rail.stepSelection(by: -1)
-        XCTAssertEqual(rail.selectedIndex, 1, "the punctuation at 2 is skipped")
-        rail.stepSelection(by: -5)
-        XCTAssertEqual(rail.selectedIndex, 0, "the glide stops at the first grain")
-        XCTAssertEqual(rail.mode, .picking, "stepping never toggles the grid closed")
-        rail.stepSelection(by: 1)
-        XCTAssertEqual(rail.selectedIndex, 1)
-
-        rail.tapGrain(3)
-        XCTAssertEqual(rail.selectedIndex, 3, "a direct tap moves the selection")
-        rail.stepSelection(by: 1)
-        XCTAssertEqual(rail.selectedIndex, 3, "the glide stops at the last grain")
-        rail.stepSelection(by: -2)
-        XCTAssertEqual(rail.selectedIndex, 0, "two steps left from 3: 1, then 0")
-        rail.tapGrain(0)
-        XCTAssertEqual(rail.mode, .idle, "a tap on the open grain still closes the grid")
-
-        rail.stepSelection(by: 1)
-        XCTAssertEqual(rail.selectedIndex, 0, "a right glide with nothing open starts on the first grain")
-        XCTAssertEqual(rail.mode, .picking)
-        rail.collapse()
-
-        // An undecoded tail after the draft: the left glide still opens the last real grain.
-        for ch in "j" { bridge.press(.char(ch)) }
-        rail.sync()
-        rail.stepSelection(by: -1)
-        XCTAssertEqual(rail.mode, .picking, "tokens \(rail.tokens.map(\.text))")
-        let selected = try XCTUnwrap(rail.selectedIndex)
-        XCTAssertNotNil(rail.selectedGrain)
-        XCTAssertTrue(rail.selectedGrain?.isEditable ?? false)
-        XCTAssertTrue(rail.tokens[(selected + 1)...].allSatisfy { !$0.isEditable },
-                      "the last editable grain of the full draft: \(rail.tokens.map { ($0.text, $0.isEditable) })")
-    }
-
-    /// DR18: on the real keyboard model, the glide picks grains in the per-grain draft or the
-    /// picker (the hint is 「選要改的字」); on the sentence candidates it first enters the per-grain
-    /// draft (Spec 060 SG3).
-    func testDR18KeyboardModelGlideSelectsGrainsOnlyInGrainEditing() throws {
-        try withHostedKeyboard { model, host in
-            @MainActor func settle(until done: () -> Bool) {
-                for _ in 0 ..< 10 where !done() {
-                    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-                    host.setNeedsLayout()
-                    host.layoutIfNeeded()
-                }
-            }
-            @MainActor func boardMounted() -> Bool { Self.find(MultiTouchCaptureUIView.self, in: host) != nil }
+    /// Composing spacebar glide & flick no-op (2026-12-22): while composing, sliding or flicking
+    /// the spacebar in any direction does not edit text, move caret/focus, open the picker, drop keys,
+    /// or fire glide haptics; tapping space / first tone still works, and `⌄` / grain taps open the picker.
+    func testComposingSpacebarGlideAndFlickDoNothingAndKeepSpaceAndFirstTone() throws {
+        let field = FakeHostField("前文")
+        try withHostedKeyboard(hostProxy: field) { model, _ in
+            let bridge = try XCTUnwrap(model.bridge)
+            var haptics: [String] = []
+            model.glideHapticObserverForTesting = { event, _ in haptics.append(event) }
             for ch in "rup wu0 u4" { model.press(ch == " " ? .space : .char(ch)) }
-            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            _ = bridge.insertGenerated(["今天意"], ifBuffer: bridge.session.key2TextInput)
+            model.update()
             XCTAssertTrue(model.isComposing)
-            XCTAssertFalse(model.inlineDraft.tokens.isEmpty)
-            if !model.candidates.isEmpty {
-                // Spec 060 SG3: on the sentence candidates the glide enters the per-grain draft.
-                XCTAssertFalse(model.glideSelectsDraftGrain)
-                XCTAssertTrue(model.glideEntersDraftGrains)
-                XCTAssertEqual(model.spacebarGlideHint, "選要改的字")
-                XCTAssertEqual(InlineDraftAnchorBar.row(model: model, coordinator: model.inlineDraft), .sentence)
-            }
-            model.inlineDraft.enterGrainEditing()
-            XCTAssertTrue(model.glideSelectsDraftGrain)
-            XCTAssertEqual(InlineDraftAnchorBar.row(model: model, coordinator: model.inlineDraft), .picking)
-            let last = try XCTUnwrap(model.inlineDraft.tokens.indices.last { model.inlineDraft.tokens[$0].isEditable })
+            let markedBefore = bridge.session.markedText
+            let keysBefore = bridge.session.buffer
+            let writesBefore = field.writes.count
+            XCTAssertEqual(InlineDraftAnchorBar.row(model: model, coordinator: model.inlineDraft), .sentence)
+
+            // Horizontal slide while composing: must be a complete no-op.
+            model.spacebarTouchDown()
+            model.beginSpacebarGlide()
+            XCTAssertFalse(model.isSpacebarGliding)
             model.glideCursor(by: -1)
-            XCTAssertEqual(model.inlineDraft.mode, .picking)
-            XCTAssertEqual(model.inlineDraft.selectedIndex, last)
-            XCTAssertTrue(model.isGlidingDraftGrains, "the board stays mounted under the grid while the finger is down")
-            XCTAssertTrue(model.glideSelectsDraftGrain, "the picker keeps the glide on the grains")
-            settle { false }
-            XCTAssertTrue(boardMounted(), "the spacebar (its board) stays mounted under the grid during the glide")
-            model.glideCursor(by: -1)
-            XCTAssertEqual(model.inlineDraft.selectedIndex, last - 1)
-            XCTAssertTrue(model.isComposing, "the glide did not move the cursor or commit")
+            model.glideCursor(by: 1)
+            model.glideCursor(by: -3)
             model.endSpacebarGlide()
-            XCTAssertFalse(model.isGlidingDraftGrains)
-            settle { !boardMounted() }
-            XCTAssertFalse(boardMounted(), "after the finger lifts only the grid fills the key area")
+            XCTAssertEqual(bridge.session.markedText, markedBefore)
+            XCTAssertEqual(bridge.session.buffer, keysBefore)
+            XCTAssertEqual(field.writes.count, writesBefore, "no host cursor move or edit while composing")
+            XCTAssertEqual(model.inlineDraft.mode, .idle)
+            XCTAssertEqual(model.inlineDraft.railView, .sentenceCandidates)
+            XCTAssertNil(model.inlineDraft.selectedIndex)
+            XCTAssertTrue(haptics.isEmpty, "no glide haptic while composing")
+            XCTAssertTrue(model.isComposing)
+
+            // Four-way flicks and held slides via SpacebarComposingTouch suppress release tap.
+            for (dx, dy) in [(0.0, -18.0), (0.0, 18.0), (-18.0, 0.0), (18.0, 0.0), (-24.0, 4.0)] {
+                var touch = SpacebarComposingTouch()
+                touch.update(dx: dx, dy: dy)
+                if touch.shouldTapOnRelease { model.press(.space) }
+            }
+            XCTAssertEqual(bridge.session.markedText, markedBefore)
+            XCTAssertEqual(bridge.session.buffer, keysBefore)
+
+            // Ordinary first-tone space still works normally.
+            model.press(.char("u"))
+            var tap = SpacebarComposingTouch()
+            tap.update(dx: 3, dy: -2)
+            XCTAssertTrue(tap.shouldTapOnRelease)
+            model.press(.space)
+            XCTAssertEqual(bridge.session.buffer, keysBefore + "u ")
+
+            // `⌄` and grain tap still open the picker normally.
+            model.inlineDraft.enterGrainEditing()
+            model.inlineDraft.tapGrain(0)
+            XCTAssertEqual(model.inlineDraft.mode, .picking)
             model.inlineDraft.collapse()
-            model.switchPage(.english)
-            XCTAssertFalse(model.glideSelectsDraftGrain, "only the zhuyin page picks grains")
+            model.press(.enter)
+            XCTAssertFalse(model.isComposing)
+
+            // Idle (not composing): spacebar cursor glide still moves the document cursor.
+            let idleWritesBefore = field.writes.count
+            model.spacebarTouchDown()
+            model.beginSpacebarGlide()
+            XCTAssertTrue(model.isSpacebarGliding)
+            model.glideCursor(by: -1)
+            model.glideCursor(by: 1)
+            model.endSpacebarGlide()
+            XCTAssertFalse(model.isSpacebarGliding)
+            XCTAssertEqual(Array(field.writes.dropFirst(idleWritesBefore)), ["→-1", "→1"])
         }
     }
 
-    /// DR19: the per-grain draft hides `EN` (like picking and retyping); grains are at least 30 pt
+    /// DR19: grains are at least 30 pt
     /// (Chinese) or 38 pt (English, multi-character) wide and fill the 40 pt rail; the keyboard
     /// stays 270 pt. Spec 060 CK1: the rail has no confirm button of its own.
     func testDR19GrainEditingRailHitAreas() throws {
-        XCTAssertFalse(InlineDraftAnchorBar.Row.picking.showsLanguageSwitch)
-        XCTAssertTrue(InlineDraftAnchorBar.Row.sentence.showsLanguageSwitch)
-        XCTAssertTrue(InlineDraftAnchorBar.Row.idle.showsLanguageSwitch)
         XCTAssertGreaterThanOrEqual(InlineDraftAnchorBar.grainActionSpacing, 6)
 
         func token(_ text: String, english: Bool = false, editable: Bool = true) -> InlineDraftToken {
@@ -426,11 +400,9 @@ final class IOSTrialDraftRailTests: XCTestCase {
         }
     }
 
-    /// SG3: composing on the sentence candidates, the first glide step enters the per-grain draft
-    /// and opens a grain (visible picker), never an invisible ← / → in the composition. SG1–SG2:
-    /// one `.medium` bump when the glide starts, one `.rigid` tick per later step, nothing from the
-    /// rail's own haptics during the glide, and nothing at all with haptics off.
-    func testSG1_SG2_SG3SpacebarGlideEntersGrainsWithOneImpactPerEvent() throws {
+    /// SG1–SG2: when idle (not composing), the spacebar glide moves the document cursor with one
+    /// `.medium` bump on start and one tick per later step, and stays silent with haptics off.
+    func testSG1_SG2IdleSpacebarGlideMovesCursorWithOneImpactPerEvent() throws {
         let settings = IOSKey2TextSettings()
         let savedHaptics = settings.hapticsEnabled
         defer { settings.hapticsEnabled = savedHaptics }
@@ -439,78 +411,29 @@ final class IOSTrialDraftRailTests: XCTestCase {
             try withHostedKeyboard { model, _ in
                 var impacts: [String] = []
                 model.glideHapticObserverForTesting = { event, _ in impacts.append(event) }
-                for ch in "rup wu0 u4" { model.press(ch == " " ? .space : .char(ch)) }
-                XCTAssertTrue(model.isComposing)
-                XCTAssertEqual(model.inlineDraft.railView, .sentenceCandidates)
-                let marked = model.inlineDraft.tokens.map { $0.text + $0.separatorAfter }.joined()
+                XCTAssertFalse(model.isComposing)
                 model.spacebarTouchDown()
                 model.beginSpacebarGlide()
                 XCTAssertTrue(model.isSpacebarGliding)
                 model.glideCursor(by: -1)
-                XCTAssertEqual(model.inlineDraft.railView, .grainEditing, "the glide entered the per-grain draft")
-                XCTAssertEqual(model.inlineDraft.mode, .picking, "a grain is open with its picker")
-                let last = try XCTUnwrap(model.inlineDraft.tokens.indices.last { model.inlineDraft.tokens[$0].isEditable })
-                XCTAssertEqual(model.inlineDraft.selectedIndex, last)
                 model.glideCursor(by: -1)
-                XCTAssertEqual(model.inlineDraft.selectedIndex, last - 1)
-                XCTAssertTrue(model.isComposing, "nothing moved the caret or committed")
-                XCTAssertEqual(model.inlineDraft.tokens.map { $0.text + $0.separatorAfter }.joined(), marked)
                 model.endSpacebarGlide()
                 XCTAssertFalse(model.isSpacebarGliding)
                 XCTAssertEqual(impacts, haptics ? ["start", "tick"] : [], "haptics \(haptics)")
-                model.inlineDraft.collapse()
-                model.press(.enter)
             }
         }
         XCTAssertEqual(SpacebarGlideHapticStyle.defaultStyle, .mediumFirm, "Spec 061 GL2 default")
     }
 
-    func testSC14DraftCaretUsesTheGlideHapticStyleAndRespectsAccess() throws {
-        let settings = IOSKey2TextSettings()
-        let savedStyle = settings.glideHapticStyle
-        let savedEnabled = settings.hapticsEnabled
-        defer {
-            settings.glideHapticStyle = savedStyle
-            settings.hapticsEnabled = savedEnabled
-        }
-        settings.hapticsEnabled = true
-        for style in SpacebarGlideHapticStyle.allCases {
-            settings.glideHapticStyle = style
-            try withHostedKeyboard(spacebarCorrection: true) { model, _ in
-                var ticks: [SpacebarGlideHapticStyle] = []
-                model.glideHapticObserverForTesting = { event, style in
-                    if event == "tick", let style { ticks.append(style) }
-                }
-                model.draftCaretFullAccessForTesting = false
-                model.tickDraftCaret(count: 2)
-                XCTAssertTrue(ticks.isEmpty)
-                model.draftCaretFullAccessForTesting = true
-                model.tickDraftCaret(count: 0)
-                XCTAssertTrue(ticks.isEmpty)
-                model.tickDraftCaret(count: 2)
-                XCTAssertEqual(ticks, [style, style])
-                settings.hapticsEnabled = false
-                model.tickDraftCaret(count: 1)
-                XCTAssertEqual(ticks, [style, style])
-                settings.hapticsEnabled = true
-            }
-        }
-        XCTAssertEqual(SpacebarGlideHapticStyle.defaultStyle, .mediumFirm)
-        XCTAssertEqual(SpacebarGlideHapticStyle.defaultStyle.intensity, 0.65)
-        XCTAssertEqual(KeyboardModel.impactStyle(for: .mediumFirm), .medium)
-    }
-
-    /// SG4: Row 5 gives the spacebar 17 pt (no globe) / 14 pt (globe) more than Spec 057, keeps
+    /// SG4: the side keys keep their Spec 060 widths; Spec 080 `EN` takes 36 + 4 pt (34 + 4 pt with the globe). It keeps
     /// `，` and `。` at least 30 pt and fits the longest Return title.
     func testSG4Row5WiderSpacebar() {
         for width: CGFloat in [375, 393, 402, 440] {
             let usable = GboardKeyboardMetrics.usableWidth(forKeyboardWidth: width)
             let noGlobe = GboardKeyboardMetrics.row5Layout(forKeyboardWidth: width, showGlobe: false)
-            XCTAssertEqual(noGlobe.spacebarWidth, usable - (46 + 34 + 34 + 58 + 16) + 17, accuracy: 1e-6)
+            XCTAssertEqual(noGlobe.spacebarWidth, usable - (46 + 34 + 34 + 58 + 16) + 17 - 40, accuracy: 1e-6)
             let globe = GboardKeyboardMetrics.row5Layout(forKeyboardWidth: width, showGlobe: true)
-            XCTAssertEqual(globe.spacebarWidth, usable - (42 + 32 + 32 + 32 + 52 + 20) + 14, accuracy: 1e-6)
-            print("[SG4] \(width) pt: spacebar \(noGlobe.spacebarWidth - 17) → \(noGlobe.spacebarWidth) (no globe), "
-                  + "\(globe.spacebarWidth - 14) → \(globe.spacebarWidth) (globe)")
+            XCTAssertEqual(globe.spacebarWidth, usable - (42 + 32 + 32 + 32 + 52 + 20) + 14 - 38, accuracy: 1e-6)
             for layout in [noGlobe, globe] {
                 XCTAssertGreaterThanOrEqual(layout.commaWidth, 30)
                 XCTAssertGreaterThanOrEqual(layout.periodWidth, 30)
@@ -569,17 +492,14 @@ final class IOSTrialDraftRailTests: XCTestCase {
     }
 
     /// A real keyboard controller in a 390 × 270 pt host container.
-    private func withHostedKeyboard(spacebarCorrection: Bool = false,
+    private func withHostedKeyboard(hostProxy: FakeHostField? = nil,
                                     _ body: @MainActor (KeyboardModel, UIView) throws -> Void) throws {
-        let trials = GboardTrialSettings()
-        let enabled = trials.isEnabled(.spacebarCorrection)
-        trials.setEnabled(.spacebarCorrection, spacebarCorrection)
-        defer { trials.setEnabled(.spacebarCorrection, enabled) }
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
         let parent = UIViewController()
         window.rootViewController = parent
         window.makeKeyAndVisible()
         let vc = KeyboardViewController()
+        if let hostProxy { vc.hostProxyForTesting = hostProxy }
         parent.addChild(vc)
         vc.view.frame = CGRect(x: 0, y: 330, width: 390, height: 270)
         parent.view.addSubview(vc.view)
@@ -602,349 +522,31 @@ final class IOSTrialDraftRailTests: XCTestCase {
         try body(model, hosting.view)
     }
 
-    /// GL4: `previewFocusOnly` — a glide in the per-grain draft only moves the rail focus (no grid);
-    /// a tap on the focused grain or a spacebar tap opens it; a tap on a picked grain still closes it.
-    func testGL4PreviewFocusOnlyMovesFocusWithoutGrid() throws {
-        let settings = IOSKey2TextSettings()
-        let saved = settings.composingGlideBehavior
-        defer { settings.composingGlideBehavior = saved }
-        let (rail, bridge, _, _) = try makeRail("rup wu0 u4", generated: "今天意")
-        defer { withExtendedLifetime(bridge) {} }
-        rail.enterGrainEditing()
-        rail.stepSelection(by: -1, openGrid: false)
-        XCTAssertEqual(rail.mode, .focusing)
-        XCTAssertEqual(rail.selectedIndex, 2)
-        XCTAssertTrue(rail.grid.isEmpty, "the grid stays closed")
-        rail.stepSelection(by: -1, openGrid: false)
-        XCTAssertEqual(rail.selectedIndex, 1)
-        rail.tapGrain(1)
-        XCTAssertEqual(rail.mode, .picking, "a tap on the focused grain opens the grid")
-        XCTAssertFalse(rail.grid.isEmpty)
-        rail.tapGrain(1)
-        XCTAssertEqual(rail.mode, .idle, "a tap on the open grain closes it")
-        rail.stepSelection(by: 1, openGrid: false)
-        XCTAssertTrue(rail.openFocusedGrain())
-        XCTAssertEqual(rail.mode, .picking, "a spacebar tap opens the focused grain")
-
-        settings.composingGlideBehavior = .previewFocusOnly
-        try withHostedKeyboard { model, _ in
-            for ch in "rup wu0 u4" { model.press(ch == " " ? .space : .char(ch)) }
-            model.beginSpacebarGlide()
-            model.glideCursor(by: -1)
-            XCTAssertEqual(model.inlineDraft.mode, .focusing)
-            XCTAssertFalse(model.isGlidingDraftGrains, "the board stays: no grid covers it")
-            model.endSpacebarGlide()
-            model.press(.space)
-            XCTAssertEqual(model.inlineDraft.mode, .picking, "the spacebar tap opened the focused grain")
-            XCTAssertTrue(model.isComposing)
-            model.inlineDraft.collapse()
-            model.press(.enter)
-        }
-    }
-
-    /// GT1 / SC1: switches persist independently, including a previous slide correction opt-out.
-    func testGT1_SC1TrialSwitchesDefaultOnAndPersist() throws {
+    /// GT1: trial switches persist independently; 「分段上字」 defaults on, 「打標點先不送出」 defaults off,
+    /// and a stale `ios.trial1p1.spacebarCorrection` key on disk is safely ignored.
+    func testGT1TrialSwitchesDefaultAndPersist() throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "gt-\(UUID().uuidString)"))
+        defaults.set(true, forKey: "ios.trial1p1.spacebarCorrection")
         let settings = GboardTrialSettings(defaults: defaults)
-        XCTAssertEqual(GboardTrialFeature.allCases.count, 8)
-        XCTAssertEqual(settings.snapshot, Set(GboardTrialFeature.allCases).subtracting([.segmentPrefixCommit, .punctuationStays]))
-        XCTAssertTrue(settings.isEnabled(.spacebarCorrection))
-        settings.setEnabled(.spacebarCorrection, false)
+        XCTAssertEqual(GboardTrialFeature.allCases.count, 7)
+        XCTAssertEqual(settings.snapshot, Set(GboardTrialFeature.allCases).subtracting([.punctuationStays]))
+        XCTAssertTrue(settings.isEnabled(.segmentPrefixCommit))
+        XCTAssertFalse(settings.isEnabled(.punctuationStays))
+        settings.setEnabled(.segmentPrefixCommit, false)
         settings.setEnabled(.emojiPanel, false)
-        XCTAssertFalse(GboardTrialSettings(defaults: defaults).isEnabled(.spacebarCorrection))
+        XCTAssertFalse(GboardTrialSettings(defaults: defaults).isEnabled(.segmentPrefixCommit))
         XCTAssertFalse(GboardTrialSettings(defaults: defaults).isEnabled(.emojiPanel))
         XCTAssertEqual(GboardTrialSettings(defaults: defaults).snapshot.count, 4)
         XCTAssertTrue(GboardTrialFeature.allCases.allSatisfy { $0.defaultsKey.hasPrefix("ios.trial1p1.") })
     }
 
-    /// Types `keys` as one whole-sentence draft, like `makeRail`, also when no model is bundled: there the keyboard's own
-    /// session runs the ordinary rules, which send the first words at a Space. The draft starts after a character that is
-    /// deleted with `staysWhole` (Spec 062 LK6: this draft is never sent in parts); that ends with the draft itself, so
-    /// there is nothing to restore. `press` types the rest; the caller checks `key2TextInput` before it adds a sentence.
-    private func typeWholeSentence(_ keys: String, in model: KeyboardModel, press: (Key) -> Void) throws {
-        var rest = Substring(keys)
-        if !model.isKey2TextActive {
-            let bridge = try XCTUnwrap(model.bridge)
-            let first = String(rest.removeFirst())
-            for key in "su3" + first { model.press(.char(key)) }
-            guard case .applied = bridge.session.deleteCaretGrain(at: 0, touches: nil, staysWhole: true) else {
-                return XCTFail("the draft was not made whole")
-            }
-            XCTAssertEqual(bridge.session.buffer, first)
-            bridge.syncMarkedText()
-            model.update()
-        }
-        for key in rest { press(key == " " ? .space : .char(key)) }
-    }
-
-    /// `wholeSentence`: for the tests that retype inside the draft, which needs the keys of every character.
-    private func caretDraft(_ model: KeyboardModel, wholeSentence: Bool = false) throws -> KeyboardBridge {
-        let bridge = try XCTUnwrap(model.bridge)
-        let keys = "e; y94 xj4 g;4"
-        if wholeSentence {
-            try typeWholeSentence(keys, in: model) { model.press($0) }
-            XCTAssertEqual(bridge.session.key2TextInput, keys, "no key was sent early")
-        } else {
-            for key in keys { model.press(key == " " ? .space : .char(key)) }
-        }
-        _ = bridge.insertGenerated(["剛在陸上", "剛在路上", "剛在錄上"], ifBuffer: bridge.session.key2TextInput)
-        model.update()
-        let draft = try XCTUnwrap(bridge.session.inlineDraft())
-        model.keepSpacebarScores(SpacebarConfidence.rankedGrains(in: draft, tailMargins: [4, 2, 0.1, 3]), in: bridge.session)
-        return bridge
-    }
-
-    func testSC3UpAndDownUseTheSameCandidateRailAndCaret() throws {
-        try withHostedKeyboard(spacebarCorrection: true) { model, _ in
-            let bridge = try caretDraft(model)
-            XCTAssertEqual(InlineDraftAnchorBar.row(model: model, coordinator: model.inlineDraft), .sentence)
-            model.flickSpacebar(.up)
-            XCTAssertEqual(model.draftCaret?.position, 3)
-            XCTAssertEqual(bridge.draftCaretUTF16Offset, 3)
-            XCTAssertEqual(bridge.session.markedText, "剛在路上")
-            XCTAssertEqual(model.draftCaretChoices.map(\.text).prefix(3), ["陸", "路", "錄"][...])
-            model.flickSpacebar(.down)
-            XCTAssertEqual(model.draftCaret?.position, 3)
-            XCTAssertEqual(bridge.session.markedText, "剛在陸上")
-        }
-    }
-
-    func testSC6DownAtHomeFramesTheDoubtfulGrainWithoutPicking() throws {
-        try withHostedKeyboard(spacebarCorrection: true) { model, _ in
-            let bridge = try caretDraft(model)
-            model.flickSpacebar(.down)
-            XCTAssertEqual(model.draftCaret?.leftIndex, 2)
-            XCTAssertEqual(model.draftCaret?.isFramed, true)
-            XCTAssertEqual(bridge.session.markedText, "剛在陸上")
-            model.flickSpacebar(.up)
-            XCTAssertEqual(bridge.session.markedText, "剛在路上")
-        }
-    }
-
-    func testSC22AllFlickDirectionsBehaveAsSpaceWithinTheTypingGrace() throws {
-        try withHostedKeyboard(spacebarCorrection: true) { model, _ in
-            let bridge = try caretDraft(model)
-            let last = try XCTUnwrap(model.lastDraftCharacterKeyAt)
-            for direction in SpacebarFlickDirection.allCases {
-                XCTAssertFalse(model.handleSpacebarShortFlick(direction, now: last + 0.399))
-                XCTAssertNil(model.draftCaret)
-                XCTAssertEqual(bridge.session.markedText, "剛在陸上")
-            }
-        }
-    }
-
-    /// SC27: the correction rail keeps the existing expand control and opens at the caret.
-    func testSC27CorrectionRailKeepsTheExpandKeyAndOpensTheCurrentGrain() throws {
-        try withHostedKeyboard(spacebarCorrection: true) { model, host in
-            let bridge = try caretDraft(model)
-            var expandFrame: CGRect?
-            InlineDraftAnchorBar.expandKeyFrameObserverForTesting = { expanded, frame in
-                if !expanded { expandFrame = frame }
-            }
-            defer { InlineDraftAnchorBar.expandKeyFrameObserverForTesting = nil }
-            @MainActor func checkExpand() throws {
-                XCTAssertEqual(InlineDraftAnchorBar.row(model: model, coordinator: model.inlineDraft), .correction)
-                XCTAssertTrue(InlineDraftAnchorBar.showsCorrectionExpandKey(model: model))
-                host.setNeedsLayout()
-                host.layoutIfNeeded()
-                RunLoop.main.run(until: Date().addingTimeInterval(0.1))
-                let frame = try XCTUnwrap(expandFrame)
-                XCTAssertGreaterThanOrEqual(frame.width, 24)
-                XCTAssertEqual(frame.height, 36, accuracy: 0.5)
-                XCTAssertEqual(frame.maxX, host.bounds.maxX - 6, accuracy: 1)
-            }
-            model.slideDraftCaret(by: -2)
-            try checkExpand()
-            model.slideDraftCaret(by: 2)
-            try checkExpand()
-            model.flickSpacebar(.left)
-            try checkExpand()
-            model.flickSpacebar(.right)
-            try checkExpand()
-            model.slideDraftCaret(by: -1)
-            let index = try XCTUnwrap(model.draftCaret?.leftIndex)
-            XCTAssertNotEqual(index, 0)
-            model.expandSpacebarPicker(epoch: model.railEpoch - 1)
-            XCTAssertFalse(model.inlineDraft.isPicking)
-            model.expandSpacebarPicker(epoch: model.railEpoch)
-            XCTAssertNil(model.draftCaret)
-            XCTAssertEqual(model.inlineDraft.selectedIndex, index)
-            XCTAssertEqual(model.inlineDraft.railView, .grainEditing)
-            XCTAssertTrue(model.inlineDraft.isPicking)
-            XCTAssertTrue(InlineDraftAnchorBar.showsCollapseKey(model: model, coordinator: model.inlineDraft))
-            XCTAssertEqual(bridge.session.markedText, "剛在陸上")
-            model.inlineDraft.showSentenceCandidates()
-            XCTAssertFalse(model.inlineDraft.isPicking)
-        }
-    }
-
-    func testSC27AtTheBoundaryAndDuringReplacement() throws {
-        try withHostedKeyboard(spacebarCorrection: true) { model, _ in
-            let bridge = try caretDraft(model, wholeSentence: true)
-            model.slideDraftCaret(by: -4)
-            XCTAssertNil(model.draftCaret?.leftIndex)
-            XCTAssertTrue(model.draftCaretChoices.isEmpty)
-            XCTAssertTrue(InlineDraftAnchorBar.showsCorrectionExpandKey(model: model))
-            model.expandSpacebarPicker(epoch: model.railEpoch)
-            XCTAssertNil(model.draftCaret)
-            XCTAssertEqual(model.inlineDraft.railView, .grainEditing)
-            model.inlineDraft.showSentenceCandidates()
-            model.slideDraftCaret(by: -1)
-            model.press(.char("m"))
-            XCTAssertNotNil(model.draftReplacementText)
-            XCTAssertEqual(bridge.draftSelection?.length, 0)
-            XCTAssertFalse(InlineDraftAnchorBar.showsCorrectionExpandKey(model: model))
-            model.expandSpacebarPicker(epoch: model.railEpoch)
-            XCTAssertTrue(bridge.session.isDraftRetyping)
-            model.press(.char("3"))
-            XCTAssertNotNil(model.draftReplacementChoiceIndex)
-            XCTAssertTrue(InlineDraftAnchorBar.showsCorrectionExpandKey(model: model))
-            model.expandSpacebarPicker(epoch: model.railEpoch)
-            XCTAssertNil(model.draftReplacementChoiceIndex)
-            XCTAssertEqual(model.inlineDraft.selectedIndex, 2)
-            XCTAssertTrue(model.inlineDraft.isPicking)
-        }
-    }
-
-    func testSC7LightSpaceReturnsHomeAndTheNextLetterTypesAtTheEnd() throws {
-        try withHostedKeyboard(spacebarCorrection: true) { model, _ in
-            let bridge = try caretDraft(model)
-            let keys = bridge.session.buffer
-            model.flickSpacebar(.left)
-            model.press(.space)
-            XCTAssertNil(model.draftCaret)
-            XCTAssertNil(bridge.draftCaretUTF16Offset)
-            XCTAssertEqual(bridge.session.buffer, keys)
-            model.press(.char("2"))
-            XCTAssertNil(model.draftCaret)
-            XCTAssertEqual(bridge.session.buffer, keys + "2")
-            XCTAssertNil(model.draftCaretPhonetics)
-            XCTAssertEqual(InlineDraftAnchorBar.row(model: model, coordinator: model.inlineDraft), .sentence)
-            XCTAssertEqual(model.railCandidates.first?.text, bridge.session.markedText)
-            model.flickSpacebar(.left)
-            XCTAssertNil(model.draftCaret)
-            model.press(.space)
-            XCTAssertEqual(bridge.session.buffer, keys + "2 ")
-        }
-    }
-
-    func testSC8DeleteOnlyTheGrainLeftOfTheCaret() throws {
-        try withHostedKeyboard(spacebarCorrection: true) { model, _ in
-            let bridge = try caretDraft(model)
-            model.flickSpacebar(.left)
-            model.press(.backspace)
-            XCTAssertEqual(model.draftCaret?.position, 2)
-            XCTAssertEqual(bridge.session.markedText, "剛在上")
-            XCTAssertFalse(bridge.session.canUndoInlineEdit)
-        }
-    }
-
-    func testSC8AtUnframedSentenceEndBackspaceDeletesTheLastKey() throws {
-        try withHostedKeyboard(spacebarCorrection: true) { model, _ in
-            let bridge = try caretDraft(model)
-            let expectedKeys = String(bridge.session.buffer.dropLast())
-            XCTAssertNil(model.draftCaret)
-            model.press(.backspace)
-            XCTAssertEqual(bridge.session.buffer, expectedKeys)
-            XCTAssertNil(model.draftCaret)
-            XCTAssertNil(bridge.draftCaretUTF16Offset)
-        }
-    }
-
-    func testSC7UIKitProxyReplacesMarkedTextAndLeavesTheCaretAtTheEnd() throws {
-        let (_, originalBridge, _, _) = try makeRail("e; y94 xj4", generated: "剛在陸")
-        let field = FakeHostField("前文", after: "後文")
-        let target = ProxyTarget(proxy: { field })
-        let bridge = KeyboardBridge(session: originalBridge.session, target: target)
-        bridge.draftCaretUTF16Offset = 1
-        bridge.syncMarkedText()
-        XCTAssertEqual(field.lastMarkedSelection, NSRange(location: 1, length: 0))
-        bridge.press(.enter)
-        XCTAssertEqual(field.before, "前文剛在陸")
-        XCTAssertEqual(field.text, "前文剛在陸後文")
-        XCTAssertEqual(field.marked, "")
-        XCTAssertEqual(field.sends, 1)
-    }
-
-    func testSC11ProxyMarksOnlyTheFramedUTF16Range() throws {
-        let (_, originalBridge, _, _) = try makeRail("taipo u vu84", generated: "taipo 一下")
-        let field = FakeHostField()
-        let target = ProxyTarget(proxy: { field })
-        let bridge = KeyboardBridge(session: originalBridge.session, target: HostOutlet(host: target, ordinaryField: { 1 }))
-        bridge.draftSelection = NSRange(location: 0, length: 5)
-        bridge.syncMarkedText()
-        XCTAssertEqual(field.lastMarkedSelection, NSRange(location: 0, length: 5))
-        XCTAssertEqual(field.marked, "taipo 一下")
-        bridge.draftCaretUTF16Offset = 5
-        bridge.syncMarkedText()
-        XCTAssertEqual(field.lastMarkedSelection, NSRange(location: 5, length: 0))
-        bridge.press(.enter)
-        XCTAssertEqual(field.before, "taipo 一下")
-        XCTAssertEqual(field.sends, 1)
-    }
-
-    func testSC10OnlyTheUnifiedFlickDistanceIsReset() throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "sc10-\(UUID())"))
-        let settings = IOSKey2TextSettings(defaults: defaults)
-        XCTAssertEqual(settings.spacebarFlickDistance, .defaultDistance)
-        settings.spacebarFlickDistance = try XCTUnwrap(SpacebarFlickDistance(rawValue: 24))
-        settings.glideSpeedMode = .fixed9
-        XCTAssertEqual(IOSKey2TextSettings(defaults: defaults).spacebarFlickDistance.rawValue, 24)
-        settings.resetSpacebarFlickDistance()
-        XCTAssertEqual(settings.spacebarFlickDistance.rawValue, 14)
-        XCTAssertEqual(settings.glideSpeedMode, .fixed9)
-    }
-
-    func testSC14HoldAndSlidingToEndKeepTheLastGrainSelected() throws {
-        try withHostedKeyboard(spacebarCorrection: true) { model, _ in
-            let bridge = try caretDraft(model)
-            model.flickSpacebar(.left)
-            XCTAssertEqual(model.draftCaret?.position, 3)
-            model.slideDraftCaret(by: -2)
-            XCTAssertEqual(model.draftCaret?.position, 1)
-            model.flickSpacebar(.right)
-            XCTAssertEqual(model.draftCaret?.position, 2)
-            model.slideDraftCaret(by: 2)
-            XCTAssertEqual(model.draftCaret?.position, 4)
-            XCTAssertEqual(bridge.draftCaretUTF16Offset, 4)
-            XCTAssertEqual(model.draftCaretChoices.first?.text, "上")
-            model.flickSpacebar(.left)
-            XCTAssertEqual(model.draftCaret?.position, 3)
-            XCTAssertEqual(bridge.session.markedText, "剛在陸上")
-        }
-    }
-
-    func testSC14HoldWithoutMovingMakesTheNextFlickChangeTheLastGrain() throws {
-        try withHostedKeyboard(spacebarCorrection: true) { model, _ in
-            let bridge = try XCTUnwrap(model.bridge)
-            let keys = "e; y94 ru4"
-            try typeWholeSentence(keys, in: model) { model.press($0) }
-            XCTAssertEqual(bridge.session.key2TextInput, keys, "no key was sent early")
-            _ = bridge.insertGenerated(["剛在記", "剛在寄"], ifBuffer: bridge.session.key2TextInput)
-            model.update()
-            model.slideDraftCaret(by: 0)
-            XCTAssertEqual(model.draftCaret?.position, 3)
-            XCTAssertEqual(model.draftCaretChoices.first?.text, "記")
-            model.flickSpacebar(.up)
-            XCTAssertEqual(bridge.session.markedText, "剛在寄")
-            XCTAssertEqual(model.draftCaret?.position, 3)
-            model.press(.char("u"))
-            XCTAssertNil(model.draftCaret)
-            XCTAssertTrue(bridge.session.isDraftRetyping)
-            XCTAssertTrue(bridge.session.markedText.hasPrefix("剛在"))
-            XCTAssertFalse(bridge.session.markedText.contains("寄"))
-        }
-    }
-
-    func testSC18OrdinaryTypingKeepsTheSentenceRailOnEveryKey() throws {
-        try withHostedKeyboard(spacebarCorrection: true) { model, _ in
+    func testOrdinaryTypingKeepsTheSentenceRailOnEveryKey() throws {
+        try withHostedKeyboard { model, _ in
             let session = try XCTUnwrap(model.bridge?.session)
             var typed = ""
             for (keyIndex, key) in "rup wu0 wu0 fu4c;3".enumerated() {
                 typed.append(key)
                 model.press(key == " " ? .space : .char(key))
-                XCTAssertNil(model.draftCaret, "key \(keyIndex)")
-                XCTAssertNil(model.draftCaretPhonetics, "key \(keyIndex)")
                 XCTAssertEqual(InlineDraftAnchorBar.row(model: model, coordinator: model.inlineDraft),
                                .sentence, "key \(keyIndex)")
                 XCTAssertEqual(session.buffer, typed, "key \(keyIndex)")
@@ -956,7 +558,7 @@ final class IOSTrialDraftRailTests: XCTestCase {
         }
     }
 
-    func testSC19LongDraftChipKeepsAllTextAndRevealsTheEndAfterDrag() {
+    func testLongDraftChipKeepsAllTextAndRevealsTheEndAfterDrag() {
         let strip = ChipStripScrollView(layout: .row)
         strip.frame = CGRect(x: 0, y: 0, width: 250, height: 40)
         let text = "今天天氣很好我們下午要不要一起去公園走走"
@@ -976,7 +578,7 @@ final class IOSTrialDraftRailTests: XCTestCase {
         XCTAssertLessThan(strip.chips[1].frame.minX - strip.contentOffset.x, strip.bounds.width)
     }
 
-    func testSC18CandidateStripDoesNotUpdateWhileDraggingFromItsMargin() {
+    func testCandidateStripDoesNotUpdateWhileDraggingFromItsMargin() {
         let strip = ChipStripScrollView(layout: .row)
         let current = ChipItem(text: "今天", style: .accent, accessibilityID: "currentDraftResult")
         let alternate = ChipItem(text: "今天天氣", style: .normal, accessibilityID: "candidate-1")
@@ -988,162 +590,18 @@ final class IOSTrialDraftRailTests: XCTestCase {
         XCTAssertEqual(strip.chips.map(\.item.text), ["今天", "今天天氣"])
     }
 
-    func testSC18ReplacementUpdatesTheExistingCandidateControls() {
-        let strip = ChipStripScrollView(layout: .row)
-        strip.updatesInPlace = true
-        let result = ChipItem(text: "多", style: .normal, accessibilityID: "draftReplacement-2")
-        strip.offer([ChipItem(text: "ㄉ", style: .accent, accessibilityID: "draftReplacement-1"), result])
-        let first = strip.chips[0]
-        let second = strip.chips[1]
-        strip.offer([ChipItem(text: "ㄉㄨ", style: .accent, accessibilityID: "draftReplacement-1"), result])
-        XCTAssertTrue(strip.chips[0] === first)
-        XCTAssertTrue(strip.chips[1] === second)
-        XCTAssertEqual(first.item.text, "ㄉㄨ")
-    }
-
-    func testSC13TypingReplacesInsideTheMarkedDraftAndLosesTheFrame() throws {
-        try withHostedKeyboard(spacebarCorrection: true) { model, _ in
-            let bridge = try caretDraft(model, wholeSentence: true)
-            model.flickSpacebar(.left)
-            XCTAssertEqual(model.draftCaret?.isFramed, true)
-            model.press(.char("2"))
-            XCTAssertTrue(bridge.session.isDraftRetyping)
-            XCTAssertEqual(model.draftReplacementText, "ㄉ")
-            XCTAssertNil(model.draftCaret)
-            XCTAssertFalse(bridge.session.markedText.contains("陸"))
-            XCTAssertEqual(bridge.draftCaretUTF16Offset, bridge.session.markedCaretLocation)
-            model.press(.char("j"))
-            model.press(.char("i"))
-            model.press(.space)
-            XCTAssertEqual(bridge.session.markedText, "剛在多上")
-            XCTAssertEqual(model.draftCaret?.isFramed, false)
-            XCTAssertEqual(model.draftReplacementChoiceIndex, 1)
-            XCTAssertEqual(Array(model.draftReplacementChoices.prefix(3)), ["陸", "多", "陸多"])
-        }
-    }
-
-    func testSC13RetypesLaterChineseAfterReplacingEnglishInTheSameDraft() throws {
-        try withHostedKeyboard(spacebarCorrection: true) { model, _ in
-            let bridge = try XCTUnwrap(model.bridge)
-            let session = bridge.session
-            let keys = "fu/3el4nj4ji3ep rm4uix 2k7qup3jo4ji3u djp4xk7n dl35k45j/3gk42u/4u,3g. s842k7jp4wu6"
-            let original = "請告訴我根據 uix 的品味我一困了思考這種設定也收納的問題"
-            try typeWholeSentence(keys, in: model) { _ = session.handle($0) }
-            XCTAssertEqual(session.key2TextInput, keys, "no key was sent early")
-            XCTAssertTrue(bridge.insertGenerated([original], ifBuffer: session.key2TextInput))
-            model.update()
-            let english = try XCTUnwrap(model.inlineDraft.tokens.firstIndex { $0.text == "uix" })
-            model.slideDraftCaret(by: english + 1 - model.inlineDraft.tokens.count)
-            XCTAssertEqual(model.draftCaret?.leftIndex, english)
-            for key in "uiux" { model.press(.char(key)) }
-            let position = try XCTUnwrap(model.draftSlidePosition).position
-            let chinese = try XCTUnwrap(model.inlineDraft.tokens.firstIndex { $0.text == "一" })
-            model.slideDraftCaret(by: chinese + 1 - position)
-
-            XCTAssertEqual(model.draftCaret?.leftIndex, chinese)
-            XCTAssertEqual(model.draftCaret?.isFramed, true)
-            XCTAssertEqual(bridge.draftSelection?.length, 1)
-            let afterEnglish = original.replacingOccurrences(of: "uix", with: "uiux")
-            XCTAssertEqual(session.markedText, afterEnglish)
-            model.press(.char("u"))
-            XCTAssertTrue(session.isDraftRetyping)
-            XCTAssertEqual(model.draftReplacementText, "ㄧ")
-            model.press(.char("l"))
-            model.press(.char("4"))
-            XCTAssertEqual(session.markedText, afterEnglish.replacingOccurrences(of: "我一困", with: "我要困"))
-        }
-    }
-
-    func testSC13AmbiguousFramedReplacementKeepsTheDraftAndSelection() throws {
-        try withHostedKeyboard(spacebarCorrection: true) { model, _ in
-            let bridge = try XCTUnwrap(model.bridge)
-            let session = bridge.session
-            let typed = "uix ji3uz7xk7"
-            try typeWholeSentence(typed, in: model) { _ = session.handle($0) }
-            XCTAssertEqual(session.key2TextInput, typed, "no key was sent early")
-            XCTAssertTrue(bridge.insertGenerated(["uix 我一困了"], ifBuffer: session.key2TextInput))
-            XCTAssertTrue(session.beginDraftRetype(at: 0, replacing: true))
-            for key in "uiux" { session.typeDraftRetype(key) }
-            XCTAssertEqual(session.finishDraftRetype(), 1)
-            session.closeDraftRetypeReview()
-            model.update()
-            XCTAssertEqual(session.markedText, "uiux 我一困了")
-
-            model.slideDraftCaret(by: -2)
-            let caret = try XCTUnwrap(model.draftCaret)
-            XCTAssertEqual(caret.leftIndex, 2)
-            XCTAssertTrue(caret.isFramed)
-            let draft = try XCTUnwrap(session.inlineDraft())
-            let target = try XCTUnwrap(draft.target(at: 2))
-            XCTAssertNil(session.spacebarReading(for: target))
-            XCTAssertFalse(session.beginDraftRetype(at: 2, replacing: true))
-            let keys = session.buffer
-            let selection = bridge.draftSelection
-
-            for key in "ul4" { model.press(.char(key)) }
-            XCTAssertEqual(session.buffer, keys)
-            XCTAssertEqual(session.markedText, "uiux 我一困了")
-            XCTAssertEqual(model.draftCaret, caret)
-            XCTAssertEqual(bridge.draftSelection, selection)
-            XCTAssertTrue(model.draftRetypeNeedsPicker)
-            XCTAssertTrue(InlineDraftAnchorBar.showsCorrectionExpandKey(model: model))
-            model.expandSpacebarPicker(epoch: model.railEpoch)
-            XCTAssertFalse(model.draftRetypeNeedsPicker)
-            XCTAssertEqual(model.inlineDraft.selectedIndex, 2)
-        }
-    }
-
-    func testSC15ButtonAndDownUpUndoTheSameDraftReplacement() throws {
-        try withHostedKeyboard(spacebarCorrection: true) { model, _ in
-            let bridge = try caretDraft(model, wholeSentence: true)
-            let keys = bridge.session.buffer
-            model.flickSpacebar(.left)
-            model.press(.char("2"))
-            model.cancelDraftReplacement()
-            XCTAssertEqual(bridge.session.markedText, "剛在陸上")
-            XCTAssertEqual(bridge.session.buffer, keys)
-            model.press(.char("2"))
-            model.press(.char("j"))
-            model.press(.char("i"))
-            model.press(.space)
-            model.flickSpacebar(.down)
-            XCTAssertEqual(bridge.session.markedText, "剛在陸上")
-            XCTAssertEqual(bridge.session.buffer, keys)
-            model.flickSpacebar(.up)
-            XCTAssertEqual(bridge.session.markedText, "剛在多上")
-            model.flickSpacebar(.up)
-            XCTAssertEqual(bridge.session.markedText, "剛在陸多上")
-        }
-    }
-
-    func testSC17AfterDeleteTheNextKeysInsertAtTheSamePlace() throws {
-        try withHostedKeyboard(spacebarCorrection: true) { model, _ in
-            let bridge = try caretDraft(model, wholeSentence: true)
-            model.flickSpacebar(.left)
-            model.press(.backspace)
-            XCTAssertEqual(model.draftCaret?.position, 2)
-            XCTAssertEqual(model.draftCaret?.isFramed, false)
-            model.press(.char("2"))
-            model.press(.char("j"))
-            model.press(.char("i"))
-            model.press(.space)
-            XCTAssertEqual(bridge.session.markedText, "剛在多上")
-        }
-    }
-
-    func testSC1SecureAndOtherPagesDoNotShowTheCaret() throws {
-        try withHostedKeyboard(spacebarCorrection: true) { model, _ in
-            _ = try caretDraft(model)
-            model.secureInputOverrideForTesting = true
-            model.flickSpacebar(.down)
-            XCTAssertNil(model.draftCaret)
-            XCTAssertNil(model.draftCaretPhonetics)
-            model.secureInputOverrideForTesting = false
-            for page in [KeyboardPage.english, .symbols1] {
-                model.switchPage(page)
-                XCTAssertFalse(model.canCorrectWithSpacebar)
-            }
-        }
+    func testUIKitProxyReplacesMarkedTextAndLeavesTheCaretAtTheEnd() throws {
+        let (_, originalBridge, _, _) = try makeRail("e; y94 xj4", generated: "剛在陸")
+        let field = FakeHostField("前文", after: "後文")
+        let target = ProxyTarget(proxy: { field })
+        let bridge = KeyboardBridge(session: originalBridge.session, target: target)
+        bridge.syncMarkedText()
+        XCTAssertEqual(field.lastMarkedSelection, NSRange(location: 3, length: 0))
+        bridge.press(.enter)
+        XCTAssertEqual(field.before, "前文剛在陸")
+        XCTAssertEqual(field.text, "前文剛在陸後文")
+        XCTAssertEqual(field.marked, "")
+        XCTAssertEqual(field.sends, 1)
     }
 
     func testGT2EmojiCatalogAndMemory() throws {

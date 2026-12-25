@@ -38,9 +38,7 @@ struct DeveloperPage: View {
                         title: "整句模型版本", value: model.modelVariant.displayTag,
                         note: "鍵盤先釋放目前的模型，下次開始輸入時載入選用的模型",
                         selection: $model.modelVariant,
-                        options: model.bundledModelVariants.map {
-                            ($0, $0 == .defaultVariant ? "\($0.displayTag)（預設）" : "\($0.displayTag)（實驗）")
-                        })
+                        options: model.bundledModelVariants.map { ($0, $0.optionTitle) })
                         .accessibilityIdentifier("modelVariantPicker")
                 }
             } header: {

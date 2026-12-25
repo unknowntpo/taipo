@@ -825,3 +825,97 @@ The optional Qwen voice engine loads Qwen3-ASR weights (Qwen team, Alibaba Cloud
 - **iOS**: The Taipo iOS app can download the `sherpa-onnx-qwen3-asr-0.6B-int8` runtime package (`csukuangfj2/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25`, Apache License 2.0, 6 SHA-256 verified files) from Hugging Face at the user's request into the app's local Application Support directory (excluded from iCloud backup).
 
 The Qwen3-ASR weights are not part of this repository or of the app bundle.
+
+## Rust components of the iPhone app
+
+The iOS app and its keyboard contain `TaipoRustCore.framework`. It statically links the Rust packages below. The list has only packages whose code is in the iPhone library. Versions are pinned in `rust/taipo-core-ffi/Cargo.lock`. Taipo did not change these packages.
+
+### UniFFI (MPL-2.0)
+
+UniFFI `0.33.0` by Mozilla and the UniFFI contributors: the package `uniffi_core` is linked, and `uniffi_macros` and `uniffi_bindgen` generated the code between Rust and Swift.
+
+UniFFI is licensed under the Mozilla Public License, Version 2.0 (https://www.mozilla.org/MPL/2.0/). You can get its source code at no charge:
+
+- https://github.com/mozilla/uniffi-rs/tree/v0.33.0
+- https://static.crates.io/crates/uniffi_core/uniffi_core-0.33.0.crate
+
+### Packages under the MIT License
+
+Some of these packages also offer other licenses. Taipo uses them under the MIT License. Where no copyright line is given, the license file of the package has none.
+
+- anyhow `1.0.105`, https://github.com/dtolnay/anyhow
+- bytes `1.12.2`, https://github.com/tokio-rs/bytes: Copyright (c) 2018 Carl Lerche
+- itoa `1.0.19`, https://github.com/dtolnay/itoa
+- memchr `2.8.4`, https://github.com/BurntSushi/memchr: Copyright (c) 2015 Andrew Gallant
+- serde_core `1.0.230`, https://github.com/serde-rs/serde
+- serde_json `1.0.157`, https://github.com/serde-rs/json
+- tinyvec `1.13.3`, https://github.com/Lokathor/tinyvec
+- unicode-normalization `0.1.26`, https://github.com/unicode-rs/unicode-normalization: Copyright (c) 2015 The Rust Project Developers
+- zmij `1.0.23`, https://github.com/dtolnay/zmij
+- The Rust standard library `1.93.0` and the packages in it, https://github.com/rust-lang/rust: Copyright (c) The Rust Project Contributors
+
+```
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+### Unicode data (Unicode License v3)
+
+unicode-normalization and the Rust standard library contain tables made from Unicode data files.
+
+```
+UNICODE LICENSE V3
+
+COPYRIGHT AND PERMISSION NOTICE
+
+Copyright © 1991-2023 Unicode, Inc.
+
+NOTICE TO USER: Carefully read the following legal agreement. BY
+DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of data files and any associated documentation (the "Data Files") or
+software and any associated documentation (the "Software") to deal in the
+Data Files or Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, and/or sell
+copies of the Data Files or Software, and to permit persons to whom the
+Data Files or Software are furnished to do so, provided that either (a)
+this copyright and permission notice appear with all copies of the Data
+Files or Software, or (b) this copyright and permission notice appear in
+associated Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+THIRD PARTY RIGHTS.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall
+not be used in advertising or otherwise to promote the sale, use or other
+dealings in these Data Files or Software without prior written
+authorization of the copyright holder.
+```

@@ -11,12 +11,15 @@ public struct TouchProfilingRecordingLock: Codable, Equatable, Sendable {
     public let startedAt: TimeInterval
     public let heartbeatAt: TimeInterval
     public let expiresAt: TimeInterval
+    /// The random number of the test field (`TouchProfilingField.contentType(id:)`). Nil in locks of older versions.
+    public let fieldID: String?
 
-    public init(sessionID: String, startedAt: TimeInterval, heartbeatAt: TimeInterval, expiresAt: TimeInterval) {
+    public init(sessionID: String, startedAt: TimeInterval, heartbeatAt: TimeInterval, expiresAt: TimeInterval, fieldID: String?) {
         self.sessionID = sessionID
         self.startedAt = startedAt
         self.heartbeatAt = heartbeatAt
         self.expiresAt = expiresAt
+        self.fieldID = fieldID
     }
 
     enum CodingKeys: String, CodingKey {
@@ -24,6 +27,7 @@ public struct TouchProfilingRecordingLock: Codable, Equatable, Sendable {
         case startedAt = "started_at"
         case heartbeatAt = "heartbeat_at"
         case expiresAt = "expires_at"
+        case fieldID = "field_id"
     }
 }
 
@@ -90,16 +94,39 @@ public struct TouchProfilingKeyboardTap: Codable, Equatable, Sendable {
     }
 }
 
-/// The keyboard-side recording gate (Spec 055 Behavior 4). All three must hold:
-/// Full Access, not a secure (password) field, and an unexpired lock with a session ID.
+/// What the keyboard knows about the field it types into at one moment (Spec 055 Behavior 15).
+public struct TouchProfilingField: Equatable, Sendable {
+    public let hasFullAccess: Bool
+    public let isSecureInput: Bool
+    /// The host's `textContentType`. The app marks its test field with it; no other field has that value.
+    public let contentType: String?
+    /// The host's identifier of the field; nil while the focus moves or the keyboard is hidden.
+    public let document: UUID?
+
+    public init(hasFullAccess: Bool, isSecureInput: Bool, contentType: String?, document: UUID?) {
+        self.hasFullAccess = hasFullAccess
+        self.isSecureInput = isSecureInput
+        self.contentType = contentType
+        self.document = document
+    }
+
+    private static let mark = "dev.taipo.touch-test."
+
+    /// The `textContentType` of the test field with the random number `id`.
+    public static func contentType(id: String) -> String { mark + id }
+
+    /// Whether this can be the test field at all. Asked before any file is read.
+    var mayBeTestField: Bool {
+        hasFullAccess && !isSecureInput && document != nil && contentType?.hasPrefix(Self.mark) == true
+    }
+}
+
+/// The keyboard-side recording gate (Spec 055 Behavior 4). All must hold: Full Access, not a secure (password)
+/// field, the test field of this very recording, and an unexpired lock with a session ID. What is unknown is a no.
 public enum TouchProfilingRecordingGate {
-    public static func allows(
-        hasFullAccess: Bool,
-        isSecureInput: Bool,
-        lock: TouchProfilingRecordingLock?,
-        now: TimeInterval
-    ) -> Bool {
-        guard hasFullAccess, !isSecureInput, let lock, !lock.sessionID.isEmpty else { return false }
+    public static func allows(field: TouchProfilingField, lock: TouchProfilingRecordingLock?, now: TimeInterval) -> Bool {
+        guard field.mayBeTestField, let lock, !lock.sessionID.isEmpty, let fieldID = lock.fieldID, !fieldID.isEmpty,
+              field.contentType == TouchProfilingField.contentType(id: fieldID) else { return false }
         return now <= lock.expiresAt
     }
 }
@@ -111,15 +138,21 @@ extension FileManager {
     }
 }
 
-/// Reads and writes `touch-profiling/lock.json` and `touch-profiling/events.jsonl` in the App Group.
+/// Reads and writes `touch-profiling/lock.json` and `touch-profiling/events-<session>.jsonl` in the App Group. The app
+/// creates and deletes both; the keyboard only appends to an events file that is there.
 public struct TouchProfilingAppGroupBridge: Sendable {
     /// Lock lifetime after each heartbeat; the app refreshes it every `heartbeatInterval`.
     public static let lockLifetime: TimeInterval = 3.0
     public static let heartbeatInterval: TimeInterval = 1.2
-    /// Upper bound on `events.jsonl` (about 3000 lines); further taps are dropped.
+    /// The keyboard learns 7.6–16.6 ms late that the focus moved (Spec 065), so a tap is written only when the field
+    /// is still the same after this time.
+    public static let fieldConfirmDelay: TimeInterval = 0.1
+    /// Upper bound on an events file (about 3000 lines); further taps are dropped.
     public static let maxEventsFileBytes: UInt64 = 512 * 1024
 
     public let directory: URL
+    /// Unit-test seam: the lock file is read.
+    var onReadLock: (@Sendable () -> Void)?
 
     public init(directory: URL) {
         self.directory = directory
@@ -132,20 +165,23 @@ public struct TouchProfilingAppGroupBridge: Sendable {
     }
 
     var lockURL: URL { directory.appendingPathComponent("lock.json") }
-    var eventsURL: URL { directory.appendingPathComponent("events.jsonl") }
+    private static let eventsPrefix = "events"
+    func eventsURL(_ sessionID: String) -> URL { directory.appendingPathComponent("\(Self.eventsPrefix)-\(sessionID).jsonl") }
 
     // MARK: App side (lock owner)
 
-    /// Starts a new session: clears old events and writes a fresh lock.
+    /// Starts a new session: clears old events, creates the events file and writes a fresh lock.
     @discardableResult
-    public func startSession(now: TimeInterval, sessionID: String = UUID().uuidString) throws -> TouchProfilingRecordingLock {
+    public func startSession(now: TimeInterval, sessionID: String = UUID().uuidString, fieldID: String) throws -> TouchProfilingRecordingLock {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         deleteEvents()
+        try Data().write(to: eventsURL(sessionID))
         let lock = TouchProfilingRecordingLock(
             sessionID: sessionID,
             startedAt: now,
             heartbeatAt: now,
-            expiresAt: now + Self.lockLifetime
+            expiresAt: now + Self.lockLifetime,
+            fieldID: fieldID
         )
         try writeLock(lock)
         return lock
@@ -159,7 +195,8 @@ public struct TouchProfilingAppGroupBridge: Sendable {
             sessionID: sessionID,
             startedAt: current.startedAt,
             heartbeatAt: now,
-            expiresAt: now + Self.lockLifetime
+            expiresAt: now + Self.lockLifetime,
+            fieldID: current.fieldID
         )
         do {
             try writeLock(next)
@@ -169,13 +206,18 @@ public struct TouchProfilingAppGroupBridge: Sendable {
         }
     }
 
-    /// Ends recording immediately (Stop, sheet disappear, scene not active).
-    public func clearLock() {
-        try? FileManager.default.removeItem(at: lockURL)
+    /// Ends recording immediately (Stop, sheet disappear, scene not active). False when the lock may still be there.
+    @discardableResult
+    public func clearLock() -> Bool {
+        (try? FileManager.default.removeItemIfPresent(at: lockURL)) != nil
     }
 
+    /// The taps of every recording.
     public func deleteEvents() {
-        try? FileManager.default.removeItem(at: eventsURL)
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        for name in names where name.hasPrefix(Self.eventsPrefix) {
+            try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+        }
     }
 
     /// Deletes the whole folder: lock, taps, and what an interrupted write left behind (Spec 055 Behavior 12).
@@ -184,13 +226,15 @@ public struct TouchProfilingAppGroupBridge: Sendable {
         try FileManager.default.removeItemIfPresent(at: directory)
     }
 
+    /// A folder that is there and cannot be read counts as one with files.
     public var hasFiles: Bool {
-        (try? FileManager.default.contentsOfDirectory(atPath: directory.path))?.isEmpty == false
+        do { return try !FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty }
+        catch CocoaError.fileReadNoSuchFile { return false } catch { return true }
     }
 
     /// Taps of `sessionID`, skipping other sessions and partial or malformed lines.
     public func readTaps(sessionID: String) -> [TouchProfilingKeyboardTap] {
-        guard let data = try? Data(contentsOf: eventsURL) else { return [] }
+        guard let data = try? Data(contentsOf: eventsURL(sessionID)) else { return [] }
         let decoder = JSONDecoder()
         var taps: [TouchProfilingKeyboardTap] = []
         for line in data.split(separator: UInt8(ascii: "\n")) where !line.isEmpty {
@@ -204,6 +248,7 @@ public struct TouchProfilingAppGroupBridge: Sendable {
     // MARK: Shared
 
     public func readLock() -> TouchProfilingRecordingLock? {
+        onReadLock?()
         guard let data = try? Data(contentsOf: lockURL) else { return nil }
         return try? JSONDecoder().decode(TouchProfilingRecordingLock.self, from: data)
     }
@@ -216,13 +261,20 @@ public struct TouchProfilingAppGroupBridge: Sendable {
 
     // MARK: Keyboard side (single entry point)
 
-    /// Appends one tap line when `TouchProfilingRecordingGate` allows it. Full Access and secure
-    /// input are checked before any file is touched. Returns `true` when a line was written.
-    @discardableResult
+    /// The recording that runs in `field` now. Asked when the finger goes down; no file is read outside a test field.
+    public func recording(in field: TouchProfilingField, now: TimeInterval = Date().timeIntervalSince1970) -> String? {
+        guard field.mayBeTestField, let lock = readLock(),
+              TouchProfilingRecordingGate.allows(field: field, lock: lock, now: now) else { return nil }
+        return lock.sessionID
+    }
+
+    /// Records one tap when `recording`, the one of the moment the finger went down, still runs in the field now and again
+    /// after `fieldConfirmDelay`. `field` is asked both times; nil (the keyboard is gone, or it is another field) is a no.
+    @MainActor
     public func recordKeyboardTap(
-        hasFullAccess: Bool,
-        isSecureInput: Bool,
-        now: TimeInterval,
+        in field: @escaping @MainActor () -> TouchProfilingField?,
+        recording: String,
+        clock: @escaping () -> TimeInterval = { Date().timeIntervalSince1970 },
         mode: String,
         key: String,
         x: Double,
@@ -231,18 +283,13 @@ public struct TouchProfilingAppGroupBridge: Sendable {
         keyCenterY: Double,
         keyboardWidth: Double,
         calibrationMode: TouchProfilingCalibrationMode
-    ) -> Bool {
-        guard hasFullAccess, !isSecureInput else { return false }
-        let lock = readLock()
-        guard TouchProfilingRecordingGate.allows(
-            hasFullAccess: hasFullAccess,
-            isSecureInput: isSecureInput,
-            lock: lock,
-            now: now
-        ), let lock else { return false }
+    ) {
+        guard let before = field() else { return }
+        let time = clock()
+        guard self.recording(in: before, now: time) == recording else { return }
         let tap = TouchProfilingKeyboardTap(
-            sessionID: lock.sessionID,
-            time: now,
+            sessionID: recording,
+            time: time,
             mode: mode,
             key: key,
             x: Self.round2(x),
@@ -252,20 +299,27 @@ public struct TouchProfilingAppGroupBridge: Sendable {
             keyboardWidth: Self.round2(keyboardWidth),
             calibrationMode: calibrationMode
         )
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.fieldConfirmDelay) {
+            MainActor.assumeIsolated { _ = confirm(tap, tappedIn: before, now: field(), at: clock()) }
+        }
+    }
+
+    /// Writes `tap` when nothing changed since: same field, same recording, lock still valid.
+    @discardableResult
+    func confirm(_ tap: TouchProfilingKeyboardTap, tappedIn before: TouchProfilingField, now after: TouchProfilingField?,
+                 at time: TimeInterval) -> Bool {
+        guard let after, after == before, let lock = readLock(), lock.sessionID == tap.sessionID,
+              TouchProfilingRecordingGate.allows(field: after, lock: lock, now: time) else { return false }
         return append(tap)
     }
 
+    /// Never creates the file or the folder: when the app has deleted them, a late tap must not bring them back.
     private func append(_ tap: TouchProfilingKeyboardTap) -> Bool {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         guard var line = try? encoder.encode(tap) else { return false }
         line.append(UInt8(ascii: "\n"))
-        let fm = FileManager.default
-        if !fm.fileExists(atPath: eventsURL.path) {
-            guard (try? fm.createDirectory(at: directory, withIntermediateDirectories: true)) != nil,
-                  fm.createFile(atPath: eventsURL.path, contents: nil) else { return false }
-        }
-        guard let handle = try? FileHandle(forWritingTo: eventsURL) else { return false }
+        guard let handle = try? FileHandle(forWritingTo: eventsURL(tap.sessionID)) else { return false }
         defer { try? handle.close() }
         do {
             let size = try handle.seekToEnd()

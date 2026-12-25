@@ -6,12 +6,15 @@ public struct HostFieldSnapshot: Equatable, Sendable {
     public var before: String?
     public var after: String?
     public var selected: String?
+    /// Whether the field has any text. Marked text counts here, although it is in none of the texts above.
+    public var hasText: Bool?
 
-    public init(document: UUID? = nil, before: String? = nil, after: String? = nil, selected: String? = nil) {
+    public init(document: UUID? = nil, before: String? = nil, after: String? = nil, selected: String? = nil, hasText: Bool? = nil) {
         self.document = document
         self.before = before
         self.after = after
         self.selected = selected
+        self.hasText = hasText
     }
 }
 
@@ -35,6 +38,8 @@ public struct HostDraftField: Equatable, Sendable {
     private var isConfirmed = false
     /// This host counts the marked text as text before the caret (UIKit fields do not).
     private var showsDraft = false
+    /// The host told that this field had text while the draft was open. Else "no text" proves nothing: it may not count marked text.
+    private var hadText = false
     /// The host wrote or reported something since the anchor was learned. Two looks at one moment are one sight.
     private var isNewMoment = false
     /// Every version of this draft that was written, each once: the host may show any of them, also long after
@@ -80,6 +85,7 @@ public struct HostDraftField: Equatable, Sendable {
     public mutating func observe(_ host: HostFieldSnapshot, mayBeLate: Bool = false) {
         // While the focus moves the host has no identifier yet.
         if document == nil { document = host.document }
+        if showsText(host) { hadText = true }
         let before = Self.plain(host.before)
         if mayBeLate, document != nil { isConfirmed = false }
         guard !isConfirmed, !before.isEmpty else { return }
@@ -97,6 +103,15 @@ public struct HostDraftField: Equatable, Sendable {
             anchor = before
         }
         after = Self.start(host.after)
+    }
+
+    /// The host tells that this very field has text.
+    public func showsText(_ host: HostFieldSnapshot) -> Bool { document != nil && document == host.document && host.hasText == true }
+
+    /// Spec 065 Behavior 13: the field of the draft, with nothing in it any more.
+    public func isEmptied(_ host: HostFieldSnapshot) -> Bool {
+        hadText && document != nil && document == host.document && host.hasText == false
+            && [host.before, host.after, host.selected].allSatisfy { $0?.isEmpty ?? true }
     }
 
     /// Whether the text before the caret ends with one of `drafts` (perhaps cut short); nil when the host tells no text.

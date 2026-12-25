@@ -29,6 +29,10 @@ final class TouchProfilingSessionModel: ObservableObject {
     @Published var testText = ""
     @Published var userNote = ""
 
+    /// Spec 055 Behavior 15: marks the test field of this page; the lock names it, the keyboard compares.
+    /// A new one when Stop could not delete the lock, so that lock fits no field.
+    @Published private(set) var testFieldID = UUID().uuidString
+
     let activeModelVariant: IOSKey2TextModelVariant
     /// Zhuyin row alignment the keyboard used while recording (read when recording starts).
     @Published private(set) var layoutAlignment: IOSZhuyinLayoutAlignment
@@ -106,12 +110,13 @@ final class TouchProfilingSessionModel: ObservableObject {
     /// Recording with no tap yet: the keyboard is not Taipo, or Full Access is off.
     var showsKeyboardGuidance: Bool { isRecording && liveTapCount == 0 }
     var hasResult: Bool { !isRecording && stats.tapCount > 0 }
-    var canClear: Bool { hasResult || (!isRecording && hasLeftoverFiles) }
+    /// Also after a clear that failed: the button stays for the next try.
+    var canClear: Bool { hasResult || (!isRecording && (hasLeftoverFiles || clearError != nil)) }
 
     /// What the dialog of 「清除結果」 says it deletes.
     var clearMessage: String {
-        guard hasLeftoverFiles else { return "這次的落點和打的字會刪除，無法復原" }
-        return hasResult ? "這次的落點和打的字，還有之前留下的觸控測試檔案都會刪除，無法復原" : "之前留下的觸控測試檔案會刪除，無法復原"
+        let files = [hasResult ? "這次的落點" : nil, hasLeftoverFiles ? "之前留下的觸控測試檔案" : nil].compactMap { $0 }
+        return "會清除" + (files + ["這一頁填的文字和「打字習慣」"]).joined(separator: "、") + "，無法復原。握法和選好的內建例句會保留"
     }
 
     // MARK: Recording
@@ -124,7 +129,7 @@ final class TouchProfilingSessionModel: ObservableObject {
         }
         let date = now()
         do {
-            lock = try bridge.startSession(now: date.timeIntervalSince1970)
+            lock = try bridge.startSession(now: date.timeIntervalSince1970, fieldID: testFieldID)
         } catch {
             errorMessage = "無法開始錄製：\(error.localizedDescription)"
             return
@@ -145,7 +150,10 @@ final class TouchProfilingSessionModel: ObservableObject {
         guard isRecording else { return }
         stopTimers()
         isRecording = false
-        bridge?.clearLock()
+        if bridge?.clearLock() == false {
+            testFieldID = UUID().uuidString
+            errorMessage = "錄製已停止，但還有檔案沒刪掉，按「清除結果」再試一次"
+        }
         guard let bridge, let lock else { return }
         let taps = bridge.readTaps(sessionID: lock.sessionID)
         bridge.deleteEvents()
@@ -197,7 +205,7 @@ final class TouchProfilingSessionModel: ObservableObject {
         if share == nil { try? reportFiles.deleteShared() }
     }
 
-    /// Deletes every file first. The result leaves the screen only when they are all gone.
+    /// Deletes every file first. The result and all text of the user leave the screen only when they are all gone.
     func clearResult() {
         guard !isRecording else { return }
         guard share == nil else {
@@ -208,15 +216,20 @@ final class TouchProfilingSessionModel: ObservableObject {
         do {
             try deleteFiles()
         } catch {
-            clearError = "檔案還沒刪完，再按一次「清除結果」"
+            clearError = bridge == nil ? "讀不到 Taipo 的共用資料，還沒清除。重新打開 Taipo，再按一次「清除結果」" : "檔案還沒刪完，再按一次「清除結果」"
             return
         }
         clearError = nil
+        errorMessage = nil
         analysis = TouchProfilingAnalysis(events: [])
         stats = .empty
         liveTapCount = 0
         testText = ""
         userNote = ""
+        typingHabit = nil
+        customTypingHabit = ""
+        customIntendedText = "" // also when a built-in sentence is on screen
+        if textMode == .custom { intendedText = "" }
     }
 
     /// Tries every place, also after one failed, then throws the first failure.
@@ -225,7 +238,10 @@ final class TouchProfilingSessionModel: ObservableObject {
         func attempt(_ delete: () throws -> Void) {
             do { try delete() } catch { failure = failure ?? error }
         }
-        attempt { try bridge?.deleteAllFiles() }
+        attempt {
+            guard let bridge else { throw CocoaError(.fileReadUnknown) } // nobody knows what is in the folder
+            try bridge.deleteAllFiles()
+        }
         attempt { try reportFiles.deleteShared() }
         attempt { try reportFiles.deleteOldVersionFiles() }
         if let failure { throw failure }

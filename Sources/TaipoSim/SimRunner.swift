@@ -298,7 +298,8 @@ final class Drive {
         case .ios:
             // Mirrors `iOS/Keyboard/KeyboardViewController.swift`.
             session = CompositionSession(decoder: decoder, isLearningEnabled: { learning }, punctuationStyle: { .defaults },
-                                         wholeSentenceKey2Text: { wholeSentence }, isSecureInput: { false })
+                                         wholeSentenceKey2Text: { wholeSentence }, isSecureInput: { false },
+                                         spacesMixedText: true, keepsShownTextWhileEditing: true)
         }
         for seed in seeds {
             let context = seed.precedingText ?? ""

@@ -6,13 +6,19 @@ import UIKit
 /// Numbers and enum codes only; this view never records, it only reads, copies, and clears.
 struct MemoryFlightRecorderPage: View {
     @State private var entries: [IOSMemoryFlightEntry] = []
+    @State private var hasInputDiagnostics = false
+    @State private var frozenHardReason: IOSFrozenAnomalyReason?
+    @State private var frozenSuspectedReason: IOSFrozenAnomalyReason?
     @State private var copied = false
+    @State private var clearFailed = false
     private let recorder = IOSMemoryFlightRecorder(
         fileURL: IOSMemoryFlightRecorder.defaultFileURL, isEnabled: { false })
 
     private var build: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
     }
+
+    private var hasAnyRecord: Bool { !entries.isEmpty || hasInputDiagnostics }
 
     var body: some View {
         let summary = IOSMemoryFlightSummary(entries)
@@ -47,29 +53,44 @@ struct MemoryFlightRecorderPage: View {
             } else {
                 SettingsCaption("尚無紀錄。開著開發者模式使用 Taipo 鍵盤，再回來看")
             }
+            if frozenHardReason != nil || frozenSuspectedReason != nil {
+                Text("異常凍結紀錄：hard=\(frozenHardReason?.rawValue ?? "none") · suspected=\(frozenSuspectedReason?.rawValue ?? "none")")
+                    .font(.caption2.monospaced())
+                    .accessibilityIdentifier("flightRecorderBlackboxLabel")
+            }
             Button(copied ? "已複製" : "複製診斷報告") {
-                UIPasteboard.general.string = IOSMemoryFlightSummary.report(entries, build: build)
+                UIPasteboard.general.string = recorder.report(build: build)
                 copied = true
             }
-            .disabled(entries.isEmpty)
+            .disabled(!hasAnyRecord)
             .accessibilityIdentifier("copyFlightRecorderReportButton")
             Button("重新整理") { reload() }
                 .accessibilityIdentifier("reloadFlightRecorderButton")
             ConfirmedButton(
-                title: "清除紀錄", question: "清除紀錄？", verb: "清除", message: "\(entries.count) 筆取樣會全部刪除，無法復原",
+                title: "清除紀錄", question: "清除紀錄？", verb: "清除", message: "\(entries.count) 筆取樣與凍結診斷會全部刪除，無法復原",
                 id: "clearFlightRecorderButton") {
-                    recorder.clear()
+                    let ok = recorder.clear()
                     reload()
+                    clearFailed = !ok
                 }
-                .disabled(entries.isEmpty)
+                .disabled(!hasAnyRecord)
+            if clearFailed {
+                SettingsCaption("清除失敗，請稍後再試")
+                    .accessibilityIdentifier("flightRecorderClearFailedLabel")
+            }
         } footer: {
-            SettingsCaption("只記數字與事件代碼，不記打字內容、按鍵、App 名稱。存在這支手機，最多 200 筆，不上網。關閉開發者模式就停止記錄")
+            SettingsCaption("只記數字與匿名事件代碼（含記憶體與送出結果，不含文字、讀音、逐次按鍵、送出長度、毫秒節奏或 App 名稱）。存在這支手機，最多 200 筆與 60 秒時間線，不上網。關閉開發者模式即停止記錄")
         }
         .onAppear { reload() }
     }
 
     private func reload() {
         entries = recorder.entries()
+        hasInputDiagnostics = recorder.hasInputDiagnostics
+        let status = recorder.frozenBlackboxStatus
+        frozenHardReason = status.hard
+        frozenSuspectedReason = status.suspected
         copied = false
+        clearFailed = false
     }
 }

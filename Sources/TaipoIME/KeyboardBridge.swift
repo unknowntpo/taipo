@@ -8,8 +8,6 @@ public protocol TextTarget: AnyObject {
     func insert(_ string: String)
     /// Replaces the current marked (composing) text; "" removes it.
     func setMarked(_ string: String)
-    func setMarked(_ string: String, caretUTF16Offset: Int)
-    func setMarked(_ string: String, selectedRange: NSRange)
     /// Commits the marked text as ordinary text.
     func unmark()
     func deleteBackward()
@@ -19,20 +17,18 @@ public protocol TextTarget: AnyObject {
     /// the ones after it were not written. `insert` and `deleteBackward` alone are for the key the user just pressed.
     @discardableResult
     func writeDraft(_ steps: [DraftWrite]) -> Bool
+    /// Spec 065 Behavior 12: the whole draft, only into the field `start`. False: `take` did not run, nothing was written.
+    @discardableResult
+    func sendDraft(from start: UUID?, _ take: () -> String?) -> Bool
 }
 
 /// One step of `TextTarget.writeDraft`.
 public enum DraftWrite: Equatable, Sendable {
-    case marked(String), markedAt(String, utf16Offset: Int), markedSelection(String, NSRange)
+    case marked(String)
     case unmark, insert(String), deleteBackward
 }
 
 public extension TextTarget {
-    func setMarked(_ string: String, caretUTF16Offset: Int) { setMarked(string) }
-    func setMarked(_ string: String, selectedRange: NSRange) {
-        setMarked(string, caretUTF16Offset: NSMaxRange(selectedRange))
-    }
-
     /// Final text replaces the current mark in one guarded operation.
     @discardableResult
     func commitDraft(_ text: String) -> Bool { writeDraft([.insert(text)]) }
@@ -43,11 +39,15 @@ public extension TextTarget {
         return true
     }
 
+    @discardableResult
+    func sendDraft(from start: UUID?, _ take: () -> String?) -> Bool {
+        if let text = take() { insert(text) }
+        return true
+    }
+
     internal func write(_ step: DraftWrite) {
         switch step {
         case let .marked(text): setMarked(text)
-        case let .markedAt(text, offset): setMarked(text, caretUTF16Offset: offset)
-        case let .markedSelection(text, range): setMarked(text, selectedRange: range)
         case .unmark: unmark()
         case let .insert(text): insert(text)
         case .deleteBackward: deleteBackward()
@@ -62,12 +62,9 @@ public final class KeyboardBridge {
     private let target: TextTarget
     /// Set before the write: the host may answer inside it, and then the draft may be gone when the write returns.
     private var shownMarked = ""
-    private var shownSelection: NSRange?
-    public var draftSelection: NSRange?
-    public var draftCaretUTF16Offset: Int? {
-        get { draftSelection.map(NSMaxRange) }
-        set { draftSelection = newValue.map { NSRange(location: $0, length: 0) } }
-    }
+    /// Spec 065 Behavior 13: the app emptied the field: an answer still changes the draft, but does not write it there. The next
+    /// key does, if the draft goes on.
+    public var isFieldEmptied: () -> Bool = { false }
 
     public init(session: CompositionSession, target: TextTarget) {
         self.session = session
@@ -91,6 +88,18 @@ public final class KeyboardBridge {
         refreshMarked()
     }
 
+    /// Spec 065 Behavior 12: a tap sends the whole draft into the field `start`, or not at all. False: the draft is as it
+    /// was. `asEnter`: learns the picks as Enter does.
+    public func sendDraft(from start: UUID?, asEnter: Bool) -> Bool {
+        let sent = target.sendDraft(from: start) {
+            let text = asEnter ? session.handle(.enter).commit : session.commitComposition()
+            if text != nil { shownMarked = "" }
+            return text
+        }
+        if sent { refreshMarked() }
+        return sent
+    }
+
     /// Commits the composition, if any, before voice input starts (Spec 037 Behavior 4).
     public func commitComposition() {
         if let text = session.commitComposition() { commit(text) }
@@ -99,14 +108,14 @@ public final class KeyboardBridge {
 
     /// Called after a short pause in typing: the deep search of Spec 006.
     public func pause() {
-        if session.deepen() { refreshMarked() }
+        if session.deepen() { showAnswer() }
     }
 
     /// Inserts Key2Text candidates into the session and updates marked text if changed.
     @discardableResult
     public func insertGenerated(_ texts: [String], ifBuffer expected: String, ifRevision revision: Int? = nil) -> Bool {
         let changed = session.insertGenerated(texts, ifBuffer: expected, ifRevision: revision)
-        if changed { refreshMarked() }
+        if changed { showAnswer() }
         return changed
     }
 
@@ -118,7 +127,7 @@ public final class KeyboardBridge {
     /// Spec 051 Behavior 6: shows the segment panel's edited sentence as the marked text.
     public func previewMarked(_ text: String) {
         guard text != shownMarked else { return }
-        mark(text, selection: nil)
+        mark(text)
     }
 
     /// Spec 051 Behavior 5: writes the composition to the host again, skipping the "already shown"
@@ -128,7 +137,7 @@ public final class KeyboardBridge {
     public func reassertMarked() {
         let marked = session.markedText
         guard !marked.isEmpty else { return }
-        mark(marked, selection: draftSelection)
+        mark(marked)
     }
 
     /// Spec 062 LK1: locks a prefix word inside the composition. Nothing is sent: the marked text
@@ -145,7 +154,15 @@ public final class KeyboardBridge {
     @discardableResult
     public func insertForcedContinuations(_ suffixes: [String], for request: SegmentForcedDecodeRequest) -> Bool {
         let changed = session.insertForcedContinuations(suffixes, for: request)
-        if changed { refreshMarked() }
+        if changed { showAnswer() }
+        return changed
+    }
+
+    /// Spec 043 Behavior 10 (KX56): applies a forced-prefix decode for a deleted Chinese tail syllable.
+    @discardableResult
+    public func applyBackspaceForcedDecode(_ suffixes: [String]?, for request: SegmentForcedDecodeRequest) -> Bool {
+        let changed = session.applyBackspaceForcedDecode(suffixes, for: request)
+        if changed { showAnswer() }
         return changed
     }
 
@@ -167,23 +184,21 @@ public final class KeyboardBridge {
 
     /// Spec 051 Behavior 7: submits the edit or clears the mark if the edit deleted the whole draft.
     public func commitEdited(_ text: String) {
+        guard session.maySend() else { return }
         let final = session.finishWithEditedText(text)
         if !final.isEmpty { return commit(final) }
-        (shownMarked, shownSelection) = ("", nil)
-        draftCaretUTF16Offset = nil
+        shownMarked = ""
         target.writeDraft([.marked(""), .unmark])
     }
 
     /// Drops an active composition after an external cursor or field change in the host app.
     public func discardComposition() {
         session.discardComposition()
-        (shownMarked, shownSelection) = ("", nil)
-        draftCaretUTF16Offset = nil
+        shownMarked = ""
     }
 
     private func commit(_ text: String) {
-        (shownMarked, shownSelection) = ("", nil)
-        draftCaretUTF16Offset = nil
+        shownMarked = ""
         // Replacing the mark with ordinary text moves the host caret after it and discards its styling.
         target.commitDraft(text)
     }
@@ -203,22 +218,17 @@ public final class KeyboardBridge {
         }
     }
 
+    private func showAnswer() { if !isFieldEmptied() { refreshMarked() } }
+
     private func refreshMarked() {
         let marked = session.markedText
-        let selection = marked.isEmpty ? nil : draftSelection
-        guard marked != shownMarked || selection != shownSelection else { return }
-        mark(marked, selection: selection)
+        guard marked != shownMarked else { return }
+        mark(marked)
     }
 
-    private func mark(_ text: String, selection: NSRange?) {
-        (shownMarked, shownSelection) = (text, selection)
-        let step: DraftWrite
-        if let selection {
-            step = selection.length == 0 ? .markedAt(text, utf16Offset: selection.location) : .markedSelection(text, selection)
-        } else {
-            step = .marked(text)
-        }
-        if !target.writeDraft([step]) { (shownMarked, shownSelection) = ("", nil) }
+    private func mark(_ text: String) {
+        shownMarked = text
+        if !target.writeDraft([.marked(text)]) { shownMarked = "" }
     }
 }
 

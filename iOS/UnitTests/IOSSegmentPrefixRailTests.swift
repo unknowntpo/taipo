@@ -48,7 +48,7 @@ final class IOSSegmentPrefixRailTests: XCTestCase {
         let decoder = try Decoder(lexicon: Self.lexicon.get(), userDictionaryURL: FileManager.default.temporaryDirectory
             .appendingPathComponent("taipo-062-ios-\(UUID().uuidString)/user.json"))
         let session = CompositionSession(decoder: decoder, isLearningEnabled: { false }, wholeSentenceKey2Text: { true },
-                                         keepPunctuationInComposition: { keepsPunctuation })
+                                         keepPunctuationInComposition: { keepsPunctuation }, keepsShownTextWhileEditing: true)
         let target = RecordingTarget()
         let bridge = KeyboardBridge(session: session, target: target)
         for ch in keys { bridge.press(ch == " " ? .space : .char(ch)) }
@@ -146,14 +146,17 @@ final class IOSSegmentPrefixRailTests: XCTestCase {
         XCTAssertTrue(one.grid.contains { $0.text == "委" }, "\(one.grid.map(\.text).prefix(12))")
     }
 
-    /// TG1: 「分段上字」 defaults off and persists; the other trial switches default on, but for the one of Spec 071.
-    func testTG1SegmentPrefixTrialDefaultsOff() throws {
+    /// TG1: 「分段上字」 defaults on (2026-12-22) and preserves an explicit user opt-out; 「打標點先不送出」 stays default off.
+    func testTG1SegmentPrefixTrialDefaultsOnAndPreservesExplicitOff() throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "tg-\(UUID().uuidString)"))
         let settings = GboardTrialSettings(defaults: defaults)
-        XCTAssertFalse(settings.isEnabled(.segmentPrefixCommit))
-        XCTAssertFalse(GboardTrialFeature.segmentPrefixCommit.defaultEnabled)
+        XCTAssertTrue(settings.isEnabled(.segmentPrefixCommit))
+        XCTAssertTrue(GboardTrialFeature.segmentPrefixCommit.defaultEnabled)
+        XCTAssertFalse(settings.isEnabled(.punctuationStays))
         XCTAssertEqual(GboardTrialFeature.segmentPrefixCommit.displayTitle, "分段上字")
-        XCTAssertTrue(GboardTrialFeature.allCases.filter { $0 != .segmentPrefixCommit && $0 != .punctuationStays }.allSatisfy(settings.isEnabled))
+        XCTAssertTrue(GboardTrialFeature.allCases.filter { $0 != .punctuationStays }.allSatisfy(settings.isEnabled))
+        settings.setEnabled(.segmentPrefixCommit, false)
+        XCTAssertFalse(GboardTrialSettings(defaults: defaults).isEnabled(.segmentPrefixCommit))
         settings.setEnabled(.segmentPrefixCommit, true)
         XCTAssertTrue(GboardTrialSettings(defaults: defaults).isEnabled(.segmentPrefixCommit))
         XCTAssertTrue(GboardTrialFeature.segmentPrefixCommit.defaultsKey.hasPrefix("ios.trial1p1."))

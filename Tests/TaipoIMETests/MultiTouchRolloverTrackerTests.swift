@@ -297,3 +297,42 @@ func englishGiantKeycapGeometryAndEnglishOnlyRescue() throws {
     #expect(secure.key == "i")
     #expect(!secure.wasAdapted)
 }
+
+@MainActor
+@Test("EK19: a touch keeps the field of its first key, however it goes on and whoever commits it")
+func aTouchKeepsItsOrigin() {
+    func pressed(_ ch: Character, _ name: String) -> TouchResolution {
+        // No owner: only the recording tells the two apart here.
+        var origin = DraftFocusGate(owner: NoOwner()) { _, _ in }.touchOrigin()
+        origin.recording = name
+        var resolution = res(ch)
+        resolution.origin = origin
+        return resolution
+    }
+    func committed(_ result: RolloverStepResult) -> [String?] {
+        result.events.compactMap { if case let .commitChar(r) = $0 { "\(r.key) \(r.origin?.recording ?? "-")" } else { nil } }
+    }
+    var tracker = MultiTouchRolloverTracker()
+    tracker.touchBegan(id: 1, kind: .char(pressed("a", "first")))
+    tracker.touchMoved(id: 1, resolution: res("s"))
+    #expect(committed(tracker.touchEnded(id: 1, resolution: pressed("d", "late"))) == ["d first"])
+    tracker.touchBegan(id: 2, kind: .char(pressed("a", "first")))
+    tracker.touchMoved(id: 2, resolution: pressed("s", "late"))
+    #expect(committed(tracker.commitPendingCharTouches()) == ["s first"])
+    tracker.touchBegan(id: 3, kind: .char(res("a")))
+    #expect(committed(tracker.touchEnded(id: 3, resolution: pressed("s", "late"))) == ["s -"])
+}
+
+@MainActor
+private final class NoOwner: DraftFocusOwner {
+    var hostDocument: UUID? { nil }
+    var hostField: HostFieldSnapshot { fatalError("not asked") }
+    var isFieldSecure: Bool { false }
+    var isDraftOpen: Bool { false }
+    var shownDrafts: [String] { [] }
+    var railEpoch = 0
+    func dropDraft() {}
+    func fieldBecameSecure() {}
+    func fieldBecameOrdinary() {}
+    func resumeDraft(rewrite: Bool) {}
+}

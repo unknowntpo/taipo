@@ -341,6 +341,25 @@ final class AppModel: ObservableObject {
         return result.session
     }
 
+    /// What 「清除檢查與語音紀錄」 did (Spec 066 Behavior 17).
+    enum ClearOutcome: Equatable { case cleared, voiceBusy, failed }
+
+    /// Tests put a folder in place of the App Group.
+    var deviceRecords = IOSDeviceRecords()
+
+    /// Clears the keyboard check, the engine status and the voice text that waits. The keyboard's own copy goes later
+    /// (`deviceRecords.isKeyboardCopyCleared`).
+    func clearDeviceRecords() -> ClearOutcome {
+        guard !controller.isBusy else { return .voiceBusy }
+        let voice = [VoiceStore.File.result, VoiceStore.File.preview].map { name in
+            guard let store else { return false }
+            return (try? store.container.delete(name)) != nil
+        }
+        let cleared = deviceRecords.clear()
+        sync()
+        return cleared && !voice.contains(false) ? .cleared : .failed
+    }
+
     /// The keyboard wrote `command.json` (S2 `.start`, `.stop`, `.cancel`).
     func commandReady(inForeground: Bool) {
         controller.commandSignal(inForeground: inForeground)
@@ -532,6 +551,7 @@ struct MainView: View {
                 .navigationTitle("Taipo")
                 .navigationDestination(for: SettingsPage.self) { page($0) }
         }
+        .settingsLargeTitleSpacing()
         .toggleStyle(SettingsToggleStyle())
         .environment(\.defaultMinListRowHeight, SettingsMetrics.minimumRowHeight)
     }
@@ -548,7 +568,7 @@ struct MainView: View {
             VoiceInputPage(model: model, manager: model.voiceModelManager, isVoiceSessionActive: isVoiceSessionActive, onBackToSession: backToSession)
                 .showsVoiceNotice(model: model, voiceLinks: screen.voiceLinks)
         case .trial: TrialFeaturesPage(enabled: $trialFeatures)
-        case .privacy: PrivacyPage()
+        case .privacy: PrivacyPage(model: model)
         case .developer: DeveloperPage(model: model)
         }
     }

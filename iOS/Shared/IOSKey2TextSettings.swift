@@ -23,14 +23,15 @@ public enum IOSKey2TextEngineState: String, Sendable, Equatable {
     case disabled
 
     public var displayTitle: String {
-        displayTitle(supportsSoftKeyMix: false)
+        displayTitle(variant: nil)
     }
 
-    public func displayTitle(supportsSoftKeyMix: Bool) -> String {
+    public func displayTitle(variant: IOSKey2TextModelVariant?) -> String {
+        let model = variant.map { "Key2Text \($0.displayTag)" } ?? "Key2Text"
         switch self {
-        case .ready: return supportsSoftKeyMix ? "Key2Text v3 軟鍵就緒" : "Key2Text v2.0 就緒"
-        case .loading: return supportsSoftKeyMix ? "Key2Text v3 載入中" : "Key2Text v2.0 載入中"
-        case .unloaded: return supportsSoftKeyMix ? "Key2Text v3 待命（懶載入）" : "Key2Text v2.0 待命（懶載入）"
+        case .ready: return "\(model) 就緒"
+        case .loading: return "\(model) 載入中…"
+        case .unloaded: return "\(model) 待命（懶載入）"
         case .fallback: return "規則備援"
         case .memoryWarning: return "規則備援（記憶體釋放）"
         case .missingModel: return "規則備援（未內建模型）"
@@ -39,60 +40,68 @@ public enum IOSKey2TextEngineState: String, Sendable, Equatable {
     }
 }
 
-/// Bundled iOS Key2Text model variant (`v4` folder; iOS 1.0.1 ships Key2Text v4.2 in it).
+/// A Key2Text model the iPhone app can bundle, in the order of 「整句模型版本」 (Spec 054 Behavior 15–17).
 public enum IOSKey2TextModelVariant: String, CaseIterable, Equatable, Sendable {
+    /// Clean-Room v2p9a-30k, the default. A stored "v2p5-30k", "v2p6-30k", "v2p7-30k" or "l2c" (earlier
+    /// builds) reads as unset.
+    case v2p9a = "v2p9a-30k"
+    /// Key2Text v4.2, the fallback for whoever chose it. `rawValue` stays `v4`: the stored setting, the folder name and
+    /// the telemetry code depend on it.
     case v4 = "v4"
     /// Temporary TestFlight experiment: Key2Text v5, bundled only when the archive is built with
     /// `TAIPO_BUNDLE_V5_EXP=1`. Default builds have no `key2text-v5` folder, so it never resolves.
     case v5 = "v5"
-    case l2c = "l2c"
+
+    /// The model for everyone who did not choose another one.
+    public static let defaultVariant: IOSKey2TextModelVariant = .v2p9a
 
     /// Folder inside `TaipoKey2TextCoreML.framework`.
     public var bundledFolderName: String {
         switch self {
+        case .v2p9a: return "key2text-v2p9a-30k"
         case .v4: return "key2text-v4"
         case .v5: return "key2text-v5"
-        case .l2c: return "key2text-l2c"
         }
     }
 
-    /// Short tag for the Developer Mode pill and Touch Profiling reports. iOS 1.0.1 bundles
-    /// Key2Text v4.2 (the `ios` domain token) in the `key2text-v4` folder; `rawValue` stays `v4`
-    /// because the stored setting, folder name and telemetry code depend on it.
+    /// Short tag for the keyboard badge, 「引擎狀態」 and Touch Profiling reports.
     public var displayTag: String {
         switch self {
+        case .v2p9a: return "Clean-Room v2p9a-30k"
         case .v4: return "v4.2"
         case .v5: return "v5"
-        case .l2c: return "L2C"
         }
     }
 
-    /// Numeric telemetry code (IV29: codes only); 0 means no model loaded.
+    /// The option in 「整句模型版本」.
+    public var optionTitle: String {
+        if self == .defaultVariant { return "\(displayTag)（預設）" }
+        return self == .v4 ? "\(displayTag)（備援）" : "\(displayTag)（實驗）"
+    }
+
+    /// Spec 054 Behavior 18: the English board sends its letters through this model.
+    public var correctsEnglish: Bool { self != .v5 }
+
+    /// Numeric telemetry code (IV29: codes only); 0 means no model loaded. 6 was build 27's L2C,
+    /// 7 v2p5-30k, 8 v2p6-30k, 9 v2p7-30k.
     public var telemetryCode: Int {
         switch self {
+        case .v2p9a: return 10
         case .v4: return 4
         case .v5: return 5
-        case .l2c: return 6
         }
     }
 
     public init?(telemetryCode: Int) {
-        switch telemetryCode {
-        case 4: self = .v4
-        case 5: self = .v5
-        case 6: self = .l2c
-        default: return nil
-        }
+        guard let variant = Self.allCases.first(where: { $0.telemetryCode == telemetryCode }) else { return nil }
+        self = variant
     }
 
-    /// Default and sole shipped iOS Key2Text model variant.
-    public static let defaultVariant: IOSKey2TextModelVariant = .v4
-
-    /// Resolves the active variant from bundled models (always `v4` when bundled; `nil` otherwise).
+    /// Spec 054 Behavior 15: the stored choice when this build has it, else the default model. `nil` when the default is
+    /// not bundled either: another model never takes its place unnoticed.
     public static func resolve(stored: IOSKey2TextModelVariant?, bundled: Set<IOSKey2TextModelVariant>) -> IOSKey2TextModelVariant? {
         if let stored, bundled.contains(stored) { return stored }
-        if bundled.contains(.v4) { return .v4 }
-        return nil
+        return bundled.contains(defaultVariant) ? defaultVariant : nil
     }
 }
 
@@ -271,12 +280,12 @@ public final class IOSKey2TextSettings {
         public static let keycapLegendMode = "ios.keyboard.keycapLegendMode"
         public static let englishLegendStyle = "ios.keyboard.englishLegendStyle"
         public static let zhuyinLayoutAlignment = "ios.keyboard.zhuyinLayoutAlignment"
-        /// Spec 061 GL1–GL4: spacebar glide developer trial flags.
+        /// Spec 061 GL1–GL3: spacebar cursor-glide developer trial flags (idle only).
         public static let glideSpeedMode = "ios.keyboard.glide.speedMode"
         public static let glideHapticStyle = "ios.keyboard.glide.hapticStyle"
         public static let glideHapticCooldown = "ios.keyboard.glide.hapticCooldown"
-        public static let composingGlideBehavior = "ios.keyboard.glide.composingBehavior"
-        public static let spacebarFlickDistance = "ios.keyboard.spacebarFlickDistance"
+        // Retired 2026-12-22 (Spec 061 GL4 / Spec 072 withdrawn): `ios.keyboard.glide.composingBehavior`
+        // and `ios.keyboard.spacebarFlickDistance` are no longer read; legacy values on disk are ignored.
         /// Retired by Spec 059 PL1 (the rule-based border rewrite is gone): never read, removed by a reset.
         public static let invisibleTouchEnabled = "ios.keyboard.invisibleTouchEnabled"
         public static let invisibleTouchRescueCount = "ios.keyboard.invisibleTouchRescueCount"
@@ -314,12 +323,13 @@ public final class IOSKey2TextSettings {
         public static let hierarchicalCalibrationGeneration = "ios.keyboard.spatialCalibration.hierarchicalData.generation"
         public static let spatialTelemetryGeneration = "ios.keyboard.spatialCalibration.telemetry.generation"
         /// Spec 050 Behavior 10: reveals engineering sections and the keyboard telemetry pill (defaults to `false`).
+        public static let opaqueKeyboardCompatibility = "ios.opaqueKeyboardCompatibility"
         public static let developerModeEnabled = "ios.developerModeEnabled"
         /// Spec 063 US1: the keyboard usage line, toggled by the badge (defaults to `false`).
         public static let keyboardUsageShown = "ios.keyboard.usageShown"
         /// Developer Mode A/B switch for 2D touch-slip tolerance (Key2Text v3 soft keys; defaults to `true`).
         public static let softKeyMixEnabled = "ios.key2text.softKeyMixEnabled"
-        /// Spec 054 Behavior 1: Developer Mode A/B model choice (`IOSKey2TextModelVariant.rawValue`).
+        /// Spec 054 Behavior 15: the model chosen in 「開發者選項」 (`IOSKey2TextModelVariant.rawValue`).
         public static let modelVariant = "ios.key2text.modelVariant"
         /// Spec 054 Behavior 5: EN 26-key Key2Text slip rescue (defaults to `true`).
         public static let enKey2TextEnabled = "ios.key2text.enKey2TextEnabled"
@@ -353,6 +363,15 @@ public final class IOSKey2TextSettings {
         set { defaults.set(newValue, forKey: Keys.keyboardUsageShown) }
     }
 
+    /// Single shared default for 1.1 opaque keyboard background, read by both the host app and keyboard extension.
+    public static let defaultOpaqueKeyboardCompatibility = true
+
+    /// Opaque keyboard background (1.1 default ON; user may switch back to transparent), read when the keyboard next mounts.
+    public var opaqueKeyboardCompatibility: Bool {
+        get { defaults.object(forKey: Keys.opaqueKeyboardCompatibility) as? Bool ?? Self.defaultOpaqueKeyboardCompatibility }
+        set { defaults.set(newValue, forKey: Keys.opaqueKeyboardCompatibility) }
+    }
+
     /// Default-off Developer / Experimental Features mode, controlled by the explicit toggle
     /// at the bottom of iOS Settings (`開發者／實驗功能`).
     public var developerModeEnabled: Bool {
@@ -367,7 +386,7 @@ public final class IOSKey2TextSettings {
         set { defaults.set(newValue, forKey: Keys.softKeyMixEnabled) }
     }
 
-    /// Spec 054 Behavior 1: the user's stored A/B choice (`nil` when never chosen or unknown).
+    /// Spec 054 Behavior 15: the model the user chose (`nil` when never chosen or unknown).
     public var storedModelVariant: IOSKey2TextModelVariant? {
         get { defaults.string(forKey: Keys.modelVariant).flatMap(IOSKey2TextModelVariant.init(rawValue:)) }
         set {
@@ -379,7 +398,7 @@ public final class IOSKey2TextSettings {
         }
     }
 
-    /// Spec 054 Behavior 1: the variant to load given which model folders are bundled.
+    /// Spec 054 Behavior 15: the variant to load given which model folders are bundled.
     public func modelVariant(bundled: Set<IOSKey2TextModelVariant>) -> IOSKey2TextModelVariant? {
         IOSKey2TextModelVariant.resolve(stored: storedModelVariant, bundled: bundled)
     }
@@ -463,21 +482,6 @@ public final class IOSKey2TextSettings {
     public var glideHapticCooldownEnabled: Bool {
         get { defaults.object(forKey: Keys.glideHapticCooldown) as? Bool ?? true }
         set { defaults.set(newValue, forKey: Keys.glideHapticCooldown) }
-    }
-
-    /// Spec 061 GL4: what a glide does while composing (defaults to `openPicker`).
-    public var composingGlideBehavior: ComposingGlideBehavior {
-        get { defaults.string(forKey: Keys.composingGlideBehavior).flatMap(ComposingGlideBehavior.init(rawValue:)) ?? .defaultBehavior }
-        set { defaults.set(newValue.rawValue, forKey: Keys.composingGlideBehavior) }
-    }
-
-    public var spacebarFlickDistance: SpacebarFlickDistance {
-        get { SpacebarFlickDistance(rawValue: defaults.integer(forKey: Keys.spacebarFlickDistance)) ?? .defaultDistance }
-        set { defaults.set(newValue.rawValue, forKey: Keys.spacebarFlickDistance) }
-    }
-
-    public func resetSpacebarFlickDistance() {
-        defaults.removeObject(forKey: Keys.spacebarFlickDistance)
     }
 
     public var zhuyinLayoutAlignment: IOSZhuyinLayoutAlignment {
@@ -673,6 +677,18 @@ public final class IOSKey2TextSettings {
         defaults.set(max(snapshot.lastSoftKeyCount, 0), forKey: Keys.telemetryLastSoftKeyCount)
         defaults.set(snapshot.activeVariantCode, forKey: Keys.telemetryActiveVariantCode)
         defaults.set(snapshot.updatedAt, forKey: Keys.telemetryUpdatedAt)
+    }
+
+    static let telemetryKeys = [
+        Keys.telemetryState, Keys.telemetryLatencyMs, Keys.telemetryFootprintMB, Keys.telemetryBeamSize,
+        Keys.telemetryCandidateCount, Keys.telemetrySupportsSoftKeyMix, Keys.telemetryLastSoftKeyCount,
+        Keys.telemetryActiveVariantCode, Keys.telemetryUpdatedAt,
+    ]
+
+    /// Spec 066 Behavior 17. False when a value is still there.
+    public func clearTelemetry() -> Bool {
+        Self.telemetryKeys.forEach { defaults.removeObject(forKey: $0) }
+        return Self.telemetryKeys.allSatisfy { defaults.object(forKey: $0) == nil }
     }
 }
 

@@ -44,14 +44,14 @@ public struct IOSKey2TextConversion: Equatable, Sendable {
 ///   zones, falling back cleanly to the rule engine for the active composition.
 /// - Publishes ONLY numeric/state-code telemetry to App Group `UserDefaults` (never user text).
 public final class IOSKey2TextEngine: @unchecked Sendable {
-    public static let bundledFolderName = IOSKey2TextModelVariant.v4.bundledFolderName
+    public static let bundledFolderName = IOSKey2TextModelVariant.defaultVariant.bundledFolderName
     /// Default idle duration after all keyboard controllers detach before unloading CoreML (~6–8.2 MB).
     public static let defaultIdleUnloadTimeout: TimeInterval = 25.0
 
-    /// Locates the bundled Key2Text v4 5-file subset (`key2text-v4`) inside `TaipoKey2TextCoreML.framework`.
+    /// Locates the 5-file subset of the default model inside `TaipoKey2TextCoreML.framework`.
     /// Works in both the host app and the keyboard extension WITHOUT requiring Full Access.
     public static var bundledModelDirectory: URL? {
-        bundledModelDirectory(for: .v4)
+        bundledModelDirectory(for: .defaultVariant)
     }
 
     /// The bundled 5-file subset of `variant`, or `nil` when it is not bundled.
@@ -64,10 +64,10 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
         return url
     }
 
-    /// Reject an incomplete or unnormalized L2C bundle before exposing it in Settings.
+    /// Reject an incomplete v2p9a-30k bundle, or one with the desktop decoder, before exposing it in Settings.
     public static func isPackagedModelValid(_ variant: IOSKey2TextModelVariant, directory: URL) -> Bool {
         guard Key2TextModelFiles.missing(in: directory).isEmpty else { return false }
-        guard variant == .l2c else { return true }
+        guard variant == .v2p9a else { return true }
         struct DecoderConfig: Decodable {
             let hasDecoderB4: Bool
             let decoderB4File: String?
@@ -84,7 +84,7 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
         return !FileManager.default.fileExists(atPath: directory.appendingPathComponent(Key2TextModelFiles.decoderB4).path)
     }
 
-    /// Every bundled model folder (sole shipped `v4` in iOS 1.0.0).
+    /// Every bundled model folder.
     public static var bundledModelDirectories: [IOSKey2TextModelVariant: URL] {
         var result: [IOSKey2TextModelVariant: URL] = [:]
         for variant in IOSKey2TextModelVariant.allCases {
@@ -100,7 +100,7 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
     /// Loads a converter from a model directory; injectable so tests can observe load order.
     public typealias ConverterLoader = @Sendable (URL, Key2TextComputeUnits) throws -> Key2TextConverter
 
-    /// iOS always sends the `<ios>` domain prefix after `<bos>` (Key2Text v4.2).
+    /// iOS always sends the `<ios>` domain prefix after `<bos>` (Key2Text v4.2 and later).
     /// A model whose key tokenizer has no `ios` id ignores it.
     public static let domainPrefix: Key2TextDomainPrefix = .ios
 
@@ -216,7 +216,7 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
         publishTelemetry()
     }
 
-    /// Single-directory engine (v4), kept for callers and tests.
+    /// Single-directory engine (the default model), kept for callers and tests.
     public convenience init(
         modelDirectory: URL?,
         computeUnits: Key2TextComputeUnits = .cpuOnly,
@@ -224,8 +224,8 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
         idleUnloadTimeout: TimeInterval = IOSKey2TextEngine.defaultIdleUnloadTimeout
     ) {
         self.init(
-            modelDirectories: modelDirectory.map { [.v4: $0] } ?? [:],
-            initialVariant: .v4,
+            modelDirectories: modelDirectory.map { [.defaultVariant: $0] } ?? [:],
+            initialVariant: .defaultVariant,
             computeUnits: computeUnits,
             settings: settings,
             idleUnloadTimeout: idleUnloadTimeout
@@ -397,8 +397,10 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
 
     /// The worker's only way to the flight recorder and the telemetry.
     private func diagnose(_ write: @escaping @Sendable () -> Void) {
+        guard !telemetryGate.withLock({ secureInputActive }) else { return }
         guard let mayRecordDiagnostics else { return write() }
         DispatchQueue.main.async {
+            guard !self.telemetryGate.withLock({ self.secureInputActive }) else { return }
             if MainActor.assumeIsolated({ mayRecordDiagnostics() }) { write() }
         }
     }
@@ -444,18 +446,37 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
     /// Lazily preloads the CoreML model on the background queue (e.g. on the first keystroke of a
     /// composition) so it is warm by the time the user pauses or taps Return.
     public func prewarmIfNeeded() {
-        let revision: UInt64? = lock.withLock {
+        let recorder = IOSMemoryFlightRecorder.shared
+        let epoch = recorder.inputPreloadStarted()
+        let (skipped, revision): (IOSInputPreloadOutcome?, UInt64) = lock.withLock {
             cancelIdleUnloadLocked()
-            guard !modelLoaded, !memoryWarningHold, isModelBundledLocked, state != .loading else { return nil }
+            if modelLoaded { return (.alreadyLoaded, variantRevision) }
+            if memoryWarningHold { return (.memWarn, variantRevision) }
+            if !isModelBundledLocked { return (.missingModel, variantRevision) }
+            if state == .loading { return (.loading, variantRevision) }
             state = .loading
-            return variantRevision
+            return (nil, variantRevision)
         }
-        guard let revision else { return }
+        if let skipped {
+            if let epoch { recorder.inputPreloadFinished(skipped, epoch: epoch) }
+            return
+        }
         publishTelemetry()
         worker.async { [weak self] in
             guard let self else { return }
             autoreleasepool {
-                _ = self.ensureLoadedOnWorker(expectedVariantRevision: revision)
+                let loaded = self.ensureLoadedOnWorker(expectedVariantRevision: revision) != nil
+                guard let epoch else { return }
+                let outcome: IOSInputPreloadOutcome = self.lock.withLock {
+                    if self.memoryWarningHold { return .memWarn }
+                    if loaded { return .loaded }
+                    switch self.state {
+                    case .missingModel: return .missingModel
+                    case .fallback: return .error
+                    default: return .superseded
+                    }
+                }
+                self.diagnose { recorder.inputPreloadFinished(outcome, epoch: epoch) }
             }
         }
     }
@@ -657,12 +678,12 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
             lock.withLock {
                 if self.generation == token, sentence != nil { self.lastLatencyMs = elapsedMs }
             }
-            if sentence != nil { diagnose { IOSMemoryFlightRecorder.shared.decodeDidFinish() } }
-            guard self.isLatest(token) else { return }
             DispatchQueue.main.async {
                 guard self.isLatest(token) else { return }
                 completion(sentence, elapsedMs)
             }
+            // After the reply: its `enter` asks the host, the diagnostics only read what it found.
+            if sentence != nil { diagnose { IOSMemoryFlightRecorder.shared.decodeDidFinish() } }
         }
     }
 
@@ -723,12 +744,12 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
             lock.withLock {
                 if self.generation == token, result != nil { self.lastLatencyMs = elapsedMs }
             }
-            if result != nil { diagnose { IOSMemoryFlightRecorder.shared.decodeDidFinish() } }
-            guard self.isLatest(token) else { return }
             DispatchQueue.main.async {
                 guard self.isLatest(token) else { return }
                 completion(result)
             }
+            // After the reply: its `enter` asks the host, the diagnostics only read what it found.
+            if result != nil { diagnose { IOSMemoryFlightRecorder.shared.decodeDidFinish() } }
         }
     }
 
@@ -768,8 +789,9 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
                     shouldCancel: { [weak self] in self?.isLatestNext(token) != true }
                 )) ?? nil
             }
-            if next != nil { diagnose { IOSMemoryFlightRecorder.shared.decodeDidFinish() } }
             reply(next)
+            // After the reply: its `enter` asks the host, the diagnostics only read what it found.
+            if next != nil { diagnose { IOSMemoryFlightRecorder.shared.decodeDidFinish() } }
         }
     }
 

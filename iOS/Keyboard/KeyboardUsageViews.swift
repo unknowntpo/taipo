@@ -27,7 +27,7 @@ enum KeyboardUsageColors {
     }
 }
 
-/// Spec 063 US1: 「● v4.2」, the switch for the usage line. Developer Mode only, idle row only.
+/// Spec 063 US1: 「●」, the switch for the usage line; 「● v4.2」 while the line is on. Developer Mode only, idle row only.
 struct KeyboardUsageBadge: View {
     static let hitSize = CGSize(width: 36, height: 36)
     static func label(showing: Bool) -> String { showing ? "隱藏鍵盤用量" : "顯示鍵盤用量" }
@@ -43,15 +43,19 @@ struct KeyboardUsageBadge: View {
                         model.engineState, key2TextEnabled: model.key2TextEnabled,
                         secureInput: model.isSecureInput, dark: palette.colorScheme == .dark)))
                     .frame(width: 5, height: 5)
-                if !model.modelVariantTag.isEmpty {
+                if model.showsUsage, !model.modelVariantTag.isEmpty {
                     Text(model.modelVariantTag)
-                        .font(.system(size: 10, weight: model.showsUsage ? .semibold : .regular).monospacedDigit())
+                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
                         .foregroundStyle(palette.secondaryText)
                         .lineLimit(1)
                         .fixedSize()
                 }
             }
-            .frame(minWidth: Self.hitSize.width, minHeight: Self.hitSize.height)
+            // Leading: the dot stays where it is when the name comes and goes.
+            .frame(minWidth: Self.hitSize.width, minHeight: Self.hitSize.height, alignment: .leading)
+            // As wide as the name: the row would otherwise give it half of the free space, and the name would run into the punctuation.
+            .fixedSize(horizontal: true, vertical: false)
+            .background(Color.black.opacity(1.0 / 255.0))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

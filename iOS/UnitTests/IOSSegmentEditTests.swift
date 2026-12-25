@@ -32,7 +32,7 @@ final class IOSSegmentEditTests: XCTestCase {
     private func makeBridge(secure: Bool = false) throws -> (KeyboardBridge, RecordingTarget, Decoder) {
         let decoder = try makeDecoder()
         let session = CompositionSession(decoder: decoder, isLearningEnabled: { false },
-                                         wholeSentenceKey2Text: { true }, isSecureInput: { secure })
+                                         wholeSentenceKey2Text: { true }, isSecureInput: { secure }, keepsShownTextWhileEditing: true)
         let target = RecordingTarget()
         let bridge = KeyboardBridge(session: session, target: target)
         for key in Self.keys { bridge.press(key) }
@@ -92,7 +92,7 @@ final class IOSSegmentEditTests: XCTestCase {
     func testOwnerReproEndToEndFixesToTheIntendedSentence() throws {
         let decoder = try makeDecoder()
         let session = CompositionSession(decoder: decoder, isLearningEnabled: { false },
-                                         wholeSentenceKey2Text: { true }, isSecureInput: { false })
+                                         wholeSentenceKey2Text: { true }, isSecureInput: { false }, keepsShownTextWhileEditing: true)
         let target = RecordingTarget()
         let bridge = KeyboardBridge(session: session, target: target)
         for ch in "xuvu0mup" { bridge.press(.char(ch)) }

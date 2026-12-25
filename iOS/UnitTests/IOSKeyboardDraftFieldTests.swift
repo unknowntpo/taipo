@@ -87,8 +87,11 @@ final class IOSKeyboardDraftFieldTests: XCTestCase {
         XCTAssertTrue(condition(), "timed out: \(what)")
     }
 
+    /// What the default model writes for 「ㄧ」 alone (v2p5-30k, v2p7-30k and v2p9a-30k; v4.2 wrote 「一」).
+    private static let answerForU = "以"
+
     private static let moves: [(name: String, act: (KeyboardModel) -> Void, b: String)] = [
-        ("u", { $0.press(.char("u")) }, "一"),
+        ("u", { $0.press(.char("u")) }, answerForU),
         ("Enter", { $0.press(.enter) }, "\n"),
         ("return key", { $0.pressDirectReturn() }, "\n"),
         ("space key", { $0.pressDirectSpace() }, " "),
@@ -317,7 +320,7 @@ final class IOSKeyboardDraftFieldTests: XCTestCase {
         model.hostChanged()
         XCTAssertEqual(model.bridge?.session.buffer, "u")
         XCTAssertEqual(nowhere.writes + a.writes + b.writes, [])
-        wait("its own key, after the pause") { c.marked == "一" }
+        wait("its own key, after the pause") { c.marked == Self.answerForU }
     }
 
     /// DF8: the identifier is gone and nothing was reported: the key waits, Enter and a candidate write nothing.
@@ -333,7 +336,7 @@ final class IOSKeyboardDraftFieldTests: XCTestCase {
         vc.hostProxyForTesting = b
         model.hostChanged()
         XCTAssertEqual(model.bridge?.session.buffer, "u")
-        wait("its own key, after the pause") { b.marked == "一" }
+        wait("its own key, after the pause") { b.marked == Self.answerForU }
     }
 
     /// Spec 062 TG5 while Spec 065 waits: the trial is switched off while the host has no identifier. The lock goes at
@@ -424,8 +427,8 @@ final class IOSKeyboardDraftFieldTests: XCTestCase {
             run(0.4)
             XCTAssertEqual(b.writes, [])
             model.press(.char("u"))
-            wait("its own key, after the pause") { b.text == "一" }
-            XCTAssertEqual(b.text, "一")
+            wait("its own key, after the pause") { b.text == Self.answerForU }
+            XCTAssertEqual(b.text, Self.answerForU)
             XCTAssertEqual(nowhere.writes + a.writes, [])
         }
     }
@@ -548,5 +551,276 @@ final class IOSKeyboardDraftFieldTests: XCTestCase {
         model.press(.enter)
         XCTAssertEqual(a.text, "我我")
         XCTAssertEqual(b.text, "我")
+    }
+
+    // MARK: - Behavior 13: the app empties the field
+
+    /// The host changes its field and tells the keyboard.
+    private func tell(_ model: KeyboardModel, _ change: () -> Void) {
+        change()
+        model.hostChanged()
+        model.hostSelectionChanged()
+    }
+
+    /// Longer than `DraftFocusGate.quiet` and than the time of `HostTextChangeGuard`.
+    private func pause() { run(DraftFocusGate.quiet + 0.1) }
+
+    /// An answer of the model for the draft as it is now, to be given at any later time.
+    private func lateAnswer(_ model: KeyboardModel, _ texts: String...) throws -> () -> Void {
+        model.pendingPauseForTesting?.cancel()
+        KeyboardModel.key2TextEngine.cancelPending()
+        let origin = try XCTUnwrap(model.currentDraftTapOrigin), keys = try XCTUnwrap(model.bridge?.session.key2TextInput)
+        let answer = IOSKey2TextConversion(keys: keys, candidates: texts.map { .init(text: $0, score: 0) }, latencyMs: 0, footprintMiB: 0, beamSize: 1)
+        return { model.applyPauseConversion(answer, from: origin) }
+    }
+
+    /// The app says for a moment that its full field is empty, and tells it twice.
+    private func blank(_ field: FakeHostField, _ model: KeyboardModel) {
+        tell(model) { field.looksEmpty = true }
+        tell(model) {}
+        field.looksEmpty = false
+    }
+
+    /// DF21: 「我朋友」 is marked, the app empties the field. Whatever is done next, only its own text goes in.
+    /// Closing the keyboard still writes the draft: iOS may have taken the marked text away itself.
+    func testDF21TheOldDraftDoesNotComeBack() throws {
+        _ = try requireBundledKey2TextV4()
+        for trial in [false, true] {
+            for start in ["", "前文"] {
+                let page: (name: String, act: (KeyboardModel) -> Void, b: String) = ("another page", { $0.switchPage(.english) }, "")
+                for (name, act, expected) in Self.moves + [page] where name != "nothing, a late answer" {
+                    let what = "\(name), trial \(trial), text before 「\(start)」"
+                    let field = FakeHostField(start)
+                    let model = try open(field, trial: trial)
+                    for key in "ji3q/6u.3" { model.press(.char(key)) }
+                    wait("the answer, \(what)") { model.bridge?.session.hasGeneratedForCurrentBuffer == true }
+                    if name == "prefix word", model.segmentPrefixes.isEmpty { continue }
+                    pause()
+                    tell(model) { field.empty() }
+                    pause()
+                    act(model)
+                    if name == "keyboard closes" {
+                        XCTAssertEqual(field.text, "我朋友", what)
+                        continue
+                    }
+                    if name == "settings timer" {
+                        XCTAssertEqual(model.bridge?.session.buffer, "ji3q/6u.3", "\(what): only the user ends the draft")
+                        XCTAssertEqual(field.writes, [], what)
+                        continue
+                    }
+                    if name == "another page" { XCTAssertEqual(model.activePage, .english, what) }
+                    XCTAssertEqual(model.bridge?.session.buffer, name == "u" ? "u" : "", "\(what): the old draft ended")
+                    XCTAssertEqual(model.isComposing, name == "u", what)
+                    run(0.4)
+                    XCTAssertEqual(field.text, expected, what)
+                    XCTAssertFalse(field.writes.contains { $0.contains("我") || $0.contains("窩") || $0.contains("友") || $0.isEmpty }, "\(what): \(field.writes)")
+                }
+            }
+        }
+    }
+
+    /// DF21: the answer for the old draft comes after the app emptied the field: at any time, and after the next draft began.
+    func testDF21ALateAnswerDoesNotBringTheOldDraftBack() throws {
+        _ = try requireBundledKey2TextV4()
+        let field = FakeHostField(), model = try open(field)
+        for key in "ji3q/6u.3" { model.press(.char(key)) }
+        let answer = try lateAnswer(model, "我彭友")
+        pause()
+        tell(model) { field.empty() }
+        for _ in 0 ..< 3 {
+            answer()
+            model.refreshStatus()
+            run(0.4)
+        }
+        XCTAssertEqual(field.writes, [], "nothing of the old draft")
+        for key in "su3" {
+            model.press(.char(key))
+            answer()
+        }
+        XCTAssertEqual(model.bridge?.session.buffer, "su3", "the old draft ended")
+        model.press(.enter)
+        XCTAssertEqual(field.text, "你")
+    }
+
+    /// DF21: the field is empty for a moment, and just then the timer of every second and the first answer for the draft come. The
+    /// draft stays and gets the answer, and the rail does not wait for another one, also when the host does not tell that the text
+    /// is back. Only the empty field gets nothing.
+    func testDF21ATimerInTheMiddleOfAShortBlankKeepsTheDraft() throws {
+        _ = try requireBundledKey2TextV4()
+        for told in [true, false] {
+            for typesOn in [true, false] {
+                let what = "told \(told), types on \(typesOn)"
+                let field = FakeHostField(), model = try open(field)
+                for key in "ji3q/6u.3" { model.press(.char(key)) }
+                let answer = try lateAnswer(model, "我彭友", "我朋友")
+                XCTAssertEqual(model.bridge?.session.hasGeneratedForCurrentBuffer, false, what)
+                pause()
+                let writes = field.writes
+                tell(model) { field.looksEmpty = true }
+                tell(model) {}
+                for _ in 0 ..< 2 {
+                    run(0.05)
+                    model.refreshStatus()
+                    answer()
+                }
+                XCTAssertEqual(model.bridge?.session.buffer, "ji3q/6u.3", what)
+                XCTAssertEqual(field.writes, writes, what)
+                XCTAssertEqual(model.bridge?.session.markedText, "我彭友", what)
+                XCTAssertTrue(model.railCandidates.contains { $0.text == "我朋友" }, "\(what): \(model.railCandidates.map(\.text))")
+                if told { tell(model) { field.looksEmpty = false } } else { field.looksEmpty = false }
+                if typesOn {
+                    for key in "su3" { model.press(.char(key)) }
+                    XCTAssertEqual(model.bridge?.session.buffer, "ji3q/6u.3su3", what)
+                } else {
+                    model.press(.enter)
+                    XCTAssertEqual(field.text, "我彭友", what)
+                    XCTAssertEqual(field.sends, 1, what)
+                }
+
+                let english = FakeHostField(), other = try open(english, page: .english)
+                for key in "hello" { other.typeEnglishCharacter(String(key)) }
+                pause()
+                tell(other) { english.looksEmpty = true }
+                run(0.05)
+                other.refreshStatus()
+                if told { tell(other) { english.looksEmpty = false } } else { english.looksEmpty = false }
+                other.typeEnglishCharacter("s")
+                XCTAssertEqual(other.englishComposition.keys, "hellos", what)
+            }
+        }
+    }
+
+    /// DF21: the identifier is gone when the user types on: the keys wait 0.3 s and go in, as in any move. They never pile up.
+    func testDF21WithoutIdentifierTheKeysDoNotPileUp() throws {
+        for told in [true, false] {
+            let field = FakeHostField(), model = try show(field)
+            for key in "ji3" { model.press(.char(key)) }
+            pause()
+            tell(model) { field.empty() }
+            pause()
+            vc.hostProxyForTesting = FakeHostField(id: nil)
+            if told { model.hostChanged() }
+            model.press(.char("s"))
+            run(0.5)
+            XCTAssertEqual(model.bridge?.session.buffer, "ji3s", "told \(told)")
+            model.press(.char("u"))
+            XCTAssertEqual(model.bridge?.session.buffer, "ji3su", "told \(told)")
+            XCTAssertFalse(model.focusGate.hasWaitingKeys)
+        }
+    }
+
+    /// DF21: the host tells an empty moment only as a move of the selection.
+    func testDF21AnEmptyMomentToldAsAMoveOfTheSelectionKeepsTheDraft() throws {
+        let field = FakeHostField(), model = try show(field)
+        for key in "ji3" { model.press(.char(key)) }
+        run(0.4)
+        field.looksEmpty = true
+        model.hostSelectionChanged()
+        model.press(.char("s"))
+        field.looksEmpty = false
+        XCTAssertEqual(model.bridge?.session.buffer, "ji3s")
+    }
+
+    /// DF21: an app that empties its field 0.15 s to 0.3 s after a key and puts the text back 0.15 s later, while the user types on: a key
+    /// before, inside and after the empty moment. No key is lost.
+    func testDF21TypingWhileTheAppRewritesItsField() throws {
+        for after in [0.15, 0.2, 0.25, 0.3] {
+            for told in [true, false] {
+                let what = "after \(after), told \(told)"
+                let field = FakeHostField(), model = try show(field)
+                var typed = ""
+                for (i, key) in "ji3su3".enumerated() {
+                    model.press(.char(key))
+                    typed.append(key)
+                    guard i % 2 == 0 else { continue }
+                    run(after)
+                    tell(model) { field.looksEmpty = true }
+                    run(0.15)
+                    if i == 2 {  // inside
+                        model.press(.char("s"))
+                        typed.append("s")
+                        model.press(.backspace)
+                        typed.removeLast()
+                    }
+                    if told { tell(model) { field.looksEmpty = false } } else { field.looksEmpty = false }
+                    XCTAssertEqual(model.bridge?.session.buffer, typed, what)
+                }
+                model.press(.enter)
+                XCTAssertEqual(field.text.count, 2, "\(what): \(field.text)")
+                XCTAssertEqual(field.sends, 1, what)
+            }
+        }
+    }
+
+    /// DF21: the next draft is whole, and the app can empty the field again and again.
+    func testDF21TheNextDraftIsWhole() throws {
+        for countsMarked in [false, true] {
+            let field = FakeHostField(countsMarked: countsMarked)
+            let model = try show(field)
+            for _ in 0 ..< 3 {
+                for key in "ji3" { model.press(.char(key)) }
+                XCTAssertEqual(field.text, "我")
+                pause()
+                tell(model) { field.empty() }
+                pause()
+            }
+            for key in "ji3" { model.press(.char(key)) }
+            XCTAssertEqual(model.bridge?.session.buffer, "ji3")
+            model.press(.enter)
+            XCTAssertEqual(field.sent, ["我"], "\(field.writes)")
+        }
+    }
+
+    /// DF21: the same for an English draft.
+    func testDF21TheOldEnglishDraftDoesNotComeBack() throws {
+        _ = try requireBundledKey2TextV4()
+        for start in ["", "A "] {
+            let field = FakeHostField(start)
+            let model = try open(field, page: .english)
+            for key in "hello" { model.typeEnglishCharacter(String(key)) }
+            try XCTSkipUnless(model.isEnglishComposing, "no English model")
+            pause()
+            tell(model) { field.empty() }
+            pause()
+            model.typeEnglishCharacter("x")
+            XCTAssertEqual(model.englishComposition.keys, "x", "the old draft ended")
+            run(0.4)
+            XCTAssertEqual(field.text.lowercased(), "x")
+            XCTAssertFalse(field.writes.contains { $0.isEmpty || $0.lowercased().contains("h") }, "\(field.writes)")
+        }
+    }
+
+    /// DF21: typing on, fast and with pauses, in a field that says for a moment that it is empty. `soon`: right after each
+    /// key, as an app that writes its field again. No key is lost, and Enter sends the sentence once.
+    func testDF21AFieldThatOnlyLooksEmptyKeepsTheDraft() throws {
+        _ = try requireBundledKey2TextV4()
+        for soon in [true, false] {
+            for countsMarked in [false, true] {
+                let what = "soon \(soon), counts marked \(countsMarked)"
+                let field = FakeHostField(countsMarked: countsMarked)
+                let model = try open(field)
+                var typed = ""
+                for key in "ji3q/6u.3" {
+                    model.press(.char(key))
+                    typed.append(key)
+                    if !soon { pause() }
+                    blank(field, model)
+                    XCTAssertEqual(model.bridge?.session.buffer, typed, what)
+                }
+                wait("the answer, \(what)") { model.bridge?.session.hasGeneratedForCurrentBuffer == true }
+                model.press(.enter)
+                XCTAssertEqual(field.text, "我朋友", what)
+                XCTAssertEqual(field.sends, 1, what)
+
+                let english = FakeHostField(countsMarked: countsMarked)
+                let other = try open(english, page: .english)
+                for key in "hello" {
+                    other.typeEnglishCharacter(String(key))
+                    if !soon { pause() }
+                    blank(english, other)
+                }
+                XCTAssertEqual(other.englishComposition.keys, "hello", what)
+            }
+        }
     }
 }

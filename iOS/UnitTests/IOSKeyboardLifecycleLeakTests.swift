@@ -46,8 +46,28 @@ final class IOSKeyboardLifecycleLeakTests: XCTestCase {
         return ({ weakVC }, { weakModel })
     }
 
+    /// The counters are of the whole process. UIKit frees the last keyboard of the test class before a moment after that class
+    /// has ended: counted at once, it is a -1 here. Returns when no count has changed for 1 s. A keyboard that stays is in both counts.
+    private func countersAtRest() -> (liveVC: Int, liveModels: Int) {
+        func now() -> (liveVC: Int, liveModels: Int) {
+            let counters = IOSMemoryFlightRecorder.shared.counters
+            return (counters.liveVC, counters.liveModels)
+        }
+        let first = now()
+        var last = first, quiet = 0
+        for _ in 0 ..< 100 where quiet < 10 {
+            pump(0.1)
+            let next = now()
+            quiet = next == last ? quiet + 1 : 0
+            last = next
+        }
+        print("[MF10] keyboards of earlier tests: liveVC \(first.liveVC) -> \(last.liveVC) liveModels \(first.liveModels) -> \(last.liveModels)")
+        XCTAssertEqual(quiet, 10, "keyboards of earlier tests still come and go")
+        return last
+    }
+
     func testMF10_keyboardViewControllerAndModelDeallocate() {
-        let before = IOSMemoryFlightRecorder.shared.counters
+        let before = countersAtRest()
         let refs = runOneLifecycle()
         XCTAssertNil(refs.vc(), "MF10: KeyboardViewController leaked")
         XCTAssertNil(refs.model(), "MF10: KeyboardModel leaked after its controller")

@@ -104,4 +104,12 @@ enum LexiconStore: Sendable {
         case let .mmap(m): m.containsEntry(at: node, where: predicate)
         }
     }
+
+    /// The `logp` of a count-0 entry in the Zhuyin lexicon (`-log(totalWeight)`).
+    var zeroFrequencyLogp: Float {
+        switch self {
+        case let .trie(t): t.logpOffset
+        case let .mmap(m): m.minWordLogp
+        }
+    }
 }

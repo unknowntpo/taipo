@@ -4,21 +4,26 @@ import TaipoCore
 import TaipoIME
 import TaipoIOSShared
 import UIKit
+import UniformTypeIdentifiers
 
 /// Main-app Touch Profiling sandbox (`觸控落點分析`), opened from the main page (Spec 055).
 /// The user types with the real Taipo system keyboard; there is no embedded keyboard, so every
 /// text field shows exactly one keyboard.
 struct TouchProfilingSandboxSheet: View {
-    @StateObject private var session = TouchProfilingSessionModel()
+    @StateObject private var session: TouchProfilingSessionModel
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @FocusState private var focusedField: Field?
     @State private var showReportPreview = false
 
+    init(session: TouchProfilingSessionModel? = nil) {
+        _session = StateObject(wrappedValue: session ?? TouchProfilingSessionModel())
+    }
+
     /// What `TouchProfilingKeyboardTap` writes, in plain words (Spec 055 Behavior 13, TP15).
     static let recordingNote = "按「開始錄製」後，Taipo 鍵盤會記錄按了哪個鍵、按的位置、時間、注音或英文鍵盤，鍵盤寬度，以及觸控校準方式。"
-        + "只在這個畫面記錄，密碼欄和其他 App 一律不記錄。資料只留在這支手機，由自己決定寄不寄。"
+        + "設計是只記錄這個測試欄，不記錄密碼欄、其他欄位和其他 App。資料存在這支手機，由自己決定寄不寄。"
 
     private enum Field: Hashable {
         case habit
@@ -91,15 +96,19 @@ struct TouchProfilingSandboxSheet: View {
                 }
             }
             .pickerStyle(.segmented)
+            .disabled(session.isRecording)
             .accessibilityIdentifier("profilingTypingHabitPicker")
 
             if session.typingHabit == .custom {
                 TextField("打字習慣", text: $session.customTypingHabit, prompt: prompt("請輸入你的打字習慣（例如：單手看鍵＋語音混用）"))
                     .focused($focusedField, equals: .habit)
+                    .disabled(session.isRecording)
                     .accessibilityIdentifier("profilingCustomTypingHabitField")
             }
         } header: {
             SettingsCaption("設定")
+        } footer: {
+            if session.typingHabit == .custom { SettingsCaption("錄製中不能改「打字習慣」，只能在測試欄打字") }
         }
     }
 
@@ -198,12 +207,15 @@ struct TouchProfilingSandboxSheet: View {
                 }
                 TextEditor(text: $session.testText)
                     .scrollContentBackground(.hidden)
+                    // How the keyboard knows this field (Spec 055 Behavior 15).
+                    .textContentType(UITextContentType(rawValue: TouchProfilingField.contentType(id: session.testFieldID)))
                     .frame(minHeight: 110)
                     .focused($focusedField, equals: .test)
                     // The editor insets its text by 5 pt.
                     .padding(.horizontal, -5)
                     .accessibilityLabel("按「開始錄製」後，用 Taipo 鍵盤在這裡自然地打字")
                     .accessibilityIdentifier("profilingTestTextEditor")
+                    .id(session.testFieldID) // a new mark is a new field for the keyboard
             }
         } header: {
             SettingsCaption("測試")
@@ -266,7 +278,7 @@ struct TouchProfilingSandboxSheet: View {
         Section {
             clearRows
         } footer: {
-            SettingsCaption(Self.leftoverNote)
+            if session.hasLeftoverFiles { SettingsCaption(Self.leftoverNote) }
         }
     }
 
@@ -446,7 +458,7 @@ struct TouchProfilingReportPreviewSheet: View {
                     Section {
                         Text(export.report.body)
                             .font(.footnote.monospaced())
-                            .textSelection(.enabled)
+                            // Not selectable: the system's Copy goes to nearby devices too (Behavior 16).
                             .accessibilityIdentifier("profilingReportBody")
                     } header: {
                         SettingsCaption("內文")
@@ -533,7 +545,7 @@ struct TouchProfilingReportPreviewSheet: View {
             }
         }
         Button {
-            UIPasteboard.general.string = "收件人：\(TouchProfilingReport.recipient)\n主旨：\(export.report.subject)\n\n\(export.report.body)"
+            TouchProfilingClipboard.copy("收件人：\(TouchProfilingReport.recipient)\n主旨：\(export.report.subject)\n\n\(export.report.body)")
             copied = true
         } label: {
             Label(copied ? "已複製" : "複製報告文字", systemImage: copied ? "checkmark" : "doc.on.doc")
@@ -541,6 +553,7 @@ struct TouchProfilingReportPreviewSheet: View {
         }
         .buttonStyle(.bordered)
         .accessibilityIdentifier("profilingCopyReportButton")
+        SettingsCaption(TouchProfilingClipboard.note)
     }
 
     private func rebuild() {
@@ -551,6 +564,21 @@ struct TouchProfilingReportPreviewSheet: View {
         } catch {
             exportError = "無法產生報告：\(error.localizedDescription)"
         }
+    }
+}
+
+/// 「複製報告文字」 (Spec 055 Behavior 16). The text holds what the user typed into the form, so iOS is asked to
+/// keep it on this iPhone (no Universal Clipboard) and to drop it after `lifetime`.
+enum TouchProfilingClipboard {
+    static let lifetime: TimeInterval = 600
+    static let note = "Taipo 會要求 iOS 把內容只留在這支手機的剪貼簿，10 分鐘後失效"
+
+    static func options(now: Date) -> [UIPasteboard.OptionsKey: Any] {
+        [.localOnly: true, .expirationDate: now.addingTimeInterval(lifetime)]
+    }
+
+    static func copy(_ text: String, to board: UIPasteboard = .general, now: Date = Date()) {
+        board.setItems([[UTType.utf8PlainText.identifier: text]], options: options(now: now))
     }
 }
 

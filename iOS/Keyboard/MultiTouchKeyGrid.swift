@@ -21,14 +21,22 @@ struct MultiTouchTouchCaptureView: UIViewRepresentable {
     let backspaceFrame: PanelRect
     var shiftFrame: PanelRect? = nil
     var flusher: MultiTouchRolloverFlusher? = nil
+    var keyLayoutCount = 0
+    var onDiagnostics: (IOSInputPipelineEvent) -> Void = { _ in }
+    var onCaptureLayout: (Int, Int, Int) -> Void = { _, _, _ in }
+    /// Asked first when fingers go down, before the letter of an earlier finger goes in (Spec 080 Behavior 13).
+    let fingersLand: () -> KeyTouchOrigin
+    /// Asked once for each of these fingers, after that letter. True: this finger made it go in.
+    let touchOrigin: (KeyTouchOrigin, Bool) -> KeyTouchOrigin
     let resolveChar: (Double, Double) -> TouchResolution?
     let onCharTouchDown: (TouchResolution) -> Bool
     let onCommitChar: (TouchResolution, Bool) -> Void
-    let onBackspace: () -> Void
+    /// False: this finger deletes nothing more (Spec 080 Behavior 14).
+    let onBackspace: (KeyTouchOrigin) -> Bool
     var onShift: () -> Void = {}
     let onHighlightChange: (TouchResolution?) -> Void
     /// EXP-TRIAL-1P1 Behavior 12: words selected by sliding left from Backspace; `ended` on release.
-    var onBackspaceSwipe: ((_ words: Int, _ ended: Bool) -> Void)? = nil
+    var onBackspaceSwipe: ((_ words: Int, _ ended: Bool, _ origin: KeyTouchOrigin) -> Void)? = nil
     let onBackspacePressedChange: (Bool) -> Void
     var onShiftPressedChange: (Bool) -> Void = { _ in }
 
@@ -47,6 +55,12 @@ struct MultiTouchTouchCaptureView: UIViewRepresentable {
     private func applyConfig(to view: MultiTouchCaptureUIView) {
         view.backspaceFrame = backspaceFrame
         view.shiftFrame = shiftFrame
+        view.onDiagnostics = onDiagnostics
+        view.onCaptureLayout = onCaptureLayout
+        view.keyLayoutCount = keyLayoutCount
+        view.reportCaptureLayout()
+        view.fingersLand = fingersLand
+        view.touchOrigin = touchOrigin
         view.resolveChar = resolveChar
         view.onCharTouchDown = onCharTouchDown
         view.onCommitChar = onCommitChar
@@ -71,15 +85,41 @@ struct MultiTouchTouchCaptureView: UIViewRepresentable {
 final class MultiTouchCaptureUIView: UIView {
     var backspaceFrame = PanelRect(x: 0, y: 0, width: 0, height: 0)
     var shiftFrame: PanelRect?
+    /// Spec 053 MF17, Spec 058 SB27: called only after the callback of the key, which asks for the field of the key first.
+    /// Before that a touch may already be in a password field, so touches and hit tests are not counted at all.
+    var onDiagnostics: (IOSInputPipelineEvent) -> Void = { _ in }
+    var onCaptureLayout: (Int, Int, Int) -> Void = { _, _, _ in }
+    var keyLayoutCount = 0
+    private var lastCaptureSize: CGSize = .zero
+    private var lastKeyLayoutCount = 0
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        reportCaptureLayout()
+    }
+
+    func reportCaptureLayout() {
+        let size = bounds.size
+        guard size.width > 0, size.height > 0,
+              size != lastCaptureSize || keyLayoutCount != lastKeyLayoutCount else { return }
+        lastCaptureSize = size
+        lastKeyLayoutCount = keyLayoutCount
+        onCaptureLayout(Int(size.width.rounded()), Int(size.height.rounded()), keyLayoutCount)
+    }
+
+    var fingersLand: (() -> KeyTouchOrigin)?
+    var touchOrigin: ((KeyTouchOrigin, Bool) -> KeyTouchOrigin)?
     var resolveChar: ((Double, Double) -> TouchResolution?)?
     var onCharTouchDown: ((TouchResolution) -> Bool)?
     var onCommitChar: ((TouchResolution, Bool) -> Void)?
-    var onBackspace: (() -> Void)?
+    var onBackspace: ((KeyTouchOrigin) -> Bool)?
     var onShift: (() -> Void)?
     var onHighlightChange: ((TouchResolution?) -> Void)?
     var onBackspacePressedChange: ((Bool) -> Void)?
     var onShiftPressedChange: ((Bool) -> Void)?
-    var onBackspaceSwipe: ((Int, Bool) -> Void)?
+    var onBackspaceSwipe: ((Int, Bool, KeyTouchOrigin) -> Void)?
+    /// The fingers on `⌫` whose field is still there, in the order they went down. The repeats belong to the first.
+    private var deleting: [(id: RolloverTouchID, origin: KeyTouchOrigin)] = []
     /// EXP-TRIAL-1P1 Behavior 12: the Backspace touch's start x and the words selected so far.
     private var backspaceSwipe: (id: RolloverTouchID, startX: CGFloat, words: Int)?
 
@@ -113,8 +153,16 @@ final class MultiTouchCaptureUIView: UIView {
     }
 
     private func configure() {
-        backgroundColor = .clear
+        // On iOS 27.3 the remote keyboard can skip hitTest entirely for a clear
+        // UIViewRepresentable over SwiftUI keycaps with allowsHitTesting(false).
+        // On-device, contentShape(.interaction, Rectangle()) and the default
+        // UIInputViewController background both still skipped the capture view.
+        // This 1/255 fill restores hits with no visible color change in Liquid Glass
+        // or Spotlight. Remove it when iOS 1.2 combines the 41 keycaps and multitouch
+        // capture into one UIKit layer.
+        backgroundColor = UIColor.black.withAlphaComponent(1.0 / 255.0)
         isOpaque = false
+        alpha = 1.0
         isUserInteractionEnabled = true
         isMultipleTouchEnabled = true
         isExclusiveTouch = false
@@ -123,9 +171,7 @@ final class MultiTouchCaptureUIView: UIView {
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        guard isUserInteractionEnabled, !isHidden, alpha > 0.01, bounds.contains(point) else {
-            return nil
-        }
+        guard isUserInteractionEnabled, !isHidden, alpha > 0.01, bounds.contains(point) else { return nil }
         return self
     }
 
@@ -144,6 +190,7 @@ final class MultiTouchCaptureUIView: UIView {
 
     /// Cancels all active touches and stops any repeat timers (e.g., when view detaches on page switch).
     func resetAllTouches() {
+        deleting = []
         apply(tracker.reset())
     }
 
@@ -151,6 +198,7 @@ final class MultiTouchCaptureUIView: UIView {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         let ordered = sortedTouches(touches)
+        let landed = fingersLand?()
         for touch in ordered {
             let pt = touch.location(in: self)
             let x = Double(pt.x)
@@ -159,15 +207,22 @@ final class MultiTouchCaptureUIView: UIView {
 
             if hitsBackspace(x: x, y: y) {
                 if onBackspaceSwipe != nil { backspaceSwipe = (id, pt.x, 0) }
-                apply(tracker.touchBegan(id: id, kind: .backspace))
+                deleting.removeAll { $0.id == id }
+                if let origin = landed.flatMap({ touchOrigin?($0, false) }) { deleting.append((id, origin)) }
+                apply(tracker.touchBegan(id: id, kind: .backspace), finger: id)
+                // A finger that lost its field stopped the repeats and is still down: this one begins its own.
+                if backspaceDelayWork == nil, deleting.first?.id == id { startBackspaceRepeatTimer() }
             } else if hitsShift(x: x, y: y) {
                 apply(tracker.touchBegan(id: id, kind: .shift))
             } else {
                 // Commit prior uncommitted char touch(es) FIRST so `resolveChar` sees the updated buffer!
-                if tracker.hasUncommittedCharTouch {
+                let isAfterLetter = tracker.hasUncommittedCharTouch
+                if isAfterLetter {
                     apply(tracker.commitPendingCharTouches())
                 }
-                if let resolution = resolveChar?(x, y) {
+                let origin = landed.flatMap { touchOrigin?($0, isAfterLetter) }
+                if var resolution = resolveChar?(x, y) {
+                    resolution.origin = origin
                     uncommittedCharNeedsHaptic = onCharTouchDown?(resolution) ?? true
                     apply(tracker.touchBegan(id: id, kind: .char(resolution)))
                 }
@@ -184,7 +239,7 @@ final class MultiTouchCaptureUIView: UIView {
                 if words > 0 { stopBackspaceRepeatTimer() }
                 if words != swipe.words {
                     backspaceSwipe?.words = words
-                    onBackspaceSwipe?(words, false)
+                    if let origin = origin(ofDeleting: id) { onBackspaceSwipe?(words, false, origin) }
                 }
                 continue
             }
@@ -207,8 +262,9 @@ final class MultiTouchCaptureUIView: UIView {
             let id = touchID(for: touch)
             if let swipe = backspaceSwipe, swipe.id == id {
                 backspaceSwipe = nil
-                if swipe.words > 0 { onBackspaceSwipe?(swipe.words, true) }
+                if swipe.words > 0, let origin = origin(ofDeleting: id) { onBackspaceSwipe?(swipe.words, true, origin) }
             }
+            deleting.removeAll { $0.id == id }
             let resolution: TouchResolution?
             if tracker.isUncommittedCharTouch(id: id) {
                 let pt = touch.location(in: self)
@@ -225,6 +281,7 @@ final class MultiTouchCaptureUIView: UIView {
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches {
             if backspaceSwipe?.id == touchID(for: touch) { backspaceSwipe = nil }
+            deleting.removeAll { $0.id == touchID(for: touch) }
             apply(tracker.touchCancelled(id: touchID(for: touch)))
         }
     }
@@ -265,21 +322,34 @@ final class MultiTouchCaptureUIView: UIView {
             && y <= Double(bounds.height) + Self.dragMargin
     }
 
-    private func apply(_ result: RolloverStepResult) {
+    private func origin(ofDeleting id: RolloverTouchID) -> KeyTouchOrigin? { deleting.first { $0.id == id }?.origin }
+
+    /// One deletion of the finger `id`. False ends the repeats and the slide over words for this finger only.
+    private func deleteOnce(_ id: RolloverTouchID) {
+        guard let origin = origin(ofDeleting: id), onBackspace?(origin) == false else { return }
+        deleting.removeAll { $0.id == id }
+        if deleting.isEmpty { stopBackspaceRepeatTimer() }
+    }
+
+    /// `finger`: the one that went down, for a deletion.
+    private func apply(_ result: RolloverStepResult, finger: RolloverTouchID? = nil) {
         for event in result.events {
             switch event {
             case let .commitChar(resolution):
                 let needsHaptic = uncommittedCharNeedsHaptic
                 uncommittedCharNeedsHaptic = true
                 onCommitChar?(resolution, needsHaptic)
+                onDiagnostics(.commitCharCount)
             case .backspaceDelete:
-                onBackspace?()
+                if let finger { deleteOnce(finger) }
+                onDiagnostics(.gridBackspace)
             case .startBackspaceRepeat:
-                startBackspaceRepeatTimer()
+                if !deleting.isEmpty { startBackspaceRepeatTimer() }
             case .stopBackspaceRepeat:
                 stopBackspaceRepeatTimer()
             case .triggerShift:
                 onShift?()
+                onDiagnostics(.gridShift)
             }
         }
 
@@ -307,11 +377,11 @@ final class MultiTouchCaptureUIView: UIView {
                 repeats: true
             ) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    guard let self, self.tracker.isBackspacePressed else {
+                    guard let self, self.tracker.isBackspacePressed, let first = self.deleting.first else {
                         self?.stopBackspaceRepeatTimer()
                         return
                     }
-                    self.onBackspace?()
+                    self.deleteOnce(first.id)
                 }
             }
         }

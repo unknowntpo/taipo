@@ -88,7 +88,7 @@ final class IOSGoldenDriver {
         if isIOS {
             // Mirrors `iOS/Keyboard/KeyboardViewController.swift` (as `TaipoSim.Drive` does for the iOS profile).
             let session = CompositionSession(decoder: decoder, isLearningEnabled: { learning }, punctuationStyle: { .defaults },
-                                             wholeSentenceKey2Text: { true }, isSecureInput: { flags.secure })
+                                             wholeSentenceKey2Text: { true }, isSecureInput: { flags.secure }, keepsShownTextWhileEditing: true)
             session.usesConfirmedDraftRail = true
             return session
         }

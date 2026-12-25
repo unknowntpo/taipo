@@ -17,7 +17,7 @@ Usage:
                                                          variables; the kernel tests must run and the expected
                                                          kernel branch must be hit (branch_hits:) (G40)
   ci_matrix.py doctor JSON                               taipo-setup doctor --json of a fresh, model-less install (G39)
-  ci_matrix.py ios-simulator DEVICES_JSON [--min-ios 17.0]
+  ci_matrix.py ios-simulator DEVICES_JSON [--min-ios 18.0]
                                                          prints DEVICE_TYPE RUNTIME of one available iPhone
                                                          simulator from simctl list devices available -j (G42)
   ci_matrix.py ios-results SUMMARY_JSON TESTS_JSON --xcodebuild-exit N
@@ -518,14 +518,15 @@ def doctor_problems(text):
 # ---------------------------------------------------------------------------------------------------------
 
 # Spec 019 G42: the public ios-sim job (scripts/ci-ios-sim.sh). It builds without iOS/Vendor/ and points the
-# Qwen3-ASR smoke test at a missing folder, so the tests that need the real Key2Text v4 or Qwen3-ASR model skip;
+# Qwen3-ASR smoke test at a missing folder, so the tests that need the real Key2Text or Qwen3-ASR model skip;
 # exactly these and IOS_ON_DEMAND_TESTS may skip, every other test must pass.
-IOS_MIN = "17.0"
+IOS_MIN = "18.0"  # the deployment target of iOS/project.yml
 IOS_RUNTIME = re.compile(r"com\.apple\.CoreSimulator\.SimRuntime\.iOS-(\d+)-(\d+)(?:-(\d+))?")
 IPHONE_TYPE = "com.apple.CoreSimulator.SimDeviceType.iPhone"
 IOS_MODEL_TESTS = {
     "IOSKey2TextABTests/testAB8_singleV4ResidentModelLoadsUnloadsAndReloadsCleanly()",
     "IOSKey2TextABTests/testAB10_realCoreMLv4FixesEnglishSlips()",
+    "IOSKey2TextABTests/testAB10_realCoreMLv2p9aFixesEnglishSlips()",
     "IOSKey2TextABTests/testAB11_variantSwitchReleasesOldModelBeforeLoadingNew()",
     "IOSKey2TextABTests/testSwitchBackWhilePrewarmingDiscardsTheEarlierLoad()",
     "IOSKey2TextSmokeTests/testBundledModelSubsetExcludesDesktopB4()",
@@ -537,6 +538,15 @@ IOS_MODEL_TESTS = {
     "IOSMemoryHardeningTests/testIdleUnloadHasZeroRaceWithConcurrentDecode()",
     "IOSMemoryHardeningTests/testDecodeTelemetryThrottledInNormalModeAndLiveInDeveloperMode()",
     "IOSQwen3ASRSmokeTests/testQwen3ASRRealLoadAndDecodeSmoke()",
+    "IOSPickerConfirmTests/testSH21ConfirmCompletesTheUnconvertedTail()",
+    "IOSKeyboardHitTestTests/testIV74PickerToolReadingAndGrainHitAreasHaveNonZeroTransparentFill()",
+    "IOSKeyboardHitTestTests/testR3PickerToolRealFramesPageTurnReadingSwitchAndCandidateCornerFill()",
+    "IOSPickerConfirmTests/testDF16ThePickerKeepsTheSentenceUntilTheIdentifierIsBack()",
+    "IOSPickerConfirmTests/testDF17ASentenceIsSentOnlyIntoTheFieldOfTheTap()",
+    "IOSPickerConfirmTests/testSH21ConfirmDoesNothingWhileAFingerIsOnACell()",
+    "IOSPickerConfirmTests/testSH21ConfirmRejectsPasswordFieldAndFieldSwitchWithoutReplay()",
+    "IOSPickerConfirmTests/testSH21ConfirmWorksWithoutFirstKeyDocumentIdentifier()",
+    "IOSPickerConfirmTests/testSH21RenderedConfirmButtonCommitsOnceAndTopCollapsePreservesEdits()",
     "IOSSegmentPrefixKeyboardTests/testTG3LockOnTheRealKeyboard()",
     "IOSSegmentPrefixKeyboardTests/testTG4HeldPrefixWordOfAnOlderDraftDoesNothing()",
     "IOSSegmentPrefixKeyboardTests/testTG4HeldChipAcrossALockOrUnlockDoesNothing()",
@@ -595,6 +605,23 @@ IOS_MODEL_TESTS = {
     "IOSKeyboardDraftFieldTests/testDF5TheAnswerComesWhenTheFieldIsBackLate()",
     "IOSKeyboardDraftFieldTests/testDF5ClosingDuringTheMoveWritesNothing()",
     "IOSKeyboardDraftFieldTests/testDF1BackInTheFirstField()",
+    "IOSKeyboardDraftFieldTests/testDF21TheOldDraftDoesNotComeBack()",
+    "IOSKeyboardDraftFieldTests/testDF21ALateAnswerDoesNotBringTheOldDraftBack()",
+    "IOSKeyboardDraftFieldTests/testDF21ATimerInTheMiddleOfAShortBlankKeepsTheDraft()",
+    "IOSKeyboardDraftFieldTests/testDF21TheOldEnglishDraftDoesNotComeBack()",
+    "IOSKeyboardDraftFieldTests/testDF21AFieldThatOnlyLooksEmptyKeepsTheDraft()",
+    "IOSEnglishKeySendTests/testEK13APasswordFieldDuringTheModelWaitNeverGetsTheZhuyinPage()",
+    "IOSEnglishKeySendTests/testEK13APasswordFieldFoundAtTheTapEnglish()",
+    "IOSEnglishKeySendTests/testEK14AFieldThatChangedBeforeTheTapStillGetsThePageEnglish()",
+    "IOSEnglishKeySendTests/testEK14ALockedPrefixGoesWithTheRest()",
+    "IOSEnglishKeySendTests/testEK14ALostIdentifierKeepsThePageAndTheDraftEnglish()",
+    "IOSEnglishKeySendTests/testEK14AStableFieldGetsTheDraftOnceEnglish()",
+    "IOSEnglishKeySendTests/testEK14AnotherFieldBeforeTheWriteGetsNothingEnglish()",
+    "IOSEnglishKeySendTests/testEK20AFieldThatChangedBeforeTheTapStillGetsThePage()",
+    "IOSEnglishKeySendTests/testEK20TheSettingWaitsForTheEndOfTheDraft()",
+    "IOSEnglishKeySendTests/testEK20TurningTheSentencesOffOpensNoOtherWayOut()",
+    "IOSEnglishKeyTests/testEK18TheLettersReadTouchesAsBefore()",
+    "IOSHeldKeyTests/testEK19AnotherFieldAtEveryQuestionGetsNothingEnglish()",
     "IOSKeyboardLifecycleMF15Tests/testMF15_deinitWithoutDisappearCleansPoolAndUnloadsModel()",
     "IOSKeyboardLifecycleMF15Tests/testMF15_deinitWithoutDisappearKeepsModelWhileAnotherKeyboardIsAttached()",
     "IOSKeyboardLifecycleMF15Tests/testMF15_hostActivityOnUnattachedControllerKeepsIdleUnload()",
@@ -603,6 +630,7 @@ IOS_MODEL_TESTS = {
     "IOSKeyboardLifecycleMF15Tests/testMF15_backgroundDeinitDuringEvictionKeepsNewKeyboardLoaded()",
     "IOSSegmentPrefixRailTests/testLT1ForcedDecodeFootprintDelta()",
     "IOSTouchProfilingTests/testTP5BundledTokenizerDeclaresIOSToken()",
+    "IOSTrialEnglishWordChipsTests/testEW2_afterAMemoryWarningTheFirstLetterIsComposed()",
     "IOSTrialEnglishWordChipsTests/testEW2_v4CompositionOffersLastWordFixes_tapCommitsReplacedSentence()",
     "IOSKey2TextDomainPrefixTests/testDefaultLoaderSendsIOSDomainTokenWithBundledModel()",
     "IOSSecureFieldTests/testDF13NoKeyPutsTheDraftIntoAPasswordField()",
@@ -621,6 +649,10 @@ IOS_MODEL_TESTS = {
     "IOSSecureFieldTests/testIV69SecureVoiceResultIsNotConsumed()",
     "IOSSecureFieldTests/testIV70PasswordFieldForgetsThePreview()",
     "IOSSecureFieldTests/testIV71RefusedVoiceResultComesBack()",
+    "IOSSecureFieldTests/testSB27PasswordFieldNeverReadsDocumentContextBeforeInputOnInsert()",
+    "IOSSecureFieldTests/testDF18NoKeyEndsTheDraftWithoutAField()",
+    "IOSSecureFieldTests/testDF18NoOtherEventEndsTheDraftWithoutAField()",
+    "IOSSecureFieldTests/testDF18NoTapEndsTheDraftWithoutAField()",
     "IOSNearReadingKeyboardTests/testNR14AReadingNeverSendsAndACharacterSendsOnce()",
     "IOSNearReadingKeyboardTests/testNR14CX3NothingIsSentIntoAnotherFieldAfterAReading()",
     "IOSNearReadingKeyboardTests/testNR14NoReadingIsWrittenAfterTheFieldChanged()",
@@ -639,20 +671,10 @@ IOS_MODEL_TESTS = {
     "IOSSegmentPrefixKeyboardTests/testLK7TheRecomputeNeedsTheIdentifierOfTheFirstKey()",
     "IOSSegmentPrefixKeyboardTests/testLK7NothingIsWrittenIntoASecureFieldNotYetReported()",
     "IOSNearReadingKeyboardTests/testSH17SteppingBackBringsTheTouchesBack()",
-    "IOSSegmentPickerRailTests/testSH4TheRecomputeKeepsThePage()",
     "IOSSegmentPrefixKeyboardTests/testCR6TheLockedRailAndExpand()",
     "IOSSegmentPrefixKeyboardTests/testSC18CurrentDraftChipConfirmsOnce()",
     "IOSSegmentPrefixKeyboardTests/testSC21FastAndSlowTypingHaveTheSameSettledCandidates()",
-    "IOSSegmentPrefixKeyboardTests/testSC21PauseShowsTheLongModelSentenceAndConfirmationSendsItOnce()",
-    "IOSSegmentPrefixKeyboardTests/testSC21PauseUpdatesTheHostAndRejectsCaretReplacementAndFieldChanges()",
-    "IOSSegmentPrefixKeyboardTests/testSC20BackspaceAtTheBoundaryOnlyReopensTheLatestSegment()",
-    "IOSSegmentPrefixKeyboardTests/testSC20LockedPrefixKeepsTheCaretAndTapOnTheUnconfirmedText()",
-    "IOSSegmentPrefixKeyboardTests/testSC20ReopeningEnglishPrefixKeepsTheCaretAfterItsSeparator()",
-    "IOSSegmentPrefixKeyboardTests/testSC22RecentCharacterKeyTurnsAFlickIntoSpace()",
-    "IOSSegmentPrefixKeyboardTests/testSC24LastHomophoneCommitsTheWholeDraftOnce()",
     "IOSSegmentPrefixKeyboardTests/testSC25FinalSegmentHomophoneSendsWithoutMarking()",
-    "IOSSegmentPrefixKeyboardTests/testSC25PunctuationAndEnglishSwitchOnlyInsert()",
-    "IOSSegmentPrefixKeyboardTests/testSC25ReturnAfterReplacingOrFlickingOnlyInserts()",
     "IOSSegmentPrefixKeyboardTests/testSC25ReturnWaitsForTheUnconvertedTailWithoutMarking()",
     "IOSSegmentPrefixKeyboardTests/testSH11APhraseAJumpAndTheEnd()",
     "IOSSegmentPrefixKeyboardTests/testSH17BothDeleteKeysStepBack()",
@@ -662,9 +684,23 @@ IOS_MODEL_TESTS = {
     "IOSSegmentPrefixKeyboardTests/testTG7HeldCandidateAfterANewOrderIsSent()",
     "IOSSegmentPrefixKeyboardTests/testTG7HeldCandidateAfterAnotherKeyIsIgnored()",
     "IOSSegmentPrefixKeyboardTests/testTG7HeldEnglishCandidateAfterALetterIsIgnored()",
-    "IOSSegmentPrefixKeyboardTests/testSC8UnframedBackspaceAtTheEndDeletesOneKeyAfterFramedPunctuation()",
     "IOSSegmentPrefixKeyboardTests/testSC21SwitchingSegmentsOffClearsCachedPrefixesBeforeTheNextTap()",
     "IOSSegmentPrefixKeyboardTests/testSC18HeldCurrentResultDoesNotReplayReturnInTheNewField()",
+    "IOSSegmentPrefixKeyboardTests/testLastHomophoneCommitsTheWholeDraftOnce()",
+    "IOSSegmentPrefixKeyboardTests/testLockedPrefixKeepsUnconfirmedRailAndBackspaceReopens()",
+    "IOSSegmentPrefixKeyboardTests/testPauseShowsTheLongModelSentenceAndConfirmationSendsItOnce()",
+    "IOSSegmentPrefixKeyboardTests/testPauseUpdatesTheHostAndRejectsFieldChanges()",
+    "IOSSegmentPrefixKeyboardTests/testPunctuationAndEnglishSwitchOnlyInsert()",
+    "IOSMemoryFlightRecorderTests/testR2Item1_insertDoesNotReadBeforeContextOrReenterHostOrExtendGuardWindow()",
+    "IOSMemoryFlightRecorderTests/testR2Item2_singleDiagnosticEligibilityBlocksUnknownSecurityUnconfirmedFocusAndLiveDevModeOff()",
+    "IOSMemoryFlightRecorderTests/testR3Item1_diagnosticsMakeZeroHostCallsAndVoiceRetainsResultOnMidWriteSwitch()",
+    "IOSMemoryFlightRecorderTests/testR3Item3_normalDisappearRecordsCloseRowAndDevModeToggleReRegistersMount()",
+    "IOSMemoryFlightRecorderTests/testR3Item4_timelineDoesNotIdentifyKeysAndCrossProcessMountsKeepAtMostFive()",
+    "IOSMemoryFlightRecorderTests/testR4Item1_voiceDocumentReentrancyAndEngineDiagnosticsZeroHostCalls()",
+    "IOSMemoryFlightRecorderTests/testR4Item2B_sameMountClearReRegistersActiveMountForHeartbeatAndBackspaceFreeze()",
+    "IOSKeyboardNoTextTests/testDF16_theEnglishDraftStaysToo()",
+    "IOSKeyboardNoTextTests/testDF18_anEnglishDraftDoesNotTurnIntoALineBreak()",
+    "IOSVoiceFieldTests/testIV79EnglishDraftGoesFirst()",
 }
 # These skip on every ordinary run, with or without a model: measurements that run only with TAIPO_MEASURE, and the
 # mail sheet, which needs a mail account on the device.

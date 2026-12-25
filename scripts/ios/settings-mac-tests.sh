@@ -20,6 +20,7 @@ xcrun swiftc -swift-version 5 -emit-library -static -emit-module -module-name Ta
 xcrun swiftc -swift-version 5 -emit-library -module-name M -I "$WORK" -L "$WORK" -lTaipoVoiceIPC \
   -F "$PLATFORM/Library/Frameworks" -I "$PLATFORM/usr/lib" -L "$PLATFORM/usr/lib" \
   -Xlinker -rpath -Xlinker "$PLATFORM/Library/Frameworks" -Xlinker -rpath -Xlinker "$PLATFORM/usr/lib" \
+  "$ROOT"/iOS/App/Settings/SettingsVersionDetails.swift "$ROOT"/iOS/UnitTests/IOSSettingsVersionDetailsTests.swift \
   "$ROOT"/iOS/App/Settings/SettingsState.swift \
   "$ROOT"/iOS/UnitTests/IOSSettingsMapTests.swift "$ROOT"/iOS/UnitTests/IOSSettingsStateTests.swift -o "$BIN/M"
 xcrun xctest "$WORK/M.xctest" 2>&1 | grep -E "error:|' (passed|failed)|Executed"

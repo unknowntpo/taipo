@@ -579,7 +579,7 @@ class IosSimulatorTests(unittest.TestCase):
                                                  "iPhone 17"))
         only_18 = devices({RUNTIME_18: [sim("iPhone 16")], RUNTIME_16: [sim("iPhone 14")]})
         self.assertEqual(M.ios_simulator(only_18)[1], RUNTIME_18)
-        patch = devices({"com.apple.CoreSimulator.SimRuntime.iOS-17-0-1": [sim("iPhone 15")]})
+        patch = devices({"com.apple.CoreSimulator.SimRuntime.iOS-18-0-1": [sim("iPhone 15")]})
         self.assertEqual(M.ios_simulator(patch)[0], "com.apple.CoreSimulator.SimDeviceType.iPhone-15")
 
     def test_G42_no_usable_iphone_fails(self):
@@ -590,6 +590,7 @@ class IosSimulatorTests(unittest.TestCase):
             "unavailable": devices({RUNTIME_26: [sim("iPhone 17", available=False)]}),
             "available-string": devices({RUNTIME_26: [dict(sim("iPhone 17"), isAvailable="true")]}),
             "old-runtime": devices({RUNTIME_16: [sim("iPhone 14")]}),
+            "below-the-app": devices({"com.apple.CoreSimulator.SimRuntime.iOS-17-5": [sim("iPhone 15")]}),
             "tvos": devices({"com.apple.CoreSimulator.SimRuntime.tvOS-26-0": [sim("iPhone 17")]}),
             "not-an-iphone-type": devices({RUNTIME_26: [sim("iPhone 17", kind="iPad-Pro-13-inch-M5")]}),
             "no-device-type": devices({RUNTIME_26: [{"name": "iPhone 17", "isAvailable": True}]}),
@@ -857,8 +858,8 @@ class IosResultsTests(unittest.TestCase):
                 # The guard is the first statement of the test, or the class setUp skips without the model.
                 set_up = cls.split("    override func setUp() async throws {\n", 1)
                 set_up = set_up[1].split("\n    }\n", 1)[0] if len(set_up) == 2 else ""
-                set_up_guard = ("guard IOSKey2TextEngine.bundledVariants.contains(.v4) else {" in set_up
-                                and 'throw XCTSkip("Spec 054 AB9 needs iOS/Vendor/key2text-v4 bundled")' in set_up)
+                set_up_guard = ("guard IOSKey2TextEngine.bundledVariants.isSuperset(of: [.v2p9a, .v4]) else {" in set_up
+                                and 'throw XCTSkip("Spec 054 AB9 needs iOS/Vendor/key2text-v2p9a-30k and key2text-v4 bundled")' in set_up)
                 self.assertTrue(any(first.endswith(g) for g in guards) or set_up_guard, first)
         with open(os.path.join(HERE, "ci-ios-sim.sh"), encoding="utf-8") as f:
             sim = f.read()

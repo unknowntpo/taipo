@@ -104,7 +104,7 @@ final class IOSNearReadingRailTests: XCTestCase {
         var hostField: HostFieldSnapshot { HostFieldSnapshot(document: hostDocument) }
         var isDraftOpen: Bool { !rail.session.buffer.isEmpty }
         var shownDrafts: [String] { [rail.session.markedText] }
-        func resumeDraft() {}
+        func resumeDraft(rewrite: Bool) {}
         func dropDraft() {
             rail.coordinator.dropWithoutWriting()
             rail.bridge.discardComposition()
@@ -133,7 +133,7 @@ final class IOSNearReadingRailTests: XCTestCase {
         let decoder = try Decoder(lexicon: Self.lexicon.get(), userDictionaryURL: FileManager.default.temporaryDirectory
             .appendingPathComponent("taipo-068-ios-\(UUID().uuidString)/user.json"))
         let session = CompositionSession(decoder: decoder, isLearningEnabled: { false }, wholeSentenceKey2Text: { true },
-                                         keepPunctuationInComposition: { true })
+                                         keepPunctuationInComposition: { true }, keepsShownTextWhileEditing: true)
         let rail = Rail(session: session), coordinator = rail.coordinator, bridge = rail.bridge
         for (i, ch) in keys.enumerated() {
             bridge.press(ch == " " ? .space : .char(ch))
@@ -870,12 +870,13 @@ final class IOSNearReadingEngineTests: XCTestCase {
     /// Spec 065 DF11: the worker asks on the main thread right before it counts or writes anything.
     @MainActor
     func testDF11DiagnosticsAskFirst() throws {
-        @MainActor final class Field { var isOrdinary = false, asked = 0 }
+        @MainActor final class Field { var isOrdinary = false, asked = 0, repliesWhenAsked = 0 }
         let field = Field(), network = Network(), log = Log(), engine = try makeEngine(network)
         engine.setSecureInputActive(false)
         engine.mayRecordDiagnostics = {
             XCTAssertTrue(Thread.isMainThread)
             field.asked += 1
+            field.repliesWhenAsked = log.all.count
             return field.isOrdinary
         }
         let recorder = IOSMemoryFlightRecorder.shared
@@ -885,6 +886,7 @@ final class IOSNearReadingEngineTests: XCTestCase {
             ask(engine, isOrdinary ? "su3" : "su4", log)
             finish(engine)
             XCTAssertGreaterThan(field.asked, before.asked)
+            XCTAssertEqual(field.repliesWhenAsked, log.all.count, "the reply enters first: the host was asked there")
             XCTAssertEqual(recorder.counters.totalDecodes - before.decodes, isOrdinary ? 1 : 0)
             if !isOrdinary { XCTAssertEqual(engine.telemetryWriteCountForTesting, before.writes) }
         }

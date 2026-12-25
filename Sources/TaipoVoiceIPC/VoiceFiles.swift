@@ -91,6 +91,8 @@ public enum VoiceTiming {
     public static let resultLifetime: Double = 600
     /// Behavior 8: `recording` / `recognizing` with an older heartbeat means the app is gone.
     public static let heartbeatTimeout: Double = 5
+    /// How long what went wrong is shown before 「插入語音結果」 takes its place (IV81; the notice of Spec 061 BN1).
+    public static let problemNotice: Double = 4
     /// OD12: an interrupted recording shorter than this is `too_short`.
     public static let minimumInterruptedSeconds: Double = 0.5
     /// OD3: an S2 session lasts at most this long ...
@@ -107,8 +109,20 @@ public protocol VoiceContainer: AnyObject {
     func read(_ name: String) -> Data?
     func write(_ name: String, _ data: Data) throws
     func remove(_ name: String)
+    /// Deletes `name`. True: this call deleted it. False: it is certain that the file was not there. Everything else throws.
+    @discardableResult func delete(_ name: String) throws -> Bool
     /// Every file name present; IV13 checks that none holds recognized text.
     func names() -> [String]
+}
+
+extension VoiceContainer {
+    /// For containers in memory, whose reads cannot fail.
+    @discardableResult public func delete(_ name: String) throws -> Bool {
+        guard names().contains(name) || read(name) != nil else { return false }
+        remove(name)
+        guard !names().contains(name), read(name) == nil else { throw CocoaError(.fileWriteUnknown) }
+        return true
+    }
 }
 
 /// A real directory: the App Group's `containerURL` on iOS, a temporary directory in tests.
@@ -122,6 +136,12 @@ public final class DirectoryContainer: VoiceContainer {
         try data.write(to: url.appendingPathComponent(name), options: .atomic)
     }
     public func remove(_ name: String) { try? FileManager.default.removeItem(at: url.appendingPathComponent(name)) }
+    @discardableResult public func delete(_ name: String) throws -> Bool {
+        if unlink(url.appendingPathComponent(name).path) == 0 { return true }
+        let code = errno
+        if code == ENOENT { return false }
+        throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+    }
     public func names() -> [String] { (try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? [] }
 }
 
@@ -150,6 +170,8 @@ public final class VoiceStore {
     public func write(_ value: VoiceS2Session) throws { try encode(value, File.s2) }
     public func write(_ value: VoicePreview) throws { try encode(value, File.preview) }
     public func removeResult() { container.remove(File.result) }
+    /// Like `VoiceContainer.delete`. Only who gets true may insert the result.
+    @discardableResult public func deleteResult() throws -> Bool { try container.delete(File.result) }
     public func removeS2() { container.remove(File.s2) }
     public func removePreview() { container.remove(File.preview) }
 

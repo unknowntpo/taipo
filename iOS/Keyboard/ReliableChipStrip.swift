@@ -506,6 +506,8 @@ final class ChipControl: UIControl {
         self.item = item
         self.index = index
         super.init(frame: .zero)
+        // Spec 037 IV74: invisible 1/255 black fill covers the full 40 pt hit area (including `.subtle` chips).
+        backgroundColor = UIColor.black.withAlphaComponent(1.0 / 255.0)
         label.text = item.text
         label.textAlignment = .center
         label.isUserInteractionEnabled = false

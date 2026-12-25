@@ -4,7 +4,7 @@ import Testing
 @testable import TaipoIME
 
 // Spec 084: the Mac session shows, offers, sends and learns model texts with one space between Chinese and English
-// words. `mac: false` is what iPhone passes: the parameter is left out.
+// words. `mac: false` leaves the parameter out. iPhone: `PhoneMixedTextSpacingTests`.
 
 private final class Mixed {
     let session: CompositionSession
@@ -12,14 +12,15 @@ private final class Mixed {
     private let dir: URL
     var committed = ""
 
-    init(mac: Bool = true, spaces: Bool = true, learn: [(keys: String, text: String)] = []) throws {
+    init(mac: Bool = true, spaces: Bool = true, keepsText: Bool = false, learn: [(keys: String, text: String)] = []) throws {
         dir = FileManager.default.temporaryDirectory.appendingPathComponent("taipo-084-\(UUID().uuidString)")
         decoder = try Decoder(lexicon: sharedLexicon.get(), userDictionaryURL: dir.appendingPathComponent("user.json"))
         for entry in learn { _ = try decoder.learn(input: entry.keys, chosen: entry.text) }
         session = mac
             ? CompositionSession(decoder: decoder, isLearningEnabled: { true }, punctuationStyle: { .defaults },
                                  wholeSentenceKey2Text: { true }, keepPunctuationInComposition: { true },
-                                 preferMacPhysicalKeyboardPriors: { true }, spacesMixedText: spaces)
+                                 preferMacPhysicalKeyboardPriors: { true }, spacesMixedText: spaces,
+                                 keepsShownTextWhileEditing: keepsText)
             : CompositionSession(decoder: decoder, isLearningEnabled: { true }, punctuationStyle: { .defaults },
                                  wholeSentenceKey2Text: { true })
     }
@@ -204,7 +205,7 @@ func zs10UnfinishedZhuyin(_ c: (keys: String, model: String, expected: String)) 
     #expect(t.session.markedText == c.expected)
 }
 
-@Test("ZS14: a word under 'never learn' stays out of memory in both spellings, on the Mac only")
+@Test("ZS14: a word under 'never learn' stays out of memory in both spellings, only with the parameter")
 func zs14NeverLearn() throws {
     for (blocked, mac) in [("用line", true), ("用 line", true), ("用line", false)] {
         let t = try Mixed(mac: mac, learn: [("m/4line", blocked)])
@@ -443,6 +444,45 @@ func zs11ChangedCase(_ c: (keys: String, models: [String], offset: Int, expected
     #expect(t.committed == c.expected)
 }
 
+@Test("ZS18: LINE → line → LINE in the segment list, with keepsShownTextWhileEditing: the capital word stands without spaces again")
+func zs18ThereAndBackInTheSegmentList() throws {
+    let t = try Mixed(keepsText: true)
+    t.type("ru8 linei ", model: ["加LINE喔", "加line喔"])
+    try t.focus(at: 4)
+    for (text, expected) in [("line", "加 line 喔"), ("LINE", "加LINE喔"), ("line", "加 line 喔")] {
+        t.press(.down)
+        let row = try #require(t.texts.firstIndex(of: text), "\(t.texts)")
+        #expect(t.session.select(row) == nil)
+        #expect(t.session.markedText == expected)
+        #expect(rangesMatch(t.session))
+    }
+}
+
+@Test("ZS20: with keepsShownTextWhileEditing the segment panel shows 喝go as the draft does; without it the languages decide", arguments: [
+    (true, "喝go"), (false, "喝 go"),
+])
+func zs20PanelAfterAPickedWord(_ c: (keepsText: Bool, expected: String)) throws {
+    let t = try Mixed(keepsText: c.keepsText)
+    try t.fix("ck ", "喝")
+    t.type("go", model: ["go"])
+    try #require(t.session.markedText == "喝go")
+    let panel = SegmentCorrectionModel(snapshot: try #require(t.session.segmentEditSnapshot()), lexicon: nil)
+    #expect(panel.originalText == c.expected)
+}
+
+@Test("ZS8: without the parameter an English word chosen in the segment list changes no space")
+func zs8OffSegmentChoice() throws {
+    let t = try Mixed(spaces: false)
+    t.type("ru8 linei ", model: ["加LINE喔", "加line喔"])
+    try t.focus(at: 4)
+    for (text, expected) in [("line", "加line喔"), ("LINE", "加LINE喔")] {
+        t.press(.down)
+        let row = try #require(t.texts.firstIndex(of: text), "\(t.texts)")
+        #expect(t.session.select(row) == nil)
+        #expect(t.session.markedText == expected)
+    }
+}
+
 @Test("ZS11: an English word typed over a segment gets its own space")
 func zs11RetypedWord() throws {
     let t = try Mixed()
@@ -538,23 +578,42 @@ func zs13ChineseChoice() throws {
     }
 }
 
-@Test("ZS8: without the parameter the model's texts, their number and their order are unchanged, and iOS never passes it")
-func zs8PhoneUnchanged() throws {
+@Test("ZS8: without the parameter the model's texts, their number and their order are unchanged")
+func zs8OnlyWithTheParameter() throws {
     let t = try Mixed(mac: false)
     t.type("m/4line", model: ["用line", "用 line", "用賴"])
     #expect(t.session.generatedTextsForCurrentBuffer == ["用line", "用 line", "用賴"])
     #expect(t.session.markedText == "用line")
+}
 
-    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    func uses(_ folder: String, _ name: String) throws -> [String] {
-        let files = try #require(FileManager.default.enumerator(at: root.appendingPathComponent(folder), includingPropertiesForKeys: nil))
-        return try files.compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
-            .filter { try String(contentsOf: $0, encoding: .utf8).contains(name) }.map(\.lastPathComponent)
+private let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+
+/// The first `CompositionSession(…)` after `marker` in a source file, without its comments.
+private func sessionCall(_ path: String, after marker: String = "") throws -> String {
+    let lines = try String(contentsOf: repository.appendingPathComponent(path), encoding: .utf8).components(separatedBy: "\n")
+    let start = marker.isEmpty ? 0 : try #require(lines.firstIndex { $0.contains(marker) }, "\(marker)")
+    let text = lines[start...].filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }.joined(separator: "\n")
+    let open = try #require(text.range(of: "CompositionSession("))
+    var depth = 1, end = open.upperBound
+    while depth > 0 {
+        try #require(end < text.endIndex)
+        depth += text[end] == "(" ? 1 : text[end] == ")" ? -1 : 0
+        end = text.index(after: end)
     }
-    #expect(try uses("iOS", "spacesMixedText").isEmpty)
-    #expect(try uses("Sources/TaipoIMEApp", "spacesMixedText: true") == ["main.swift"])
-    #expect(try uses("Sources/TaipoSim", "spacesMixedText: true") == ["SimRunner.swift"])
-    // `insertGenerated` is the only way a model text gets into the Mac session. These two give no space.
-    #expect(try uses("Sources/TaipoIMEApp", "applyInlineRecompute").isEmpty)
-    #expect(try uses("Sources/TaipoIMEApp", "insertForcedContinuations").isEmpty)
+    return String(text[open.lowerBound ..< end])
+}
+
+@Test("ZS8: the Mac input method, the iPhone keyboard and both simulator profiles put the spaces; only the iPhone keeps the shown text while editing", arguments: [
+    ("Sources/TaipoIMEApp/main.swift", "final class TaipoInputController", false),
+    ("Sources/TaipoSim/SimRunner.swift", "case .mac:", false),
+    ("iOS/Keyboard/KeyboardViewController.swift", "", true),
+    ("Sources/TaipoSim/SimRunner.swift", "// Mirrors `iOS/Keyboard/KeyboardViewController.swift`.", true),
+])
+func zs8WhoPassesTheParameters(_ c: (path: String, marker: String, keepsText: Bool)) throws {
+    let call = try sessionCall(c.path, after: c.marker)
+    #expect(call.contains("spacesMixedText: true"), "\(call)")
+    #expect(call.contains("keepsShownTextWhileEditing: true") == c.keepsText, "\(call)")
+    #expect(call.contains("keepsShownTextWhileEditing") == c.keepsText, "\(call)")
+    let calls = try String(contentsOf: repository.appendingPathComponent(c.path), encoding: .utf8).components(separatedBy: "CompositionSession(").count - 1
+    #expect(calls == (c.path.hasSuffix("SimRunner.swift") ? 2 : 1), "a new session has to be listed here")
 }

@@ -36,7 +36,8 @@ import Testing
         return CompositionSession(decoder: try Decoder(lexicon: sharedLexicon.get(), userDictionaryURL: file),
                                   isLearningEnabled: { false }, punctuationStyle: { .defaults }, wholeSentenceKey2Text: { true },
                                   isSecureInput: { false }, keepPunctuationInComposition: { platform == .mac },
-                                  preferMacPhysicalKeyboardPriors: { platform == .mac })
+                                  preferMacPhysicalKeyboardPriors: { platform == .mac },
+                                  keepsShownTextWhileEditing: platform == .iPhone)
     }
 
     private func type(_ s: CompositionSession, _ keys: String) {

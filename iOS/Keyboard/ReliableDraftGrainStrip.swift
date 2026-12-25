@@ -296,6 +296,10 @@ final class DraftGrainControl: UIControl {
     private(set) var isSelectedGrain = false
     private(set) var isChosenGrain = false
     var showsChosenBar: Bool { !chosenBar.isHidden }
+    /// Spec 037 IV74 / Spec 069 SH12: invisible 1/255 black fill keeps the full hit area responsive on remote keyboards.
+    static let transparentHitFillAlpha: CGFloat = 1.0 / 255.0
+    static let transparentHitFill = UIColor.black.withAlphaComponent(transparentHitFillAlpha)
+
     /// Spec 069 SH6: false: it would be cut at the edge. VoiceOver still finds it.
     var isDrawn = true {
         didSet {
@@ -303,6 +307,7 @@ final class DraftGrainControl: UIControl {
             label.alpha = isDrawn ? 1 : 0
             plate.opacity = isDrawn ? 1 : 0
             chosenBar.opacity = isDrawn ? 1 : 0
+            backgroundColor = isDrawn && token.isEditable ? Self.transparentHitFill : .clear
             isUserInteractionEnabled = isDrawn
         }
     }
@@ -315,6 +320,7 @@ final class DraftGrainControl: UIControl {
         self.token = token
         self.index = index
         super.init(frame: .zero)
+        backgroundColor = token.isEditable ? Self.transparentHitFill : .clear
         label.text = token.text
         label.textAlignment = .center
         label.isUserInteractionEnabled = false
@@ -353,7 +359,7 @@ final class DraftGrainControl: UIControl {
         chosenBar.isHidden = selected || isChosen != true
         let fill: UIColor = selected ? colors.slotBackground
             : saved ? colors.savedFlash
-            : (token.isEnglish && !spotlight ? colors.englishGrain : .clear)
+            : (token.isEnglish && !spotlight ? colors.englishGrain : (token.isEditable ? Self.transparentHitFill : .clear))
         CATransaction.begin()
         CATransaction.setAnimationDuration(0.25)
         plate.backgroundColor = fill.cgColor

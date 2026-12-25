@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 import TaipoIME
-import TaipoIOSShared
+@testable import TaipoIOSShared
 import TaipoKey2Text
 import UIKit
 import XCTest
@@ -22,6 +22,8 @@ final class IOSTouchProfilingTests: XCTestCase {
     }
 
     private var bridge: TouchProfilingAppGroupBridge { TouchProfilingAppGroupBridge(directory: tempDir) }
+
+    private static let fieldID = "f1"
 
     private func sampleMetadata(width: Double = 402.0) -> TouchProfilingSessionMetadata {
         TouchProfilingSessionMetadata(
@@ -53,38 +55,54 @@ final class IOSTouchProfilingTests: XCTestCase {
         let profilingMode = try XCTUnwrap(TouchProfilingKeyboardMode(rawValue: mode))
         let keys = TouchProfilingKeyboardGeometry.keys(for: profilingMode, keyboardWidth: CGFloat(width))
         let frame = try XCTUnwrap(keys.first { String($0.char) == key }?.frame)
-        return bridge.recordKeyboardTap(
-            hasFullAccess: hasFullAccess,
-            isSecureInput: isSecureInput,
-            now: now,
+        // The test field of the recording that runs; IOSTouchProfilingFieldTests covers the others and the delay.
+        let lock = bridge.readLock()
+        let testField = field(lock?.fieldID ?? Self.fieldID, hasFullAccess: hasFullAccess, isSecureInput: isSecureInput)
+        let tap = TouchProfilingKeyboardTap(
+            sessionID: lock?.sessionID ?? "",
+            time: now,
             mode: mode,
             key: key,
-            x: frame.midX + dx,
-            y: frame.midY + dy,
-            keyCenterX: frame.midX,
-            keyCenterY: frame.midY,
+            x: TouchProfilingAppGroupBridge.round2(frame.midX + dx),
+            y: TouchProfilingAppGroupBridge.round2(frame.midY + dy),
+            keyCenterX: TouchProfilingAppGroupBridge.round2(frame.midX),
+            keyCenterY: TouchProfilingAppGroupBridge.round2(frame.midY),
             keyboardWidth: width,
             calibrationMode: calibrationMode
         )
+        return bridge.confirm(tap, tappedIn: testField, now: testField, at: now)
+    }
+
+    /// The file with the taps of the recording that runs.
+    private func eventsFile(_ bridge: TouchProfilingAppGroupBridge) -> URL {
+        let files = (try? FileManager.default.contentsOfDirectory(at: bridge.directory, includingPropertiesForKeys: nil)) ?? []
+        return files.first { $0.lastPathComponent.hasPrefix("events") } ?? bridge.directory.appendingPathComponent("events.jsonl")
+    }
+
+    private static let document = UUID()
+
+    private func field(_ id: String = IOSTouchProfilingTests.fieldID, hasFullAccess: Bool = true, isSecureInput: Bool = false) -> TouchProfilingField {
+        TouchProfilingField(hasFullAccess: hasFullAccess, isSecureInput: isSecureInput,
+                            contentType: TouchProfilingField.contentType(id: id), document: Self.document)
     }
 
     // MARK: - TP1 Recording gate
 
     func testTP1RecordingGateAllowsOnlyActiveLockWithFullAccessOutsideSecureInput() throws {
-        let lock = TouchProfilingRecordingLock(sessionID: "s1", startedAt: 100, heartbeatAt: 100, expiresAt: 103)
-        XCTAssertTrue(TouchProfilingRecordingGate.allows(hasFullAccess: true, isSecureInput: false, lock: lock, now: 102.9))
-        XCTAssertTrue(TouchProfilingRecordingGate.allows(hasFullAccess: true, isSecureInput: false, lock: lock, now: 103.0))
-        XCTAssertFalse(TouchProfilingRecordingGate.allows(hasFullAccess: true, isSecureInput: false, lock: lock, now: 103.01), "expired")
-        XCTAssertFalse(TouchProfilingRecordingGate.allows(hasFullAccess: true, isSecureInput: false, lock: nil, now: 101), "no lock")
-        XCTAssertFalse(TouchProfilingRecordingGate.allows(hasFullAccess: false, isSecureInput: false, lock: lock, now: 101), "no Full Access")
-        XCTAssertFalse(TouchProfilingRecordingGate.allows(hasFullAccess: true, isSecureInput: true, lock: lock, now: 101), "secure input")
-        let emptyID = TouchProfilingRecordingLock(sessionID: "", startedAt: 100, heartbeatAt: 100, expiresAt: 103)
-        XCTAssertFalse(TouchProfilingRecordingGate.allows(hasFullAccess: true, isSecureInput: false, lock: emptyID, now: 101))
+        let lock = TouchProfilingRecordingLock(sessionID: "s1", startedAt: 100, heartbeatAt: 100, expiresAt: 103, fieldID: Self.fieldID)
+        XCTAssertTrue(TouchProfilingRecordingGate.allows(field: field(hasFullAccess: true, isSecureInput: false), lock: lock, now: 102.9))
+        XCTAssertTrue(TouchProfilingRecordingGate.allows(field: field(hasFullAccess: true, isSecureInput: false), lock: lock, now: 103.0))
+        XCTAssertFalse(TouchProfilingRecordingGate.allows(field: field(hasFullAccess: true, isSecureInput: false), lock: lock, now: 103.01), "expired")
+        XCTAssertFalse(TouchProfilingRecordingGate.allows(field: field(hasFullAccess: true, isSecureInput: false), lock: nil, now: 101), "no lock")
+        XCTAssertFalse(TouchProfilingRecordingGate.allows(field: field(hasFullAccess: false, isSecureInput: false), lock: lock, now: 101), "no Full Access")
+        XCTAssertFalse(TouchProfilingRecordingGate.allows(field: field(hasFullAccess: true, isSecureInput: true), lock: lock, now: 101), "secure input")
+        let emptyID = TouchProfilingRecordingLock(sessionID: "", startedAt: 100, heartbeatAt: 100, expiresAt: 103, fieldID: Self.fieldID)
+        XCTAssertFalse(TouchProfilingRecordingGate.allows(field: field(hasFullAccess: true, isSecureInput: false), lock: emptyID, now: 101))
 
         // Through the keyboard entry point: no lock → nothing written (e.g. typing in LINE).
         let bridge = self.bridge
         XCTAssertFalse(try keyboardTap(bridge, now: 50))
-        let started = try bridge.startSession(now: 100, sessionID: "s1")
+        let started = try bridge.startSession(now: 100, sessionID: "s1", fieldID: Self.fieldID)
         XCTAssertEqual(started.expiresAt, 100 + TouchProfilingAppGroupBridge.lockLifetime)
         XCTAssertTrue(try keyboardTap(bridge, now: 101))
         XCTAssertFalse(try keyboardTap(bridge, now: 101.5, isSecureInput: true), "password field red line")
@@ -102,7 +120,7 @@ final class IOSTouchProfilingTests: XCTestCase {
 
     func testTP2BridgeHeartbeatClearSkipsPartialAndForeignLinesAndCapsFile() throws {
         let bridge = self.bridge
-        try bridge.startSession(now: 100, sessionID: "s1")
+        try bridge.startSession(now: 100, sessionID: "s1", fieldID: Self.fieldID)
         XCTAssertNotNil(bridge.activeLock(now: 102.9))
         XCTAssertNil(bridge.activeLock(now: 103.1))
 
@@ -115,7 +133,7 @@ final class IOSTouchProfilingTests: XCTestCase {
 
         XCTAssertTrue(try keyboardTap(bridge, now: 102, key: "j", dx: 2, dy: -1))
         // A foreign session line and a torn last line are skipped.
-        let handle = try FileHandle(forWritingTo: bridge.directory.appendingPathComponent("events.jsonl"))
+        let handle = try FileHandle(forWritingTo: eventsFile(bridge))
         try handle.seekToEnd()
         try handle.write(contentsOf: Data(Array(#"{"sid":"old","t":1,"mode":"zh","key":"j","x":1,"y":1,"cx":1,"cy":1,"kw":402}"#.utf8) + [0x0A]))
         try handle.write(contentsOf: Data(#"{"sid":"s1","t":2,"mo"#.utf8))
@@ -129,7 +147,7 @@ final class IOSTouchProfilingTests: XCTestCase {
         XCTAssertNil(bridge.heartbeat(sessionID: "s1", now: 102))
 
         // A new session clears old events; the file never grows past the cap.
-        try bridge.startSession(now: 200, sessionID: "s2")
+        try bridge.startSession(now: 200, sessionID: "s2", fieldID: Self.fieldID)
         XCTAssertTrue(bridge.readTaps(sessionID: "s1").isEmpty)
         var written = 0
         var t: TimeInterval = 200
@@ -139,7 +157,7 @@ final class IOSTouchProfilingTests: XCTestCase {
             XCTAssertLessThan(written, 10_000)
         }
         let size = try XCTUnwrap(FileManager.default.attributesOfItem(
-            atPath: bridge.directory.appendingPathComponent("events.jsonl").path)[.size] as? NSNumber)
+            atPath: eventsFile(bridge).path)[.size] as? NSNumber)
         XCTAssertLessThanOrEqual(size.uint64Value, TouchProfilingAppGroupBridge.maxEventsFileBytes)
         XCTAssertGreaterThan(written, 2_500)
         bridge.deleteEvents()
@@ -368,7 +386,7 @@ final class IOSTouchProfilingTests: XCTestCase {
         defer { model.teardown() }
         let lock = try XCTUnwrap(model.lock)
         let legacyLine = #"{"sid":"\#(lock.sessionID)","t":101,"mode":"zh","key":"j","x":1,"y":1,"cx":1,"cy":1,"kw":420}"#
-        try Data((legacyLine + "\n").utf8).write(to: bridge.directory.appendingPathComponent("events.jsonl"))
+        try Data((legacyLine + "\n").utf8).write(to: eventsFile(bridge))
         model.stopRecording()
         let export = try model.makeExport()
         XCTAssertFalse(String(decoding: export.jsonData, as: UTF8.self).contains("calibration_mode"))
@@ -512,7 +530,7 @@ final class IOSTouchProfilingTests: XCTestCase {
 
     /// Files as a crash, an interrupted atomic write and an older version leave them, and one of somebody else.
     private func leaveFilesBehind() throws -> (ours: [URL], oldPreview: URL, other: URL) {
-        try groupBridge.startSession(now: 1, sessionID: "crashed")
+        try groupBridge.startSession(now: 1, sessionID: "crashed", fieldID: Self.fieldID)
         XCTAssertTrue(try keyboardTap(groupBridge, now: 2))
         let shared = try reportFiles.writeShared(Data("{}".utf8), fileName: "taipo-touch-profile-20261201T010203.json")
         let old = reportFiles.temporaryDirectory.appendingPathComponent("taipo-touch-profile-20261130T010203.json")
@@ -521,7 +539,7 @@ final class IOSTouchProfilingTests: XCTestCase {
         let other = reportFiles.temporaryDirectory.appendingPathComponent("other.json")
         for url in [old, partGroup, partShared, other] { try Data("{}".utf8).write(to: url) }
         let ours = [groupBridge.directory.appendingPathComponent("lock.json"),
-                    groupBridge.directory.appendingPathComponent("events.jsonl"), shared, old, partGroup, partShared]
+                    eventsFile(groupBridge), shared, old, partGroup, partShared]
         for url in ours + [other] { XCTAssertTrue(exists(url), "setup: \(url.lastPathComponent)") }
         return (ours, old, other)
     }
@@ -612,7 +630,7 @@ final class IOSTouchProfilingTests: XCTestCase {
         let model = try makeModel()
         model.findLeftoverFiles()
         XCTAssertTrue(model.canClear)
-        XCTAssertEqual(model.clearMessage, "之前留下的觸控測試檔案會刪除，無法復原")
+        XCTAssertEqual(model.clearMessage, "會清除之前留下的觸控測試檔案、這一頁填的文字和「打字習慣」，無法復原。握法和選好的內建例句會保留")
         model.teardown()
         XCTAssertTrue(exists(old), "only 「清除結果」 deletes it")
         model.clearResult()
@@ -626,7 +644,7 @@ final class IOSTouchProfilingTests: XCTestCase {
     func testTP17OldSamplesGoWithANewResult() throws {
         let old = try leaveOldSamples()
         let model = try modelWithResult()
-        XCTAssertEqual(model.clearMessage, "這次的落點和打的字，還有之前留下的觸控測試檔案都會刪除，無法復原")
+        XCTAssertEqual(model.clearMessage, "會清除這次的落點、之前留下的觸控測試檔案、這一頁填的文字和「打字習慣」，無法復原。握法和選好的內建例句會保留")
         model.clearResult()
         XCTAssertFalse(exists(old))
         XCTAssertFalse(model.canClear)
@@ -639,7 +657,7 @@ final class IOSTouchProfilingTests: XCTestCase {
         XCTAssertFalse(model.canClear)
         model.clearResult()
         XCTAssertNil(model.clearError, "missing files are not an error")
-        XCTAssertEqual(try modelWithResult().clearMessage, "這次的落點和打的字會刪除，無法復原", "a result without old files")
+        XCTAssertEqual(try modelWithResult().clearMessage, "會清除這次的落點、這一頁填的文字和「打字習慣」，無法復原。握法和選好的內建例句會保留", "a result without old files")
     }
 
     @MainActor
@@ -695,6 +713,10 @@ final class IOSTouchProfilingTests: XCTestCase {
         for folder in [groupBridge.directory, reportFiles.sharedFolder, reportFiles.temporaryDirectory] {
             let name = folder.lastPathComponent
             let model = try modelWithResult()
+            model.setTextMode(.custom)
+            model.intendedText = "原意"
+            model.typingHabit = .custom
+            model.customTypingHabit = "習慣"
             let files = try leaveFilesBehind()
             let inside = files.ours.filter { $0.deletingLastPathComponent().path == folder.path }
             XCTAssertFalse(inside.isEmpty, name)
@@ -705,6 +727,8 @@ final class IOSTouchProfilingTests: XCTestCase {
             XCTAssertTrue(model.hasResult, "\(name): looks cleared")
             XCTAssertEqual(model.testText, "我")
             XCTAssertEqual(model.userNote, "走路中")
+            XCTAssertEqual([model.intendedText, model.customTypingHabit], ["原意", "習慣"], "TP22")
+            XCTAssertEqual(model.typingHabit, .custom)
             XCTAssertEqual(model.clearError, "檔案還沒刪完，再按一次「清除結果」")
 
             model.clearResult()
@@ -725,13 +749,13 @@ final class IOSTouchProfilingTests: XCTestCase {
     /// A new field fails here: add it to both tables of Spec 055 and to the note on screen first.
     @MainActor
     func testTP15NotesNameTheRecordedFields() throws {
-        try groupBridge.startSession(now: 100, sessionID: "s1")
+        try groupBridge.startSession(now: 100, sessionID: "s1", fieldID: Self.fieldID)
         XCTAssertTrue(try keyboardTap(groupBridge, now: 101))
         func fileKeys(_ name: String) throws -> Set<String> {
             Self.keys(try JSONSerialization.jsonObject(with: Data(contentsOf: groupBridge.directory.appendingPathComponent(name))))
         }
-        XCTAssertEqual(try fileKeys("events.jsonl"), ["sid", "t", "mode", "key", "x", "y", "cx", "cy", "kw", "calibration_mode"])
-        XCTAssertEqual(try fileKeys("lock.json"), ["session_id", "started_at", "heartbeat_at", "expires_at"])
+        XCTAssertEqual(try fileKeys(eventsFile(groupBridge).lastPathComponent), ["sid", "t", "mode", "key", "x", "y", "cx", "cy", "kw", "calibration_mode"])
+        XCTAssertEqual(try fileKeys("lock.json"), ["session_id", "started_at", "heartbeat_at", "expires_at", "field_id"])
         for words in ["按了哪個鍵", "按的位置", "時間", "注音或英文鍵盤", "鍵盤寬度", "觸控校準方式"] {
             XCTAssertTrue(TouchProfilingSandboxSheet.recordingNote.contains(words), words)
         }
@@ -764,7 +788,7 @@ final class IOSTouchProfilingTests: XCTestCase {
         let entry = try XCTUnwrap(page.range(of: "openTouchProfilingSandboxButton"))
         XCTAssertFalse(page[above.upperBound..<entry.lowerBound].contains("if "), "the entry is not gated behind Developer Mode")
         XCTAssertTrue(page.contains("平常打字不記錄文字"))
-        XCTAssertTrue(page.contains("只在測試區記錄"))
+        XCTAssertTrue(page.contains("設計是只記錄測試欄"))
     }
 
     private static let appDirectory = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -789,7 +813,7 @@ final class IOSTouchProfilingTests: XCTestCase {
         let data = try Data(contentsOf: dir.appendingPathComponent("key_tokenizer.json"))
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let special = try XCTUnwrap(json["special_ids"] as? [String: Any])
-        XCTAssertNotNil(special["ios"], "v4.2 declares the ios domain token")
+        XCTAssertNotNil(special["ios"], "the default model declares the ios domain token")
     }
 
     // MARK: - Geometry parity & defaults
@@ -807,7 +831,7 @@ final class IOSTouchProfilingTests: XCTestCase {
         }
     }
 
-    func testFreshInstallDefaultsToDeveloperModeOffAndV4Model() throws {
+    func testFreshInstallDefaultsToDeveloperModeOffAndV2p9aModel() throws {
         let suite = "com.unknowntpo.taipo.ios.test.defaults.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -815,15 +839,14 @@ final class IOSTouchProfilingTests: XCTestCase {
         let settings = IOSKey2TextSettings(defaults: defaults)
         XCTAssertFalse(settings.developerModeEnabled, "Fresh install must default Developer Mode OFF")
         XCTAssertNil(settings.storedModelVariant)
-        XCTAssertEqual(IOSKey2TextModelVariant.defaultVariant, .v4)
-        XCTAssertEqual(settings.modelVariant(bundled: [.v4]), .v4)
+        XCTAssertEqual(settings.modelVariant(bundled: [.v2p9a, .v4]), .v2p9a)
 
         settings.developerModeEnabled = true
         defaults.set("v3.1", forKey: IOSKey2TextSettings.Keys.modelVariant)
         let reloaded = IOSKey2TextSettings(defaults: defaults)
         XCTAssertTrue(reloaded.developerModeEnabled)
         XCTAssertNil(reloaded.storedModelVariant)
-        XCTAssertEqual(reloaded.modelVariant(bundled: [.v4]), .v4)
+        XCTAssertEqual(reloaded.modelVariant(bundled: [.v2p9a, .v4]), .v2p9a)
     }
 
     // MARK: - TP6 Keyboard source guard
@@ -835,7 +858,7 @@ final class IOSTouchProfilingTests: XCTestCase {
             throw XCTSkip("Source directory not reachable at \(keyboardDir.path)")
         }
         let forbidden = ["FileHandle", "write(to:", "touch_pt", "top3_probs", "touch_cov_samples", "taipo-touch-profile",
-                         "TouchProfilingRecordingLock", "events.jsonl", "startSession", "readTaps"]
+                         "TouchProfilingRecordingLock", "events.jsonl", "events-", "startSession", "readTaps"]
         let files = try FileManager.default.contentsOfDirectory(at: keyboardDir, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "swift" }
         XCTAssertFalse(files.isEmpty)
@@ -851,14 +874,15 @@ final class IOSTouchProfilingTests: XCTestCase {
 
         let controller = try String(contentsOf: keyboardDir.appendingPathComponent("KeyboardViewController.swift"), encoding: .utf8)
         let start = try XCTUnwrap(controller.range(of: "private func recordProfilingTap("))
-        let body = String(controller[start.lowerBound...].prefix(900))
-        XCTAssertTrue(body.contains("guard hasFullAccess, !isSecureInput"), "Full Access and secure input are checked first")
-        XCTAssertTrue(body.contains("hasFullAccess: hasFullAccess"))
-        XCTAssertTrue(body.contains("isSecureInput: isSecureInput"))
+        let body = String(controller[start.lowerBound...].prefix(1900))
+        XCTAssertTrue(body.contains("guard !isSecureInput"), "secure input is checked first")
+        for part in ["hasFullAccess: Self.fullAccessForTesting ?? controller.hasFullAccess,", "isSecureInput: isSecureInput || secure != false", "contentType: ", "document: hostDocument"] {
+            XCTAssertTrue(body.contains(part), part)
+        }
 
-        // The gate itself checks all three conditions.
+        // The gate itself checks every condition.
         let shared = try String(contentsOf: iosDir.appendingPathComponent("Shared/TouchProfilingAppGroupBridge.swift"), encoding: .utf8)
-        XCTAssertTrue(shared.contains("guard hasFullAccess, !isSecureInput, let lock, !lock.sessionID.isEmpty else { return false }"))
+        XCTAssertTrue(shared.contains("hasFullAccess && !isSecureInput && document != nil && contentType?.hasPrefix(Self.mark) == true"))
         XCTAssertTrue(shared.contains("return now <= lock.expiresAt"))
 
         // The hidden 5-tap version Easter egg stays removed.

@@ -45,6 +45,13 @@ public struct KeyGeometry: Equatable, Sendable {
 
 /// Output of `InvisibleTouchResolver.resolve(...)`.
 public struct TouchResolution: Equatable, Sendable {
+    /// The same finger on another key: it still belongs to the field where it went down.
+    func keepingOrigin(of first: TouchResolution) -> TouchResolution {
+        var next = self
+        next.origin = first.origin
+        return next
+    }
+
     /// Final resolved key character after optional spatial-LM adaptation.
     public let key: Character
     /// Literal geometric key containing or nearest to the touch point.
@@ -57,6 +64,8 @@ public struct TouchResolution: Equatable, Sendable {
     public let softKey: Key2TextSoftKey?
     /// Grip calibration variant used to resolve this touch, if enabled.
     public let appliedCalibrationVariant: SpatialCalibrationVariant?
+    /// Spec 080 Behavior 13: the field where the finger went down. Set once by the touch layer.
+    public var origin: KeyTouchOrigin?
 
     public init(
         key: Character,

@@ -32,8 +32,8 @@ final class TaipoUITests: XCTestCase {
             XCTAssertTrue(cell.waitForExistence(timeout: 10), "Settings: \(name) missing")
             cell.tap()
         }
-        let keyboards = settings.cells["KEYBOARDS"].firstMatch.exists ? settings.cells["KEYBOARDS"].firstMatch
-            : settings.staticTexts["Keyboards"].firstMatch
+        // By identifier: in iOS 18 the title of this page is "Keyboards" too. iOS 18 has it on the text of the row, iOS 26 on the row.
+        let keyboards = settings.descendants(matching: .any)["KEYBOARDS"].firstMatch
         XCTAssertTrue(keyboards.waitForExistence(timeout: 10), "Settings: Keyboards missing")
         keyboards.tap()
         var taipo = label(settings, containing: "Taipo")
@@ -134,9 +134,22 @@ final class TaipoUITests: XCTestCase {
         XCTAssertEqual(hostLength(host), length, "\(what): inserted more than once")
     }
 
+    /// Spec 037 OD20: the recording did not end with 「完成」 on the keyboard, so the text waits: nothing goes in for 3 s, and
+    /// the button, found by what VoiceOver says, can be tapped. Then the text goes in once and the button is gone.
+    func expectOnlyByButton(_ host: XCUIApplication, _ what: String) {
+        let button = host.buttons["插入語音結果"].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 30), "\(what): no button")
+        sleep(3)
+        XCTAssertEqual(hostLength(host), 0, "\(what): inserted without a tap")
+        XCTAssertTrue(button.isHittable, "\(what): the button is covered")
+        button.tap()
+        expectInsertedOnce(host, after: 0, what)
+        XCTAssertFalse(button.exists, "\(what): the button stayed")
+    }
+
     // MARK: - Tests
 
-    /// IV36: j i 3, tap 我, without Full Access (the 330 pt height keeps the candidate bar on screen).
+    /// IV36: j i 3, tap 我 (VoiceOver: 確認「我」), without Full Access (the 330 pt height keeps the candidate bar on screen).
     func test1_TypingWithoutFullAccess() throws {
         ensureKeyboard(fullAccess: false)
         let host = openHost()
@@ -145,7 +158,7 @@ final class TaipoUITests: XCTestCase {
             XCTAssertTrue(button.waitForExistence(timeout: 3), "key \(key) missing")
             button.tap()
         }
-        let candidate = host.buttons["我"]
+        let candidate = host.buttons["確認「我」"]
         XCTAssertTrue(candidate.waitForExistence(timeout: 3), "candidate 我 not shown")
         candidate.tap()
         let field = host.descendants(matching: .any)["hostField"].firstMatch
@@ -163,7 +176,8 @@ final class TaipoUITests: XCTestCase {
         XCTAssertNotEqual(app.state, .runningForeground, "the app opened without Full Access")
     }
 
-    /// IV32: S1 — voice key opens the app, stop returns to the host, the result is inserted once.
+    /// IV32: S1 — voice key opens the app, stop returns to the host, and the button there
+    /// inserts the result once.
     func test3_S1RoundTrip() throws {
         ensureKeyboard(fullAccess: true)
         let app = launchApp()
@@ -175,7 +189,7 @@ final class TaipoUITests: XCTestCase {
         XCTAssertTrue(stop.waitForExistence(timeout: 10), "not recording")
         stop.tap()
         XCTAssertTrue(host.wait(for: .runningForeground, timeout: 30), "no auto return to the host")
-        expectInsertedOnce(host, after: 0, "S1")
+        expectOnlyByButton(host, "S1")
     }
 
     /// IV42: leftover `recording` with a dead heartbeat shows 語音中斷; the voice key starts a new session.
@@ -200,7 +214,7 @@ final class TaipoUITests: XCTestCase {
         XCTAssertTrue(stop.waitForExistence(timeout: 10))
         stop.tap()
         XCTAssertTrue(host.wait(for: .runningForeground, timeout: 30))
-        expectInsertedOnce(host, after: 0, "after leftover state")
+        expectOnlyByButton(host, "after leftover state")
     }
 
     /// IV53 (OD17): S1 recording, the user goes back without pressing stop; the finish button stops
@@ -413,7 +427,7 @@ final class TaipoUITests: XCTestCase {
     }
 
     /// Spec 066 HP3: 「試打」 with the Taipo keyboard up: the voice key records, the text typed before
-    /// stays, and the result goes after it, once, also when the user taps into the middle. While a reading is not finished the keyboard shows
+    /// stays, and the button puts the result after it, once, also when the user taps into the middle. While a reading is not finished the keyboard shows
     /// candidates and no voice key, so nothing unfinished can be lost. Lengths only.
     func test9e_TryOutWithTheTaipoKeyboard() throws {
         ensureKeyboard(fullAccess: true)
@@ -424,9 +438,9 @@ final class TaipoUITests: XCTestCase {
         field.typeText("111 222 333 444 ")
         XCTAssertTrue(switchToTaipo(app), "no Taipo keyboard in 「試打」")
         for key in ["j", "i", "3"] { app.buttons["key-\(key)"].tap() }
-        XCTAssertTrue(app.buttons["我"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["確認「我」"].waitForExistence(timeout: 5))
         XCTAssertFalse(voiceKey(app).exists, "a voice key during a composition: test what it keeps")
-        app.buttons["我"].tap()
+        app.buttons["確認「我」"].tap()
         XCTAssertTrue(wait(field, "value ENDSWITH '我'", 5))
         let typed = field.value as? String ?? ""
         XCTAssertTrue(typed.hasPrefix("111 222 333 444"))
@@ -442,6 +456,13 @@ final class TaipoUITests: XCTestCase {
         tapText(field, x: 60)
         XCTAssertTrue(switchToTaipo(app))
         lengths.append(describe(field, "keyboard up", typed: typed))
+        // Stopped in the app: the text waits for the button (Spec 037 OD20).
+        let button = app.buttons["插入語音結果"].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 30), "no button: \(lengths)")
+        sleep(3)
+        XCTAssertEqual(field.value as? String, typed, "inserted without a tap")
+        XCTAssertTrue(button.isHittable, "the button is covered")
+        button.tap()
         let inserted = wait(field, "value != '\(typed)'", 30)
         lengths.append(describe(field, "end", typed: typed))
         XCTAssertTrue(inserted, "no result: \(lengths)")
@@ -452,7 +473,7 @@ final class TaipoUITests: XCTestCase {
     }
 
     /// Spec 066 HP13: 「停止」 in the app ends a recording that started in place; back in the host the
-    /// result is inserted once.
+    /// button inserts the result once.
     func test9f_StopInTheAppDuringAStandby() throws {
         ensureKeyboard(fullAccess: true)
         let app = launchApp()
@@ -466,7 +487,24 @@ final class TaipoUITests: XCTestCase {
         expectRecordingControls(app, "in place")
         app.buttons["stopButton"].tap()
         host.activate()
-        expectInsertedOnce(host, after: 0, "stopped in the app")
+        expectOnlyByButton(host, "stopped in the app")
+    }
+
+    /// Spec 037 IV75: the keyboard starts and finishes in place, and never leaves: with the events iOS really sends, the
+    /// result goes in by itself, once.
+    func test9k_StartAndFinishInPlace() throws {
+        ensureKeyboard(fullAccess: true)
+        let app = launchApp()
+        try startVoice(app, session: "iv75-in-place")
+        XCTAssertTrue(app.buttons["cancelButton"].waitForExistence(timeout: 10))
+        app.buttons["cancelButton"].tap()
+        let host = openHost()
+        voiceKey(host).tap()
+        XCTAssertTrue(wait(voiceKey(host), "label == '完成語音並輸入'", 10), "not recording in place")
+        voiceKey(host).tap()
+        expectInsertedOnce(host, after: 0, "in place")
+        XCTAssertFalse(host.buttons["插入語音結果"].exists, "the button is there too")
+        XCTAssertEqual(host.state, .runningForeground, "the host was left")
     }
 
     /// Spec 066 HP17: without a voice result a tap into 「試打」 puts the cursor where the finger is: at the

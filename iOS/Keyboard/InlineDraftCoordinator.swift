@@ -11,9 +11,7 @@ import TaipoKey2Text
 /// through the host text field and the spacebar cursor glide.
 @MainActor
 final class InlineDraftCoordinator: ObservableObject {
-    /// `focusing`: Spec 061 GB1 `previewFocusOnly` — a spacebar glide moved the highlight to a grain
-    /// without opening the grid. A tap on that grain (or a spacebar tap) opens the grid.
-    enum Mode: Equatable { case idle, focusing, picking }
+    enum Mode: Equatable { case idle, picking }
     /// Spec 057 Behavior 7: what the composing rail shows outside picking. A new
     /// composition starts on the sentence candidates; `⌄` (Spec 062 CX1) switches to the per-grain draft.
     enum RailView: Equatable { case sentenceCandidates, grainEditing }
@@ -63,6 +61,8 @@ final class InlineDraftCoordinator: ObservableObject {
     private var opensFirstGrainWithAnswer = false
     /// Spec 062 CX3 (trial on): the last character of the draft was picked: the keyboard sends the sentence.
     var onPickedLast: () -> Void = {}
+    /// Spec 069 SH21: 「確認」 of the picker: the keyboard sends the sentence on screen.
+    var onConfirm: () -> Void = {}
     /// Asked before such a pick changes anything. False: the field of the draft is not there now; the tap does nothing.
     var maySendPick: () -> Bool = { true }
     /// Spec 062 LK7: a pick was written (the trial is on): the keyboard decodes the text to its right again.
@@ -111,7 +111,6 @@ final class InlineDraftCoordinator: ObservableObject {
     }
 
     var isPicking: Bool { mode == .picking }
-    var isFocusing: Bool { mode == .focusing }
     var selectedGrain: InlineDraftGrain? {
         guard let selectedIndex, let draft, draft.grains.indices.contains(selectedIndex) else { return nil }
         return draft.grains[selectedIndex]
@@ -147,7 +146,7 @@ final class InlineDraftCoordinator: ObservableObject {
 
     // MARK: - Rail view
 
-    /// The rail shows the draft grains to tap and pick (`⌄`, a spacebar glide).
+    /// The rail shows the draft grains to tap and pick (`⌄`).
     func enterGrainEditing() {
         guard enter(true), !tokens.isEmpty, railView != .grainEditing else { return }
         haptic()
@@ -216,8 +215,7 @@ final class InlineDraftCoordinator: ObservableObject {
 
     /// Tap on token `index`: compute the full draft, find the grain at that character, and open
     /// the full homophone grid on it. A second tap on the open grain closes the grid (trial on: it stays, Spec 069
-    /// SH2); a tap on the focused grain (Spec 061 GB1 `previewFocusOnly`) opens it. `list`: what the strip showed when the
-    /// finger landed; another text at that place now is not opened.
+    /// SH2). `list`: what the strip showed when the finger landed; another text at that place now is not opened.
     func tapGrain(_ index: Int, of list: [InlineDraftToken]? = nil) {
         guard enter(true), tokens.indices.contains(index),
               list.map({ InlineDraftToken.isSamePlace(index, from: $0, to: tokens) }) ?? true else { return }
@@ -229,39 +227,8 @@ final class InlineDraftCoordinator: ObservableObject {
         openGrain(index)
     }
 
-    /// Spec 061 GB1: a spacebar tap while a glide left the focus on a grain opens that grain's grid.
-    /// False when nothing is focused (the tap stays a space).
-    @discardableResult
-    func openFocusedGrain(needsHaptic: Bool = true) -> Bool {
-        guard enter(true), mode == .focusing, let index = selectedIndex else { return false }
-        return openGrain(index, needsHaptic: needsHaptic)
-    }
-
-    /// Spacebar glide in the per-grain draft or the picker: step `offset` editable grains (left
-    /// < 0, right > 0), skipping punctuation and stopping at both ends. With no grain open, a
-    /// left glide starts on the last editable grain and a right glide on the first. Each step
-    /// opens that grain's grid through the same path as a tap (`openGrain`), never the toggle.
-    /// Spec 061 GB1: with `openGrid == false` (`previewFocusOnly`) each step only moves the focus.
-    func stepSelection(by offset: Int, openGrid: Bool = true) {
-        guard enter(true), offset != 0 else { return }
-        onUserMoved()
-        for _ in 0 ..< abs(offset) {
-            let editable = tokens.indices.filter { tokens[$0].isEditable }
-            var ahead: [Int]
-            if mode != .idle, let current = selectedIndex {
-                ahead = editable.filter { offset > 0 ? $0 > current : $0 < current }
-            } else {
-                ahead = editable
-            }
-            if offset < 0 { ahead.reverse() }
-            // The cheap split can call a grain editable that the full draft does not (the
-            // undecoded tail): try the next one inward instead of stopping.
-            guard ahead.contains(where: { openGrain($0, openGrid: openGrid) }) else { return }
-        }
-    }
-
-    /// Opens the grid on token `index` (a tap or a glide step); false when nothing opened. With
-    /// `openGrid == false` only the focus moves (Spec 061 GB1), the grid stays closed.
+    /// Opens the grid on token `index`; false when nothing opened. With `openGrid == false` only
+    /// refreshes `draft`/`tokens`/`target`/`selectedIndex` (internal helper for near-reading `fill`).
     @discardableResult
     private func openGrain(_ index: Int, openGrid: Bool = true, needsHaptic: Bool = true) -> Bool {
         guard let session = bridge?.session, tokens.indices.contains(index) else { return false }
@@ -286,7 +253,6 @@ final class InlineDraftCoordinator: ObservableObject {
         selectedIndex = place
         guard openGrid else {
             grid = []
-            mode = .focusing
             return true
         }
         let question = showGrid(for: target)
@@ -505,12 +471,6 @@ final class InlineDraftCoordinator: ObservableObject {
         collapse()
     }
 
-    /// Open the precise picker at the grain selected with the spacebar.
-    func openSpacebarGrain(_ index: Int) {
-        guard enter(true) else { return }
-        _ = openGrain(index)
-    }
-
     /// Spec 062 SP14: the texts the grid offers for `grain`, in the grid's order.
     func homophones(of grain: InlineDraftGrain) -> [String] { Self.candidates(for: grain, lexicon: lexicon) }
 
@@ -531,6 +491,12 @@ final class InlineDraftCoordinator: ObservableObject {
         haptic()
         closePicker()
         afterWrite()
+    }
+
+    /// Spec 069 SH21: 「確認」. The picker closes with the draft that went out. When nothing may be written now, it stays.
+    func confirm() {
+        guard enter(true), isPicking, picker.target != nil, gate.mayTap(nil) else { return }
+        onConfirm()
     }
 
     /// `chevron.down`: close the grid (or drop the glide focus); every applied edit stays.

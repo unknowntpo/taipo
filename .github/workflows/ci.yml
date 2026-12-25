@@ -122,6 +122,8 @@ jobs:
           python3 -I scripts/python_test_manifest.py run scripts/test_check_release_consistency.py
           python3 -I scripts/test_ios_testflight_version.py
           python3 -I scripts/test_ios_archive_backup.py
+          python3 -I scripts/test_ios_key2text_assets.py
+          python3 -I scripts/test_check_model_os.py
           python3 -I scripts/python_test_manifest.py run scripts/test_ci_matrix.py
           python3 -I scripts/test_k2t_snapshot_bench.py
           python3 -I scripts/test_prop_diff.py

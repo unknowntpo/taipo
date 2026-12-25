@@ -19,13 +19,13 @@ public enum GboardTrialFeature: String, CaseIterable, Sendable, Identifiable {
     /// Hold Backspace and slide left to delete whole words.
     case backspaceSwipeDelete = "backspaceSwipeDelete"
     /// Spec 062 TG1: prefix words on the candidate rail; a tap locks that part inside the draft (nothing is
-    /// sent) and the rest of the keys is decoded again with it fixed. Off by default.
+    /// sent) and the rest of the keys is decoded again with it fixed. On by default since 2026-12-22;
+    /// an explicit stored `false` stays off.
     case segmentPrefixCommit = "segmentPrefixCommit"
     /// Spec 071: a punctuation mark stays in the sentence being typed; Return sends all of it once. Off by default.
     case punctuationStays = "punctuationStays"
 
-    /// Spec 072: slide across the draft and correct one grain.
-    case spacebarCorrection
+    // Retired 2026-12-22: `ios.trial1p1.spacebarCorrection` (Spec 072) is no longer read; stale stored values are ignored.
 
     public var id: String { rawValue }
 
@@ -38,13 +38,12 @@ public enum GboardTrialFeature: String, CaseIterable, Sendable, Identifiable {
         case .backspaceSwipeDelete: return "刪除鍵往左滑整詞刪除"
         case .segmentPrefixCommit: return "分段上字"
         case .punctuationStays: return "打標點先不送出"
-        case .spacebarCorrection: return "滑空白鍵改字"
         }
     }
 
     public var defaultEnabled: Bool {
         switch self {
-        case .segmentPrefixCommit, .punctuationStays: false
+        case .punctuationStays: false
         default: true
         }
     }

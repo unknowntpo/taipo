@@ -40,6 +40,7 @@ struct TryOutPage: View {
                             .accessibilityHidden(true)
                     }
                     TextEditor(text: $draft)
+                        .contentMargins(.top, nil, for: .scrollContent)
                         .frame(minHeight: 120)
                         .focused($isEditing)
                         // SwiftUI and the tap set the cursor when the editing begins, so this comes after

@@ -2,8 +2,9 @@ import SwiftUI
 import TaipoIOSShared
 import UIKit
 
-/// Spec 061 GL1–GL4 + HT1: the developer page「空白鍵手感」 for the spacebar glide. The four trial flags are
-/// stored in the App Group and read by the keyboard; the try-out strip plays the chosen haptic.
+/// Spec 061 GL1–GL3 + HT1: the developer page「空白鍵手感」 for the idle spacebar cursor glide.
+/// The three trial flags are stored in the App Group and read by the keyboard; the try-out strip
+/// plays the chosen haptic.
 struct SpacebarFeelSection: View {
     static let hapticNote = "滑空白鍵移動游標時，每移一格震一下"
 
@@ -11,14 +12,12 @@ struct SpacebarFeelSection: View {
     @State private var speedMode: SpacebarGlideSpeedMode
     @State private var hapticStyle: SpacebarGlideHapticStyle
     @State private var cooldown: Bool
-    @State private var composingBehavior: ComposingGlideBehavior
 
     init(settings: IOSKey2TextSettings = IOSKey2TextSettings()) {
         self.settings = settings
         _speedMode = State(initialValue: settings.glideSpeedMode)
         _hapticStyle = State(initialValue: settings.glideHapticStyle)
         _cooldown = State(initialValue: settings.glideHapticCooldownEnabled)
-        _composingBehavior = State(initialValue: settings.composingGlideBehavior)
     }
 
     var body: some View {
@@ -38,11 +37,6 @@ struct SpacebarFeelSection: View {
             Toggle("防連震（30 ms）", isOn: $cooldown)
                 .onChange(of: cooldown) { _, new in settings.glideHapticCooldownEnabled = new }
                 .accessibilityIdentifier("glideHapticCooldownToggle")
-
-            SettingsChoiceRow(
-                title: "組字中滑空白鍵", value: SettingsChoiceRow<ComposingGlideBehavior>.short(composingBehavior.displayTitle), selection: Binding(get: { composingBehavior }, set: { composingBehavior = $0; settings.composingGlideBehavior = $0 }),
-                options: ComposingGlideBehavior.allCases.map { ($0, $0.displayTitle) })
-            .accessibilityIdentifier("composingGlideBehaviorPicker")
 
             SpacebarHapticTryOutView(speedMode: speedMode, hapticStyle: hapticStyle)
         } footer: {

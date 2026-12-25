@@ -11,7 +11,10 @@ import XCTest
 @MainActor
 final class IOSNearReadingKeyboardTests: XCTestCase {
     private static let keys = "vu8492 56ru, fm4ck4d8 zo "
-    private static let sentence = "下92直接去喝咖啡"
+    /// What the model answers for `keys` (Key2Text v4.2, v2p7-30k and v2p9a-30k): no space.
+    private static let modelText = "下92直接去喝咖啡"
+    /// What the draft shows: the user typed a Space next to 92, so 92 stands apart (Spec 084 Behavior 4).
+    private static let sentence = "下 92 直接去喝咖啡"
     /// With `slips` a near reading of 92. Its first character by the model is 班, the most frequent one is 般 (Key2Text
     /// v4.2 on a Mac with the same touches).
     private static let modelReading = "ㄅㄢ"
@@ -66,7 +69,7 @@ final class IOSNearReadingKeyboardTests: XCTestCase {
         return model.inlineDraft.picker.cells.filter { !$0.isPhrase }.map(\.text)
     }
 
-    /// The keyboard in `field` with 「下92直接去喝咖啡」 as the draft. Every key has a touch that is a little unsure.
+    /// The keyboard in `field` with 「下 92 直接去喝咖啡」 as the draft. Every key has a touch that is a little unsure.
     /// `slips`: 9 and 2 were hit next to 1 and 0, the keys of ㄅㄢ; without it the touches speak against that reading.
     private func show(in field: FakeHostField, trial on: Bool = true, slips: Bool = false) throws -> KeyboardModel {
         try XCTSkipUnless(KeyboardModel.key2TextEngine.isModelBundled, "no bundled model")
@@ -95,7 +98,7 @@ final class IOSNearReadingKeyboardTests: XCTestCase {
             model.press(.char(ch), softKey: Key2TextSoftKey(keys: [ch, near], probabilities: [p, 1 - p], fallbackKey: ch))
         }
         try wait("model answer") { model.bridge?.session.hasGeneratedForCurrentBuffer == true }
-        _ = model.bridge?.insertGenerated([Self.sentence], ifBuffer: Self.keys)
+        _ = model.bridge?.insertGenerated([Self.modelText], ifBuffer: Self.keys)
         model.update()
         XCTAssertEqual(marked(model), Self.sentence)
         XCTAssertEqual(field.sends, 0)
@@ -120,7 +123,7 @@ final class IOSNearReadingKeyboardTests: XCTestCase {
         let field = FakeHostField("前文"), model = try show(in: field)
         let last = model.inlineDraft.tokens.count - 1
         let reading = try tapReading(model, at: last)
-        let expected = "下92直接去喝咖" + String(try XCTUnwrap(reading.characters.first))
+        let expected = String(Self.sentence.dropLast()) + String(try XCTUnwrap(reading.characters.first))
         try wait("the reading") { marked(model) == expected }
         run(for: 0.3)
         XCTAssertEqual(field.sends, 0)

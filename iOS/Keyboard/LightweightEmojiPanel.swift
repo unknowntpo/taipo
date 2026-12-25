@@ -58,22 +58,48 @@ final class EmojiRecents: ObservableObject {
 struct LightweightEmojiPanel: View {
     @ObservedObject var recents: EmojiRecents
     let colorScheme: ColorScheme
+    /// The page under the panel: closing it shows that page again.
+    let returnsTo: KeyboardPage
+    let opaqueKeyboardCompatibility: Bool
     let onEmoji: (String) -> Void
     let onBackspace: () -> Void
     let onClose: () -> Void
 
     @State private var categoryID: String
 
-    init(recents: EmojiRecents, colorScheme: ColorScheme, initialCategoryID: String = "recent",
+    init(recents: EmojiRecents, colorScheme: ColorScheme, returnsTo: KeyboardPage = .zhuyin, initialCategoryID: String = "recent",
+         opaqueKeyboardCompatibility: Bool = false,
          onEmoji: @escaping (String) -> Void, onBackspace: @escaping () -> Void, onClose: @escaping () -> Void) {
         self.recents = recents
         self.colorScheme = colorScheme
+        self.returnsTo = returnsTo
+        self.opaqueKeyboardCompatibility = opaqueKeyboardCompatibility
         self.onEmoji = onEmoji
         self.onBackspace = onBackspace
         self.onClose = onClose
         _categoryID = State(initialValue: initialCategoryID)
     }
     private var palette: DraftRailPalette { DraftRailPalette(colorScheme: colorScheme) }
+    /// Spec 037 IV74: invisible 1/255 black fill keeps transparent emoji controls hit-testable on remote keyboards.
+    static var transparentHitFill: Color { Color.black.opacity(1.0 / 255.0) }
+
+    static func returnTitle(to page: KeyboardPage) -> String {
+        switch page {
+        case .zhuyin: "注"
+        case .english: "ABC"
+        case .symbols1: "123"
+        case .symbols2: "#+="
+        }
+    }
+
+    static func returnLabel(to page: KeyboardPage) -> String {
+        switch page {
+        case .zhuyin: "回到注音鍵盤"
+        case .english: "回到英文鍵盤"
+        case .symbols1, .symbols2: "回到數字符號"
+        }
+    }
+
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 8)
 
     private var shown: [String] {
@@ -95,6 +121,7 @@ struct LightweightEmojiPanel: View {
                             Text(emoji)
                                 .font(.system(size: 28))
                                 .frame(maxWidth: .infinity, minHeight: 40)
+                                .background(Self.transparentHitFill)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -105,16 +132,18 @@ struct LightweightEmojiPanel: View {
                 .padding(.top, 6)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.clear)
+            .background(opaqueKeyboardCompatibility ? palette.compatibilityGrid : Color.clear)
             .accessibilityIdentifier("emojiGrid")
 
             HStack(spacing: 2) {
                 Button(action: onClose) {
-                    Text("注").font(.system(size: 15, weight: .semibold)).frame(width: 40, height: 34)
+                    Text(Self.returnTitle(to: returnsTo)).font(.system(size: returnsTo == .zhuyin ? 15 : 13.5, weight: .semibold)).frame(width: 40, height: 34)
                         .foregroundStyle(palette.iconForeground)
+                        .background(Self.transparentHitFill)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("回到注音鍵盤")
+                .accessibilityLabel(Self.returnLabel(to: returnsTo))
                 .accessibilityIdentifier("emojiClose")
                 tab("recent", symbol: "clock", title: "最近使用")
                 ForEach(EmojiCatalog.categories) { category in
@@ -123,6 +152,8 @@ struct LightweightEmojiPanel: View {
                 Button(action: onBackspace) {
                     Image(systemName: "delete.left").font(.system(size: 16, weight: .medium))
                         .frame(width: 40, height: 34).foregroundStyle(palette.iconForeground)
+                        .background(Self.transparentHitFill)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("刪除")
@@ -130,7 +161,7 @@ struct LightweightEmojiPanel: View {
             }
             .padding(.horizontal, 4)
             .frame(height: 44)
-            .background(Color.clear)
+            .background(opaqueKeyboardCompatibility ? palette.compatibilityRail : Color.clear)
             .overlay(alignment: .top) { Rectangle().fill(palette.panelDivider).frame(height: 1) }
         }
         .frame(height: GboardKeyboardMetrics.keyAreaHeight)
@@ -142,6 +173,7 @@ struct LightweightEmojiPanel: View {
                 .font(.system(size: 15, weight: categoryID == id ? .bold : .regular))
                 .foregroundStyle(categoryID == id ? palette.slotBorder : palette.iconForeground)
                 .frame(maxWidth: .infinity, minHeight: 34)
+                .background(Self.transparentHitFill)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

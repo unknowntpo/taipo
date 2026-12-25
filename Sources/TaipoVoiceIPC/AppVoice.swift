@@ -53,6 +53,12 @@ public enum ReturnStatus: Equatable, Sendable {
     case manualReturn
 }
 
+/// Anonymous diagnostic milestones for the main app's voice round trip (numbers and enum codes only;
+/// never recognized text, audio, or session IDs).
+public enum VoiceAppDiagnosticEvent: Equatable, Sendable {
+    case resultWritten(utf16Len: Int)
+}
+
 public struct VoiceAppEnvironment {
     public var store: VoiceStore?
     public var recorder: VoiceAudioRecorder
@@ -75,6 +81,8 @@ public struct VoiceAppEnvironment {
     public var isPiPActive: () -> Bool
     /// Whether a recording can be recognized now: the offline voice model is installed (IV66).
     public var isModelReady: () -> Bool
+    /// Optional anonymous diagnostic observer (never receives text, audio, or session IDs).
+    public var onDiagnostic: ((VoiceAppDiagnosticEvent) -> Void)?
 
     public init(store: VoiceStore?, recorder: VoiceAudioRecorder, transcriber: VoiceTranscriber,
                 postProcess: @escaping (String) -> String, now: @escaping () -> Double,
@@ -85,7 +93,8 @@ public struct VoiceAppEnvironment {
                 isForeground: @escaping () -> Bool = { true },
                 beginBackgroundTask: @escaping () -> (() -> Void) = { {} },
                 isPiPActive: @escaping () -> Bool = { false },
-                isModelReady: @escaping () -> Bool = { true }) {
+                isModelReady: @escaping () -> Bool = { true },
+                onDiagnostic: ((VoiceAppDiagnosticEvent) -> Void)? = nil) {
         self.store = store
         self.recorder = recorder
         self.transcriber = transcriber
@@ -102,6 +111,7 @@ public struct VoiceAppEnvironment {
         self.beginBackgroundTask = beginBackgroundTask
         self.isPiPActive = isPiPActive
         self.isModelReady = isModelReady
+        self.onDiagnostic = onDiagnostic
     }
 }
 
@@ -109,6 +119,9 @@ public final class VoiceSessionController {
     public private(set) var returnStatus: ReturnStatus = .none
     /// The session whose audio is being captured now.
     public private(set) var recordingSession: String?
+    /// Recording, or any recognition is still open: its text can come at any moment. `lastCode` may already say
+    /// `.ready` for an earlier recording.
+    public var isBusy: Bool { recordingSession != nil || pendingRecognitions > 0 }
     public private(set) var s2Active = false
     /// The last status code written, for the debug section (IV29). Never text.
     public private(set) var lastCode: VoiceStateCode = .idle
@@ -134,6 +147,8 @@ public final class VoiceSessionController {
     private var recognizingSession: String?
     /// IV68: a recognition that started before the last `discardRecordings()` gives no result.
     private var discards = 0
+    /// IV80: recordings cancelled while they are being recognized give no result.
+    private(set) var cancelledRecognitions: Set<String> = []
     /// When the current recording started (S1 limit, Owner decision H).
     private var recordingStartedAt: Double = 0
     /// A start waiting for the microphone prompt (IV62).
@@ -179,14 +194,23 @@ public final class VoiceSessionController {
 
     /// Cancels the active recording, discarding samples (no transcription, no `VoiceResult`),
     /// deleting transient preview/result, and writing `.idle`. Keeps an active S2 session alive.
-    public func cancelTapped() {
+    /// Without a recording it cancels the start that waits, else the recognition that runs.
+    public func cancelTapped() { cancel(recordingSession ?? startAwaitingMicrophone ?? recognizingSession) }
+
+    /// Only this session (OD20): the result of another one may still wait for the user.
+    private func cancel(_ session: String?) {
         // Spec 056 Behavior 11: revoke a start still waiting for the microphone prompt.
-        if startAwaitingMicrophone != nil {
+        if startAwaitingMicrophone != nil, startAwaitingMicrophone == session {
             startAwaitingMicrophone = nil
             microphoneRequestID &+= 1
         }
-        let session = recordingSession
-        if session != nil {
+        if let session {
+            if pendingRecognitions > 0, session != recordingSession { cancelledRecognitions.insert(session) }
+            if env.store?.result?.session == session { env.store?.removeResult() }
+        }
+        // Another recording goes on: its preview and its state stay.
+        guard recordingSession == nil || recordingSession == session else { return }
+        if recordingSession != nil {
             _ = env.recorder.stop()
             recordingSession = nil
             lastActivity = env.now()
@@ -195,7 +219,6 @@ public final class VoiceSessionController {
             }
         }
         clearPreviewState(notify: true)
-        env.store?.removeResult()
         if pendingRecognitions == 0 {
             write(.idle, nil)
         }
@@ -285,9 +308,7 @@ public final class VoiceSessionController {
         case .stop:
             if recordingSession == command.session { stop(returnAfter: false) }
         case .cancel:
-            if recordingSession == command.session || command.session.isEmpty || recordingSession == nil {
-                cancelTapped()
-            }
+            if command.session.isEmpty { cancelTapped() } else { cancel(command.session) }
         case .start:
             guard recordingSession == nil else { return }
             guard env.isModelReady() else { refuseWithoutModel(command.session); return }
@@ -529,7 +550,10 @@ public final class VoiceSessionController {
             lastActivity = env.now()
             defer {
                 pendingRecognitions -= 1
-                if pendingRecognitions == 0 { recognizingSession = nil }
+                if pendingRecognitions == 0 {
+                    recognizingSession = nil
+                    cancelledRecognitions = []
+                }
                 done()
                 if pendingRecognitions == 0 && finishSessionAfterRecognition {
                     // A newer recording owns state.json and needs the model (IV60).
@@ -538,25 +562,26 @@ public final class VoiceSessionController {
                     unloadIfIdleInBackground()
                 }
             }
-            guard discards == discardsAtStart else { report(.idle, session); return }
-            switch outcome {
-            case .failure:
-                report(.modelUnavailable, session)
-            case let .success(raw):
-                let text = env.postProcess(raw)
-                guard !text.isEmpty else { report(.empty, session); return }
-                do {
-                    guard let store = env.store else { throw CocoaError(.fileNoSuchFile) }
-                    try store.write(VoiceResult(session: session, text: text, createdAt: env.now()))
-                } catch {
-                    report(.containerUnavailable, session)
-                    return
-                }
-                env.notifier.post(.resultReady)
-                report(.ready, session)
-                env.log("voice result session=\(session) chars=\(text.count)")
-                if returnAfter { autoReturn() }
+            let text: String? = if case let .success(raw) = outcome { env.postProcess(raw) } else { nil }
+            // Asked right before the write. The keyboard's cancel may be written and not heard of yet: this text must not
+            // replace one that waits (IV81).
+            let isCancelled = cancelledRecognitions.remove(session) != nil
+                || env.store?.command.map { $0.action == .cancel && $0.session == session } ?? false
+            guard discards == discardsAtStart, !isCancelled else { report(.idle, session); return }
+            guard let text else { report(.modelUnavailable, session); return }
+            guard !text.isEmpty else { report(.empty, session); return }
+            do {
+                guard let store = env.store else { throw CocoaError(.fileNoSuchFile) }
+                try store.write(VoiceResult(session: session, text: text, createdAt: env.now()))
+            } catch {
+                report(.containerUnavailable, session)
+                return
             }
+            env.notifier.post(.resultReady)
+            report(.ready, session)
+            env.log("voice result session=\(session) chars=\(text.count)")
+            if returnAfter { autoReturn() }
+            env.onDiagnostic?(.resultWritten(utf16Len: text.utf16.count))
         }
     }
 

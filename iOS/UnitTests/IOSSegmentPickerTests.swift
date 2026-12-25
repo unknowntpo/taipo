@@ -1,8 +1,10 @@
 import Foundation
+import SwiftUI
 import TaipoCore
 @testable import TaipoIME
 import TaipoIOSShared
 @testable import TaipoKey2Text
+import TaipoVoiceIPC
 import UIKit
 import XCTest
 
@@ -41,7 +43,7 @@ final class IOSSegmentPickerRailTests: XCTestCase {
         let decoder = try Decoder(lexicon: Self.lexicon.get(), userDictionaryURL: FileManager.default.temporaryDirectory
             .appendingPathComponent("taipo-069-ios-\(UUID().uuidString)/user.json"))
         let rail = Rail(session: CompositionSession(decoder: decoder, isLearningEnabled: { false }, wholeSentenceKey2Text: { true },
-                                                    keepPunctuationInComposition: { true }))
+                                                    keepPunctuationInComposition: { true }, keepsShownTextWhileEditing: true))
         rail.isOn = trial
         for ch in keys { rail.bridge.press(ch == " " ? .space : .char(ch)) }
         _ = rail.bridge.insertGenerated(sentences, ifBuffer: rail.session.key2TextInput)
@@ -254,26 +256,27 @@ final class IOSSegmentPickerRailTests: XCTestCase {
 
     /// SH18, LK7: the right side was decoded again: the open character and its page stay, the top shows the new text.
     func testSH4TheRecomputeKeepsThePage() throws {
-        _ = try requireBundledKey2TextV4()
         let rail = try makeRail(), coordinator = rail.coordinator
         coordinator.expand()
-        coordinator.pick("之前的東西")
-        XCTAssertEqual(rail.open, "在")
+        coordinator.pick("之")
+        XCTAssertEqual(rail.open, "前", "a character with more than one page")
         coordinator.showOnlyCharacters(true)
-        try XCTSkipUnless(coordinator.picker.pageCount > 1, "one page")
+        XCTAssertGreaterThan(coordinator.picker.pageCount, 1)
         coordinator.turnPage(by: 1)
+        let epoch = coordinator.gridEpoch
         let request = try XCTUnwrap(rail.session.inlineRecomputeRequest)
-        XCTAssertTrue(rail.bridge.applyInlineRecompute(["在那沒有上限"], for: request))
+        XCTAssertTrue(rail.bridge.applyInlineRecompute(["前的東西在那沒有上限"], for: request))
         coordinator.followRecompute()
         coordinator.sync()
         XCTAssertTrue(coordinator.isPicking)
-        XCTAssertEqual(rail.open, "在")
+        XCTAssertEqual(rail.open, "前")
         XCTAssertEqual(coordinator.picker.pageIndex, 1)
+        XCTAssertEqual(coordinator.gridEpoch, epoch, "the same cells: a tap on its way still counts")
         XCTAssertEqual(coordinator.picker.header.map(\.text).joined(), Self.other)
-        XCTAssertEqual(rail.chosen, "之前的東西")
+        XCTAssertEqual(rail.chosen, "之")
         coordinator.turnPage(by: -1)
-        coordinator.pick("在", epoch: coordinator.gridEpoch)
-        XCTAssertEqual(rail.open, "那", "the cells are those of the new draft")
+        coordinator.pick("前", epoch: coordinator.gridEpoch)
+        XCTAssertEqual(rail.open, "的", "the cells are those of the new draft")
     }
 
     /// SH18: closed after a pick: the rail shows the sentences of the rest, no longer the characters.
@@ -468,20 +471,584 @@ final class IOSSegmentPickerViewTests: XCTestCase {
         XCTAssertFalse(current.isTagged)
     }
 
-    /// SH12: the tools of the picker: the key area stays 230 pt, every hit area is large enough, every tool has a label.
+    /// SH12: the tools of the picker: the key area stays 230 pt, every hit area is 48 × 46 pt,
+    /// the right column has 5 tools in order (previousPage, nextPage, stepBack, onlyCharacters, confirm)
+    /// without a duplicate collapse key, and every tool has an action-first VoiceOver label.
     func testSH12TheTools() {
         typealias Tool = InlineHomophoneGridView.Tool
+        XCTAssertEqual(Tool.allCases.count, 5)
+        XCTAssertEqual(InlineHomophoneGridView.toolSize.width, 48, accuracy: 0.01)
+        XCTAssertEqual(InlineHomophoneGridView.toolSize.height, 46, accuracy: 0.01)
         XCTAssertEqual(InlineHomophoneGridView.toolSize.height * CGFloat(Tool.allCases.count), GboardKeyboardMetrics.keyAreaHeight, accuracy: 0.01)
+        XCTAssertEqual(GboardKeyboardMetrics.candidateBarHeight + GboardKeyboardMetrics.keyAreaHeight, GboardKeyboardMetrics.totalHeight, accuracy: 0.01)
+        XCTAssertEqual(GboardKeyboardMetrics.totalHeight, 270, accuracy: 0.01)
         XCTAssertGreaterThanOrEqual(InlineHomophoneGridView.toolSize.width, 44)
         XCTAssertGreaterThanOrEqual(InlineHomophoneGridView.toolSize.height, 44)
-        XCTAssertEqual(Tool.allCases.map(\.label), ["收合選字，保留已改的字", "上一頁", "下一頁", "刪除，退回上一步", "只看單字"])
+        XCTAssertEqual(Tool.allCases.map(\.id), ["gridPreviousPage", "gridNextPage", "gridDelete", "gridOnlyCharacters", "gridConfirm"])
+        XCTAssertEqual(Tool.allCases.map(\.label), ["上一頁", "下一頁", "刪除，退回上一步", "只看單字", "確認，將整句輸入目前欄位"])
+        XCTAssertFalse(Tool.allCases.map(\.id).contains("gridCollapse"), "duplicate collapse key removed from right column")
         XCTAssertEqual(Set(Tool.allCases.map(\.id)).count, 5)
         // Four rows and their gaps fill the height; four columns are left beside the readings and the tools.
         let rows = 4 * InlineHomophoneGridView.pickRowHeight + 5 * InlineHomophoneGridView.cellSpacing
         XCTAssertLessThanOrEqual(rows, GboardKeyboardMetrics.keyAreaHeight)
-        XCTAssertGreaterThanOrEqual(InlineHomophoneGridView.pickRowHeight, 44)
+        XCTAssertEqual(InlineHomophoneGridView.pickRowHeight, 50, accuracy: 0.01)
         let room = 375 - InlineHomophoneGridView.readingSize.width - InlineHomophoneGridView.toolSize.width
         XCTAssertGreaterThanOrEqual(InlineHomophoneGridView.pickCellWidth(columns: 1, in: room), 44)
         XCTAssertEqual(InlineHomophoneGridView.pickCellWidth(columns: 4, in: room), room - 2 * InlineHomophoneGridView.cellSpacing, accuracy: 0.01)
+    }
+}
+
+/// Spec 069 SH21: end-to-end tests of the real SwiftUI picker 「確認」 button in `InlineHomophoneGridView`
+/// hosted inside `KeyboardView` + `KeyboardModel` + `FakeHostField` (no duplicate test-only closure).
+@MainActor
+final class IOSPickerConfirmTests: XCTestCase {
+    private var window: UIWindow?
+    private var vc: KeyboardViewController?
+    private var host: UIHostingController<KeyboardView>?
+    private let settings = IOSKey2TextSettings()
+    private let trials = GboardTrialSettings()
+    private var savedK2T: Bool!
+    private var savedSeg: Any?
+    private var savedAutomation = false
+
+    /// SwiftUI builds its accessibility tree only while an assistive or automation client is on. Without this the
+    /// buttons cannot be found, and every test here that taps one fails. Returns what it was before.
+    @discardableResult
+    private static func setAccessibilityAutomation(_ isOn: Bool) -> Bool {
+        let root = ProcessInfo.processInfo.environment["IPHONE_SIMULATOR_ROOT"] ?? ""
+        let library = dlopen(root + "/usr/lib/libAccessibility.dylib", RTLD_NOW)
+        guard let get = dlsym(library, "_AXSAutomationEnabled"), let set = dlsym(library, "_AXSSetAutomationEnabled") else { return false }
+        let before = unsafeBitCast(get, to: (@convention(c) () -> UInt8).self)() != 0
+        unsafeBitCast(set, to: (@convention(c) (UInt8) -> Void).self)(isOn ? 1 : 0)
+        return before
+    }
+
+    override func setUp() async throws {
+        savedAutomation = Self.setAccessibilityAutomation(true)
+        KeyboardViewController.resetAttachedControllersForTesting()
+        savedK2T = settings.key2textEnabled
+        savedSeg = IOSAppGroup.defaults.object(forKey: GboardTrialFeature.segmentPrefixCommit.defaultsKey)
+        settings.key2textEnabled = true
+        trials.setEnabled(.segmentPrefixCommit, true)
+    }
+
+    override func tearDown() async throws {
+        tearDownHost()
+        Self.setAccessibilityAutomation(savedAutomation)
+        KeyboardViewController.resetAttachedControllersForTesting()
+        settings.key2textEnabled = savedK2T
+        IOSAppGroup.defaults.set(savedSeg, forKey: GboardTrialFeature.segmentPrefixCommit.defaultsKey)
+    }
+
+    private func tearDownHost() {
+        host?.willMove(toParent: nil)
+        host?.view.removeFromSuperview()
+        host?.removeFromParent()
+        host = nil
+        window?.isHidden = true
+        window?.rootViewController = nil
+        window = nil
+        vc = nil
+    }
+
+    /// A draft with the picker open on its first character, without a screen.
+    private func openPicker(field: FakeHostField, keys: String, sentences: [String]) -> (KeyboardViewController, KeyboardModel) {
+        let controller = KeyboardViewController()
+        controller.hostProxyForTesting = field
+        let model = KeyboardModel(controller: controller, notifier: DarwinNotifier())
+        model.switchPage(.zhuyin)
+        for ch in keys { model.press(ch == " " ? .space : .char(ch)) }
+        KeyboardModel.key2TextEngine.cancelPending()
+        if !sentences.isEmpty {
+            _ = model.bridge?.insertGenerated(sentences, ifBuffer: model.bridge?.session.key2TextInput ?? "")
+        }
+        model.update()
+        model.inlineDraft.expand()
+        if sentences.isEmpty {
+            // The sentence is still on its way: `⌄` shows the characters, and a tap on one opens the picker (Spec 062 CX1).
+            XCTAssertFalse(model.inlineDraft.isPicking)
+            model.inlineDraft.tapGrain(0)
+        }
+        XCTAssertTrue(model.inlineDraft.isPicking)
+        XCTAssertNotNil(model.inlineDraft.picker.target)
+        vc = controller
+        return (controller, model)
+    }
+
+    private func makeOpenPicker(
+        field: FakeHostField,
+        keys: String = "5 fu062k72j/ vu y94s84ao6u.3g;4vu04",
+        sentences: [String] = ["之前的東西在那沒有上線", "之前的東西在那沒有上限"]
+    ) -> (KeyboardViewController, KeyboardModel, UIHostingController<KeyboardView>) {
+        tearDownHost()
+        let (controller, model) = openPicker(field: field, keys: keys, sentences: sentences)
+
+        let hosting = UIHostingController(rootView: KeyboardView(model: model, controller: controller,
+                                                                 opaqueKeyboardCompatibility: true))
+        hosting.safeAreaRegions = []
+        let win = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 600))
+        let root = UIViewController()
+        win.rootViewController = root
+        root.addChild(hosting)
+        hosting.view.frame = CGRect(x: 0, y: 0, width: 402, height: GboardKeyboardMetrics.totalHeight)
+        root.view.addSubview(hosting.view)
+        hosting.didMove(toParent: root)
+        win.isHidden = false
+        win.layoutIfNeeded()
+        hosting.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        win.layoutIfNeeded()
+        hosting.view.layoutIfNeeded()
+
+        self.host = hosting
+        self.window = win
+        return (controller, model, hosting)
+    }
+
+    private func accessibilityElement(withIdentifier id: String, in root: Any) -> NSObject? {
+        let identifier = #selector(getter: UIAccessibilityIdentification.accessibilityIdentifier)
+        return accessibilityElement(in: root) { $0.responds(to: identifier) && $0.perform(identifier)?.takeUnretainedValue() as? String == id }
+    }
+
+    /// `⌃` of the rail, by what VoiceOver says: the identifier of the rail replaces those of its buttons.
+    private func topCollapse(in hosting: UIHostingController<KeyboardView>) -> NSObject? {
+        accessibilityElement(in: hosting.view as Any) { $0.accessibilityLabel == InlineDraftAnchorBar.expandKeyLabel(expanded: true) }
+    }
+
+    /// The first accessibility node or view of the hosted SwiftUI tree that matches.
+    private func accessibilityElement(in root: Any, where matches: (NSObject) -> Bool) -> NSObject? {
+        // Holds every node: SwiftUI makes them on demand, and a freed address could come back as another node.
+        var visited: [ObjectIdentifier: NSObject] = [:]
+        func walk(_ node: Any) -> NSObject? {
+            guard let obj = node as? NSObject else { return nil }
+            guard visited.updateValue(obj, forKey: ObjectIdentifier(obj)) == nil else { return nil }
+            if matches(obj) { return obj }
+            if let elements = obj.accessibilityElements {
+                for child in elements {
+                    if let found = walk(child) { return found }
+                }
+            }
+            let count = obj.accessibilityElementCount()
+            if count != NSNotFound && count > 0 {
+                for i in 0 ..< count {
+                    if let child = obj.accessibilityElement(at: i), let found = walk(child) { return found }
+                }
+            }
+            if let view = obj as? UIView {
+                for sub in view.subviews {
+                    if let found = walk(sub) { return found }
+                }
+            }
+            return nil
+        }
+        return walk(root)
+    }
+
+    /// SH21: pressing the real rendered 「確認」 button in a mid-sentence picker commits the whole sentence once,
+    /// collapses the picker, sends no newline, and double-tapping sends at most once. Top-right `⌃` still collapses
+    /// while keeping edits.
+    func testSH21RenderedConfirmButtonCommitsOnceAndTopCollapsePreservesEdits() throws {
+        _ = try requireBundledKey2TextV4()
+        let field = FakeHostField("前文")
+        let (_, model, hosting) = makeOpenPicker(field: field)
+
+        // Positive control: top-right `⌃` exists, duplicate right-column `gridCollapse` is gone, `gridConfirm` exists.
+        XCTAssertNotNil(topCollapse(in: hosting), "top-right ⌃ collapse button must stay present")
+        XCTAssertNil(accessibilityElement(withIdentifier: "gridCollapse", in: hosting.view),
+                     "duplicate right-column collapse button must be removed")
+        let confirm = try XCTUnwrap(accessibilityElement(withIdentifier: "gridConfirm", in: hosting.view),
+                                    "right-column bottom confirm button must exist")
+        XCTAssertEqual(confirm.accessibilityLabel, "確認，將整句輸入目前欄位")
+
+        // Edit a middle character, then collapse via top-right ⌃: edits stay and nothing is committed.
+        model.inlineDraft.tapGrain(0)
+        model.inlineDraft.pick("知")
+        XCTAssertTrue(model.inlineDraft.isPicking)
+        XCTAssertEqual(field.marked, "知前的東西在那沒有上線")
+        XCTAssertEqual(field.sends, 0)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertTrue(try XCTUnwrap(topCollapse(in: hosting)).accessibilityActivate(), "top-right ⌃ must activate cleanly")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertFalse(model.inlineDraft.isPicking)
+        XCTAssertEqual(model.inlineDraft.railView, .sentenceCandidates)
+        XCTAssertEqual(field.marked, "知前的東西在那沒有上線")
+        XCTAssertEqual(field.sends, 0)
+
+        // Re-open picker at a middle character and activate the real SwiftUI 「確認」 button.
+        model.inlineDraft.expand()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        XCTAssertTrue(model.inlineDraft.isPicking)
+        let confirmAgain = try XCTUnwrap(accessibilityElement(withIdentifier: "gridConfirm", in: hosting.view))
+        XCTAssertTrue(confirmAgain.accessibilityActivate(), "real SwiftUI confirm button must activate")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        XCTAssertEqual(field.text, "前文知前的東西在那沒有上線")
+        XCTAssertEqual(field.marked, "")
+        XCTAssertEqual(field.sends, 1)
+        XCTAssertFalse(field.writes.contains { $0.contains("\n") }, "must never insert a newline: \(field.writes)")
+        XCTAssertEqual(model.bridge?.session.buffer, "")
+        XCTAssertFalse(model.inlineDraft.isPicking)
+        XCTAssertEqual(model.inlineDraft.railView, .sentenceCandidates)
+
+        // Second tap / re-activation must never write again or insert a newline.
+        _ = confirmAgain.accessibilityActivate()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(field.sends, 1)
+        XCTAssertEqual(field.text, "前文知前的東西在那沒有上線")
+        XCTAssertFalse(field.writes.contains { $0.contains("\n") })
+    }
+
+    /// SH21 and Spec 062 CX3: explicit 「確認」 must work in hosts that never provide a document identifier
+    /// (`draftStartDocument == nil`), unlike CX3's automatic end-of-sentence commit.
+    func testSH21ConfirmWorksWithoutFirstKeyDocumentIdentifier() throws {
+        _ = try requireBundledKey2TextV4()
+        let fields: [(String, () -> FakeHostField)] = [
+            ("no method", { FakeHostField("前文", id: nil) }),
+            ("nil identifier", { NilIdentifierHostField() }),
+        ]
+        for (name, makeField) in fields {
+            let field = makeField()
+            let (_, model, hosting) = makeOpenPicker(field: field)
+            model.inlineDraft.tapGrain(0)
+            model.inlineDraft.pick("知")
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            let confirm = try XCTUnwrap(accessibilityElement(withIdentifier: "gridConfirm", in: hosting.view), name)
+            XCTAssertTrue(confirm.accessibilityActivate(), name)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            XCTAssertEqual(field.sends, 1, name)
+            XCTAssertTrue(field.text.hasSuffix("知前的東西在那沒有上線"), "\(name): \(field.text)")
+            XCTAssertEqual(field.marked, "", name)
+            XCTAssertFalse(model.inlineDraft.isPicking, name)
+            XCTAssertFalse(field.writes.contains { $0.contains("\n") }, name)
+        }
+    }
+
+    /// SH21: password field (unreported) and field switch (reported, unreported, or mid-move)
+    /// must reject 「確認」 without writing, sending a newline, or replaying across fields.
+    func testSH21ConfirmRejectsPasswordFieldAndFieldSwitchWithoutReplay() throws {
+        _ = try requireBundledKey2TextV4()
+        // 1. Password field (unreported before tap)
+        do {
+            let field = FakeHostField("密碼前")
+            let (_, model, hosting) = makeOpenPicker(field: field)
+            let beforeWrites = field.writes.count
+            let confirm = try XCTUnwrap(accessibilityElement(withIdentifier: "gridConfirm", in: hosting.view))
+            field.isSecureTextEntry = true
+            _ = confirm.accessibilityActivate()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            XCTAssertEqual(field.sends, 0)
+            XCTAssertEqual(field.writes.count, beforeWrites)
+            XCTAssertTrue(model.isSecureInput)
+            XCTAssertEqual(model.bridge?.session.buffer, "")
+            XCTAssertFalse(model.inlineDraft.isPicking)
+        }
+
+        // 2. Unreported field switch (A -> B)
+        do {
+            let a = FakeHostField("甲欄"), b = FakeHostField("乙欄")
+            let (controller, model, hosting) = makeOpenPicker(field: a)
+            let confirm = try XCTUnwrap(accessibilityElement(withIdentifier: "gridConfirm", in: hosting.view))
+            controller.hostProxyForTesting = b
+            _ = confirm.accessibilityActivate()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            XCTAssertEqual(a.sends, 0)
+            XCTAssertEqual(b.sends, 0)
+            XCTAssertEqual(b.writes, [])
+            XCTAssertEqual(model.bridge?.session.buffer, "")
+            XCTAssertFalse(model.inlineDraft.isPicking)
+        }
+
+        // 3. Mid-switch (A loses identifier -> tap confirm -> arrives at B): never queues or replays into B
+        do {
+            let a = FakeHostField("甲欄"), b = FakeHostField("乙欄")
+            let (controller, model, hosting) = makeOpenPicker(field: a)
+            let confirm = try XCTUnwrap(accessibilityElement(withIdentifier: "gridConfirm", in: hosting.view))
+            a.id = nil
+            _ = confirm.accessibilityActivate()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            XCTAssertEqual(a.sends, 0)
+            controller.hostProxyForTesting = b
+            model.hostChanged()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            XCTAssertEqual(a.sends, 0)
+            XCTAssertEqual(b.sends, 0)
+            XCTAssertEqual(b.writes, [])
+            XCTAssertFalse(b.writes.contains { $0.contains("\n") })
+        }
+    }
+
+    /// Spec 065 DF17: the focus leaves the field of the draft at every moment between a tap that sends the sentence and
+    /// the write: after the 1st, the 2nd, … time the host told its identifier. Nothing goes into either field. When only
+    /// the write itself could see it, the draft is kept too, and one more 「確認」 in its own field sends it once.
+    func testDF17ASentenceIsSentOnlyIntoTheFieldOfTheTap() throws {
+        _ = try requireBundledKey2TextV4()
+        let sentence = "之前的東西在那沒有上線", picked = "之前的東西在那沒有上限"
+        let ways: [(name: String, sent: String, open: (KeyboardModel) -> Void, act: (KeyboardModel) -> Void)] = [
+            ("確認", sentence, { _ in }, { $0.inlineDraft.confirm() }),
+            ("the last character", picked, { $0.inlineDraft.openGridForTesting(10) }, { $0.inlineDraft.pick("限") }),
+            ("the draft in the rail", sentence, { $0.inlineDraft.showSentenceCandidates() },
+             { $0.tapCurrentDraft(from: $0.currentDraftTapOrigin) }),
+        ]
+        var moments: [String: Int] = [:]
+        for way in ways {
+            for change in ["none", "another field", "no identifier"] {
+                var last = 1
+                var moment = 1
+                while moment <= last {
+                    let what = "\(way.name), \(change), moment \(moment)"
+                    let a = FakeHostField("甲欄"), b = FakeHostField("乙欄"), id = a.id
+                    let (controller, model) = openPicker(field: a, keys: "5 fu062k72j/ vu y94s84ao6u.3g;4vu04",
+                                                         sentences: [sentence, picked])
+                    way.open(model)
+                    let keys = model.bridge?.session.buffer, writes = a.writes
+                    var told = 0, toldBeforeWrite: Int?
+                    // Counted where the field really takes the text: a question after the last check counts too.
+                    a.didWrite = { if toldBeforeWrite == nil { toldBeforeWrite = told } }
+                    a.didTellIdentifier = {
+                        told += 1
+                        guard told == moment else { return }
+                        if change == "another field" { controller.hostProxyForTesting = b }
+                        if change == "no identifier" { a.id = nil }
+                    }
+                    way.act(model)
+                    a.didTellIdentifier = nil
+                    if change == "none" {
+                        XCTAssertEqual(a.text, "甲欄" + way.sent, what)
+                        XCTAssertEqual(a.sends, 1, what)
+                        XCTAssertEqual(a.writes.count, writes.count + 1, what)
+                        moments[way.name] = try XCTUnwrap(toldBeforeWrite, what)
+                        break
+                    }
+                    // After the last answer comes the write: nothing can see a change there.
+                    last = try XCTUnwrap(moments[way.name]) - 1
+                    XCTAssertGreaterThan(last, 1, what)
+                    XCTAssertEqual(b.writes, [], what)
+                    XCTAssertEqual(a.writes, writes, what)
+                    XCTAssertEqual(a.sends, 0, what)
+                    // Seen earlier, another field ends the draft (Behavior 6): its text stays in the first one.
+                    if change == "no identifier" || moment == last {
+                        XCTAssertEqual(model.bridge?.session.buffer, keys, "\(what): the draft is kept")
+                        controller.hostProxyForTesting = a
+                        a.id = id
+                        model.hostChanged()
+                        if !model.inlineDraft.isPicking { model.inlineDraft.expand() }
+                        model.inlineDraft.confirm()
+                        XCTAssertEqual(a.sends, 1, what)
+                        XCTAssertTrue(["甲欄" + sentence, "甲欄" + way.sent].contains(a.text), "\(what): \(a.text)")
+                        if moment == last { XCTAssertEqual(a.text, "甲欄" + way.sent, what) }
+                        XCTAssertEqual(b.writes, [], what)
+                    }
+                    moment += 1
+                }
+            }
+        }
+    }
+
+    /// Spec 065 DF16: the picker is open and the identifier of the field is away for longer than the keyboard waits. Neither
+    /// 「確認」 nor the last character sends or deletes anything; when the identifier is back, one 「確認」 sends once.
+    func testDF16ThePickerKeepsTheSentenceUntilTheIdentifierIsBack() throws {
+        _ = try requireBundledKey2TextV4()
+        let sentence = "之前的東西在那沒有上線"
+        let acts: [(String, (KeyboardModel) -> Void)] = [
+            ("確認", { $0.inlineDraft.confirm() }),
+            ("the last character", { $0.inlineDraft.openGridForTesting(10); $0.inlineDraft.pick("限") }),
+        ]
+        for (name, act) in acts {
+            let a = FakeHostField("甲欄"), id = a.id
+            let (_, model) = openPicker(field: a, keys: "5 fu062k72j/ vu y94s84ao6u.3g;4vu04", sentences: [sentence, "之前的東西在那沒有上限"])
+            let keys = model.bridge?.session.buffer
+            a.id = nil
+            model.hostChanged()
+            RunLoop.main.run(until: Date().addingTimeInterval(DraftFocusGate.limit + 0.1))
+            if !model.inlineDraft.isPicking { model.inlineDraft.expand() }
+            for _ in 0 ..< 2 { act(model) }
+            XCTAssertEqual(a.sends, 0, name)
+            XCTAssertEqual(model.bridge?.session.buffer, keys, "\(name): the draft is kept")
+            a.id = id
+            model.hostChanged()
+            if !model.inlineDraft.isPicking { model.inlineDraft.expand() }
+            model.inlineDraft.confirm()
+            XCTAssertEqual(a.sends, 1, name)
+            XCTAssertEqual(a.text, "甲欄" + sentence, name)
+            XCTAssertEqual(model.bridge?.session.buffer, "", name)
+        }
+    }
+
+    private func tapConfirm(in hosting: UIHostingController<KeyboardView>, _ what: String = "") throws {
+        let confirm = try XCTUnwrap(accessibilityElement(withIdentifier: "gridConfirm", in: hosting.view), what)
+        XCTAssertTrue(confirm.accessibilityActivate(), what)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    }
+
+    /// SH21: the last syllable is still Zhuyin: 「確認」 waits for the model as ✓ does, then sends one text without a
+    /// line break. When the field changes during that wait, nothing goes into either field.
+    func testSH21ConfirmCompletesTheUnconvertedTail() throws {
+        _ = try requireBundledKey2TextV4()
+        for change in ["same field", "another field", "password field", "no identifier"] {
+            let a = FakeHostField("前文"), b = FakeHostField("乙欄")
+            let (controller, model, hosting) = makeOpenPicker(field: a, keys: "ji3q/6u.3q", sentences: [])
+            let request = try XCTUnwrap(model.bridge?.session.draftCompletionRequest, change)
+            XCTAssertFalse(request.prefix.isEmpty, change)
+            let writes = a.writes
+            var waits = 0
+            model.modelWaitEndedForTesting = {
+                waits += 1
+                switch change {
+                case "another field": controller.hostProxyForTesting = b
+                case "password field": a.isSecureTextEntry = true
+                case "no identifier": a.id = nil
+                default: break
+                }
+            }
+            try tapConfirm(in: hosting, change)
+            XCTAssertEqual(waits, 1, change)
+            if change == "same field" {
+                XCTAssertEqual(a.sends, 1)
+                XCTAssertEqual(a.writes.count, writes.count + 1)
+                XCTAssertTrue(a.text.hasPrefix("前文" + request.prefix), a.text)
+                XCTAssertEqual(a.marked, "")
+                XCTAssertFalse(model.inlineDraft.isPicking)
+            } else {
+                XCTAssertEqual(a.sends, 0, change)
+                XCTAssertEqual(a.writes, writes, change)
+                if change == "no identifier" {
+                    controller.hostProxyForTesting = b
+                    model.hostChanged()
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+                }
+                XCTAssertEqual(b.writes, [], change)
+                XCTAssertFalse(model.isDraftOpen, change)
+            }
+            XCTAssertFalse((a.writes + b.writes).contains { $0.contains("\n") }, change)
+        }
+    }
+
+    /// Without a model, and after a memory warning in the middle of a sentence, the keyboard may send the sentence in parts.
+    /// Each part is sent once, and an answer for the keys of the whole sentence that comes later writes nothing.
+    /// Most tests here put a sentence for the whole keys on the rest of them, so they need the model.
+    func testSH21KeysTypedWithoutAModelAreSentOnce() throws {
+        let keys = "5 fu062k72j/ vu y94s84ao6u.3g;4vu04", sentence = "之前的東西在那沒有上線"
+        let trial = GboardTrialFeature.punctuationStays, saved = IOSAppGroup.defaults.object(forKey: trial.defaultsKey)
+        defer { IOSAppGroup.defaults.set(saved, forKey: trial.defaultsKey) }
+        for stays in [true, false] {
+            for warned in [1, 8, 20] {
+                let what = "\(trial) \(stays), warned after \(warned) keys"
+                trials.setEnabled(trial, stays)
+                let field = FakeHostField("前文"), controller = KeyboardViewController()
+                controller.hostProxyForTesting = field
+                let model = KeyboardModel(controller: controller, notifier: DarwinNotifier())
+                model.switchPage(.zhuyin)
+                for (i, ch) in keys.enumerated() {
+                    if i == warned { model.handleMemoryWarning() }
+                    model.press(ch == " " ? .space : .char(ch))
+                }
+                let left = try XCTUnwrap(model.bridge?.session.key2TextInput, what)
+                if left != keys {
+                    XCTAssertEqual(model.bridge?.insertGenerated([sentence], ifBuffer: keys), false, what)
+                }
+                model.press(.enter)
+                print("[SENT_ONCE] \(what): last keys \(left), sent \(field.sent), text \(field.text)")
+                XCTAssertTrue(field.text.hasPrefix("前文之前的東西在那沒有"), "\(what): \(field.text)")
+                XCTAssertEqual(field.text.count, ("前文" + sentence).count, "\(what): \(field.text)")
+                // The keyboard keeps a draft of its model together while the trial is on; otherwise two parts go before Enter.
+                let isWhole = stays && KeyboardModel.key2TextEngine.isModelBundled
+                XCTAssertEqual(left == keys, isWhole, what)
+                XCTAssertEqual(field.sends, isWhole ? 1 : 3, "\(what): \(field.sent)")
+                XCTAssertEqual(field.sent.count, field.sends, what)
+                XCTAssertFalse(field.sent.contains(""), "\(what): \(field.sent)")
+                XCTAssertEqual("前文" + field.sent.joined(), field.text, "\(what): each part once, in order, nothing else")
+                if !isWhole { XCTAssertEqual(field.sent.dropLast().joined(), "之前的東西在那", "\(what): \(field.sent)") }
+                // Nothing is left to be sent again, and the late answer still writes nothing.
+                let sent = field.sent, writes = field.writes
+                XCTAssertEqual(field.marked, "", what)
+                XCTAssertEqual(model.bridge?.session.buffer, "", what)
+                XCTAssertEqual(model.bridge?.session.markedText, "", what)
+                XCTAssertEqual(model.bridge?.insertGenerated([sentence], ifBuffer: keys), false, what)
+                XCTAssertEqual(field.sent, sent, what)
+                XCTAssertEqual(field.writes, writes, what)
+                KeyboardModel.key2TextEngine.clearMemoryWarningHoldForNextComposition()
+                KeyboardViewController.resetAttachedControllersForTesting()
+            }
+        }
+    }
+
+    /// SH21 and Spec 068 NR15: nothing is sent while another finger is on a cell.
+    func testSH21ConfirmDoesNothingWhileAFingerIsOnACell() throws {
+        _ = try requireBundledKey2TextV4()
+        let field = FakeHostField("前文")
+        let (_, model, hosting) = makeOpenPicker(field: field)
+        model.inlineDraft.cellPressChanged(true, on: .cell(1), epoch: model.inlineDraft.gridEpoch)
+        try tapConfirm(in: hosting)
+        XCTAssertEqual(field.sends, 0)
+        XCTAssertTrue(model.inlineDraft.isPicking)
+        model.inlineDraft.cellPressChanged(false, on: .cell(1), epoch: model.inlineDraft.gridEpoch)
+        try tapConfirm(in: hosting)
+        XCTAssertEqual(field.sends, 1)
+        XCTAssertEqual(field.text, "前文之前的東西在那沒有上線")
+    }
+
+    /// SH21: what the real button draws, light and dark: ink on blue at least 4.5:1, both characters on one line.
+    func testSH21ConfirmAsDrawn() throws {
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let name = style == .dark ? "dark" : "light"
+            let (_, _, hosting) = makeOpenPicker(field: FakeHostField("前文"))
+            window?.overrideUserInterfaceStyle = style
+            hosting.overrideUserInterfaceStyle = style
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            window?.layoutIfNeeded()
+            let tool = InlineHomophoneGridView.toolSize, scale = 3
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = CGFloat(scale)
+            format.preferredRange = .standard
+            let origin = CGPoint(x: hosting.view.bounds.width - tool.width, y: GboardKeyboardMetrics.totalHeight - tool.height)
+            let image = try XCTUnwrap(UIGraphicsImageRenderer(size: tool, format: format).image { _ in
+                hosting.view.drawHierarchy(in: CGRect(origin: CGPoint(x: -origin.x, y: -origin.y), size: hosting.view.bounds.size),
+                                           afterScreenUpdates: true)
+            }.cgImage)
+            let width = image.width, height = image.height
+            var bytes = [UInt8](repeating: 0, count: width * height * 4)
+            let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+            let context = try XCTUnwrap(CGContext(data: &bytes, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                                  space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            func color(_ x: Int, _ y: Int) -> WCAGContrast.RGB {
+                let i = (y * width + x) * 4
+                return .init(r: Double(bytes[i]) / 255, g: Double(bytes[i + 1]) / 255, b: Double(bytes[i + 2]) / 255)
+            }
+            let fill = color(6 * scale, height / 2)
+            let blue = WCAGContrast.RGB(hex: KeyboardColorTokens.prominentAccent(dark: style == .dark, increasedContrast: false).background)
+            for (drawn, wanted) in [(fill.r, blue.r), (fill.g, blue.g), (fill.b, blue.b)] {
+                XCTAssertEqual(drawn, wanted, accuracy: 0.02, "\(name): the blue of ✓ in this appearance, not \(fill)")
+            }
+            var best = 1.0, columns: [Int] = [], lines: [Int] = []
+            // Inside the rounded blue plate: only the ink differs from the fill there.
+            for y in 10 * scale ..< height - 10 * scale {
+                for x in 6 * scale ..< width - 6 * scale {
+                    let ratio = WCAGContrast.ratio(color(x, y), fill)
+                    best = max(best, ratio)
+                    if ratio > 2 { columns.append(x); lines.append(y) }
+                }
+            }
+            XCTAssertGreaterThanOrEqual(best, 4.5, name)
+            let inkWidth = try CGFloat(XCTUnwrap(columns.max()) - XCTUnwrap(columns.min())) / CGFloat(scale)
+            let inkHeight = try CGFloat(XCTUnwrap(lines.max()) - XCTUnwrap(lines.min())) / CGFloat(scale)
+            XCTAssertTrue((23 ... 32).contains(inkWidth), "\(name): two whole characters, \(inkWidth) pt")
+            XCTAssertTrue((10 ... 17).contains(inkHeight), "\(name): one line, \(inkHeight) pt")
+        }
+    }
+
+    /// SH21, SH15: with the trial off the scrolling grid keeps its own bar: collapse and delete, no 「確認」.
+    func testSH21NoConfirmWithTheTrialOff() throws {
+        let (_, model, hosting) = makeOpenPicker(field: FakeHostField("前文"))
+        model.inlineDraft.collapse()
+        trials.setEnabled(.segmentPrefixCommit, false)
+        model.refreshStatus()
+        XCTAssertFalse(model.isTrialEnabled(.segmentPrefixCommit))
+        model.inlineDraft.tapGrain(0)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        XCTAssertTrue(model.inlineDraft.isPicking)
+        XCTAssertNil(model.inlineDraft.picker.target)
+        XCTAssertNotNil(accessibilityElement(withIdentifier: "gridCollapse", in: hosting.view))
+        XCTAssertNil(accessibilityElement(withIdentifier: "gridConfirm", in: hosting.view))
     }
 }

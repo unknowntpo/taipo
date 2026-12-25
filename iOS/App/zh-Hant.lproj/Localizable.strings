@@ -1,0 +1,6 @@
+"settings.version.updated %@" = "%@ 更新";
+"settings.version.show-build" = "可顯示建置編號";
+"settings.version.build" = "建置編號";
+"settings.version.copy-build" = "複製";
+"settings.version.close" = "關閉";
+"settings.version.title" = "版本";

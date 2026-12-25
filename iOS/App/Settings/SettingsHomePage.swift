@@ -19,11 +19,7 @@ struct SettingsHomePage: View {
                 Section {
                     ForEach(pages, id: \.self) { row($0) }
                     if pages.contains(.privacy) {
-                        SettingsRowLabel(
-                            title: "版本",
-                            value: AppModel.versionText(info: Bundle.main.infoDictionary ?? [:], developerMode: model.developerModeEnabled),
-                            icon: "info.circle")
-                            .accessibilityElement(children: .combine)
+                        SettingsVersionRow(details: SettingsVersionDetails(info: Bundle.main.infoDictionary ?? [:]))
                             .accessibilityIdentifier("versionFooter")
                     }
                 }
@@ -33,7 +29,7 @@ struct SettingsHomePage: View {
                     .accessibilityIdentifier("developerModeToggle")
                 if showsDeveloper { row(.developer) }
             } footer: {
-                SettingsCaption("關閉只會隱藏選項，已套用的設定會保留")
+                SettingsCaption("開啟後，鍵盤會記錄記憶體用量、操作次數、時間和檢查結果，不含打的字。關閉後停止記錄，部分實驗功能也會停用；設定和舊紀錄會保留")
             }
         }
     }

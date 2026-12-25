@@ -38,7 +38,7 @@ struct SlipCorrectionPage: View {
                 Button("測試觸控落點", action: onOpenTouchTest)
                     .accessibilityIdentifier("openTouchProfilingSandboxButton")
             } footer: {
-                SettingsCaption("約 1 分鐘，只在測試區記錄。報告由自己決定寄不寄")
+                SettingsCaption("約 1 分鐘，設計是只記錄測試欄。報告由自己決定寄不寄")
             }
             Section {
                 ConfirmedButton(

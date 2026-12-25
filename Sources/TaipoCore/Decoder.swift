@@ -546,6 +546,9 @@ public final class Decoder {
     /// Spec 068 NR1: every legal syllable of the bundled lexicon with its characters. Not cached.
     public func singleCharacterSyllables() -> [LexiconSyllable] { lexicon.singleCharacterSyllables() }
 
+    /// The `logp` assigned to count-0 entries in the bundled Zhuyin lexicon.
+    public var zhZeroFrequencyLogp: Float { lexicon.zhZeroFrequencyLogp }
+
     /// Spec 010 / Spec 048 OD-3: clears auto-learned choices and words in memory while preserving manual entries and tombstones.
     public func clearUserDictionary() {
         followPersonalMemorySwitch()

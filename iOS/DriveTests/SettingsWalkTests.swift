@@ -10,6 +10,45 @@ final class SettingsWalkTests: XCTestCase {
     private var dir = URL(fileURLWithPath: "/")
     private var opensLinks = false
 
+    func testHP23LayoutScreenshots() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let path = env["TAIPO_SHOTS_DIR"] else { throw XCTSkip("Screenshot output is unset") }
+        dir = URL(fileURLWithPath: path)
+        relaunch()
+        shot("home")
+
+        if env["TAIPO_LAYOUT_AX5"] == "1" {
+            let version = element("versionFooter")
+            try show(version)
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+            start.press(forDuration: 0.05, thenDragTo: end)
+            XCTAssertTrue(app.frame.contains(version.frame))
+            XCTAssertTrue(version.label.contains("1.1.0"))
+            XCTAssertTrue(version.label.contains("更新"))
+            shot("home-version")
+            version.tap()
+            XCTAssertTrue(app.alerts["建置編號"].waitForExistence(timeout: 5))
+            let build = try XCTUnwrap(env["TAIPO_EXPECTED_BUILD"])
+            XCTAssertTrue(app.alerts.staticTexts[build].exists)
+            XCTAssertTrue(app.alerts.buttons["複製"].exists)
+            shot("home-build")
+            return
+        }
+
+        try visit("settings-tryOut", "試打", shot: nil) {
+            shot("tryout")
+            let editor = element("tryField")
+            try tap(editor)
+            shot("tryout-caret")
+            editor.typeText("Taipo")
+            shot("tryout-typed")
+        }
+        try visit("settings-trial", "試用功能", shot: nil) { shot("trial") }
+        try visit("settings-setup", "啟用鍵盤", shot: nil) { shot("setup") }
+        try visit("settings-voice", "語音輸入", shot: nil) { shot("voice") }
+    }
+
     /// Every page, opened and closed.
     func testWalk() throws {
         try prepare()
@@ -146,7 +185,6 @@ final class SettingsWalkTests: XCTestCase {
             try self.visit(self.text("空白鍵手感"), "空白鍵手感", shot: "developer-space") {
                 try self.visit("glideSpeedModePicker", "滑移速度", shot: "developer-space-speed") { try self.tap(self.text("原版固定")) }
                 try self.visit("glideHapticStylePicker", "滑移震動", shot: "developer-space-haptic")
-                try self.visit("composingGlideBehaviorPicker", "組字中滑空白鍵", shot: "developer-space-composing")
             }
             try self.visit(self.text("引擎狀態"), "引擎狀態", shot: "developer-engine")
             try self.visit(self.text("校準統計"), "校準統計", shot: "developer-calibration")

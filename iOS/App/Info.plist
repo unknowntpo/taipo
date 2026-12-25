@@ -40,6 +40,8 @@
 	<false/>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Taipo 錄下你說的話，在手機上辨識成文字。錄音只在記憶體，不存檔，不上傳。</string>
+	<key>TaipoBuildDate</key>
+	<string></string>
 	<key>TaipoGitCommit</key>
 	<string>$(TAIPO_GIT_COMMIT)</string>
 	<key>UIBackgroundModes</key>

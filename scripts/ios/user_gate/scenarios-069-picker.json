@@ -74,7 +74,7 @@
       "see": {
        "marked": "好喔這個分段上字的 feature",
        "buttons": [
-        "gridCollapse",
+        "collapsePicker",
         "draftUndo"
        ]
       }
@@ -82,7 +82,7 @@
      {
       "do": [
        "button",
-       "gridCollapse"
+       "collapsePicker"
       ],
       "see": {
        "marked": "好喔這個分段上字的 feature"
@@ -194,7 +194,7 @@
      {
       "do": [
        "button",
-       "gridCollapse"
+       "collapsePicker"
       ],
       "see": {
        "marked": "好喔這個分段上次的 feature",
@@ -314,7 +314,7 @@
      {
       "do": [
        "button",
-       "gridCollapse"
+       "collapsePicker"
       ],
       "see": {
        "marked": "好喔這個分段上次的 feature",
@@ -399,7 +399,7 @@
      {
       "do": [
        "button",
-       "gridCollapse"
+       "collapsePicker"
       ],
       "see": {
        "marked": "好喔這個分段上次的 feature",
@@ -469,7 +469,7 @@
      {
       "do": [
        "button",
-       "gridCollapse"
+       "collapsePicker"
       ],
       "see": {
        "marked": "好喔這個分段上字的 feature"

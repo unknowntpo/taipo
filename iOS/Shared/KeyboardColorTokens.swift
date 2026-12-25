@@ -10,6 +10,11 @@ public enum KeyboardColorTokens {
     public static let lightFunctionalKey: UInt32 = 0xCFD8DC
     public static let lightKeyBackground: UInt32 = 0xFFFFFF
 
+    /// Spec 080: the small digits and punctuation on light keycaps, about 5.6:1 on white.
+    public static let lightMutedHint: UInt32 = 0x5F6875
+    /// The same on a pressed light keycap (`#DCE1E6`), about 5.7:1.
+    public static let lightPressedMutedHint: UInt32 = 0x4B5563
+
     /// The main app recording page uses an opaque surface.
     public static func voiceAppCanvas(dark: Bool, increasedContrast: Bool) -> UInt32 {
         switch (dark, increasedContrast) {
@@ -20,7 +25,7 @@ public enum KeyboardColorTokens {
         }
     }
 
-    /// Specs 057 and 072: the main action and the framed candidate use the same prominent accent.
+    /// Spec 057: the main action uses this prominent accent.
     public static func prominentAccent(dark: Bool, increasedContrast: Bool) -> (background: UInt32, foreground: UInt32) {
         switch (dark, increasedContrast) {
         case (false, false): (0x1967D2, 0xFFFFFF)

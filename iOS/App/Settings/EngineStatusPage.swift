@@ -4,6 +4,8 @@ import TaipoIOSShared
 /// 「引擎狀態」: status codes and numbers only, never text the user typed or said.
 struct EngineStatusPage: View {
     @ObservedObject var model: AppModel
+    @AppStorage(IOSKey2TextSettings.Keys.opaqueKeyboardCompatibility, store: IOSAppGroup.defaults)
+    private var opaqueKeyboardCompatibility = IOSKey2TextSettings.defaultOpaqueKeyboardCompatibility
     private var telemetry: IOSKey2TextTelemetry { model.key2TextTelemetry }
 
     private var engineStatus: String {
@@ -41,6 +43,11 @@ struct EngineStatusPage: View {
                 ? String(format: "%.1f MiB", telemetry.lastFootprintMB) : "尚無紀錄")
         }
         Section {
+            Toggle("不透明鍵盤底色", isOn: $opaqueKeyboardCompatibility)
+            SettingsCaption("預設開啟；關閉可切回透明鍵盤底色，下次開啟鍵盤生效")
+            NavigationLink("記憶體取樣紀錄") {
+                Form { MemoryFlightRecorderPage() }.navigationTitle("記憶體取樣紀錄")
+            }
             row("語音狀態", model.statusText)
             row("主 App 記憶體", String(format: "%.1f MB", model.footprint))
             ForEach(Array(model.debugLines.enumerated()), id: \.offset) { _, line in

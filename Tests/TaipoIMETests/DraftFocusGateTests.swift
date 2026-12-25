@@ -14,6 +14,11 @@ private final class World: DraftFocusOwner {
         /// The focus leaves for field `to` (0 ... 2; the same one: it comes back), and arrives there.
         case leave(to: Int, told: Bool), arrive(told: Bool)
         case echo(Int), time(Double), reopen
+        /// The app empties its field, as after 傳送 (Behavior 13).
+        case clear
+        /// The host tells for a moment that a full field is empty, and meanwhile something happens.
+        case blank(Meanwhile)
+        enum Meanwhile: CaseIterable { case nothing, timer, answer, key, longTimer }
 
         var description: String {
             switch self {
@@ -30,6 +35,8 @@ private final class World: DraftFocusOwner {
             case let .echo(n): "echo(\(n))"
             case let .time(t): "time(\(t))"
             case .reopen: "reopen"
+            case .clear: "clear"
+            case let .blank(what): "blank(\(what))"
             }
         }
     }
@@ -55,6 +62,8 @@ private final class World: DraftFocusOwner {
 
     private var next: UInt32 = 0x4E00
     private var home: [Character: Int] = [:], gone: Set<Character> = [], excused: Set<Character> = []
+    /// What the app took out of a field: it must not come back.
+    private var cleared: Set<Character> = [], isBlank = false
     /// Typed since the focus last left a field.
     private var visit: Set<Character> = []
     private var awaySince: Double?, isFinger = false
@@ -67,7 +76,7 @@ private final class World: DraftFocusOwner {
             fields[i].text = start
             fields[i].past = [start]
         }
-        gate = DraftFocusGate(owner: self) { [unowned self] delay, act in timers.append((clock + delay, act)) }
+        gate = DraftFocusGate(owner: self, now: { [unowned self] in clock }) { [unowned self] delay, act in timers.append((clock + delay, act)) }
         _ = gate.match()
     }
 
@@ -83,7 +92,8 @@ private final class World: DraftFocusOwner {
         return field.id
     }
     var hostField: HostFieldSnapshot {
-        HostFieldSnapshot(document: hostDocument, before: isAway ? nil : String(field.past[field.seen].suffix(host.window)))
+        HostFieldSnapshot(document: hostDocument, before: isAway || isBlank ? nil : String(field.past[field.seen].suffix(host.window)),
+                          hasText: isAway ? nil : !isBlank && !field.now.isEmpty)
     }
     var isFieldSecure: Bool { false }
     func fieldBecameSecure() { fail("no field here is a password field") }
@@ -106,6 +116,7 @@ private final class World: DraftFocusOwner {
             // Such a host goes on to show that draft as its own text: what follows is part of the same limit.
             if host.countsMarked { isOver = true }
         }
+        for c in text where cleared.contains(c) { fail("a character that the app had taken away came back in field \(focus)") }
         for c in text where home[c] != focus && !excused.contains(c) { fail("a character of field \(home[c] ?? -1) was written in field \(focus)") }
         act(field)
         changed(field)
@@ -120,7 +131,10 @@ private final class World: DraftFocusOwner {
         (draft, shown) = ("", "")
         gate.wrote("")
     }
-    func resumeDraft() { show() }
+    func resumeDraft(rewrite: Bool) {
+        if rewrite { shown = "" }
+        show()
+    }
 
     private func show() {
         if draft != shown {
@@ -147,12 +161,17 @@ private final class World: DraftFocusOwner {
     private func enter() {
         if gate.waits({ [unowned self] in finger { enter() } }) { return }
         gate.match()
+        if gate.keepsDraftFromSending() { return }
         if isDraftOpen { send(draft) }
     }
     private func direct(_ c: Character) {
         if gate.waits({ [unowned self] in finger { direct(c) } }) { return }
         gate.match()
-        if isDraftOpen, gate.mayWriteNow() { send(draft) }
+        if gate.keepsDraftFromSending() {  // Behavior 11: the key does nothing, so the draft is not lost
+            gone.insert(c)
+            return
+        }
+        if isDraftOpen, gate.maySendNow() { send(draft) }
         send(String(c))
     }
     private func backspace() {
@@ -170,16 +189,20 @@ private final class World: DraftFocusOwner {
     private func lift() {
         guard let tap = held else { return }
         held = nil
-        guard railEpoch == tap.epoch, gate.mayTap(), isDraftOpen else { return }
+        guard railEpoch == tap.epoch, gate.mayTapToSend(), isDraftOpen else { return }
         send(tap.text)  // the list offers it, or it is taken as it was shown
     }
     private func answer() {
-        guard isDraftOpen, gate.mayWriteLate() else { return }
+        guard isDraftOpen, gate.mayWriteLate(), !gate.isEmptied else { return }
         let text = draft
         write(text) { $0.marked = text }
     }
     private func report() {
         if !isAway { field.seen = min(field.past.count - 1, field.seen + 1) }  // it reports because it changed
+        tell {}
+    }
+    private func tell(_ change: () -> Void) {
+        change()
         gate.hostReported()
         gate.match()
         gate.hostChanged()
@@ -207,11 +230,14 @@ private final class World: DraftFocusOwner {
         case .backspace: finger(backspace)
         case .direct: let c = typed(); finger { direct(c) }
         case .answer: answer()
-        case let .report(told): told ? report() : { _ = gate.match() }()
+        case let .report(told):
+            told ? report() : { _ = gate.match() }()
+            if told, !isAway, field.now.isEmpty { run(.time(0.35)) }  // a key within 0.3 s of a report is a limit of Behavior 13
         case .press: if isDraftOpen { held = (draft, railEpoch) }
         case .lift: finger(lift)
         case let .leave(to, told):
             guard !isAway, host.hasIdentifier else { return }
+            cleared = []  // Behavior 13: when the identifier goes before the next key, the draft goes on as before
             if !field.isKnown { excused.formUnion(visit) } else { awaySince = nil }
             (field.isKnown, visit) = (false, [])
             if to != focus {
@@ -234,7 +260,33 @@ private final class World: DraftFocusOwner {
             while let i = timers.indices.filter({ timers[$0].at <= clock }).min(by: { timers[$0].at < timers[$1].at }) {
                 timers.remove(at: i).act()
             }
+        case .clear:
+            _ = gate.match()  // the timer 0.12 s after the last key looks at the field, before a finger is at 傳送
+            guard !isAway, host.hasIdentifier, !field.now.isEmpty else { return }
+            let taken = Set(field.now).filter { home[$0] != nil }
+            cleared.formUnion(taken)
+            gone.formUnion(taken.union(draft))
+            tell {
+                (field.text, field.marked) = ("", "")
+                changed(field)
+                field.seen = field.past.count - 1  // the host tells it with the change, as measured
+            }
+            run(.time(0.35))  // the finger goes back to the keys; within 0.3 s is a limit of Behavior 13
+        case let .blank(what):
+            guard !isAway, isDraftOpen, !field.now.isEmpty else { return }
+            // Told twice, as hosts do.
+            tell { isBlank = true; field.seen = min(field.past.count - 1, field.seen + 1) }
+            tell { field.seen = min(field.past.count - 1, field.seen + 1) }
+            run(.time(what == .longTimer ? 0.9 : 0.25))
+            switch what {
+            case .nothing: break
+            case .timer, .longTimer: run(.report(told: false))
+            case .answer: run(.answer)
+            case .key: run(.key)
+            }
+            isBlank = false
         case .reopen:
+            cleared = []  // Behavior 13: a keyboard that closes before the next key still writes its draft
             // Keys that still wait go with the keyboard (Spec 065 Behavior 8); the host ends the composition.
             if isAway { excused.formUnion(draft) }  // not reported: the draft is written as before, or it would be lost
             if gate.mayWriteOnClose(), isDraftOpen { send(draft) }
@@ -246,7 +298,7 @@ private final class World: DraftFocusOwner {
             field.seen = field.past.count - 1  // opening takes longer than any late answer
             (draft, shown, held) = ("", "", nil)
             timers = []
-            gate = DraftFocusGate(owner: self) { [unowned self] delay, act in timers.append((clock + delay, act)) }
+            gate = DraftFocusGate(owner: self, now: { [unowned self] in clock }) { [unowned self] delay, act in timers.append((clock + delay, act)) }
             _ = gate.match()
         }
     }
@@ -273,10 +325,12 @@ private final class World: DraftFocusOwner {
 private final class Typist: DraftFocusOwner {
     var hostDocument: UUID?
     var before: String?
+    /// Nil: a host that does not tell.
+    var hasText: Bool?
     /// How often the field became a password field, and an ordinary one again.
     private(set) var secured = 0, ordinary = 0
     /// Like the keyboard: of a secure field only the identifier is told.
-    var hostField: HostFieldSnapshot { HostFieldSnapshot(document: hostDocument, before: isFieldSecure ? nil : before) }
+    var hostField: HostFieldSnapshot { HostFieldSnapshot(document: hostDocument, before: isFieldSecure ? nil : before, hasText: isFieldSecure ? nil : hasText) }
     var isFieldSecure = false
     private(set) var buffer = ""
     private(set) var writes: [String] = []
@@ -285,16 +339,17 @@ private final class Typist: DraftFocusOwner {
     var railEpoch = 0
     private(set) var gate: DraftFocusGate!
     private var timers: [@MainActor () -> Void] = []
+    private var clock = 0.0
 
     init(_ document: UUID?, before: String? = nil) {
         (hostDocument, self.before) = (document, before)
-        gate = DraftFocusGate(owner: self) { [unowned self] _, act in timers.append(act) }
+        gate = DraftFocusGate(owner: self, now: { [unowned self] in clock }) { [unowned self] _, act in timers.append(act) }
         gate.match()
     }
     func dropDraft() { buffer = ""; gate.wrote("") }
     func fieldBecameSecure() { secured += 1; dropDraft() }
     func fieldBecameOrdinary() { ordinary += 1 }
-    func resumeDraft() { show() }
+    func resumeDraft(rewrite: Bool) { show() }
     private func show() {
         gate.willWrite()
         writes.append(buffer)
@@ -329,7 +384,15 @@ private final class Typist: DraftFocusOwner {
         writes = []
         if told { gate.hostReported(); gate.match(); gate.hostChanged() }
     }
-    func timeIsUp() { let due = timers; timers = []; due.forEach { $0() } }
+    func tell(_ change: () -> Void) {
+        change()
+        gate.hostReported()
+        gate.match()
+        gate.hostChanged()
+    }
+    /// The wait of the gate is over: its timers run once.
+    func timeIsUp() { let due = timers; timers = []; wait(0.3); due.forEach { $0() } }
+    func wait(_ seconds: Double) { clock += seconds }
 }
 
 private struct Dice {
@@ -344,7 +407,7 @@ private struct Dice {
 @MainActor
 struct DraftFocusGateTests {
     private static func event(_ d: inout Dice) -> World.Event {
-        switch d.roll(24) {
+        switch d.roll(27) {
         case 0 ..< 7: .key
         case 7: .enter
         case 8: .backspace
@@ -357,6 +420,8 @@ struct DraftFocusGateTests {
         case 18, 19: .arrive(told: d.roll(2) > 0)
         case 20, 21: .echo(d.roll(4))
         case 22: .time([0.05, 0.2, 0.35][d.roll(3)])
+        case 23: .clear
+        case 24, 25: .blank(World.Event.Meanwhile.allCases[d.roll(5)])
         default: d.roll(6) == 0 ? .reopen : .key
         }
     }
@@ -370,6 +435,188 @@ struct DraftFocusGateTests {
             if World.check(fewer, host) != nil { events = fewer; i = 0 } else { i += 1 }
         }
         return events
+    }
+
+    /// 「ji3」 is marked in a field that has nothing else, and a timer looked at it.
+    private func typed(hasText: Bool? = true, before: String? = nil) -> Typist {
+        let t = Typist(UUID(), before: before)
+        t.type("ji3")
+        t.hasText = hasText
+        t.gate.match()
+        return t
+    }
+
+    @Test("DF19: the app emptied the field: the next key begins a new draft, and nothing of the old one is written", arguments: [0.31, 0.5, 5])
+    func emptied(seconds: Double) {
+        let t = typed()
+        t.tell { t.hasText = false }
+        t.wait(seconds)
+        let writes = t.writes.count
+        t.type("s")
+        #expect(t.buffer == "s")
+        #expect(Array(t.writes.dropFirst(writes)) == ["s"])
+        t.wait(0.35)
+        t.type("u3")  // the host shows the new draft late: it does not cost it its first key
+        #expect(t.buffer == "su3")
+    }
+
+    @Test("DF19: a tap on a candidate of the old draft, or in its editor, does nothing in the emptied field but end the draft", arguments: ["tap", "tapToSend", "edit"])
+    func emptiedThenATap(kind: String) {
+        let t = typed()
+        t.tell { t.hasText = false }
+        t.wait(0.35)
+        let writes = t.writes.count
+        #expect(!(kind == "tap" ? t.gate.mayTap() : kind == "edit" ? t.gate.mayEdit() : t.gate.mayTapToSend()))
+        #expect(t.buffer == "" && t.writes.count == writes)
+    }
+
+    @Test("DF19: an answer and a timer neither write the old draft into the emptied field nor end it: only the user does", arguments: [0.05, 0.2, 0.35, 5])
+    func emptiedThenNoKey(seconds: Double) {
+        let t = typed()
+        t.tell { t.hasText = false }
+        t.wait(seconds)
+        let writes = t.writes.count
+        #expect(t.gate.isEmptied, "KeyboardBridge asks this before an answer is written")
+        #expect(!t.gate.mayWriteLate(startedIn: t.hostDocument))
+        t.gate.match()
+        #expect(t.buffer == "ji3" && t.writes.count == writes)
+        // The text comes back: the draft goes on.
+        t.hasText = true
+        #expect(!t.gate.isEmptied && t.gate.mayWriteLate())
+        t.type("s")
+        #expect(t.buffer == "ji3s")
+    }
+
+    @Test("DF20: an app that empties its field and puts the text back while the user types: every key stays", arguments: [0.15, 0.2, 0.25, 0.3], [0.02, 0.1, 0.15, 0.2, 0.25, 0.29])
+    func rewritesWhileTyping(after: Double, blank: Double) {
+        for told in [true, false] {
+            for isKeyInside in [true, false] {
+                let t = typed()
+                var expected = "ji3"
+                for key in ["s", "u", "3"] {
+                    t.wait(after)
+                    t.tell { t.hasText = false }
+                    t.tell {}  // told twice, as hosts do
+                    t.wait(blank)
+                    if isKeyInside { t.type(key) }
+                    if told { t.tell { t.hasText = true } } else { t.hasText = true }
+                    if !isKeyInside { t.type(key) }
+                    expected += key
+                    #expect(t.buffer == expected && t.writes.last == expected, "told \(told), key inside \(isKeyInside)")
+                }
+            }
+        }
+    }
+
+    @Test("DF20: an empty moment that the host does not tell, or tells only as a move of the selection: a key within 0.3 s stays with the draft", arguments: [true, false], [0.03, 0.15, 0.29])
+    func emptyMomentWithoutAReport(selection: Bool, blank: Double) {
+        let t = typed()
+        t.wait(1)
+        if !selection { t.gate.match() }  // the timer of every second, or the finger that goes down
+        t.hasText = false
+        if selection { t.gate.selectionChanged() }
+        t.wait(blank)
+        t.type("s")
+        #expect(t.buffer == "ji3s")
+        t.hasText = true
+        t.type("u")
+        #expect(t.buffer == "ji3su")
+    }
+
+    @Test("DF20: the draft began without an identifier: the first look that finds the field, with its text, counts as well")
+    func emptyMomentAfterTheFirstIdentifier() {
+        let t = Typist(nil)
+        t.type("ji3")
+        t.wait(1)
+        (t.hostDocument, t.hasText) = (UUID(), true)  // not told
+        t.gate.match()
+        t.hasText = false
+        t.wait(0.29)
+        t.type("s")
+        #expect(t.buffer == "ji3s")
+    }
+
+    @Test("DF20: an empty field right after our own write is no emptied field")
+    func emptyRightAfterAWrite() {
+        let t = typed()
+        t.wait(1)
+        t.type("s")
+        t.hasText = false  // not told
+        t.wait(0.29)
+        t.type("u")
+        #expect(t.buffer == "ji3su")
+    }
+
+    @Test("DF20: a host that never tells of the marked text, or tells nothing, keeps the draft", arguments: [false, nil] as [Bool?])
+    func neverHadText(hasText: Bool?) {
+        let t = typed(hasText: hasText)
+        for key in ["s", "u", "3"] {
+            t.tell {}
+            t.wait(0.35)
+            t.type(key)
+        }
+        #expect(t.buffer == "ji3su3")
+    }
+
+    @Test("DF20: the text before the draft is still there: that is no empty field")
+    func notEmpty() {
+        let t = typed(before: "前文")
+        t.tell { t.hasText = false }
+        t.wait(0.35)
+        t.type("s")
+        #expect(t.buffer == "ji3s")
+    }
+
+    @Test("DF20: a keyboard that closes writes its draft as before: iOS may have taken the marked text away itself")
+    func closing() {
+        let t = typed()
+        t.tell { t.hasText = false }
+        t.wait(1)
+        #expect(t.gate.mayWriteOnClose())
+        #expect(t.buffer == "ji3")
+    }
+
+    @Test("DF20: the identifier is gone after the app emptied the field: the keys wait 0.3 s and go in, as in any move", arguments: [true, false])
+    func emptiedThenNoIdentifier(told: Bool) {
+        let t = typed()
+        t.tell { t.hasText = false }
+        t.wait(0.35)
+        t.hostDocument = nil
+        if told { t.tell {} }
+        t.type("s")
+        #expect(t.buffer == "ji3" && t.gate.hasWaitingKeys)
+        t.timeIsUp()
+        #expect(t.buffer == "ji3s" && !t.gate.hasWaitingKeys)
+        t.wait(0.35)
+        t.type("u")
+        #expect(t.buffer == "ji3su", "no key waits after that")
+    }
+
+    @Test("DF20: a key typed while no field was known is not lost when the field comes back empty")
+    func typedWithoutIdentifier() {
+        let t = typed(), field = t.hostDocument
+        t.hostDocument = nil
+        t.type("s")
+        t.timeIsUp()
+        t.wait(0.35)
+        (t.hostDocument, t.hasText) = (field, false)  // not told
+        t.type("u")
+        #expect(t.buffer == "ji3su" && t.writes.last == "ji3su")
+    }
+
+    @Test("DF20: the timer of the wait for the identifier does not end the draft, also right after a tap that was refused")
+    func timerAfterARefusedTap() {
+        let t = typed(), field = t.hostDocument
+        t.tell { t.hasText = false }
+        t.wait(0.05)
+        t.hostDocument = nil
+        #expect(!t.gate.mayTapToSend())
+        t.hostDocument = field
+        t.timeIsUp()
+        #expect(t.buffer == "ji3")
+        t.hasText = true
+        t.type("s")
+        #expect(t.buffer == "ji3s")
     }
 
     /// The check before a tap lets the waiting key go into B. The tapped candidate is of A's draft.
@@ -552,7 +799,7 @@ struct DraftFocusGateTests {
             guard World.check(events, host) != nil else { continue }
             let few = Self.shortest(events, host), what = World.check(few, host) ?? ""
             let key = few.map(\.description).joined(separator: " ")
-            if found[key] == nil { found[key] = "\(what) [\(host)]" }
+            if found[key] == nil { found[key] = "\(what) [seed \(seed), \(host)]" }
             if found.count >= 60 { break }
         }
         for (events, what) in found.sorted(by: { $0.key.count < $1.key.count }).prefix(25) { Issue.record("\(events): \(what)") }

@@ -13,7 +13,7 @@ private func makeSession(wholeSentence: @escaping () -> Bool = { true }) throws 
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("taipo-062-\(UUID().uuidString)")
     let decoder = try Decoder(lexicon: sharedLexicon.get(), userDictionaryURL: dir.appendingPathComponent("user.json"))
     let session = CompositionSession(decoder: decoder, isLearningEnabled: { false }, punctuationStyle: { .defaults },
-                                     wholeSentenceKey2Text: wholeSentence, isSecureInput: { false })
+                                     wholeSentenceKey2Text: wholeSentence, isSecureInput: { false }, keepsShownTextWhileEditing: true)
     return (session, dir)
 }
 
@@ -35,7 +35,7 @@ private func makeSmallSession() throws -> (CompositionSession, URL) {
     let lexicon = try Lexicon(zhURL: fixtures.appendingPathComponent("segment-prefix-slips-zh.tsv"), enURL: en)
     let decoder = try Decoder(lexicon: lexicon, userDictionaryURL: dir.appendingPathComponent("user.json"))
     return (CompositionSession(decoder: decoder, isLearningEnabled: { false }, punctuationStyle: { .defaults },
-                               wholeSentenceKey2Text: { true }, isSecureInput: { false }), dir)
+                               wholeSentenceKey2Text: { true }, isSecureInput: { false }, keepsShownTextWhileEditing: true), dir)
 }
 
 /// Types `keys`, then shows the Key2Text sentences `texts` for them.

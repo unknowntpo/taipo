@@ -50,7 +50,6 @@ configure() {
   # 「分段上字」 on (TAIPO_DRIVE_SEGMENT=0 turns it off).
   local on=YES; [ "${TAIPO_DRIVE_SEGMENT:-1}" = 1 ] || on=NO
   xcrun simctl spawn "$SIM" defaults write "$box/Library/Preferences/$GROUP" ios.trial1p1.segmentPrefixCommit -bool $on
-  xcrun simctl spawn "$SIM" defaults write "$box/Library/Preferences/$GROUP" ios.trial1p1.spacebarCorrection -bool YES
 }
 
 # Returns only when the Taipo keyboard can be shown and apps launch; restarts the simulator up to 3 times.

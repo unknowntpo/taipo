@@ -130,60 +130,6 @@ final class SegmentPrefixHostTests: XCTestCase {
         XCTAssertLessThan(try XCTUnwrap(driver.blueUnderlineWidth(in: screenshot, state: after)), 12)
     }
 
-    func testSC27CorrectionCanOpenThePrecisePickerAtTheCaret() throws {
-        let driver = KeyboardDriver(field: .textview)
-        try driver.open()
-        try driver.type("e; y94 xj4 g;4")
-        let typed = try driver.wait { $0.hostText == "剛在路上" || $0.hostText == "剛在陸上" }
-        XCTAssertTrue(typed.met, "\(typed.state)")
-        try driver.holdSpacebar(sliding: [-2, 2])
-        let held = try driver.state()
-        XCTAssertTrue(held.buttons.contains("expandPicker"))
-        XCTAssertTrue(held.candidates.contains { $0.text == "上" && $0.id.hasPrefix("correctGrain-") })
-        try driver.tap(id: "expandPicker")
-        let opened = try driver.wait { $0.buttons.contains("collapsePicker") && $0.grid.contains { $0.text == "尚" } }
-        XCTAssertTrue(opened.met, "The grid should offer the last grain's homophones. \(opened.state)")
-        try driver.tap(id: "collapsePicker")
-        XCTAssertTrue(try driver.state().grid.isEmpty)
-        try driver.holdSpacebar()
-        try driver.tap(id: "expandPicker")
-        try driver.tapGrid("尚")
-        let sent = try driver.settled()
-        XCTAssertEqual(sent.hostText, String(typed.state.hostText.dropLast()) + "尚")
-        XCTAssertNil(sent.hostMarkedRange)
-        XCTAssertEqual(sent.sends, typed.state.sends + 1)
-    }
-
-    func testSC28SpaceAfterMixedReplacementDoesNotCommitAToneDigit() throws {
-        let driver = KeyboardDriver(field: .textview)
-        try driver.open()
-        try driver.type("taipo u vu84")
-        XCTAssertTrue(try driver.wait { $0.hostText == "taipo 一下" }.met)
-        try driver.flick(.left)
-        try driver.flick(.up)
-        let english = try driver.state()
-        XCTAssertEqual(english.hostText, "tail 一下")
-        try driver.press("space")
-        try driver.holdSpacebar()
-        try driver.type("m3")
-        let retyped = try driver.state()
-        XCTAssertEqual(retyped.hostText, "tail 一與")
-        try driver.press("space")
-        RunLoop.current.run(until: Date().addingTimeInterval(1))
-        let afterSpace = try driver.state()
-        XCTAssertEqual(afterSpace.hostText.trimmingCharacters(in: .whitespaces), retyped.hostText)
-        let prefix = try XCTUnwrap(afterSpace.candidates.first { $0.id.hasPrefix("segmentPrefix-") && $0.text == "tail" })
-        try driver.tapCandidate(prefix.id)
-        let locked = try driver.state()
-        XCTAssertEqual(locked.hostText, afterSpace.hostText)
-        XCTAssertNotEqual(locked.candidates.first?.text, afterSpace.candidates.first?.text)
-        try driver.press("enter")
-        let sent = try driver.settled()
-        XCTAssertEqual(sent.hostText.trimmingCharacters(in: .whitespaces), retyped.hostText)
-        XCTAssertNil(sent.hostMarkedRange)
-        XCTAssertEqual(sent.sends, retyped.sends + 1)
-    }
-
     // MARK: HX4: the underline after Enter
 
     /// Prints how long the host still holds marked text after Enter (the recording showed an underline

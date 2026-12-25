@@ -4,6 +4,142 @@ import XCTest
 /// Spec 066 source guards for the settings pages. Foundation and XCTest only, so this file also runs
 /// on the Mac without a simulator.
 final class IOSSettingsMapTests: XCTestCase {
+    func testHP23SettingsStackSharesTitleSpacingAcrossDestinations() throws {
+        let app = try text("iOS/App/TaipoApp.swift")
+        XCTAssertTrue(app.contains(".navigationDestination(for: SettingsPage.self) { page($0) }"))
+        XCTAssertTrue(app.contains(".settingsLargeTitleSpacing()"))
+        let rows = try text("iOS/App/Settings/SettingsRows.swift")
+        XCTAssertTrue(rows.contains("contentMargins(.top, SettingsMetrics.largeTitleScrollMargin, for: .scrollContent)"))
+    }
+
+    func testHP23InlineTitlesAndEditorResetScrollMargins() throws {
+        let folder = "iOS/App/Settings"
+        let pages = try FileManager.default.contentsOfDirectory(atPath: Self.root.appendingPathComponent(folder).path)
+            .filter { $0.hasSuffix(".swift") }
+            .filter { try text("\(folder)/\($0)").contains(".navigationBarTitleDisplayMode(.inline)") }
+        XCTAssertEqual(pages, ["PrivacyPage.swift"], "every page with an inline title is checked below")
+        for page in pages {
+            let source = try text("\(folder)/\(page)")
+            XCTAssertTrue(source.contains(".navigationBarTitleDisplayMode(.inline)\n        .contentMargins(.top, nil, for: .scrollContent)"), page)
+        }
+        let tryOut = try text("iOS/App/Settings/TryOutPage.swift")
+        XCTAssertTrue(tryOut.contains("TextEditor(text: $draft)\n                        .contentMargins(.top, nil, for: .scrollContent)"))
+    }
+
+    /// HP23: the extra space above the first item. A larger one makes the title gap wider than the section gap.
+    func testHP23LargeTitleSpacingValue() throws {
+        let rows = try code("iOS/App/Settings/SettingsRows.swift")
+        XCTAssertTrue(rows.contains("static let largeTitleScrollMargin: CGFloat = 12 }"), "the approved title spacing is 12 pt")
+    }
+
+    /// HP24: the home page gives the version row what the app bundle says.
+    func testHP24HomeReadsTheBundleVersion() throws {
+        let home = try code("iOS/App/Settings/SettingsHomePage.swift")
+        XCTAssertTrue(home.contains("""
+            if pages.contains(.privacy) { \
+            SettingsVersionRow(details: SettingsVersionDetails(info: Bundle.main.infoDictionary ?? [:])) \
+            .accessibilityIdentifier("versionFooter") }
+            """), "the version row does not read the bundle")
+    }
+
+    /// HP24: a tap opens the dialog, the dialog shows the build number, and 「複製」 writes it to the clipboard.
+    func testHP24VersionRowShowsAndCopiesTheBuild() throws {
+        let row = try code("iOS/App/Settings/SettingsVersionRow.swift")
+        XCTAssertTrue(row.contains("if let build = details.build { Button { showsBuild = true } label: { label }"),
+                      "a tap does not open the dialog")
+        XCTAssertTrue(row.contains(".alert(\"settings.version.build\", isPresented: $showsBuild) {"), "no dialog")
+        XCTAssertTrue(row.contains("""
+            Button("settings.version.copy-build") { details.copyBuild { UIPasteboard.general.string = $0 } }
+            """), "the copy button does not write the build number to the clipboard")
+        XCTAssertTrue(row.contains("message: { Text(build) } } else { label }"), "the dialog does not show the build number")
+    }
+
+    /// HP24: the row shows the version, and the date when there is one.
+    func testHP24VersionRowShowsTheVersionAndDate() throws {
+        let row = try code("iOS/App/Settings/SettingsVersionRow.swift")
+        XCTAssertTrue(row.contains("""
+            Text(details.version) .foregroundStyle(Color.primary) \
+            if let date = details.updateDate { Text("settings.version.updated \\(date)") .font(.caption)
+            """), "the row does not show the version and the date")
+    }
+
+    /// HP25: the icon column grows with the text, as in the rows above it, and both languages have every string.
+    func testHP25VersionRowScalesAndIsTranslated() throws {
+        for file in ["SettingsVersionRow", "SettingsRows"] {
+            let source = try code("iOS/App/Settings/\(file).swift")
+            XCTAssertTrue(source.contains("@ScaledMetric(relativeTo: .body) private var iconWidth = 28 "), "\(file): fixed icon width")
+            XCTAssertTrue(source.contains(".foregroundStyle(.settingsAccent) .frame(width: iconWidth) .accessibilityHidden(true)"),
+                          "\(file): the icon does not use the scaled width")
+        }
+        let keys = ["title", "updated %@", "show-build", "build", "copy-build", "close"].map { "settings.version.\($0)" }
+        for language in ["en", "zh-Hant"] {
+            let path = "iOS/App/\(language).lproj/Localizable.strings"
+            let strings = try XCTUnwrap(NSDictionary(contentsOf: Self.root.appendingPathComponent(path)) as? [String: String], path)
+            for key in keys { XCTAssertFalse((strings[key] ?? "").isEmpty, "\(path): \(key)") }
+        }
+    }
+
+    /// HP24: every app target built from any of the three project files records the Taiwan date of the build.
+    func testHP24EveryProjectRecordsTheBuildDate() throws {
+        let project = try yaml("iOS/project.yml")
+        let app = try XCTUnwrap(project.components(separatedBy: "\n  VoiceApp:\n").last?
+            .components(separatedBy: "\n  VoiceKeyboard:\n").first)
+        XCTAssertTrue(app.contains("""
+                postBuildScripts:
+                  - name: Record Taiwan Build Date
+                    basedOnDependencyAnalysis: false
+                    inputFiles:
+                      - $(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)
+                    script: |
+                      set -eu
+                      date="$(LC_ALL=C TZ=Asia/Taipei /bin/date +%Y/%m/%d)"
+                      /usr/bin/plutil -replace TaipoBuildDate -string "$date" "$SCRIPT_INPUT_FILE_0"
+            """), "iOS/project.yml does not record the build date")
+        for target in ["Taipo", "TaipoUITestApp"] {
+            let body = try XCTUnwrap(project.components(separatedBy: "\n  \(target):\n    templates: [VoiceApp]\n").dropFirst().first, target)
+            let own = body.components(separatedBy: "\n").prefix { $0.hasPrefix("    ") }
+            XCTAssertFalse(own.contains { $0.contains("postBuildScripts") }, "\(target) replaces the build date script")
+        }
+        // The other two files get the script from the file they include, so they must include it and not replace it.
+        for (path, parent) in [("scripts/ci-ios-sim/project.yml", "../../iOS/project.yml"),
+                               ("scripts/taipo-core-ffi/ios-project.yml", "../ci-ios-sim/project.yml")] {
+            let overlay = try yaml(path)
+            XCTAssertTrue(overlay.contains("include:\n  - path: \(parent)\n    relativePaths: true\n"), "\(path) does not include \(parent)")
+            XCTAssertFalse(overlay.contains("postBuildScripts"), "\(path) replaces the build date script")
+            XCTAssertNil(overlay.range(of: "\\b(targetTemplates|targets|VoiceApp|Taipo|TaipoUITestApp):REPLACE", options: .regularExpression),
+                         "\(path) replaces the app target")
+        }
+    }
+
+    #if os(macOS)
+    /// HP24: runs the script of iOS/project.yml on a property list, as Xcode does after a build.
+    func testHP24BuildDateScriptWritesTheTaiwanDate() throws {
+        let script = try XCTUnwrap(try text("iOS/project.yml").components(separatedBy: "- name: Record Taiwan Build Date\n").dropFirst().first?
+            .components(separatedBy: "script: |\n").dropFirst().first, "no build date script")
+            .components(separatedBy: "\n").prefix { $0.hasPrefix("          ") }.joined(separator: "\n")
+        let plist = FileManager.default.temporaryDirectory.appendingPathComponent("build-date-\(UUID().uuidString).plist")
+        defer { try? FileManager.default.removeItem(at: plist) }
+        try PropertyListSerialization.data(fromPropertyList: ["TaipoBuildDate": ""], format: .xml, options: 0).write(to: plist)
+        func today() -> String {
+            let format = DateFormatter()
+            format.locale = Locale(identifier: "en_US_POSIX")
+            format.timeZone = TimeZone(identifier: "Asia/Taipei")
+            format.dateFormat = "yyyy/MM/dd"
+            return format.string(from: Date())
+        }
+        let before = today()
+        let shell = Process()
+        shell.executableURL = URL(fileURLWithPath: "/bin/sh")
+        shell.arguments = ["-c", script]
+        shell.environment = ["SCRIPT_INPUT_FILE_0": plist.path, "TZ": "Pacific/Kiritimati"]
+        try shell.run()
+        shell.waitUntilExit()
+        XCTAssertEqual(shell.terminationStatus, 0)
+        let written = (NSDictionary(contentsOf: plist) as? [String: String])?["TaipoBuildDate"]
+        XCTAssertTrue([before, today()].contains(written), "wrote \(written ?? "nothing")")
+    }
+    #endif
+
     /// Every identifier and binding of the one-page settings (commit a2ea7aa), before the split.
     /// `thirdPartyNoticesDoneButton` is the only one that is gone: the page has a back button.
     private static let before = [
@@ -17,7 +153,7 @@ final class IOSSettingsMapTests: XCTestCase {
         "copyFlightRecorderReportButton", "reloadFlightRecorderButton", "clearFlightRecorderButton",
         "qwen3DownloadButton", "qwen3CancelDownloadButton", "qwen3ModelReadyLabel", "qwen3DeleteButton", "trial-",
         "glideSpeedModePicker", "glideHapticStylePicker", "glideHapticNote", "glideHapticCooldownToggle",
-        "composingGlideBehaviorPicker", "hapticTryOutStrip", "hapticTryOutReset",
+        "hapticTryOutStrip", "hapticTryOutReset",
         "$model.softKeyMixEnabled", "$model.keycapLegendMode", "$model.hapticsEnabled", "$model.homingHapticsEnabled",
         "$model.gripCalibrationEnabled", "$model.spatialCalibrationVariant", "$model.englishLegendStyle",
         "$model.zhuyinLayoutAlignment", "$model.s2Enabled", "$model.developerModeEnabled", "$model.key2TextEnabled",
@@ -42,14 +178,14 @@ final class IOSSettingsMapTests: XCTestCase {
             "qwen3ModelReadyLabel", "qwen3DeleteButton", "s2Toggle", "$model.s2Enabled"],
         "iOS/App/Settings/TrialFeaturesPage.swift": ["trial-"],
         "iOS/App/Settings/PrivacyPage.swift": ["privacyPolicyLink", "thirdPartyNoticesButton", "thirdPartyNoticesContent",
-            "App 原始碼採用 Apache-2.0"],
+            "App 原始碼採用 Apache-2.0", "clearDeviceRecordsButton"],
         "iOS/App/Settings/SettingsHomePage.swift": ["versionFooter", "developerModeToggle", "$model.developerModeEnabled"],
         "iOS/App/Settings/DeveloperPage.swift": ["englishLegendStylePicker", "$model.englishLegendStyle",
             "zhuyinLayoutAlignmentPicker", "$model.zhuyinLayoutAlignment", "key2TextToggle", "$model.key2TextEnabled",
             "enKey2TextToggle", "$model.enKey2TextEnabled", "$model.key2TextBeamSize", "modelVariantPicker",
             "$model.modelVariant", "TestSupportSection"],
         "iOS/App/SpacebarFeelSection.swift": ["glideSpeedModePicker", "glideHapticStylePicker", "glideHapticNote",
-            "glideHapticCooldownToggle", "composingGlideBehaviorPicker", "hapticTryOutStrip", "hapticTryOutReset"],
+            "glideHapticCooldownToggle", "hapticTryOutStrip", "hapticTryOutReset"],
         "iOS/App/Settings/EngineStatusPage.swift": ["activeModelVariantLabel", "softKeyMixStatus", "內建模型", "鍵盤引擎狀態",
             "softKeyCountLabel", "最近推論延遲", "鍵盤記憶體", "model.debugLines", "model.footprint"],
         "iOS/App/Settings/CalibrationStatsPage.swift": ["spatialTelemetryRow-"],
@@ -129,6 +265,7 @@ final class IOSSettingsMapTests: XCTestCase {
         let confirmed = [("iOS/App/Settings/SlipCorrectionPage.swift", "重設個人握姿？", "model.resetGripCalibration()"),
                          ("iOS/App/Settings/VoiceInputPage.swift", "刪除模型？", "manager.deleteModel()"),
                          ("iOS/App/Settings/MemoryFlightRecorderPage.swift", "清除紀錄？", "recorder.clear()"),
+                         ("iOS/App/Settings/PrivacyPage.swift", "清除檢查與語音紀錄？", "model.clearDeviceRecords()"),
                          ("iOS/App/TouchProfilingSandboxView.swift", "清除結果？", "session.clearResult()")]
         for (path, question, action) in confirmed {
             let source = try text(path)
@@ -153,6 +290,15 @@ final class IOSSettingsMapTests: XCTestCase {
         XCTAssertTrue(notice.contains("NavigationLink(\"前往下載\", value: SettingsPage.voice)"), "the way to the download")
         for page in ["SettingsHomePage.swift", "TryOutPage.swift", "VoiceInputPage.swift"] {
             XCTAssertTrue(files[page]?.contains("VoiceNoticeSection(") ?? false, page)
+        }
+    }
+
+    /// HP26: the note under the developer switch says what is recorded, what stops and what stays.
+    func testHP26DeveloperSwitchNote() throws {
+        let home = try text("iOS/App/Settings/SettingsHomePage.swift")
+        XCTAssertFalse(home.contains("只會隱藏選項"))
+        for words in ["記憶體用量", "操作次數", "時間", "檢查結果", "不含打的字", "關閉後停止記錄", "部分實驗功能也會停用", "設定和舊紀錄會保留"] {
+            XCTAssertTrue(home.contains(words), words)
         }
     }
 
@@ -238,6 +384,20 @@ final class IOSSettingsMapTests: XCTestCase {
 
     private func text(_ path: String) throws -> String {
         try String(contentsOf: Self.root.appendingPathComponent(path), encoding: .utf8)
+    }
+
+    /// Swift source without comments, with every run of white space as one space: a commented-out line does not count.
+    private func code(_ path: String) throws -> String {
+        try text(path)
+            .replacingOccurrences(of: "(?s)/\\*.*?\\*/", with: " ", options: .regularExpression)
+            .replacingOccurrences(of: "//[^\n]*", with: " ", options: .regularExpression)
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+    }
+
+    /// YAML without its comment lines.
+    private func yaml(_ path: String) throws -> String {
+        try text(path).components(separatedBy: "\n")
+            .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("#") }.joined(separator: "\n")
     }
 
     /// The settings pages by file name.

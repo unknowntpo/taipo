@@ -41,6 +41,13 @@ extension ShapeStyle where Self == Color {
 
 enum SettingsMetrics {
     static let minimumRowHeight: CGFloat = 52
+    static let largeTitleScrollMargin: CGFloat = 12
+}
+
+extension View {
+    func settingsLargeTitleSpacing() -> some View {
+        contentMargins(.top, SettingsMetrics.largeTitleScrollMargin, for: .scrollContent)
+    }
 }
 
 /// The system switch with the switch colour, so the accent of the page does not change it.

@@ -1,5 +1,7 @@
 import CoreGraphics
 import Foundation
+import SwiftUI
+@testable import Taipo
 import TaipoCore
 import TaipoIME
 import TaipoIOSShared
@@ -136,60 +138,51 @@ final class IOSKeycapVisualLeadAndMetricsTests: XCTestCase {
             XCTAssertEqual(backspace.maxX, Double(usable), accuracy: 1e-6)
 
             // Row 5 always fits inside the usable width, with a generous spacebar.
-            for showGlobe in [false, true] {
-                let r5 = m.row5Layout(forKeyboardWidth: width, showGlobe: showGlobe)
-                let gaps = r5.spacing * (showGlobe ? 5 : 4)
-                let total = r5.symbolsWidth + r5.commaWidth + r5.globeWidth + r5.periodWidth
+            for alignment in IOSZhuyinLayoutAlignment.allCases { for showGlobe in [false, true] {
+                let r5 = m.row5Layout(forKeyboardWidth: width, showGlobe: showGlobe, alignment: alignment)
+                let gaps = r5.spacing * (showGlobe ? 6 : 5)
+                let total = r5.symbolsWidth + r5.languageWidth + r5.commaWidth + r5.globeWidth + r5.periodWidth
                     + r5.returnWidth + r5.spacebarWidth + gaps
                 XCTAssertEqual(r5.spacing, 4, "Row 5 shares the Zhuyin 4 pt key gap (Item #160)")
                 XCTAssertEqual(total, usable, accuracy: 1e-6, "Row 5 @\(width) globe=\(showGlobe)")
-                XCTAssertGreaterThanOrEqual(r5.spacebarWidth, width >= 375 ? 125 : 90, "Row 5 @\(width) globe=\(showGlobe)")
-            }
+                XCTAssertGreaterThanOrEqual(r5.spacebarWidth, width >= 375 ? 125 : 80, "Row 5 @\(width) globe=\(showGlobe)")
+                XCTAssertGreaterThanOrEqual(min(r5.symbolsWidth, r5.languageWidth, r5.commaWidth, r5.periodWidth), 24)
+            } }
         }
     }
 
-    func testRow5SpacebarWidthAndTopRightLanguageSwitchTarget() {
-        XCTAssertGreaterThanOrEqual(GboardKeyboardMetrics.topRightLanguageSwitchWidth, 44)
-        XCTAssertGreaterThanOrEqual(GboardKeyboardMetrics.topRightLanguageSwitchHeight, 32)
+    func testRow5SpacebarStaysTheWidestKey() {
         XCTAssertGreaterThanOrEqual(GboardKeyboardMetrics.voiceButtonMinWidth, 74)
         XCTAssertGreaterThanOrEqual(GboardKeyboardMetrics.voiceButtonRecordingMinWidth, 90)
         XCTAssertGreaterThanOrEqual(GboardKeyboardMetrics.voiceButtonHeight, 32)
 
-        for screenWidth: CGFloat in [402, 393, 440, 375] {
-            let noGlobe = GboardKeyboardMetrics.row5Layout(forKeyboardWidth: screenWidth, showGlobe: false)
-            XCTAssertGreaterThanOrEqual(
-                noGlobe.spacebarWidth / screenWidth,
-                0.42,
-                "Spacebar must stay >= 42% of \(screenWidth) pt width (no globe)"
-            )
-        }
-        // iPhone Air / standard width even when Globe key is shown
-        for screenWidth: CGFloat in [402, 393, 440] {
-            let withGlobe = GboardKeyboardMetrics.row5Layout(forKeyboardWidth: screenWidth, showGlobe: true)
-            XCTAssertGreaterThanOrEqual(
-                withGlobe.spacebarWidth / screenWidth,
-                0.38,
-                "Spacebar must stay >= 38% of \(screenWidth) pt width (with globe)"
-            )
-        }
+        // Spec 080: `EN` in the bottom row takes 40 pt (38 pt with the globe) from the spacebar.
+        for alignment in IOSZhuyinLayoutAlignment.allCases { for screenWidth: CGFloat in [375, 393, 402, 440] {
+            for (globe, share) in [(false, 0.42), (true, 0.35)] as [(Bool, CGFloat)] {
+                let row = GboardKeyboardMetrics.row5Layout(forKeyboardWidth: screenWidth, showGlobe: globe, alignment: alignment)
+                XCTAssertGreaterThanOrEqual(row.spacebarWidth / screenWidth, share, "\(alignment) \(screenWidth) globe \(globe)")
+                XCTAssertGreaterThan(row.spacebarWidth, row.returnWidth * 1.9)
+            }
+        } }
+        // The English page uses the same layout with the same margin (`IOSEnglishKeyTests` EK3 reads the screen).
+        XCTAssertEqual(GboardKeyboardMetrics.englishHorizontalPadding, GboardKeyboardMetrics.horizontalPadding)
     }
 
-    func testZhuyinAndEnglishRow5ThumbAlignmentMatchesExactly() {
-        for showGlobe in [false, true] {
-            for screenWidth: CGFloat in [402, 393, 440, 375] {
-                let zhRow5 = GboardKeyboardMetrics.row5Layout(forKeyboardWidth: screenWidth, showGlobe: showGlobe)
-                let enRow5 = GboardKeyboardMetrics.englishRow5Layout(forKeyboardWidth: screenWidth, showGlobe: showGlobe)
-
-                // Exact same bottom-row geometry across Zhuyin & English boards
-                XCTAssertEqual(GboardKeyboardMetrics.englishHorizontalPadding, GboardKeyboardMetrics.horizontalPadding)
-                XCTAssertEqual(enRow5.spacing, zhRow5.spacing)
-                XCTAssertEqual(enRow5.symbolsWidth, zhRow5.symbolsWidth)
-                XCTAssertEqual(enRow5.commaWidth, zhRow5.commaWidth)
-                XCTAssertEqual(enRow5.globeWidth, zhRow5.globeWidth)
-                XCTAssertEqual(enRow5.periodWidth, zhRow5.periodWidth)
-                XCTAssertEqual(enRow5.returnWidth, zhRow5.returnWidth)
-                XCTAssertEqual(enRow5.spacebarWidth, zhRow5.spacebarWidth)
-                XCTAssertGreaterThanOrEqual(enRow5.spacebarWidth / screenWidth, 0.38)
+    /// Spec 080 EK10: two neighbors of the bottom row meet in the middle of their gap, and the middle has one owner.
+    @MainActor
+    func testEK10NeighborsMeetInTheMiddleOfTheGap() {
+        for spacing: CGFloat in [4, 5] {
+            let outsets = EdgeInsets.bottomRowHit(spacing: spacing, rowSpacing: GboardKeyboardMetrics.rowSpacing)
+            for (left, right) in [(36, 32), (32, 185), (28.7, 68.7)] as [(CGFloat, CGFloat)] {
+                let a = CGRect(x: 10, y: 0, width: left, height: 38), b = CGRect(x: a.maxX + spacing, y: 0, width: right, height: 38)
+                let shape = KeyHitShape(outsets: outsets)
+                XCTAssertEqual(shape.path(in: a).boundingRect.maxX, shape.path(in: b).boundingRect.minX, accuracy: 1e-9)
+                for step in 0 ... 8 {
+                    let x = a.maxX + spacing * CGFloat(step) / 8, point = CGPoint(x: x, y: 19)
+                    let inLeft = shape.path(in: a).contains(point), inRight = shape.path(in: b).contains(point)
+                    XCTAssertNotEqual(inLeft, inRight, "one owner at \(step) of 8")
+                    XCTAssertEqual(inRight, step >= 4, "the nearest key at \(step) of 8")
+                }
             }
         }
     }

@@ -12,6 +12,8 @@ struct Trie: Sendable {
     private(set) var entryStart: [Int32] = [0]
     private(set) var entryCount: [Int32] = [0]
     private(set) var entries: [Entry] = []
+    /// The `logpOffset` applied in `finish(logpOffset:)`, equal to a count=0 entry's logp in `Lexicon.zh`.
+    private(set) var logpOffset: Float = 0
 
     static let root: Int32 = 0
 
@@ -46,6 +48,7 @@ struct Trie: Sendable {
     /// `logpOffset` is added to every entry, e.g. to normalise raw log-counts.
     mutating func finish(logpOffset: Float = 0) {
         lastKey = nil
+        self.logpOffset = logpOffset
         if logpOffset != 0 {
             entries = entries.map { Entry(text: $0.text, logp: $0.logp + logpOffset) }
         }

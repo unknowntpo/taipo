@@ -3,7 +3,8 @@
 #   - the app's SherpaOnnxC.xcframework -> the CI-only link stub target SherpaOnnxC (stub/, every create = NULL);
 #   - the Rust core (Spec 062): TaipoRustCore without its generated bindings and static library, so it falls back
 #     to Swift and this job needs no Rust;
-#   - the Key2Text v4 model folder of TaipoKey2TextCoreML and the UI-test model and corpus folders -> dropped.
+#   - the Key2Text model folders of TaipoKey2TextCoreML, the build step that checks the default one, and the UI-test
+#     model and corpus folders -> dropped.
 # Every other dependency is the shipping list, in order (scripts/test_ci_matrix.py checks both lists).
 # Releases never use this file: scripts/ios/upload-testflight.sh generates from iOS/project.yml.
 include:
@@ -34,6 +35,7 @@ targets:
     sources:REPLACE:
       - path: ../../Sources/TaipoKey2TextCoreML
       - path: ../../iOS/Shims/BundleModule.swift
+    preBuildScripts:REPLACE: []
   TaipoRustCore:
     sources:REPLACE:
       - path: ../../Packages/TaipoCoreFFI/Sources/TaipoRustCore

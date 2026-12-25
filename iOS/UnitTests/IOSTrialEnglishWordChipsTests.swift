@@ -36,6 +36,7 @@ final class IOSTrialEnglishWordChipsTests: XCTestCase {
         KeyboardViewController.resetAttachedControllersForTesting()
         savedEN = IOSAppGroup.defaults.object(forKey: IOSKey2TextSettings.Keys.enKey2TextEnabled)
         settings.enKey2TextEnabled = false   // the direct-insert English board
+        KeyboardModel.key2TextEngine.clearMemoryWarningHoldForNextComposition()   // perhaps left by an earlier test
     }
 
     override func tearDown() async throws {
@@ -159,7 +160,7 @@ final class IOSTrialEnglishWordChipsTests: XCTestCase {
         XCTAssertEqual(writes, [], "an old chip writes nothing")
     }
 
-    /// The v4 default: EN Key2Text composes the English board; the last word's fixes follow the sentences
+    /// The default model: EN Key2Text composes the English board; the last word's fixes follow the sentences
     /// and a tap commits the sentence with that word replaced, then a space.
     func testEW2_v4CompositionOffersLastWordFixes_tapCommitsReplacedSentence() throws {
         _ = try requireBundledKey2TextV4()
@@ -172,7 +173,7 @@ final class IOSTrialEnglishWordChipsTests: XCTestCase {
         }
         let host = FakeHostField()
         let model = try show(host: host)
-        XCTAssertTrue(model.isKey2TextActiveForEnglish, "v4 EN Key2Text is the default English path")
+        XCTAssertTrue(model.isKey2TextActiveForEnglish, "EN Key2Text is the default English path")
         for ch in "dont" { model.typeEnglishCharacter(String(ch)) }
         XCTAssertTrue(model.isEnglishComposing)
         XCTAssertEqual(Array(model.englishWordChips.prefix(2)), ["dont", "don't"])
@@ -196,5 +197,26 @@ final class IOSTrialEnglishWordChipsTests: XCTestCase {
             XCTAssertFalse(host.text.hasSuffix("\n"))
             XCTAssertEqual(host.marked, "")
         }
+    }
+
+    /// iOS warned about memory before the English page opened: the model is held back only until the first letter, and that
+    /// letter is composed already.
+    func testEW2_afterAMemoryWarningTheFirstLetterIsComposed() throws {
+        _ = try requireBundledKey2TextV4()
+        settings.enKey2TextEnabled = true
+        let savedK2T = IOSAppGroup.defaults.object(forKey: IOSKey2TextSettings.Keys.key2textEnabled)
+        settings.key2textEnabled = true
+        defer {
+            if let savedK2T { IOSAppGroup.defaults.set(savedK2T, forKey: IOSKey2TextSettings.Keys.key2textEnabled) }
+            else { IOSAppGroup.defaults.removeObject(forKey: IOSKey2TextSettings.Keys.key2textEnabled) }
+        }
+        let host = FakeHostField(), model = try show(host: host)
+        model.handleMemoryWarning()
+        XCTAssertFalse(model.isKey2TextActiveForEnglish, "positive control: the model is held back")
+        model.typeEnglishCharacter("d")
+        XCTAssertTrue(model.isKey2TextActiveForEnglish)
+        XCTAssertTrue(model.isEnglishComposing)
+        XCTAssertEqual(host.marked, "d")
+        XCTAssertEqual(host.sends, 0, "the letter did not go in by itself")
     }
 }

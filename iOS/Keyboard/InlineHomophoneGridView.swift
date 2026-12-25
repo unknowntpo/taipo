@@ -12,12 +12,20 @@ import TaipoIOSShared
 struct InlineHomophoneGridView: View {
     @ObservedObject var coordinator: InlineDraftCoordinator
     let colorScheme: ColorScheme
+    var opaqueKeyboardCompatibility = false
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     static let cellHeight: CGFloat = 44
     static let barHeight: CGFloat = 48
     static let cellSpacing: CGFloat = 6
     /// Left and right of the cells, each.
     static let gridPadding: CGFloat = 10
+    /// Spec 037 IV74 / Spec 069 SH12: iOS 27.3 remote keyboards may skip alpha-0 regions even with
+    /// `.contentShape(Rectangle())`. Match `MultiTouchCaptureUIView`'s invisible 1/255 black fill.
+    static let transparentHitFillAlpha: Double = 1.0 / 255.0
+    static var transparentHitFill: Color { Color.black.opacity(transparentHitFillAlpha) }
+    /// Unit-test seam: observes real SwiftUI-laid-out frames and button action/enabled state (nil in production).
+    static var buttonObserverForTesting: ((String, CGRect, Bool, @escaping () -> Void) -> Void)?
 
     private var palette: DraftRailPalette { DraftRailPalette(colorScheme: colorScheme) }
     private var isEnglish: Bool { coordinator.selectedGrain?.isEnglish ?? false }
@@ -52,7 +60,11 @@ struct InlineHomophoneGridView: View {
                 let epoch = coordinator.gridEpoch
                 ForEach(Array(coordinator.readings.enumerated()), id: \.element.keys) { index, reading in
                     let isSelected = reading.keys == coordinator.selectedReadingKeys
-                    Button { coordinator.pickReading(reading, epoch: epoch) } label: {
+                    gridActionButton(
+                        id: "nearReading-\(index)",
+                        onPress: { coordinator.cellPressChanged($0, on: .reading(keys: reading.keys), epoch: epoch) },
+                        action: { coordinator.pickReading(reading, epoch: epoch) }
+                    ) {
                         Text(reading.zhuyin)
                             .font(.system(size: 16, weight: isSelected ? .semibold : .regular))
                             .lineLimit(1)
@@ -60,23 +72,20 @@ struct InlineHomophoneGridView: View {
                             .foregroundStyle(palette.text)
                             .padding(.horizontal, 5)
                             .frame(width: Self.readingSize.width, height: Self.readingSize.height)
-                            .background(isSelected ? palette.slotBackground : .clear)
+                            .background(isSelected ? palette.slotBackground : Self.transparentHitFill)
                             .overlay(alignment: .leading) {
                                 if isSelected { Rectangle().fill(palette.slotBorder).frame(width: 4) }
                             }
                             .overlay(alignment: .bottom) { Rectangle().fill(palette.panelDivider).frame(height: 1) }
-                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(GridCellStyle { coordinator.cellPressChanged($0, on: .reading(keys: reading.keys), epoch: epoch) })
                     .accessibilityLabel(Self.readingLabel(reading.zhuyin))
                     .accessibilityHint(isSelected ? "" : Self.readingHint)
                     .accessibilityAddTraits(isSelected ? .isSelected : [])
-                    .accessibilityIdentifier("nearReading-\(index)")
                 }
             }
         }
         .frame(width: Self.readingSize.width)
-        .background(Color.clear)
+        .background(opaqueKeyboardCompatibility ? palette.compatibilityRail : Color.clear)
         .overlay(alignment: .trailing) { Rectangle().fill(palette.panelDivider).frame(width: 1) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("相近讀音")
@@ -115,13 +124,17 @@ struct InlineHomophoneGridView: View {
             }
             .padding(Self.cellSpacing)
         }
-        .background(Color.clear)
+        .background(opaqueKeyboardCompatibility ? palette.compatibilityGrid : Color.clear)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("pickPage")
     }
 
     private func pickCell(_ candidate: InlineDraftCoordinator.GridCandidate, epoch: Int) -> some View {
-        Button { coordinator.pick(candidate.text, on: .cell(candidate.index), epoch: epoch) } label: {
+        gridActionButton(
+            id: "gridCandidate-\(candidate.index)",
+            onPress: { coordinator.cellPressChanged($0, on: .cell(candidate.index), epoch: epoch) },
+            action: { coordinator.pick(candidate.text, on: .cell(candidate.index), epoch: epoch) }
+        ) {
             Text(candidate.text)
                 .font(.system(size: candidate.text.allSatisfy(\.isASCII) ? 15 : 18, weight: .medium))
                 .lineLimit(1)
@@ -131,98 +144,128 @@ struct InlineHomophoneGridView: View {
                 .frame(maxWidth: .infinity, minHeight: Self.pickRowHeight, maxHeight: Self.pickRowHeight)
                 .background(palette.cellBackground, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
-                .contentShape(Rectangle())
+                .background(Self.transparentHitFill)
         }
-        .buttonStyle(GridCellStyle { coordinator.cellPressChanged($0, on: .cell(candidate.index), epoch: epoch) })
         .accessibilityLabel(candidate.text)
-        .accessibilityIdentifier("gridCandidate-\(candidate.index)")
     }
 
-    /// The tools on the right, from the top.
+    /// The tools on the right, from the top. `⌃` of the rail is the only key that closes the picker without sending.
     enum Tool: CaseIterable {
-        case collapse, previousPage, nextPage, stepBack, onlyCharacters
+        case previousPage, nextPage, stepBack, onlyCharacters, confirm
 
         var label: String {
             switch self {
-            case .collapse: "收合選字，保留已改的字"
             case .previousPage: "上一頁"
             case .nextPage: "下一頁"
             case .stepBack: "刪除，退回上一步"
             case .onlyCharacters: "只看單字"
+            case .confirm: "確認，將整句輸入目前欄位"
             }
         }
 
         var id: String {
             switch self {
-            case .collapse: "gridCollapse"
             case .previousPage: "gridPreviousPage"
             case .nextPage: "gridNextPage"
             case .stepBack: "gridDelete"
             case .onlyCharacters: "gridOnlyCharacters"
+            case .confirm: "gridConfirm"
             }
         }
 
-        /// Nil: the text 「單字」.
+        /// Nil: `title` instead.
         var symbol: String? {
             switch self {
-            case .collapse: "keyboard.chevron.compact.down"
             case .previousPage: "chevron.up"
             case .nextPage: "chevron.down"
             case .stepBack: "delete.left"
-            case .onlyCharacters: nil
+            case .onlyCharacters, .confirm: nil
             }
         }
+
+        var title: String { self == .confirm ? "確認" : "單字" }
     }
 
     private var toolColumn: some View {
         VStack(spacing: 0) {
             ForEach(Tool.allCases, id: \.self) { tool in
                 let isOn = tool == .onlyCharacters && coordinator.picker.showsOnlyCharacters
-                Button { use(tool) } label: {
+                let accent = tool == .confirm ? confirmColors : nil
+                gridActionButton(id: tool.id, enabled: canUse(tool), action: { use(tool) }) {
                     Group {
                         if let symbol = tool.symbol {
                             Image(systemName: symbol).font(.system(size: 17, weight: .semibold))
                         } else {
-                            Text("單字").font(.system(size: 14, weight: isOn ? .bold : .medium))
+                            Text(tool.title)
+                                .font(.system(size: 14, weight: isOn || accent != nil ? .bold : .medium))
+                                .lineLimit(1)
                         }
                     }
-                    .foregroundStyle(palette.iconForeground)
+                    .foregroundStyle(accent.map { Color(hex: $0.foreground) } ?? palette.iconForeground)
                     .opacity(canUse(tool) ? 1 : 0.35)
                     .frame(width: Self.toolSize.width, height: Self.toolSize.height)
-                    .background(isOn ? palette.slotBackground : .clear)
+                    .background {
+                        if let accent {
+                            RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color(hex: accent.background)).padding(3)
+                        }
+                    }
+                    .background(isOn ? palette.slotBackground : Self.transparentHitFill)
                     .overlay(alignment: .trailing) {
                         if isOn { Rectangle().fill(palette.slotBorder).frame(width: 4) }
                     }
                     .overlay(alignment: .bottom) { Rectangle().fill(palette.panelDivider).frame(height: 1) }
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(GridCellStyle())
-                .disabled(!canUse(tool))
                 .accessibilityLabel(tool.label)
                 .accessibilityAddTraits(isOn ? .isSelected : [])
-                .accessibilityIdentifier(tool.id)
             }
         }
         .frame(width: Self.toolSize.width)
-        .background(Color.clear)
+        .background(opaqueKeyboardCompatibility ? palette.compatibilityRail : Color.clear)
         .overlay(alignment: .leading) { Rectangle().fill(palette.panelDivider).frame(width: 1) }
+    }
+
+    /// SH21: the blue of ✓ on the keyboard.
+    private var confirmColors: (background: UInt32, foreground: UInt32) {
+        KeyboardColorTokens.prominentAccent(dark: colorScheme == .dark, increasedContrast: colorSchemeContrast == .increased)
     }
 
     private func canUse(_ tool: Tool) -> Bool {
         switch tool {
         case .previousPage: coordinator.picker.pageIndex > 0
         case .nextPage: coordinator.picker.pageIndex + 1 < coordinator.picker.pageCount
-        case .collapse, .stepBack, .onlyCharacters: true
+        case .stepBack, .onlyCharacters, .confirm: true
         }
     }
 
     private func use(_ tool: Tool) {
         switch tool {
-        case .collapse: coordinator.showSentenceCandidates()
         case .previousPage: coordinator.turnPage(by: -1)
         case .nextPage: coordinator.turnPage(by: 1)
         case .stepBack: coordinator.deleteSelected()
         case .onlyCharacters: coordinator.showOnlyCharacters(!coordinator.picker.showsOnlyCharacters)
+        case .confirm: coordinator.confirm()
+        }
+    }
+
+    /// The only button of the picker tools, readings and candidates. A test gets the trigger and the enabled state
+    /// of this very `Button` (`ObservedGridCellStyle`), never a closure of its own.
+    @ViewBuilder
+    private func gridActionButton<Label: View>(
+        id: String,
+        enabled: Bool = true,
+        onPress: @escaping (Bool) -> Void = { _ in },
+        action: @escaping () -> Void,
+        @ViewBuilder label: () -> Label
+    ) -> some View {
+        let button = Button(action: action) { label().contentShape(Rectangle()) }
+        if let observer = Self.buttonObserverForTesting {
+            button.buttonStyle(ObservedGridCellStyle(id: id, epoch: coordinator.gridEpoch, observer: observer))
+                .disabled(!enabled)
+                .accessibilityIdentifier(id)
+        } else {
+            button.buttonStyle(GridCellStyle(onPress: onPress))
+                .disabled(!enabled)
+                .accessibilityIdentifier(id)
         }
     }
 
@@ -256,6 +299,7 @@ struct InlineHomophoneGridView: View {
                                                     in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                                         .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
                                             .strokeBorder(palette.border, lineWidth: 1))
+                                        .background(Self.transparentHitFill)
                                         .contentShape(Rectangle())
                                 }
                                 .buttonStyle(GridCellStyle { coordinator.cellPressChanged($0, on: .cell(candidate.index), epoch: epoch) })
@@ -271,7 +315,7 @@ struct InlineHomophoneGridView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.clear)
+            .background(opaqueKeyboardCompatibility ? palette.compatibilityGrid : Color.clear)
 
             iconBar
         }
@@ -293,6 +337,7 @@ struct InlineHomophoneGridView: View {
                     .background(palette.iconBackground, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(palette.border, lineWidth: 1))
                     .frame(height: Self.barHeight)
+                    .background(Self.transparentHitFill)
                     .contentShape(Rectangle())
             }
             .buttonStyle(GridCellStyle())
@@ -304,6 +349,7 @@ struct InlineHomophoneGridView: View {
                     .font(.system(size: 16, weight: .regular))
                     .foregroundStyle(palette.mutedIcon)
                     .frame(width: Self.deleteWidth, height: Self.barHeight)
+                    .background(Self.transparentHitFill)
                     .contentShape(Rectangle())
             }
             .buttonStyle(GridCellStyle())
@@ -312,7 +358,7 @@ struct InlineHomophoneGridView: View {
         }
         .padding(.trailing, 4)
         .frame(height: Self.barHeight)
-        .background(Color.clear)
+        .background(opaqueKeyboardCompatibility ? palette.compatibilityRail : Color.clear)
         .overlay(alignment: .top) { Rectangle().fill(palette.panelDivider).frame(height: 1) }
     }
 
@@ -320,6 +366,40 @@ struct InlineHomophoneGridView: View {
     static let collapseWidth: CGFloat = 56
     static let deleteWidth: CGFloat = 48
     static let deleteGap: CGFloat = 24
+}
+
+/// Unit tests only: hands out what the `Button` it styles does when tapped.
+private struct ObservedGridCellStyle: PrimitiveButtonStyle {
+    let id: String
+    let epoch: Int
+    let observer: (String, CGRect, Bool, @escaping () -> Void) -> Void
+
+    func makeBody(configuration: Configuration) -> some View {
+        Observed(style: self, configuration: configuration)
+    }
+
+    private struct Observed: View {
+        @Environment(\.isEnabled) private var isEnabled
+        let style: ObservedGridCellStyle
+        let configuration: PrimitiveButtonStyleConfiguration
+
+        var body: some View {
+            configuration.label.background {
+                GeometryReader { proxy in
+                    let frame = proxy.frame(in: .global)
+                    Color.clear
+                        .onAppear { report(frame) }
+                        .onChange(of: frame) { _, frame in report(frame) }
+                        .onChange(of: isEnabled) { _, _ in report(frame) }
+                        .onChange(of: style.epoch) { _, _ in report(frame) }
+                }
+            }
+        }
+
+        private func report(_ frame: CGRect) {
+            style.observer(style.id, frame, isEnabled) { configuration.trigger() }
+        }
+    }
 }
 
 private struct GridCellStyle: ButtonStyle {

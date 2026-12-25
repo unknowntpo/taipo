@@ -18,7 +18,7 @@
 | 平台 | 狀態 |
 | --- | --- |
 | macOS（Apple 晶片、macOS 14 以上） | v0.1.4 公開測試中 |
-| iOS 鍵盤（iOS 17 以上） | 1.0 已在 App Store 上架 |
+| iOS 鍵盤（iOS 17 以上；1.1 版起需要 iOS 18 以上） | 1.0 已在 App Store 上架 |
 
 Mac 版的整句選字需要 macOS 15 以上。macOS 14 可以安裝，但只有基本選字。
 
@@ -55,6 +55,18 @@ scripts/install-ime.sh
 ```
 
 開發版會裝到 `~/Library/Input Methods/Taipo.app` 與 `~/Applications/Taipo.app`。原始碼不含打字模型權重；要用本地 AI 整句選字，請把模型放在 `~/Library/Application Support/Taipo/models/key2text-int4/`，否則退回規則引擎。
+
+#### iPhone 版
+
+原始碼不含模型檔。沒有模型檔，不能直接編譯 iPhone App。
+
+沒有模型檔時，可以在模擬器編譯，並跑單元測試：
+
+```bash
+RUNNER_TEMP="$(mktemp -d)" TAIPO_REPOSITORY=public scripts/ci-ios-sim.sh
+```
+
+需要 Xcode 26、iOS 18 以上的 iPhone 模擬器和 XcodeGen 2.46.0。需要模型的測試會略過。
 
 ## 隱私
 

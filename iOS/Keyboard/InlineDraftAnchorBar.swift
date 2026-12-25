@@ -9,6 +9,8 @@ struct DraftRailPalette {
     let colorScheme: ColorScheme
     private var dark: Bool { colorScheme == .dark }
 
+    var compatibilityRail: Color { dark ? Color(hex: 0x1E2128) : .white }
+    var compatibilityGrid: Color { dark ? Color(hex: 0x111318) : Color(hex: 0xDFE4EC) }
     var cellBackground: Color { dark ? Color(hex: 0x1F222A) : .white }
     var border: Color { dark ? Color.white.opacity(0.11) : Color(hex: 0x0F172A).opacity(0.12) }
     var divider: Color { dark ? Color.white.opacity(0.13) : Color(hex: 0x0F172A).opacity(0.14) }
@@ -42,10 +44,9 @@ extension Color {
 }
 
 /// Spec 057 Behavior 7 / Spec 061: the single 40 pt top rail. It never moves and there is no second
-/// row. Three states: idle (punctuation, emoji, voice, `EN`), composing (sentence candidates and,
-/// with Spec 062, prefix words, `[↩ 復原]`, `⌄`, `EN`) and picking (the draft grains, `[↩ 復原]`,
-/// `⌃`); plus the
-/// password-field notice. The whole
+/// row. Three states: idle (punctuation, voice, emoji), composing (sentence candidates and, with Spec 062, prefix
+/// words, `[↩ 復原]`, `⌄`) and picking (the draft grains, `[↩ 復原]`, `⌃`); plus the password-field notice.
+/// Spec 080: `EN`／`注` is in the bottom row of the keys, never here. The whole
 /// keyboard is this rail + the 230 pt key area = 270 pt (iOS 27.3 Spotlight caps the container).
 struct InlineDraftAnchorBar: View {
     @ObservedObject var model: KeyboardModel
@@ -55,32 +56,26 @@ struct InlineDraftAnchorBar: View {
 
     private var railPalette: DraftRailPalette { DraftRailPalette(colorScheme: colorScheme) }
     private var spotlight: Bool { coordinator.mode != .idle }
+    /// Spec 037 IV74: invisible 1/255 black fill keeps transparent rail controls hit-testable on iOS 27.3 remote keyboards.
+    static var transparentHitFill: Color { Color.black.opacity(1.0 / 255.0) }
 
-    init(model: KeyboardModel, palette: GboardPalette, colorScheme: ColorScheme) {
+    let opaqueKeyboardCompatibility: Bool
+
+    init(model: KeyboardModel, palette: GboardPalette, colorScheme: ColorScheme,
+         opaqueKeyboardCompatibility: Bool = false) {
+        self.opaqueKeyboardCompatibility = opaqueKeyboardCompatibility
         self.model = model
         self.coordinator = model.inlineDraft
         self.palette = palette
         self.colorScheme = colorScheme
     }
 
-    /// What the single rail shows. `EN`／`注` appears in `secure`, `candidates`, `sentence` and
-    /// `idle`; not in `picking` (the per-grain draft, with or without the grid), where a slip on it
-    /// would send the draft. Its place stays empty there with 「分段上字」 off.
-    enum Row: Equatable {
-        case secure, picking, correction, candidates, sentence, wordChips, idle
-
-        var showsLanguageSwitch: Bool {
-            switch self {
-            case .secure, .candidates, .sentence, .wordChips, .idle: true
-            case .picking, .correction: false
-            }
-        }
-    }
+    /// What the single rail shows. `picking` is the per-grain draft, with or without the grid.
+    enum Row: Equatable { case secure, picking, candidates, sentence, wordChips, idle }
 
     @MainActor
     static func row(model: KeyboardModel, coordinator: InlineDraftCoordinator) -> Row {
         if model.isSecureInput { return .secure }
-        if model.draftReplacementText != nil || model.draftCaret != nil { return .correction }
         if coordinator.mode != .idle, !coordinator.tokens.isEmpty { return .picking }
         if model.isEnglishComposing || (model.isComposing && coordinator.tokens.isEmpty) { return .candidates }
         if model.isComposing, !coordinator.tokens.isEmpty {
@@ -88,7 +83,9 @@ struct InlineDraftAnchorBar: View {
             return coordinator.showsGrains(sentenceCandidateCount: candidateCount) ? .picking : .sentence
         }
         // Spec 059 EW1: a word typed directly on the English board.
-        if model.activePage == .english, !model.isComposing, !model.englishWordChips.isEmpty { return .wordChips }
+        // Spec 037 IV78: 「插入語音結果」 and what went wrong are in the idle row, and a tap there is the only way to the text.
+        if model.activePage == .english, !model.isComposing, !model.englishWordChips.isEmpty,
+           model.banner != .insertResult, !model.showsDismissibleBanner { return .wordChips }
         return .idle
     }
 
@@ -102,18 +99,6 @@ struct InlineDraftAnchorBar: View {
                     .foregroundStyle(railPalette.secondaryText)
                     .lineLimit(1)
                 Spacer(minLength: 0)
-            case .correction:
-                correctionRail
-                if Self.showsCorrectionExpandKey(model: model) {
-                    if model.draftRetypeNeedsPicker {
-                        Text("請展開選字")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(railPalette.secondaryText)
-                            .lineLimit(1)
-                    }
-                    let epoch = model.railEpoch
-                    expandButton(expanded: false) { model.expandSpacebarPicker(epoch: epoch) }
-                }
             case .picking:
                 draftGrains(coordinator.tokens)
                 pickingActions
@@ -127,117 +112,26 @@ struct InlineDraftAnchorBar: View {
             case .idle:
                 idleRow
             }
-            if row.showsLanguageSwitch {
-                languageSwitch
-            } else if row == .picking, !model.isTrialEnabled(.segmentPrefixCommit) {
-                // Spec 062 CX1: its place stays empty, so `⌃` sits exactly where `⌄` was. Spec 069 SH14: with the
-                // trial on the sentence takes that place.
-                Color.clear.frame(width: GboardKeyboardMetrics.topRightLanguageSwitchWidth, height: 36)
-                    .accessibilityHidden(true)
-            }
         }
         .padding(.horizontal, 6)
         .frame(height: GboardKeyboardMetrics.candidateBarHeight)
         .frame(maxWidth: .infinity)
-        .background(Color.clear)
+        .background(opaqueKeyboardCompatibility ? railPalette.compatibilityRail : Color.clear)
         .overlay(alignment: .bottom) {
             Rectangle().fill(railPalette.divider).frame(height: 1)
         }
         .accessibilityIdentifier("draftRail")
     }
 
-    @MainActor
-    static func showsCorrectionExpandKey(model: KeyboardModel) -> Bool {
-        model.draftCaret != nil && model.draftReplacementText == nil
-    }
-
-    @ViewBuilder
-    private var correctionRail: some View {
-        if model.draftReplacementText != nil || model.draftReplacementChoiceIndex != nil {
-            replacementRail
-        } else if let phonetics = model.draftCaretPhonetics {
-            Text(phonetics)
-                .font(.system(size: 19, weight: .medium))
-                .foregroundStyle(railPalette.text)
-            Spacer(minLength: 0)
-        } else if let caret = model.draftCaret {
-            let choices = model.draftCaretChoices
-            if !choices.isEmpty {
-                let current = caret.leftIndex.flatMap { coordinator.tokens.indices.contains($0) ? coordinator.tokens[$0].text : nil }
-                spacebarChoiceStrip(choices, current: caret.isFramed ? current : nil)
-            } else {
-                Spacer(minLength: 0)
-            }
-        }
-    }
-
     private var currentResultChipColors: ChipColors {
         var colors = palette.chipColors
-        colors.accentForeground = UIColor(Color(hex: colorScheme == .dark ? 0xDCE9FF : 0x174EA6))
+        colors.accentForeground = UIColor(Self.accentText(dark: colorScheme == .dark))
         colors.accentBorder = .clear
         return colors
     }
 
-    private var replacementRail: some View {
-        let typing = model.draftReplacementText != nil
-        let choices = typing ? model.liveDraftReplacementChoices : model.draftReplacementChoices
-        let selected = typing ? 0 : model.draftReplacementChoiceIndex
-        let epoch = model.railEpoch
-        return HStack(spacing: 6) {
-            ReliableChipStrip(
-                items: choices.enumerated().map { index, text in
-                    ChipItem(text: text, style: index == selected ? .accent : .normal, accessibilityID: "draftReplacement-\(index + 1)",
-                             accessibilityLabel: index == selected ? "目前的字「\(text)」" : nil)
-                },
-                colors: currentResultChipColors,
-                updatesInPlace: true,
-                bindsTapAtPress: true,
-                epoch: epoch,
-                currentEpoch: { [weak model] in model?.railEpoch },
-                onTap: { index, text in
-                    guard choices.indices.contains(index), choices[index] == text else { return }
-                    if typing {
-                        model.pickLiveDraftReplacement(text, epoch: epoch)
-                    } else {
-                        model.pickDraftReplacement(index, epoch: epoch)
-                    }
-                }
-            )
-            if typing {
-                Button(action: model.cancelDraftReplacement) {
-                    Text("取消")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(railPalette.text)
-                        .padding(.horizontal, 10)
-                        .frame(minHeight: 32)
-                        .background(railPalette.iconBackground, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("cancelDraftReplacement")
-            }
-        }
-        .frame(height: GboardKeyboardMetrics.candidateBarHeight)
-    }
-
-    private func spacebarChoiceStrip(_ choices: [NearCharacter], current: String?) -> some View {
-        let epoch = model.railEpoch
-        return ReliableChipStrip(
-            items: choices.enumerated().map { index, choice in
-                ChipItem(text: choice.text, style: choice.text == current ? .accent : .normal,
-                         accessibilityID: "correctGrain-\(index + 1)",
-                         accessibilityLabel: choice.text == current ? "目前的字「\(choice.text)」" : nil)
-            },
-            colors: palette.draftCaretChipColors,
-            bindsTapAtPress: true,
-            epoch: epoch,
-            currentEpoch: { [weak model] in model?.railEpoch },
-            onTap: { index, text in
-                guard choices.indices.contains(index), choices[index].text == text else { return }
-                model.pickDraftCaretCandidate(choices[index], epoch: epoch)
-            }
-        )
-        .frame(height: GboardKeyboardMetrics.candidateBarHeight)
-    }
+    /// Text on `accentPillBackground`, at least 4.5:1. `accentForeground` is not enough there.
+    private static func accentText(dark: Bool) -> Color { Color(hex: dark ? 0xDCE9FF : 0x174EA6) }
 
     // MARK: Idle
 
@@ -255,6 +149,7 @@ struct InlineDraftAnchorBar: View {
                                 .font(.system(size: 18, weight: .medium))
                                 .foregroundStyle(railPalette.text)
                                 .frame(minWidth: 32, minHeight: 36)
+                                .background(Self.transparentHitFill)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -266,13 +161,19 @@ struct InlineDraftAnchorBar: View {
         } else {
             Spacer(minLength: 0)
         }
+        voiceButton
+        // Spec 080: the smiley, or nothing, stands where `EN` was, as wide as it: a thumb that goes there by habit never
+        // reaches the microphone.
         if model.isTrialEnabled(.emojiPanel) {
             iconButton(model.isEmojiPanelOpen ? "character.textbox" : "face.smiling",
-                       label: model.isEmojiPanelOpen ? "回到注音鍵盤" : "開啟表情符號",
-                       id: "emojiEntry", enabled: true) { model.toggleEmojiPanel() }
+                       label: model.isEmojiPanelOpen ? LightweightEmojiPanel.returnLabel(to: model.activePage) : "開啟表情符號",
+                       id: "emojiEntry", enabled: true, hitWidth: Self.lastKeyWidth) { model.toggleEmojiPanel() }
+        } else {
+            Color.clear.frame(width: Self.lastKeyWidth, height: 36).accessibilityHidden(true)
         }
-        voiceButton
     }
+
+    static let lastKeyWidth: CGFloat = 48
 
     /// Voice status, errors and 「插入語音結果」 replace the punctuation while they are shown.
     private var voiceNotice: AnyView? {
@@ -291,21 +192,22 @@ struct InlineDraftAnchorBar: View {
             if insert {
                 Button("插入語音結果") { model.insertResult() }
                     .font(.caption.bold())
-                    .foregroundStyle(palette.accentForeground)
+                    .foregroundStyle(Self.insertResultForeground(palette))
                     .padding(.horizontal, 8)
-                    .frame(minHeight: 32)
+                    .frame(minHeight: Self.insertResultMinHeight)
                     .background(palette.accentPillBackground, in: Capsule())
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("insertResult")
             }
             Spacer(minLength: 0)
             // Spec 061 BN1: an error or hint can be closed (it also closes on the next key or after 4 s).
-            if banner != nil, KeyboardModel.isDismissibleBanner(model.banner) {
+            if model.showsDismissibleBanner {
                 Button { model.dismissBanner() } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(railPalette.iconForeground)
                         .frame(width: Self.bannerCloseSize.width, height: Self.bannerCloseSize.height)
+                        .background(Self.transparentHitFill)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -315,11 +217,14 @@ struct InlineDraftAnchorBar: View {
         })
     }
 
+    /// Spec 037 IV78: the text and the height of 「插入語音結果」.
+    static func insertResultForeground(_ palette: GboardPalette) -> Color { accentText(dark: palette.colorScheme == .dark) }
+    static let insertResultMinHeight: CGFloat = 32
+
     /// Spec 061 BN1: the banner's `✕` hit area.
     static let bannerCloseSize = CGSize(width: 32, height: 36)
 
-    /// Spec 061 VK1: the plain `mic.fill` key (no 「說」), the same size as `EN`／`注`; stop while
-    /// recording. Keeps the `voiceKey` identifier.
+    /// Spec 061 VK1: the plain `mic.fill` key (no 「說」); stop while recording. Keeps the `voiceKey` identifier.
     private var voiceButton: some View {
         let recording = model.recordingLive || model.banner == .recording
         return Button { model.voiceKey() } label: {
@@ -330,6 +235,7 @@ struct InlineDraftAnchorBar: View {
                 .background(recording ? Color.red : railPalette.iconBackground, in: Capsule())
                 .overlay(Capsule().strokeBorder(railPalette.border, lineWidth: 1))
                 .frame(height: 36)
+                .background(Self.transparentHitFill)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -340,30 +246,6 @@ struct InlineDraftAnchorBar: View {
     static let voiceKeySize = CGSize(width: 46, height: 34)
 
     static func voiceKeyLabel(recording: Bool) -> String { recording ? "停止語音輸入" : "語音輸入" }
-
-    /// The `EN` / `注` page switch (Row 5 has no language key), the same pixel in every state that
-    /// shows it (not the per-grain draft, picking or retyping).
-    private var languageSwitch: some View {
-        let onEnglish = model.activePage == .english
-        let disabled = onEnglish && model.isSecureInput
-        return Button {
-            model.switchPage(onEnglish ? .zhuyin : .english)
-        } label: {
-            Text(onEnglish ? "注" : "EN")
-                .font(.system(size: onEnglish ? 15 : 13.5, weight: .semibold))
-                .foregroundStyle(.primary)
-                .frame(width: GboardKeyboardMetrics.topRightLanguageSwitchWidth,
-                       height: GboardKeyboardMetrics.topRightLanguageSwitchHeight)
-                .background(palette.functionalKey, in: Capsule())
-                .opacity(disabled ? 0.35 : 1)
-                .frame(height: 36)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(disabled)
-        .accessibilityLabel(onEnglish ? "切換到注音鍵盤" : "切換到英文鍵盤")
-        .accessibilityIdentifier(onEnglish ? "zhuyinSwitchKey" : "englishSwitchKey")
-    }
 
     // MARK: Composing
 
@@ -467,6 +349,7 @@ struct InlineDraftAnchorBar: View {
                 .background(railPalette.iconBackground, in: Capsule())
                 .overlay(Capsule().strokeBorder(railPalette.border, lineWidth: 1))
                 .frame(width: Self.expandKeySize.width, height: Self.expandKeySize.height)
+                .background(Self.transparentHitFill)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -488,7 +371,7 @@ struct InlineDraftAnchorBar: View {
     /// Spec 061 RL3 / Spec 062 CX1 (picking, with or without the grid): `[↩ 復原]` only when an
     /// edit or a delete can be undone, and `⌃` back to the sentence candidates (hidden when the
     /// session has none: an applied edit pins the whole draft, so there is no sentence list until
-    /// more keys arrive; CX2: while the grid stays open after a pick, `⌃` is the way back). No `EN`, and no confirm button of its own (Spec 060 CK1).
+    /// more keys arrive; CX2: while the grid stays open after a pick, `⌃` is the way back). No confirm button of its own (Spec 060 CK1).
     private var pickingActions: some View {
         HStack(spacing: Self.grainActionSpacing) {
             undoButton()
@@ -505,7 +388,6 @@ struct InlineDraftAnchorBar: View {
     private func undoButton() -> some View {
         if coordinator.canUndo {
             Button {
-                model.closeSpacebarCorrection()
                 coordinator.undo()
             } label: {
                 HStack(spacing: Self.undoSpacing) {
@@ -519,6 +401,7 @@ struct InlineDraftAnchorBar: View {
                 .background(railPalette.undoPillBackground, in: Capsule())
                 .overlay(Capsule().strokeBorder(railPalette.undoPillBorder, lineWidth: 1))
                 .frame(height: Self.undoPillHeight)
+                .background(Self.transparentHitFill)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -535,8 +418,8 @@ struct InlineDraftAnchorBar: View {
     private static let undoSymbol = "arrow.uturn.backward"
     private static let undoTitleFont = UIFont.systemFont(ofSize: 13, weight: .semibold)
     private static let undoSpacing: CGFloat = 3
-    /// Icon-only button: a 32 × 32 pt glyph plate inside a 34 × 36 pt hit area.
-    private func iconButton(_ symbol: String, label: String, id: String, enabled: Bool,
+    /// Icon-only button: a 32 × 32 pt glyph plate inside a hit area 36 pt high.
+    private func iconButton(_ symbol: String, label: String, id: String, enabled: Bool, hitWidth: CGFloat = 34,
                             action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
@@ -546,7 +429,8 @@ struct InlineDraftAnchorBar: View {
                 .background(railPalette.iconBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(railPalette.border, lineWidth: 1))
                 .opacity(enabled ? 1 : 0.28)
-                .frame(width: 34, height: 36)
+                .frame(width: hitWidth, height: 36)
+                .background(Self.transparentHitFill)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

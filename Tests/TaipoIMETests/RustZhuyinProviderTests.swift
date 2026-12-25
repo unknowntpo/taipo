@@ -42,6 +42,41 @@ import Testing
         #expect(providedRanker.shownReading(of: grain(character))?.keys == keys)
         #expect(providedRanker.shownReading(of: grain(character))?.characters == [character])
 
+        let floor: Float = -17.2471
+        let rareProvider = ZhuyinLexiconProvider(
+            readings: { ch in
+                switch ch {
+                case "回", "迴", "恛": ["cjo6"]
+                case "會": ["cjo4"]
+                case "活": ["cjk6"]
+                default: []
+                }
+            },
+            homophones: { key in
+                switch key {
+                case "cjo6": [("回", -7.0), ("迴", -10.0), ("恛", floor)]
+                case "cjo4": [("會", -5.0)]
+                case "cjk6": [("活", -8.0)]
+                default: []
+                }
+            },
+            syllableWeights: { [("cjo6", -7.0), ("cjo4", -5.0), ("cjk6", -8.0)] },
+            syllableCharacters: { key in
+                switch key {
+                case "cjo6": ["回", "迴", "恛"]
+                case "cjo4": ["會"]
+                case "cjk6": ["活"]
+                default: []
+                }
+            },
+            syllableEnds: { _ in [] }
+        )
+        let rustRanker = NearReadingRanker(lexicon: rareProvider, zeroFrequencyLogp: floor)
+        let rustChoices = rustRanker.choices(typed: "cjo6".map { .oneHot($0) }, keys: "cjo6", shown: "回", others: ["原"]) { ch in
+            ["活": -0.1, "恛": -0.05, "會": -2.0, "迴": -3.0][ch]
+        }
+        #expect(rustChoices.characters.map(\.text) == ["回", "會", "迴", "活", "恛", "原"])
+
         let swiftPieces = try #require(CompositionSession(decoder: swift)
             .splitByZhuyinSyllables(text: "甲乙丙", keys: "ji6g7hk", baseOffset: 10))
         let providedPieces = try #require(CompositionSession(decoder: provided)

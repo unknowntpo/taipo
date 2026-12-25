@@ -46,6 +46,7 @@ public final class IOSRustKeyboardDiagnostics: @unchecked Sendable {
     public static let shared = IOSRustKeyboardDiagnostics()
     public static let interval: TimeInterval = 60
     static let keptReportKey = "ios.rustCore.reportWithoutFullAccess"
+    static let clearedRequestKey = "ios.rustCore.clearedRequest"
 
     public static var appGroupContainer: URL? {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: IOSAppGroup.id)
@@ -55,6 +56,8 @@ public final class IOSRustKeyboardDiagnostics: @unchecked Sendable {
     private let defaults: UserDefaults
     private let own: UserDefaults
     private let lock = NSLock()
+    /// A clear and the write of a result do not mix inside the keyboard.
+    private let files = NSRecursiveLock()
     private var last: (time: TimeInterval, hasFullAccess: Bool, rustActive: Bool)?
 
     public init(container: @escaping () -> URL? = { IOSRustKeyboardDiagnostics.appGroupContainer },
@@ -74,6 +77,26 @@ public final class IOSRustKeyboardDiagnostics: @unchecked Sendable {
         }
     }
 
+    /// Spec 066 Behavior 17: deletes the keyboard's own copy once per request of the app and confirms it. The shared
+    /// file goes too: a check that was cut off may have written it after the app deleted it. Confirms only when both
+    /// are gone. The keyboard remembers the request: without Full Access the answer may not get out, and later results
+    /// must stay. Returns the request that is dealt with.
+    @discardableResult
+    func clearIfAsked() -> String? {
+        files.lock()
+        defer { files.unlock() }
+        guard let clear = container().map(IOSKeyboardClearRequest.init(folder:)), let request = clear.request else { return nil }
+        if own.string(forKey: Self.clearedRequestKey) != request {
+            own.removeObject(forKey: Self.keptReportKey)
+            let shared = clear.folder.appendingPathComponent(IOSRustKeyboardDiagnosticFile.name)
+            guard own.object(forKey: Self.keptReportKey) == nil,
+                  (try? FileManager.default.removeItemIfPresent(at: shared)) != nil else { return nil }
+            own.set(request, forKey: Self.clearedRequestKey)
+        }
+        if clear.answer != request { try? clear.finish(request) }
+        return request
+    }
+
     /// Called when the keyboard appears. Waits a moment so the footprint includes the loaded keyboard.
     /// `isSecureInput` is read on the main thread when the run is booked and again just before it starts, because the
     /// field can change while it waits. The caller cancels the returned signal when the field turns secure or the
@@ -81,6 +104,7 @@ public final class IOSRustKeyboardDiagnostics: @unchecked Sendable {
     public func runIfDue(hasFullAccess: Bool, rustActive: Bool,
                          isSecureInput: @escaping @MainActor @Sendable () -> Bool) -> RustCoreProbeCancellation {
         let stop = RustCoreProbeCancellation()
+        DispatchQueue.global(qos: .utility).async { [self] in clearIfAsked() } // also with Developer Mode off
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [self] in
             guard !stop.isCancelled,
                   claim(hasFullAccess: hasFullAccess, rustActive: rustActive,
@@ -103,6 +127,7 @@ public final class IOSRustKeyboardDiagnostics: @unchecked Sendable {
     @discardableResult
     func run(hasFullAccess: Bool, rustActive: Bool, isCancelled: @escaping @Sendable () -> Bool = { false }) -> IOSRustKeyboardReport {
         let folder = container()
+        let cleared = clearIfAsked()
         var report = IOSRustKeyboardReport(
             time: Date().timeIntervalSince1970, rustLinked: TaipoRustCoreInfo.isLinked,
             switchOn: IOSRustPersonalMemory.isEnabled(in: defaults), rustActive: rustActive,
@@ -110,6 +135,11 @@ public final class IOSRustKeyboardDiagnostics: @unchecked Sendable {
         report.checks = folder.map { RustCoreProbe.keyboardChecks(container: $0, isCancelled: isCancelled) }
             ?? [RustCoreCheck("folder", false, "no App Group container")]
         if isCancelled() { return report }
+        files.lock()
+        defer { files.unlock() }
+        // The user cleared while this check ran: its result is not written.
+        func isOutdated() -> Bool { folder.map { IOSKeyboardClearRequest(folder: $0).request != cleared } ?? false }
+        if isOutdated() { clearIfAsked(); return report }
         let kept = own.data(forKey: Self.keptReportKey).flatMap { try? JSONDecoder().decode(IOSRustKeyboardReport.self, from: $0) }
         let file = IOSRustKeyboardDiagnosticFile(latest: report, withoutFullAccess: hasFullAccess ? kept : report)
         do {
@@ -123,6 +153,12 @@ public final class IOSRustKeyboardDiagnostics: @unchecked Sendable {
             report.checks.append(RustCoreCheck("report", false, detail))
         }
         if !hasFullAccess { own.set(try? JSONEncoder().encode(report), forKey: Self.keptReportKey) }
+        // Cleared during the write. Another keyboard process may have confirmed already, so delete here too.
+        if let folder, isOutdated() {
+            try? FileManager.default.removeItemIfPresent(at: folder.appendingPathComponent(IOSRustKeyboardDiagnosticFile.name))
+            own.removeObject(forKey: Self.keptReportKey)
+            clearIfAsked()
+        }
         return report
     }
 }

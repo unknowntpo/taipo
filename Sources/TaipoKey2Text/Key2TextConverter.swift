@@ -1026,7 +1026,7 @@ public enum Key2TextOutputFilter {
         return isEnglishWord(run) ? true : nil
     }
 
-    /// Spec 084 Behavior 2-4 (Mac only; the caller decides): one space between a Chinese character and an English
+    /// Spec 084 Behavior 2-4 (the caller decides whether to): one space between a Chinese character and an English
     /// word, or another ASCII run next to which the user typed a Space. Any other run keeps the model's spacing.
     /// So does the last typed run when `isSyllable` says that it is a syllable without its tone (`vu`, Behavior 6).
     /// `before`: the keys typed before `keys`, at least two when there are any.

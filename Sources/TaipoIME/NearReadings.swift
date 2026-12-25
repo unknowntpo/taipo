@@ -102,18 +102,26 @@ public struct NearReadingRanker: Sendable {
 
     /// Characters the grid takes from the ranking; `others` follow.
     public static let characterLimit = 18
+    /// Frequent homophones (unified same-tone + cross-tone, model score first) placed right after the shown
+    /// character before the leading slipped-key characters.
+    public static let leadingHomophoneLimit = 6
+    /// Leading slipped-key characters inserted after `leadingHomophoneLimit` homophones so slipped-key
+    /// typos stay reachable on page 1.
+    public static let leadingSlippedLimit = 5
 
     private struct Row { let top: [(key: UInt8, cost: Double)]; let near: Set<UInt8>; let isSpace: Bool }
 
     private let syllables: [(value: LexiconSyllable, keys: [UInt8])]
     private let rustLexicon: ZhuyinLexiconProvider?
+    private let rustZeroFrequencyLogp: Float?
     private let neighbours: [UInt8: Set<UInt8>]
     private let weights: Weights
 
     /// `syllables`: `Lexicon.singleCharacterSyllables()`.
     public init(syllables: [LexiconSyllable], neighbours: [Character: Set<Character>] = Self.keyboardNeighbours,
-                weights: Weights = Weights(), lexicon: ZhuyinLexiconProvider? = nil) {
+                weights: Weights = Weights(), lexicon: ZhuyinLexiconProvider? = nil, zeroFrequencyLogp: Float? = nil) {
         rustLexicon = lexicon
+        rustZeroFrequencyLogp = zeroFrequencyLogp
         self.syllables = syllables.map { ($0, Array($0.keys.utf8)) }
         self.neighbours = Dictionary(uniqueKeysWithValues: neighbours.compactMap { key, near in
             key.asciiValue.map { ($0, Set(near.compactMap(\.asciiValue))) }
@@ -121,14 +129,47 @@ public struct NearReadingRanker: Sendable {
         self.weights = weights
     }
 
-    public init(lexicon: ZhuyinLexiconProvider) {
+    public init(lexicon: ZhuyinLexiconProvider, zeroFrequencyLogp: Float? = nil) {
         self.init(syllables: lexicon.syllableWeights().map {
             LexiconSyllable(keys: $0.keys, characters: [], logWeight: $0.logWeight)
-        }, lexicon: lexicon)
+        }, lexicon: lexicon, zeroFrequencyLogp: zeroFrequencyLogp)
+    }
+
+    private struct ScoredCharacter {
+        let character: Character
+        let logp: Float
+        let isRare: Bool
     }
 
     private func characters(in syllable: LexiconSyllable) -> [Character] {
         rustLexicon?.syllableCharacters(syllable.keys) ?? syllable.characters
+    }
+
+    private func scoredCharacters(in syllable: LexiconSyllable) -> [ScoredCharacter] {
+        if let rustLexicon {
+            let entries = rustLexicon.homophones(syllable.keys).compactMap { entry -> (Character, Float)? in
+                guard entry.text.unicodeScalars.count == 1, let scalar = entry.text.unicodeScalars.first,
+                      (0x4E00 ... 0x9FFF).contains(scalar.value), let ch = entry.text.first else { return nil }
+                return (ch, entry.logp)
+            }.sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0 < $1.0 }
+            if !entries.isEmpty {
+                let floor = rustZeroFrequencyLogp.map { $0 + 1e-4 }
+                return entries.map { ch, logp in
+                    ScoredCharacter(character: ch, logp: logp, isRare: floor.map { logp <= $0 } ?? false)
+                }
+            }
+            return rustLexicon.syllableCharacters(syllable.keys).enumerated().map { index, ch in
+                ScoredCharacter(character: ch, logp: -Float(index), isRare: false)
+            }
+        }
+        let hasLogps = syllable.characterLogps.count == syllable.characters.count
+        return syllable.characters.enumerated().map { index, ch in
+            ScoredCharacter(
+                character: ch,
+                logp: hasLogps ? syllable.characterLogps[index] : -Float(index),
+                isRare: index >= syllable.frequentCount
+            )
+        }
     }
 
     private func syllables(for character: Character) -> [(value: LexiconSyllable, keys: [UInt8])] {
@@ -195,11 +236,50 @@ public struct NearReadingRanker: Sendable {
     }
 
     func choices(typed: [Key2TextSoftKey], keys: String, shown: String, others: [String] = [],
+                 leadingHomophoneLimit: Int = Self.leadingHomophoneLimit,
+                 leadingSlippedLimit: Int = Self.leadingSlippedLimit,
                  nextLogProbability: ((Character) -> Double?)?) -> NearReadingChoices {
         let pool = pool(typed)
+        let orderedTexts: [String]
+        if let current = shownReading(of: shown, keys: keys, typed: typed) {
+            orderedTexts = chineseCharacterOrder(
+                shown: shown,
+                current: current,
+                pool: pool,
+                others: others,
+                leadingHomophoneLimit: leadingHomophoneLimit,
+                leadingSlippedLimit: leadingSlippedLimit,
+                nextLogProbability: nextLogProbability
+            )
+        } else {
+            orderedTexts = nonChineseCharacterOrder(
+                shown: shown,
+                pool: pool,
+                others: others,
+                nextLogProbability: nextLogProbability
+            )
+        }
+        // Most of `others` are homophones: look them up once, not per text.
+        let core = SegmentCorrectionModel.toneless(keys)
+        let spelled = Set(syllables.filter { SegmentCorrectionModel.toneless($0.value.keys) == core }.flatMap { self.characters(in: $0.value) })
+        var seen: Set<String> = []
+        let characters = orderedTexts.filter { !$0.isEmpty && seen.insert($0).inserted }.map { text in
+            NearCharacter(text: text, keys: text == shown ? nil : keysToWrite(for: text, typed: typed, spelled: spelled))
+        }
+        return NearReadingChoices(readings: readings(from: pool, shown: shown, limit: 5, nextLogProbability: nextLogProbability ?? { _ in nil }),
+                                  characters: characters)
+    }
+
+    /// Spec 068 NR4 for non-Chinese grains (e.g. "92" typed for 班): shown text, then up to `characterLimit`
+    /// characters ranked by touch score + model score, then `others`.
+    private func nonChineseCharacterOrder(
+        shown: String,
+        pool: ArraySlice<Item>,
+        others: [String],
+        nextLogProbability: ((Character) -> Double?)?
+    ) -> [String] {
         var texts = [shown]
         if let nextLogProbability {
-            // NR4: the touch score of a reading plus the model's number for its character, best reading per character.
             var best: [Character: (score: Double, order: Int)] = [:]
             for item in pool {
                 for ch in characters(in: item.syllable) {
@@ -211,15 +291,95 @@ public struct NearReadingRanker: Sendable {
             let ranked = best.sorted { $0.value.score != $1.value.score ? $0.value.score > $1.value.score : $0.value.order < $1.value.order }
             texts += ranked.lazy.map { String($0.key) }.filter { $0 != shown }.prefix(Self.characterLimit)
         }
-        // Most of `others` are homophones: look them up once, not per text.
-        let core = SegmentCorrectionModel.toneless(keys)
-        let spelled = Set(syllables.filter { SegmentCorrectionModel.toneless($0.value.keys) == core }.flatMap { self.characters(in: $0.value) })
-        var seen: Set<String> = []
-        let characters = (texts + others).filter { !$0.isEmpty && seen.insert($0).inserted }.map { text in
-            NearCharacter(text: text, keys: text == shown ? nil : keysToWrite(for: text, typed: typed, spelled: spelled))
+        return texts + others
+    }
+
+    /// Spec 068 NR4 for a single Chinese character:
+    /// 1. shown, 2. leading N frequent homophones (unified same-tone + cross-tone: model score first, then same-tone,
+    ///    then lexicon frequency), 3. leading M slipped-key characters, 4. remaining frequent homophones,
+    /// 5. remaining slipped-key characters, 6. freq-0 rare homophones + others.
+    private func chineseCharacterOrder(
+        shown: String,
+        current: NearReading,
+        pool: ArraySlice<Item>,
+        others: [String],
+        leadingHomophoneLimit: Int,
+        leadingSlippedLimit: Int,
+        nextLogProbability: ((Character) -> Double?)?
+    ) -> [String] {
+        let shownChar = shown.first
+        let currentCore = SegmentCorrectionModel.toneless(current.keys)
+
+        var homophoneBest: [Character: (entry: ScoredCharacter, isSameTone: Bool)] = [:]
+        var sameToneRare: [Character] = []
+        var sameToneRareSet: Set<Character> = []
+        if let exactSyllable = syllables.first(where: { $0.value.keys == current.keys })?.value {
+            for entry in scoredCharacters(in: exactSyllable) where entry.character != shownChar {
+                if entry.isRare {
+                    if sameToneRareSet.insert(entry.character).inserted { sameToneRare.append(entry.character) }
+                } else if homophoneBest[entry.character] == nil {
+                    homophoneBest[entry.character] = (entry, true)
+                }
+            }
         }
-        return NearReadingChoices(readings: readings(from: pool, shown: shown, limit: 5, nextLogProbability: nextLogProbability ?? { _ in nil }),
-                                  characters: characters)
+
+        var crossToneRareSet: Set<Character> = []
+        for item in syllables where item.value.keys != current.keys && SegmentCorrectionModel.toneless(item.value.keys) == currentCore {
+            for entry in scoredCharacters(in: item.value) where entry.character != shownChar {
+                if entry.isRare {
+                    if homophoneBest[entry.character] == nil && !sameToneRareSet.contains(entry.character) {
+                        crossToneRareSet.insert(entry.character)
+                    }
+                } else if let existing = homophoneBest[entry.character] {
+                    if entry.logp > existing.entry.logp {
+                        homophoneBest[entry.character] = (entry, existing.isSameTone)
+                    }
+                } else {
+                    homophoneBest[entry.character] = (entry, false)
+                }
+            }
+        }
+        let crossToneRare = crossToneRareSet
+            .filter { homophoneBest[$0] == nil && !sameToneRareSet.contains($0) }
+            .sorted()
+
+        let homophones = homophoneBest.values
+            .map { (entry: $0.entry, isSameTone: $0.isSameTone, model: nextLogProbability?($0.entry.character) ?? -.infinity) }
+            .sorted { a, b in
+                if a.model != b.model { return a.model > b.model }
+                if a.isSameTone != b.isSameTone { return a.isSameTone }
+                if a.entry.logp != b.entry.logp { return a.entry.logp > b.entry.logp }
+                return a.entry.character < b.entry.character
+            }
+            .map { String($0.entry.character) }
+
+        var group4: [String] = []
+        if let nextLogProbability {
+            var excluded = Set(homophoneBest.keys)
+            if let shownChar { excluded.insert(shownChar) }
+            excluded.formUnion(sameToneRareSet)
+            excluded.formUnion(crossToneRare)
+
+            var best: [Character: (score: Double, order: Int)] = [:]
+            for item in pool where SegmentCorrectionModel.toneless(item.syllable.keys) != currentCore {
+                for ch in characters(in: item.syllable) where !excluded.contains(ch) {
+                    guard let next = nextLogProbability(ch) else { continue }
+                    let score = item.score + next
+                    if best[ch].map({ score > $0.score }) ?? true {
+                        best[ch] = (score, best[ch]?.order ?? best.count)
+                    }
+                }
+            }
+            let ranked = best.sorted { $0.value.score != $1.value.score ? $0.value.score > $1.value.score : $0.value.order < $1.value.order }
+            group4 = Array(ranked.lazy.map { String($0.key) }.prefix(Self.characterLimit))
+        }
+
+        let leadingHomophones = homophones.prefix(max(leadingHomophoneLimit, 0))
+        let remainingHomophones = homophones.dropFirst(max(leadingHomophoneLimit, 0))
+        let leadingSlipped = group4.prefix(max(leadingSlippedLimit, 0))
+        let remainingSlipped = group4.dropFirst(max(leadingSlippedLimit, 0))
+        let group5 = sameToneRare.map(String.init) + crossToneRare.map(String.init) + others
+        return [shown] + leadingHomophones + leadingSlipped + remainingHomophones + remainingSlipped + group5
     }
 
     /// The keys of the reading of `text` closest to the typed ones; nil when the typed keys spell it
