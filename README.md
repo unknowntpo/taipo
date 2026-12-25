@@ -18,7 +18,11 @@
 | 平台 | 狀態 |
 | --- | --- |
 | macOS（Apple 晶片、macOS 14 以上） | v0.1.4 公開測試中 |
-| iOS 鍵盤 | 內部測試中，TestFlight 公測準備中 |
+| iOS 鍵盤（iOS 17 以上） | 1.0 已在 App Store 上架 |
+
+Mac 版的整句選字需要 macOS 15 以上。macOS 14 可以安裝，但只有基本選字。
+
+iPhone 版的整句選字需要 iOS 18 以上。iOS 17 可以安裝，但只有基本選字。
 
 不支援 Intel Mac。各版本變更見 [CHANGELOG.md](CHANGELOG.md)。
 

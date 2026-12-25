@@ -8,7 +8,7 @@ use super::text::{
     AlignBudget, AlignBudgetExceeded, Grain, GrainKind, Lexicon, LexiconSource,
 };
 use super::types::*;
-use crate::guards::is_protected_digits;
+use crate::guards::{has_phone_number, is_protected_digits};
 
 pub const MAX_GRAIN_SCALARS: usize = 16;
 pub const MAX_DRAFT_BYTES: usize = 4096;
@@ -1208,13 +1208,18 @@ impl CompositionCore {
         }
     }
 
-    fn learn_ok(&self, text: &str, kind: CandidateKind) -> bool {
+    /// `text` is the clicked row, `full` everything the click sends. A phone number in the keys or in `full` is
+    /// never learned, also inside other text (`u40912345678`).
+    fn learn_ok(&self, text: &str, full: &str, kind: CandidateKind) -> bool {
+        let keys = self.keys();
         self.settings.learning
             && !self.secure
             && self.locked == 0
             && self.cands.first().is_some_and(|c| !self.lex.text_eq(&c.text, text))
             && kind != CandidateKind::CaseVariant
-            && !is_protected_digits(&self.keys())
+            && !is_protected_digits(&keys)
+            && !has_phone_number(&keys)
+            && !has_phone_number(full)
     }
 
     fn replace(&mut self, i: usize, text: String, fx: &mut Vec<Effect>) {
@@ -1242,7 +1247,7 @@ impl CompositionCore {
             return;
         }
         let full = self.text_to(self.cand_base.min(self.grains.len())) + &text;
-        if self.learn_ok(&text, kind) {
+        if self.learn_ok(&text, &full, kind) {
             fx.push(Effect::Learn { keys: self.keys(), text: full.clone(), context: self.context.clone() });
         }
         self.commit(full, fx);
@@ -1962,13 +1967,13 @@ mod internal_tests {
         let mut bundled = CompositionCore::with_lexicon(settings(false, true), LexiconSource::Bundled, Box::new(NoMemory));
         bundled.keys = vec!['j', '4'];
         bundled.cands = vec![Candidate::new("\u{5140}", CandidateKind::Sentence)]; // 兀
-        assert!(!bundled.learn_ok("\u{FA0C}", CandidateKind::Homophone)); // 兀 NFC-equivalent to top-1
+        assert!(!bundled.learn_ok("\u{FA0C}", "\u{FA0C}", CandidateKind::Homophone)); // 兀 NFC-equivalent to top-1
 
         let lex = Arc::new(Lexicon::parse_zh("j4\t\u{5140}\t10\nj4\t\u{FA0C}\t5\n"));
         let mut parsed = CompositionCore::new(settings(false, true), lex, Box::new(NoMemory));
         parsed.keys = vec!['j', '4'];
         parsed.cands = vec![Candidate::new("\u{5140}", CandidateKind::Sentence)];
-        assert!(parsed.learn_ok("\u{FA0C}", CandidateKind::Homophone)); // exact scalar != top-1
+        assert!(parsed.learn_ok("\u{FA0C}", "\u{FA0C}", CandidateKind::Homophone)); // exact scalar != top-1
     }
 
     #[test]

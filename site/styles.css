@@ -210,6 +210,7 @@ html:not(.js) .at::after { bottom: calc(var(--cord) - .8em); height: .6em; backg
 .platforms { display: grid; grid-template-columns: minmax(0, 1fr); gap: 56px; margin-top: 36px; }
 .platform-need { margin-top: 6px; max-width: 26em; }
 .platform .button { margin-top: 18px; }
+.platform-note { margin-top: 14px; max-width: 26em; }
 .steps { margin: 24px 0 0; padding-left: 1.6em; max-width: 30em; }
 .steps li + li { margin-top: 8px; }
 .steps li::marker { font-size: var(--size); font-weight: 600; color: var(--mark); }

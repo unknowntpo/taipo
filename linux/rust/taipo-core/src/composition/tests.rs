@@ -1316,6 +1316,80 @@ fn learn_gate_refusals() {
     assert_eq!(learns(&fx), 0);
 }
 
+/// Types `keys`, pauses, clicks the second row and checks that it is sent whole.
+fn learn_second_row(name: &str, keys: &str, rows: [&str; 2]) -> (Learner, Step) {
+    let mut l = learner(name, settings(false, true), Fake::default().beam(keys, &rows), false);
+    typ(&mut l.d, keys);
+    let v = l.d.handle(InputEvent::Pause).display;
+    assert_eq!(texts(&v)[..2], rows, "{keys}");
+    let s = choose(&mut l.d, rows[1], CandidateKind::Sentence);
+    assert_eq!(commits(&s.effects), vec![rows[1].to_string()], "{keys}: the text is sent whole");
+    (l, s)
+}
+
+fn assert_not_learned(l: &Learner, s: &Step, why: &str) {
+    assert_eq!(learn_effects(&s.effects), vec![], "{why}");
+    assert!(l.d.learned.is_empty(), "{why}: the driver never called the store");
+    assert!(l.store.lock().unwrap().list_entries().is_empty(), "{why}: no entry");
+    let file = std::fs::read_to_string(l.dir.join("user.json")).unwrap_or_default();
+    assert!(!file.contains("345"), "{why}: no digit of the number on disk");
+}
+
+/// Item 392: a phone number after Zhuyin (`u4` + number) is sent and never learned.
+#[test]
+fn learn_gate_mixed_phone_number() {
+    let (l, s) = learn_second_row("phone-mixed", "u40912345678", ["一0912345678", "意0912345678"]);
+    assert_not_learned(&l, &s, "keys and text hold the number");
+}
+
+/// The keys alone hold the number: the text spells it in Han characters.
+#[test]
+fn learn_gate_phone_number_only_in_keys() {
+    let han = "意零九一二三四五六七八";
+    assert!(!crate::guards::has_phone_number(han));
+    let (l, s) = learn_second_row("phone-keys", "u40912345678", ["一0912345678", han]);
+    assert_not_learned(&l, &s, "keys");
+}
+
+/// The sent text alone holds the number: spaces split it in the keys, or a picked prefix completes it.
+#[test]
+fn learn_gate_phone_number_only_in_text() {
+    let keys = "u40912 345 678";
+    assert!(!crate::guards::has_phone_number(keys));
+    let (l, s) = learn_second_row("phone-text", keys, ["一0912345678", "意0912345678"]);
+    assert_not_learned(&l, &s, "text");
+
+    // The clicked tail row is `345678`; only prefix + tail is a number.
+    assert!(!crate::guards::has_phone_number(DRAFT));
+    let fake = Fake::ios().forced("0912", DRAFT, &["沒辦法", "345678"]);
+    let mut l = learner("phone-prefix", settings(true, true), fake, false);
+    typ(&mut l.d, DRAFT);
+    l.d.handle(InputEvent::Pause);
+    let v = pick(&mut l.d, 0, "0912").display;
+    assert_eq!((v.locked, &texts(&v)[..2]), (0, &["沒辦法".to_string(), "345678".to_string()][..]));
+    let s = choose(&mut l.d, "345678", CandidateKind::Sentence);
+    assert_eq!(commits(&s.effects), vec!["0912345678".to_string()]);
+    assert_not_learned(&l, &s, "prefix + tail");
+}
+
+/// The same click without a phone number still learns, also with digit keys that are Zhuyin (`184184`).
+#[test]
+fn learn_gate_without_phone_number_still_learns() {
+    let cases = [
+        ("u4su3cl3", ["一你好", "意你好"]),
+        ("u4hello", ["一hello", "意hello"]),
+        ("184184", ["爸爸", "把爸"]),
+        ("u4184184", ["一爸爸", "意爸爸"]),
+    ];
+    for (i, (keys, rows)) in cases.into_iter().enumerate() {
+        let (l, s) = learn_second_row(&format!("phone-none-{i}"), keys, rows);
+        assert_eq!(learn_effects(&s.effects), vec![(keys.into(), rows[1].into(), String::new())]);
+        assert!(matches!(l.d.learned.as_slice(), [LearnOutcome::Learned { .. }]), "{keys}: {:?}", l.d.learned);
+        let m = l.store.lock().unwrap();
+        assert_eq!(m.best_match(keys, "").map(|e| e.text).as_deref(), Some(rows[1]), "{keys}");
+    }
+}
+
 /// CC18: the conditions read the reranked list and the clicked kind.
 #[test]
 fn learn_gate_after_rerank() {
