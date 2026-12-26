@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Taipo iPhone 輸入法｜中英一起打，手滑不用改</title>
+  <meta name="description" content="在 iPhone 上，注音和英文用同一個鍵盤打，不用切換。手滑按到隔壁鍵，Taipo 會看前後文選字。App Store 免費下載。">
+  <link rel="canonical" href="https://taipo.dev/ios/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Taipo">
+  <meta property="og:url" content="https://taipo.dev/ios/">
+  <meta property="og:title" content="Taipo iPhone 輸入法｜中英一起打，手滑不用改">
+  <meta property="og:description" content="注音和英文用同一個鍵盤打，不用切換。手滑按到隔壁鍵，Taipo 會看前後文選字。">
+  <meta property="og:image" content="https://taipo.dev/assets/og.png">
+  <meta property="og:locale" content="zh_TW">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="apple-itunes-app" content="app-id=6845359168">
+  <meta name="theme-color" content="#FAF9F6">
+  <link rel="icon" type="image/svg+xml" href="../assets/taipo-mark.svg">
+  <link rel="preload" href="../assets/fonts/noto-sans-tc-taipo.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="ios.css">
+  <script>
+    (function (page) {
+      var from = performance.getEntriesByType("navigation")[0];
+      var still = document.hidden || location.hash || (from && from.type === "back_forward") || matchMedia("(prefers-reduced-motion: reduce)").matches;
+      function ready() { page.removeAttribute("data-load"); }
+      page.setAttribute("data-load", still ? "still" : "type");
+      setTimeout(ready, 4000);
+      addEventListener("change", ready);
+      addEventListener("error", function (e) { if (/\/ios\.js$/.test(e.target.localName === "script" ? e.target.src : e.filename)) ready(); }, true);
+    })(document.documentElement);
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main"><span class="lang-zh">跳到主要內容</span><span class="lang-en" lang="en">Skip to main content</span></a>
+
+  <header class="masthead">
+    <a class="wordmark" id="home" href="../" aria-label="Taipo 首頁">Taipo</a>
+    <nav class="nav" id="nav" aria-label="主要選單">
+      <a href="#mix"><span class="lang-zh">怎麼打</span><span class="lang-en" lang="en">Typing</span></a>
+      <a href="#privacy"><span class="lang-zh">隱私</span><span class="lang-en" lang="en">Privacy</span></a>
+      <a href="#download"><span class="lang-zh">下載</span><span class="lang-en" lang="en">Download</span></a>
+    </nav>
+    <div class="langs" id="langs" role="radiogroup" aria-label="語言">
+      <label><input type="radio" name="lang" id="lang-zh" value="zh" autocomplete="off" checked><span lang="zh-Hant-TW">繁中</span></label>
+      <label><input type="radio" name="lang" id="lang-en" value="en" autocomplete="off"><span lang="en">EN</span></label>
+      <script>if (new URLSearchParams(location.search).get("lang") === "en") document.getElementById("lang-en").checked = true;</script>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <svg class="cord" aria-hidden="true"><path/></svg>
+    <section class="open" id="top">
+      <h1><span class="full"><span class="lang-zh"><span class="ph"><span class="word">中英</span><wbr><span class="word">一起打，</span></span><span class="ph"><span class="word">手滑</span><wbr><span class="word">不用改</span></span></span><span class="lang-en" lang="en"><span class="ph">Two languages, one iPhone keyboard.</span> <span class="ph">Slip? Keep typing.</span></span></span></h1>
+      <p><span class="lang-zh"><span class="whole">傳訊息、</span><span class="whole">回客人、</span><span class="whole">約吃飯，</span><span class="whole">都不用</span><span class="whole">切換中英文。</span></span><span class="lang-en" lang="en">Text friends and answer customers without switching keyboards.</span></p>
+      <p class="get"><span class="soft"><span class="lang-zh"><span class="whole">免費。</span><span class="whole">需要</span> <span class="whole">iOS 18 以上。</span></span><span class="lang-en" lang="en">Free. Requires iOS 18 or later.</span></span><a class="link" href="https://apps.apple.com/app/id6845359168" target="_blank" rel="noopener noreferrer"><span class="lang-zh">前往 App Store</span><span class="lang-en" lang="en">Open the App Store</span></a></p>
+    </section>
+
+    <section class="beat" id="mix">
+      <h2 class="run"><span class="said"><span class="full"><span lang="zh-Hant-TW"><span class="word">請問</span><wbr><span class="word"> <span lang="en">wifi</span> </span><wbr><span class="word">密碼</span><wbr><span class="word">多少</span></span></span></span></h2>
+      <div class="under">
+        <div class="notes">
+          <p class="lang-en gloss" lang="en">“What’s the Wi-Fi password?”</p>
+          <p><span class="lang-zh"><span class="whole">注音和英文</span>在<span class="whole">同一個</span><span class="whole">鍵盤，</span><span class="whole">不用切換。</span><span class="whole">英文前後</span><span class="whole">各按</span><span class="whole">一下</span><span class="whole">空白鍵，</span><span class="whole">更容易選對。</span></span><span class="lang-en" lang="en">Zhuyin and English share one keyboard. Press Space before and after an English word to help Taipo get it right.</span></p>
+        </div>
+        <div class="pics">
+          <img class="shot" src="keyboard.png" width="1040" height="638" loading="lazy" alt="Taipo 的 iPhone 鍵盤。候選列第一個是「請問 wifi 密碼多少」。注音鍵的左邊是注音或聲調，右上是英文字母、數字或標點。" data-alt-en="The Taipo keyboard on iPhone. 請問 wifi 密碼多少 is the first suggestion. Each Zhuyin key has a Zhuyin symbol or a tone mark on the left and an English letter, a number or a punctuation mark at the upper right.">
+        </div>
+      </div>
+    </section>
+
+    <section class="beat flip" id="slip">
+      <h2 class="run"><span class="said"><span class="full"><span lang="zh-Hant-TW"><span class="word">我</span><wbr><span class="word"><span class="at">快</span></span><wbr><span class="word">到了</span><wbr><span class="word">你</span><wbr><span class="word">先點</span></span></span></span></h2>
+      <div class="under">
+        <div class="notes">
+          <p class="lang-en gloss" lang="en">“Almost there, go ahead and order.”</p>
+          <p><span class="lang-zh"><span class="whole">想按</span> <span class="whole"><span class="cell" lang="zh-Hant-TW">ㄎ</span>，</span><span class="whole">手滑</span><span class="whole">按成</span> <span class="whole"><span class="cell" lang="zh-Hant-TW">ㄑ</span>。</span><span class="whole">先把</span><span class="whole">整句打完，</span>Taipo <span class="whole">會看</span><span class="whole">整句的</span><span class="whole">前後文選字。</span></span><span class="lang-en" lang="en"><span class="zh" lang="zh-Hant-TW"><span class="cell" lang="zh-Hant-TW">ㄑ</span></span> was hit instead of <span class="zh" lang="zh-Hant-TW"><span class="cell" lang="zh-Hant-TW">ㄎ</span></span>. Finish the sentence first: Taipo chooses words by reading the whole sentence.</span></p>
+          <details>
+            <summary><span class="lang-zh"><span class="whole">這些</span><span class="whole">例子</span><span class="whole">怎麼來的</span></span><span class="lang-en" lang="en">Where these examples come from</span></summary>
+            <p><span class="lang-zh"><span class="whole">例句和畫面</span><span class="whole">都來自</span> iPhone <span class="whole">模擬器，</span><span class="whole">個人詞庫</span><span class="whole">是空的。</span><span class="whole">每個人</span><span class="whole">手指</span><span class="whole">按下的</span><span class="whole">位置</span><span class="whole">不同，</span><span class="whole">結果</span><span class="whole">可能不同。</span></span><span class="lang-en" lang="en">The examples and pictures come from an iPhone simulator with an empty personal dictionary. Everyone’s fingers land in different places, so your results may differ.</span></p>
+            <p><span class="lang-zh"><span class="whole">例句是</span><span class="whole">挑過的，</span><span class="whole">不代表</span><span class="whole">整體的正確率。</span></span><span class="lang-en" lang="en">We chose the examples. They are not an overall accuracy figure.</span></p>
+          </details>
+        </div>
+        <div class="pics">
+          <img class="shot" src="slip.png" width="1040" height="638" loading="lazy" alt="打「我快到了你先點」，「快」的 ㄎ 按成 ㄑ。候選列第一個仍是「我快到了你先點」。" data-alt-en="Typing 我快到了你先點 with ㄑ hit instead of ㄎ. 我快到了你先點 is still the first suggestion.">
+        </div>
+      </div>
+    </section>
+
+    <section class="beat" id="hold">
+      <h2 class="run"><span class="said"><span class="full"><span lang="zh-Hant-TW"><span class="word">我</span><wbr><span class="word">明天</span><wbr><span class="word">要去</span><wbr><span class="word">台北</span><wbr><span class="word">開會</span></span></span></span></h2>
+      <div class="under">
+        <div class="notes">
+          <p class="lang-en gloss" lang="en">“Tomorrow I’m going to Taipei for a meeting.”</p>
+          <p><span class="lang-zh"><span class="whole">前半句</span><span class="whole">對了，</span><span class="whole">先固定住。</span></span><span class="lang-en" lang="en">First half right? Lock it in.</span></p>
+          <ol>
+            <li><span class="lang-zh">點<span class="whole">候選列上的</span><span class="whole">「我明天</span><span class="whole">要去」，</span><span class="whole">這段</span><span class="whole">就固定了。</span></span><span class="lang-en" lang="en">Tap <span class="zh" lang="zh-Hant-TW">我明天要去</span> (“tomorrow I’m going to”) in the suggestions to lock that part.</span></li>
+            <li><span class="lang-zh"><span class="whole">接著</span><span class="whole">只選</span><span class="whole">「台北開會」。</span></span><span class="lang-en" lang="en">Then choose only the rest: <span class="zh" lang="zh-Hant-TW">台北開會</span> (“to Taipei for a meeting”).</span></li>
+          </ol>
+        </div>
+        <div class="pics">
+          <img class="shot" src="hold-before.png" width="1040" height="204" loading="lazy" alt="候選列依序是「我明天要去台北開會」、「我明天要去」、「我」。" data-alt-en="The suggestions: 我明天要去台北開會, 我明天要去, 我.">
+          <img class="shot" src="hold-after.png" width="1040" height="204" loading="lazy" alt="點了「我明天要去」之後，候選列依序是「台北開會」、「台北」、「台」。" data-alt-en="After the tap, the suggestions are 台北開會, 台北, 台.">
+        </div>
+      </div>
+    </section>
+
+    <section class="beat flip" id="fix">
+      <h2 class="run"><span class="said"><span class="full"><span lang="zh-Hant-TW"><span class="word">今天</span><wbr><span class="word">天氣</span><wbr><span class="word">真好</span></span></span></span></h2>
+      <div class="under">
+        <div class="notes">
+          <p class="lang-en gloss" lang="en">“Nice weather today.”</p>
+          <p><span class="lang-zh"><span class="whole">想換</span><span class="whole">一個字，</span><span class="whole">點開就能選。</span></span><span class="lang-en" lang="en">Want a different character? Tap and choose.</span></p>
+          <ol>
+            <li><span class="lang-zh">點<span class="whole">候選列</span><span class="whole">右邊的</span><span class="whole">向下箭頭。</span></span><span class="lang-en" lang="en">Tap the down arrow to the right of the suggestions.</span></li>
+            <li><span class="lang-zh">點<span class="whole">要換的字，</span><span class="whole">再點</span><span class="whole">想要的字。</span><span class="whole">只想看</span><span class="whole">單字，</span>按<span class="whole"><span class="whole">右邊的</span><span class="whole">「單字」。</span></span></span><span class="lang-en" lang="en">Tap the character to change, then the one you want. To see only single characters, tap <span class="zh" lang="zh-Hant-TW">單字</span> (“characters”) on the right.</span></li>
+            <li><span class="lang-zh"><span class="whole">還看得到</span><span class="whole">選字畫面時，</span>按<span class="whole">右下角的</span><span class="whole">「確認」，</span><span class="whole">整句</span><span class="whole">就打好了。</span></span><span class="lang-en" lang="en">If the choices are still on the screen, tap <span class="zh" lang="zh-Hant-TW">確認</span> (“confirm”) at the bottom right to finish the sentence.</span></li>
+          </ol>
+        </div>
+        <div class="pics">
+          <img class="shot" src="fix.png" width="1040" height="638" loading="lazy" alt="換字的畫面：上排是「今天天氣真好」，選到「今」。右邊的「單字」已按下，下面只列出單字。右下角是「確認」。" data-alt-en="Changing a character: 今天天氣真好 (“Nice weather today”) is on top with 今 selected. 單字 (characters) is on at the right, so only single characters are listed below. 確認 (confirm) is at the bottom right.">
+        </div>
+      </div>
+    </section>
+
+    <section class="beat" id="speak">
+      <h2 class="run"><span class="said"><span class="full"><span class="lang-zh"><span class="word">手上</span><wbr><span class="word">拿著東西，</span><wbr><span class="word">就用</span><wbr><span class="word">說的</span></span><span class="lang-en" lang="en">Hands full? Say it</span></span></span></h2>
+      <div class="under">
+        <div class="notes">
+          <p><span class="lang-zh">按<span class="whole">鍵盤</span><span class="whole">上排的</span><span class="whole">麥克風，</span><span class="whole"><span class="whole">講完按</span><span class="whole">「完成」。</span></span></span><span class="lang-en" lang="en">Tap the microphone in the top row of the keyboard, talk, then tap <span class="zh" lang="zh-Hant-TW">完成</span> (“done”).</span></p>
+          <details>
+            <summary><span class="lang-zh"><span class="whole">第一次</span><span class="whole">使用</span><span class="whole">怎麼設定</span></span><span class="lang-en" lang="en">Setting it up the first time</span></summary>
+            <ol>
+            <li><span class="lang-zh"><span class="whole">在</span> Taipo App <span class="whole">下載</span><span class="whole">語音模型</span><span class="whole">（約</span> <span class="whole">940 MB）。</span></span><span class="lang-en" lang="en">Download the voice model in the Taipo app (about 940 MB).</span></li>
+            <li><span class="lang-zh"><span class="whole">開啟</span><span class="whole">「允許</span><span class="whole">完整取用」。</span></span><span class="lang-en" lang="en">Turn on Allow Full Access.</span></li>
+            <li><span class="lang-zh"><span class="whole">第一次</span>按<span class="whole">上排的</span><span class="whole">麥克風</span>會先<span class="whole">打開</span> <span class="whole">Taipo，</span><span class="whole">依提示</span><span class="whole">允許</span><span class="whole">麥克風。</span><span class="whole">滑回</span><span class="whole">原本的</span> App <span class="whole">就能繼續講。</span></span><span class="lang-en" lang="en">The first tap on the top-row microphone opens the Taipo app. Allow the microphone when asked, then swipe back to where you were and keep talking.</span></li>
+          </ol>
+          <img class="shot" src="mic-key.png" width="1040" height="92" loading="lazy" alt="鍵盤上排：左邊是標點，右邊依序是麥克風和笑臉。" data-alt-en="The top row of the keyboard: punctuation on the left, then the microphone and a smiley face on the right.">
+            <p><span class="lang-zh"><span class="whole">右下角的</span><span class="whole">麥克風</span><span class="whole">是</span> iPhone <span class="whole">內建的</span><span class="whole">聽寫，</span><span class="whole">不是</span> Taipo <span class="whole">的語音鍵。</span></span><span class="lang-en" lang="en">The microphone at the bottom right is the iPhone’s own dictation, not Taipo.</span></p>
+          </details>
+          <p><a href="/privacy#voice" data-policy="voice" class="link"><span class="lang-zh"><span class="whole">錄完後</span><span class="whole">麥克風</span><span class="whole">待命多久，怎麼關</span></span><span class="lang-en" lang="en">How long the microphone stays on standby, and how to turn it off</span></a></p>
+        </div>
+        <div class="pics">
+          <img class="shot" src="voice.png" width="1040" height="504" loading="lazy" alt="語音輸入的畫面：顯示「聆聽中」和聲波，下面有「取消」和「完成」。" data-alt-en="Voice input: 聆聽中 (listening) and a sound wave, with 取消 (cancel) and 完成 (done) below.">
+        </div>
+      </div>
+    </section>
+
+    <section class="beat flip is-plain" id="privacy">
+      <h2 class="run"><span class="said"><span class="full"><span class="lang-zh"><span class="word">你打的字，</span><wbr><span class="word">留在</span><wbr><span class="word"> iPhone 裡</span></span><span class="lang-en" lang="en">What you type stays on your iPhone</span></span></span></h2>
+      <div class="under">
+        <div class="notes">
+          <ul>
+            <li><span class="lang-zh"><span class="whole">打字和語音</span><span class="whole">都不上傳。</span></span><span class="lang-en" lang="en">Neither your typing nor your voice is uploaded.</span></li>
+            <li><span class="lang-zh"><span class="whole">打字</span><span class="whole">不用開</span><span class="whole">「允許</span><span class="whole">完整取用」，</span><span class="whole">語音和</span><span class="whole">觸控落點</span><span class="whole">測試才要。</span></span><span class="lang-en" lang="en">Typing works without Allow Full Access. Only voice and the touch test need it.</span></li>
+            <li><span class="lang-zh">在<span class="whole">密碼欄，</span>Taipo <span class="whole">不會</span><span class="whole">記住</span><span class="whole">你的選字。</span></span><span class="lang-en" lang="en">In password fields, Taipo does not remember your word choices.</span></li>
+            <li><span class="lang-zh"><span class="whole">錄音不存檔。</span></span><span class="lang-en" lang="en">Recordings are not saved.</span></li>
+            <li><span class="lang-zh"><span class="whole">只有</span><span class="whole">下載</span><span class="whole">語音模型</span><span class="whole">時會連網。</span></span><span class="lang-en" lang="en">It goes online only to download the voice model.</span></li>
+          </ul>
+          <p><a href="/privacy" data-policy="" class="link"><span class="lang-zh"><span class="whole">隱私權政策</span></span><span class="lang-en" lang="en">Privacy policy</span></a></p>
+        </div>
+      </div>
+    </section>
+
+    <section class="beat is-plain" id="download">
+      <h2 class="run"><span class="said"><span class="full"><span class="lang-zh"><span class="word">裝好，</span><wbr><span class="word">加進鍵盤</span><wbr><span class="word">就能打</span></span><span class="lang-en" lang="en">Install it, add the keyboard, type</span></span></span></h2>
+      <div class="under">
+        <div class="notes">
+          <ol>
+            <li><span class="lang-zh"><span class="whole">從</span> App Store <span class="whole">安裝</span> <span class="whole">Taipo。</span></span><span class="lang-en" lang="en">Install Taipo from the App Store.</span></li>
+            <li><span class="lang-zh"><span class="whole">到「設定 →</span> <span class="whole">一般 →</span> <span class="whole">鍵盤 →</span> <span class="whole">鍵盤 →</span> <span class="whole">新增鍵盤」，</span><span class="whole">選</span> <span class="whole">Taipo。</span></span><span class="lang-en" lang="en">Go to Settings → General → Keyboard → Keyboards → Add New Keyboard, and choose Taipo.</span></li>
+            <li><span class="lang-zh"><span class="whole">打字時</span><span class="whole">按住</span><span class="whole">地球鍵，</span><span class="whole">切換到</span> <span class="whole">Taipo。</span></span><span class="lang-en" lang="en">While typing, hold the globe key and switch to Taipo.</span></li>
+          </ol>
+          <p class="end"><a class="button" href="https://apps.apple.com/app/id6845359168" target="_blank" rel="noopener noreferrer"><span class="lang-zh">前往 App Store</span><span class="lang-en" lang="en">Open the App Store</span></a><span class="soft"><span class="lang-zh"><span class="whole">免費。</span><span class="whole">需要</span> <span class="whole">iOS 18 以上。</span></span><span class="lang-en" lang="en">Free. Requires iOS 18 or later.</span></span></p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p><span class="lang-zh"><span class="whole">Taipo，</span><span class="whole">唸起來</span><span class="whole">就是</span> <span class="whole">typo。</span></span><span class="lang-en" lang="en">Say “Taipo” and you get “typo.”</span></p>
+    <ul class="foot-links">
+      <li><a class="link" href="../" data-home><span class="lang-zh">首頁（也有 Mac 版）</span><span class="lang-en" lang="en">Home (also on Mac)</span></a></li>
+      <li><a href="/privacy" data-policy="" class="link"><span class="lang-zh"><span class="whole">隱私權政策</span></span><span class="lang-en" lang="en">Privacy policy</span></a></li>
+      <li><a class="link" href="https://github.com/unknowntpo/taipo" target="_blank" rel="noopener noreferrer"><span class="lang-zh">GitHub 程式碼</span><span class="lang-en" lang="en">Code on GitHub</span></a></li>
+      <li><a class="link" href="../assets/fonts/LICENSES.txt"><span class="lang-zh">字型授權</span><span class="lang-en" lang="en">Font licences</span></a></li>
+    </ul>
+  </footer>
+
+  <script src="ios.js" defer></script>
+  <!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "7d7237e17bba402e9ec9bcfe057dfd23"}'></script><!-- End Cloudflare Web Analytics -->
+</body>
+</html>

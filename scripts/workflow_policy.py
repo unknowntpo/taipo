@@ -103,6 +103,9 @@ CI_JOBS = {
 }
 # Every job of windows-core.yml: the Rust core on real Windows, only in the public repo.
 WINDOWS_JOBS = {"windows-core": ("windows-2025", None, PUBLIC_REPO)}
+# rerun-steps.yml: the test set TW-IME-Bench 2026.12 from its published zip. The file is only on ci/ios-test, never on main.
+RERUN_UPLOAD = "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"  # v4.6.2; a tag can move
+RERUN_JOBS = {f"rerun-{mac}": (mac, None, PUBLIC_REPO) for mac in ("macos-15", "macos-26")}
 # (job, action) -> the exact `with:` of the one artifact step allowed there. The step (or its job) must require
 # PUBLIC_REPO; uploads keep at most MAX_RETENTION_DAYS and list each file by name (never a folder), so nothing
 # else that lands in the folder is uploaded. The files are the ones scripts/ci_matrix.py writes.
@@ -158,6 +161,18 @@ PUBLIC_WORKFLOWS = {
         "secrets": {},
         "uploads": {},
         "jobs": WINDOWS_JOBS,
+    },
+    "rerun-steps.yml": {
+        "events": {"push"},
+        "exact_events": {"push": {"branches": ["ci/ios-test"], "paths": [".github/workflows/rerun-steps.yml"]}},
+        "permissions": {"contents": "read"},
+        "runners": {"macos-15", "macos-26"},
+        "actions": {RERUN_UPLOAD},
+        "secrets": {},
+        "uploads": {},
+        "jobs": RERUN_JOBS,
+        "artifacts": {(job, RERUN_UPLOAD): {"name": job, "path": "taipo-rerun-2026.12/out", "retention-days": "3",
+                                            "if-no-files-found": "error"} for job in RERUN_JOBS},
     },
     "pages.yml": {
         "events": {"push", "workflow_dispatch"},

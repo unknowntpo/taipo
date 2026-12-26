@@ -61,20 +61,23 @@ const queue = [];
 const enter = () => (free > 0 ? void (free -= 1) : new Promise((go) => queue.push(go)));
 const leave = () => { if (queue.length) queue.shift()(); else free += 1; };
 
-/* One visitor. broken = { file, from, to } serves that file with one thing changed. */
+/* One visitor. broken = { file, from, to } serves that file with one thing changed. file can be a list: the same change in each of them. */
+const files = (broken) => (broken ? [broken.file].flat() : []);
 async function visit(browser, { size = [1440, 900], script = true, calm = false, mobile = false, scheme = "light", dots = 1, bent, framed, film, late, broken } = {}, where, work) {
   await enter();
   const context = await browser.newContext({ viewport: { width: size[0], height: size[1] }, javaScriptEnabled: script, isMobile: mobile, hasTouch: mobile, reducedMotion: calm ? "reduce" : "no-preference", colorScheme: scheme, deviceScaleFactor: dots });
   const wrong = [];
   await context.route(/cloudflareinsights/, (r) => r.fulfill({ contentType: "text/javascript", body: "" }));
   if (broken) {
-    const text = fs.readFileSync(path.join(SITE, broken.file), "utf8");
-    if (!text.includes(broken.from)) throw new Error(`nothing to break in ${broken.file}: ${broken.from}`);
-    await context.route((url) => ("/" + broken.file).replace(/index\.html$/, "") === url.pathname || url.pathname === "/" + broken.file,
-      (r) => r.fulfill({ contentType: TYPES[path.extname(broken.file)], body: text.replaceAll(broken.from, broken.to) }));
+    for (const file of files(broken)) {
+      const text = fs.readFileSync(path.join(SITE, file), "utf8");
+      if (!text.includes(broken.from)) throw new Error(`nothing to break in ${file}: ${broken.from}`);
+      await context.route((url) => ("/" + file).replace(/index\.html$/, "") === url.pathname || url.pathname === "/" + file,
+        (r) => r.fulfill({ contentType: TYPES[path.extname(file)], body: text.replaceAll(broken.from, broken.to) }));
+    }
   }
   if (bent) { /* a phone that draws text larger than asked: see "the title and the examples fit" */
-    const [text, wide] = bent, bend = (file, css = fs.readFileSync(path.join(SITE, file), "utf8")) => (broken && broken.file === file ? css.replaceAll(broken.from, broken.to) : css)
+    const [text, wide] = bent, bend = (file, css = fs.readFileSync(path.join(SITE, file), "utf8")) => (files(broken).includes(file) ? css.replaceAll(broken.from, broken.to) : css)
       .replace(/(\d*\.?\d+)(cqw|cqi)\b/g, (_, n, unit) => n * wide + unit)
       .replace(/font-size:\s*([^;}]+)/g, (all, size) => (/rem|cq|px/.test(size) ? `font-size: calc((${size}) * ${/--fit/.test(size) ? wide : text})` : all)).replace(/font: 400 ([\d.]+rem)/g, (_, size) => `font: 400 calc(${size} * ${text})`)
       .replace(/(--size|--small): ([\d.]+rem)/g, (_, name, size) => `${name}: calc(${size} * ${text})`)
@@ -142,7 +145,7 @@ function measure() {
       }
       if (!el.closest("pre") && (box.left < -1 || box.right > root.clientWidth + 1)) out.window.push(box.text);
     }
-    for (const m of n.data.matchAll(/[A-Za-z]’[a-z]+/g)) {
+    for (const m of n.data.matchAll(/[A-Za-z]+’[a-z]+/g)) {
       const tops = [...m[0]].map((_, i) => { range.setStart(n, m.index + i); range.setEnd(n, m.index + i + 1); return range.getBoundingClientRect().top; });
       if (Math.max(...tops) - Math.min(...tops) > 4) out.split.push(m[0]);
     }
@@ -494,12 +497,12 @@ const PAGE = {
      from the first page, so nothing is published that no page speaks of. An address without a page answers "not found". */
   async "every link leads somewhere, and every file is reached"(browser, broken) {
     const wrong = [], is = (what, ok, more) => { if (!ok) wrong.push(what + (more === undefined ? "" : ": " + JSON.stringify(more))); };
-    const read = (file) => { const text = fs.readFileSync(path.join(SITE, file), "utf8"); return broken?.file === file ? text.replaceAll(broken.from, broken.to) : text; };
+    const read = (file) => { const text = fs.readFileSync(path.join(SITE, file), "utf8"); return files(broken).includes(file) ? text.replaceAll(broken.from, broken.to) : text; };
     const all = fs.readdirSync(SITE, { recursive: true, withFileTypes: true }).filter((e) => e.isFile() && e.name !== ".DS_Store").map((e) => path.relative(SITE, path.join(e.parentPath, e.name)));
     const seen = new Set(["index.html", "appcast.xml"]), todo = ["index.html"]; /* the Mac app asks for appcast.xml */
     for (const file of todo) {
       const text = read(file).replace(/<!--[^]*?-->/g, ""), from = "https://taipo.dev/" + file.replace(/index\.html$/, "");
-      const links = file.endsWith(".css") ? [...text.matchAll(/url\("?([^")]+)"?\)/g)] : [...text.matchAll(/\s(?:href|src|poster|content)=\\?["']((?:https:\/\/taipo\.dev|[./?]|#(?![\dA-F]{6}["'])|assets\/|[\w-]+(?:\/|\.(?:css|js|html)))[^"'\\]*)/g)];
+      const links = file.endsWith(".css") ? [...text.matchAll(/url\("?([^")]+)"?\)/g)] : [...text.matchAll(/\s(?:href|src|poster|content)=\\?["']((?:https:\/\/taipo\.dev|[./?]|#(?![\dA-F]{6}["'])|assets\/|[\w-]+(?:\/|\.(?:css|js|html|png)))[^"'\\]*)/g)];
       for (const [, link] of links) {
         if (link.startsWith("data:") || (file.endsWith(".js") && link.includes("${"))) continue;
         const url = new URL(link, file.endsWith(".js") ? "https://taipo.dev/" : from); if (url.origin !== "https://taipo.dev") continue;
@@ -575,6 +578,7 @@ const PAGE = {
       is("English after reload", await page.evaluate(() => document.documentElement.lang === "en" && document.title.startsWith("Taipo | Type")));
       is("how long the microphone waits is hidden in a fold", !(await page.locator("details [data-part=voice]").count()));
       is("link to the policy section", (await page.getAttribute("[data-part=voice]", "href")) === "/privacy/?lang=en#voice-en");
+      is("link to the iPhone page", (await page.getAttribute("[data-i18n=ios_more]", "href")) === "/ios/?lang=en");
       await page.click("[data-part=voice]");
       await page.waitForURL(/privacy/, { waitUntil: "commit" });
       await page.waitForLoadState();
@@ -592,9 +596,9 @@ const PAGE = {
     return [...await visit(browser, { script: false, broken, size: [390, 844] }, "/", async (page, is) => {
       is("no dead buttons", !(await read(page, "button")).length, await read(page, "button"));
       is("English link", (await read(page, '.masthead a[href="#english"]')).length === 1);
-      is("English summary", (await read(page, "#english p")).length === 5);
+      is("English summary", (await read(page, "#english p")).length === 4);
       is("what macOS 14 gets, in both languages", (await read(page, '[data-i18n="mac_basic"], #english p')).filter((t) => /^Mac 版的整句選字需要 macOS\s15\s以上。macOS\s14\s可以安裝，但只有基本選字。$|^Whole-sentence conversion on Mac needs macOS 15 or later\. Taipo installs on macOS 14, but with basic conversion only\.$/.test(t)).length === 2);
-      is("what iOS 17 gets, in both languages", (await read(page, '[data-i18n="ios_basic"], #english p')).filter((t) => /^iPhone 版的整句選字需要 iOS\s18\s以上。iOS\s17\s可以安裝，但只有基本選字。$|^Whole-sentence conversion on iPhone needs iOS 18 or later\. Taipo installs on iOS 17, but with basic conversion only\.$/.test(t)).length === 2);
+      is("what iPhone needs, in both languages", (await read(page, '[data-i18n="ios_need"], #english p')).filter((t) => /^Taipo 1\.1。需要 iOS\s18\s以上。$|App Store for iPhone \(iOS 18 or later\)/.test(t)).length === 2);
       is("the browser’s own button for the film", await page.evaluate(() => { const v = document.querySelector("#film-video"); return v.controls && getComputedStyle(v).opacity === "1" && v.getBoundingClientRect().height > 150 && !!v.poster && !v.autoplay; }));
       is("the string without script: under every sentence, bent under the slip", await page.evaluate(() => { const blue = (e, which) => { const line = getComputedStyle(e, which); return /rgb\((106, 150, 255|31, 81, 204)\)/.test(line.backgroundColor) ? parseFloat(line.height) : 0; }; return [...document.querySelectorAll(".said-text")].every((e) => blue(e, "::before") > 2) && document.querySelectorAll(".at").length === 1 && [...document.querySelectorAll(".at")].every((e) => blue(e, "::after") > 8); }));
       is("downloads", (await read(page, 'a[href$=".dmg"]')).length >= 2);
@@ -1027,12 +1031,15 @@ const PAGE = {
   /* Each of these is said once now. If a later edit drops it, the page promises more than we know. */
   async "the page still says what it does not promise"(browser, broken) {
     const FACTS = {
-      zh: [/例句是挑過的，不代表整體的正確率/, /預先算好/, /v0\.1\.4 的模型/, /同一版的測試程式/, /空的個人詞庫/, /例句都是用 Mac 版算的/, /正式版的排序可能不同，iPhone 版也可能選出別的字/, /像「晚上 7 點2位」。在中文和數字之間按一次空白鍵再試/, /經 Apple 公證/, /麥克風預設會待命/, /可以關掉/, /語音才要/, /Mac 版可按 ↓ 找/, /限 M 系列晶片，macOS 14 以上/, /Mac 版的整句選字需要 macOS 15 以上。macOS 14 可以安裝，但只有基本選字。/, /iPhone 版的整句選字需要 iOS 18 以上。iOS 17 可以安裝，但只有基本選字。/, /下載 Mac 版（約 \d+(\.\d)? MB）/, /Mac 約 48 MB/, /英文前後按空白鍵/, /約 1\.2 GB/, /輕按一下右 Shift 也會開始錄音，再按一下結束；錄音中按 Esc 取消/, /約 940 MB/, /在密碼欄，Taipo 不會記住你的選字/, /檢查或下載更新時，會連網/, /已免費的功能，以後也免費/],
-      en: [/We chose these examples, so they do not show overall accuracy/, /run in advance/, /model from Taipo for Mac v0\.1\.4/, /test program of the same version/, /empty personal dictionary/, /All examples were run with the Mac version/, /Rankings in the released app may differ, and the iPhone app may pick other words/, /such as 晚上 7 點2位/, /notarized by Apple/, /stays on standby/, /turn that off/, /allow Full Access/, /On Mac, press ↓/, /M-series chips only, macOS 14/, /Whole-sentence conversion on Mac needs macOS 15 or later\. Taipo installs on macOS 14, but with basic conversion only\./, /Whole-sentence conversion on iPhone needs iOS 18 or later\. Taipo installs on iOS 17, but with basic conversion only\./, /Download for Mac \(about \d+(\.\d)? MB\)/, /about 48 MB on Mac/, /press Space on each side/, /about 1\.2 GB/, /quick tap of Right Shift also starts recording; tap again to stop, or press Esc while recording to cancel/, /about 940 MB/, /In password fields, Taipo does not remember/, /goes online to download/],
+      zh: [/例句是挑過的，不代表整體的正確率/, /預先算好/, /v0\.1\.4 的模型/, /同一版的測試程式/, /空的個人詞庫/, /例句都是用 Mac 版算的/, /正式版的排序可能不同，iPhone 版也可能選出別的字/, /像「晚上 7 點2位」。在中文和數字之間按一次空白鍵再試/, /經 Apple 公證/, /麥克風預設會待命/, /可以關掉/, /語音和觸控落點測試才要/, /Mac 版可按 ↓ 找/, /限 M 系列晶片，macOS 14 以上/, /Mac 版的整句選字需要 macOS 15 以上。macOS 14 可以安裝，但只有基本選字。/, /Taipo 1\.1。需要 iOS 18 以上。/, /iPhone：免費，iOS 18 以上。/, /Mac：免費，限 M 系列晶片，macOS 14 以上。/, /下載 Mac 版（約 \d+(\.\d)? MB）/, /Mac 約 48 MB，iPhone 約 30 MB/, /英文前後按空白鍵/, /約 1\.2 GB/, /輕按一下右 Shift 也會開始錄音，再按一下結束；錄音中按 Esc 取消/, /約 940 MB/, /在密碼欄，Taipo 不會記住你的選字/, /檢查或下載更新時，會連網/, /已免費的功能，以後也免費/],
+      en: [/We chose these examples, so they do not show overall accuracy/, /run in advance/, /model from Taipo for Mac v0\.1\.4/, /test program of the same version/, /empty personal dictionary/, /All examples were run with the Mac version/, /Rankings in the released app may differ, and the iPhone app may pick other words/, /such as 晚上 7 點2位/, /notarized by Apple/, /stays on standby/, /turn that off/, /allow Full Access/, /Only voice and the touch test need it/, /On Mac, press ↓/, /M-series chips only, macOS 14/, /Whole-sentence conversion on Mac needs macOS 15 or later\. Taipo installs on macOS 14, but with basic conversion only\./, /Taipo 1\.1\. Requires iOS 18 or later\./, /iPhone: free, iOS 18 or later\./, /Mac: free, M-series chips only, macOS 14 or later\./, /Download for Mac \(about \d+(\.\d)? MB\)/, /about 48 MB on Mac, 30 MB on iPhone/, /press Space on each side/, /about 1\.2 GB/, /quick tap of Right Shift also starts recording; tap again to stop, or press Esc while recording to cancel/, /about 940 MB/, /In password fields, Taipo does not remember/, /goes online to download/],
     };
     return (await Promise.all(["zh", "en"].map((lang) => visit(browser, { broken }, lang === "en" ? "/?lang=en" : "/", async (page, is) => {
       const text = await page.evaluate(() => document.querySelector("main").textContent.replace(/\s+/g, " ")), about = await page.getAttribute('meta[name="description"]', "content");
       for (const fact of FACTS[lang]) is(`${lang}: gone from the page: ${fact.source}`, fact.test(text));
+      /* 首屏和下載區說的是同一種晶片，用詞要一樣 */
+      const chips = await page.evaluate(() => [...document.querySelectorAll('[data-i18n="hero_meta_mac"], [data-i18n="mac_need"]')].map((e) => (e.textContent.replace(/\s+/g, " ").match(/限 ?[^，。]+|[^,.]+ only/) || [""])[0].trim()));
+      is(lang + ": the chips have two names", chips.length === 3 && chips[0] && new Set(chips).size === 1, chips);
       is(lang + ": it promises to be right", !/都會對|不會選錯|一定(會)?(選)?對|百分之百|always (right|correct)|never wrong/i.test(text));
       is("a promise larger than the one on the page", !/永久/.test(text + about) && /已免費的功能，以後也免費/.test(about), about);
       is("the description is long or speaks of technology", about.length <= 100 && !/AI|本地|離線|零|專為|大千|v\d|模型/.test(about), about);
@@ -1131,13 +1138,15 @@ if (process.argv.includes("--broken")) {
     ["it promises to be right", js('slip_body: "Taipo 會看_前後文，幫你選字。"', 'slip_body: "Taipo 會看前後文，|手滑也都會對。"'), PAGE["the page still says what it does not promise"], "the page still says what it does not promise", /promises to be right/],
     ["how we tested comes back", js('tone_body: "打上_聲調會更準。"', 'tone_body: "打上聲調會更準，|例子是預先算好的。"'), PAGE["the page says little, and says it once"], "the page says little, and says it once", /outside the fold/],
     ["a fact goes missing", js("這個檔案_經 Apple 公證。", ""), PAGE["the page still says what it does not promise"], "the page still says what it does not promise", /公證/],
+    ["only the iPhone app is said to be free", js("Mac：免費，限", "Mac：限"), PAGE["the page still says what it does not promise"], "the page still says what it does not promise", /gone from the page: Mac：免費/],
+    ["the first screen and the download part name the chips differently", js("Mac: free, M-series chips only", "Mac: free, Apple silicon only"), PAGE["the page still says what it does not promise"], "the page still says what it does not promise", /the chips have two names/],
     ["the size of the download is not filled in", js("下載 Mac 版（約 ", "下載 Mac 版（【待填：安裝檔大小】）（"), PAGE["the page still says what it does not promise"], "the page still says what it does not promise", /gone from the page: 下載 Mac 版/],
     ["free for ever", { file: "index.html", from: "已免費的功能，以後也免費。\"", to: "打字永久免費。\"" }, PAGE["the page still says what it does not promise"], "the page still says what it does not promise", /larger than/],
     ["the description speaks of technology", { file: "index.html", from: 'content="Taipo 是一套注音輸入法。', to: 'content="Taipo 是本地 AI 輸入法。' }, PAGE["the page still says what it does not promise"], "the page still says what it does not promise", /speaks of technology/],
     ["the download is not in the first row", css(".nav .is-far, .nav .is-long { display: none; }", ".nav a { display: none; }"), PAGE["the first row holds on phones"], "the first row holds on phones", /"menu":""/],
     ["the menu has one more link", { file: "index.html", from: '<a href="#download">下載</a>', to: '<a href="#download">下載</a><a href="more/">更多</a>' }, PAGE["every link leads somewhere, and every file is reached"], "every link leads somewhere", /the menu: .*更多/],
     ["a link leads to no place on the page", { file: "privacy/index.html", from: 'href="../#privacy"', to: 'href="../#private"' }, PAGE["every link leads somewhere, and every file is reached"], "every link leads somewhere", /leads to no place/],
-    ["no page leads to the policy", { file: "index.html", from: 'href="/privacy', to: 'href="/#privacy' }, PAGE["every link leads somewhere, and every file is reached"], "every link leads somewhere", /no page leads to a file of the site.*privacy\/index\.html/],
+    ["no page leads to the policy", { file: ["index.html", "ios/index.html"], from: 'href="/privacy', to: 'data-was="/privacy' }, PAGE["every link leads somewhere, and every file is reached"], "every link leads somewhere", /no page leads to a file of the site.*privacy\/index\.html/],
     ["the way home forgets the language", { file: "privacy/index.html", from: 'next === "en" ? "../?lang=en" : "../"', to: '"../"' }, PAGE["the way back home keeps the language and the colour"], "the way back home keeps the language and the colour", /back home/],
     ["a link of the home page is marked as the page itself", { file: "index.html", from: '<a href="#download">下載</a>', to: '<a href="#download" aria-current="page">下載</a>' }, PAGE["the way back home keeps the language and the colour"], "the way back home keeps the language and the colour", /: \/ has a link marked as the page already/],
     ["a link of the policy is marked as the page itself", { file: "privacy/index.html", from: '<a href="../#download">下載</a>', to: '<a href="../#download" aria-current="page">下載</a>' }, PAGE["the way back home keeps the language and the colour"], "the way back home keeps the language and the colour", /: \/privacy\/ has a link marked as the page already/],

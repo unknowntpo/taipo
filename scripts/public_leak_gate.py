@@ -96,7 +96,8 @@ BINARY_ALLOW_PATHS = {
 # replaces the one here. The two films of the website and their pictures, approved by the owner on 2026-12-24: exactly these files, and a
 # changed one needs the owner again. Keep every value that was published, because the audit reads the public branches with this list.
 PINNED_BINARIES = {
-    "site/assets/fonts/noto-sans-tc-taipo.woff2": {"7d6f805edaf316d600bf70e9c73fbae6616f1ab17e3198220f25ffae5fac83fa"},
+    "site/assets/fonts/noto-sans-tc-taipo.woff2": {"7d6f805edaf316d600bf70e9c73fbae6616f1ab17e3198220f25ffae5fac83fa",
+                                                   "0ebeed16415b0814542bda8a591b8d9e7423fe0cc2854dfb55a4fefca315fc4e"},
     "site/assets/film/slip.mp4": {"978ca23554475d908a508ee74a70bf19e8ce03ee237c0dcfeb5db9973cb87f8d"},
     "site/assets/film/slip.png": {"40666f0b4dd939cfc1d53d04658f6bd3480c0609642038d4a7e53d26fec07b99"},
     "site/assets/film/typing.mp4": {"e26d22c29b0c635c658625bee35524034d5d46b17cf376e6b0613a32e3405dc3"},

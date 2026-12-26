@@ -726,6 +726,54 @@ class WindowsWorkflowTests(unittest.TestCase):
         })
 
 
+class RerunWorkflowTests(unittest.TestCase):
+    """G30: rerun-steps.yml may start only on a push to ci/ios-test that changes it. It never comes to main, so it is not in this repository."""
+
+    TEXT = """name: rerun-steps
+on:
+  push:
+    branches: [ci/ios-test]
+    paths: [.github/workflows/rerun-steps.yml]
+permissions:
+  contents: read
+jobs:
+  rerun-macos-15:
+    if: github.repository == 'unknowntpo/taipo'
+    runs-on: macos-15
+    steps:
+      - run: bash run.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rerun-macos-15
+          path: taipo-rerun-2026.12/out
+          retention-days: 3
+          if-no-files-found: error
+"""
+
+    def setUp(self):
+        self.wp = load()
+
+    def test_G30_rerun_steps_starts_only_on_the_test_branch(self):
+        self.assertEqual(self.wp.check_workflow("rerun-steps.yml", self.TEXT, public=True), [])
+        branches, paths = "    branches: [ci/ios-test]\n", "    paths: [.github/workflows/rerun-steps.yml]\n"
+        for name, (old, new) in {
+            "main": (branches, "    branches: [main]\n"),
+            "main-too": (branches, "    branches: [main, ci/ios-test]\n"),
+            "every-branch": (branches, ""),
+            "pattern": (branches, "    branches: ['**']\n"),
+            "tags": (branches, branches + "    tags: ['*']\n"),
+            "every-file": (paths, ""),
+            "dispatch": (paths, paths + "  workflow_dispatch:\n"),
+            "pull-request": (paths, paths + "  pull_request:\n"),
+        }.items():
+            with self.subTest(name=name):
+                self.assertEqual(self.TEXT.count(old), 1)
+                self.assertIn("workflow-event", rules(self.wp.check_workflow("rerun-steps.yml", self.TEXT.replace(old, new), public=True)))
+
+    def test_G30_rerun_steps_is_not_on_main(self):
+        self.assertFalse(os.path.lexists(os.path.join(ROOT, ".github", "workflows", "rerun-steps.yml")))
+
+
 class PrivatePolicyTests(unittest.TestCase):
     """G30 and G27: public-sync.yml reaches the deploy key only on a publish tag push, in the sync step."""
 

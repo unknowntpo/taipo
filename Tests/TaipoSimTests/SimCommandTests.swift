@@ -85,6 +85,15 @@ private func helpEntries(_ help: String) -> [String: String] {
         ]
         #expect(defaults == expectedDefaults)
         #expect(entries["--domain"]?.contains("To test the Mac version, pass --domain mac.") == true)
+        for text in ["your user folder, else the copy inside Taipo.app", "modelSource (explicit, env, user-folder, app-bundle)",
+                     "modelSha256", "A notice on stderr"] {
+            #expect(entries["--model"]?.contains(text) == true, "--model does not say: \(text)")
+        }
+        // The same rule as `SimConfig.beam(for:)`; SM29 runs it.
+        for text in ["With --confirmed-draft-rail on (the default), profile ios never uses more than 2,",
+                     "With it off, profile ios uses the size given here, or 4 when none is given."] {
+            #expect(entries["--beam"]?.contains(text) == true, "--beam does not say: \(text)")
+        }
         #expect(!help.out.contains("/Users/") && !help.out.contains("Application Support"))
 
         // Unchanged: a wrong option still fails, and `-h` is still a key sequence for trace.

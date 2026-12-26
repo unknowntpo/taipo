@@ -25,7 +25,8 @@ enum TaipoSubcommand {
     pause: goes on to the end of the pause that is running. ios: prefix: and repick: act as with 「分段上字」 on.
     \(SimReport.limits([.ios]).map { "limit: \($0)" }.joined(separator: "\n    "))
     --confirmed-draft-rail off (ios) scores the model, which is not what the keyboard does.
-    model: --model, else $TAIPO_KEY2TEXT_MODEL, else the folder the installed app would use (user folder, then app bundle).
+    model: --model, else $TAIPO_KEY2TEXT_MODEL, else the user folder, else the copy inside Taipo.app.
+           The report names the source, the folder and its SHA-256; taipo model prints them to stderr.
     """
 
     /// The options that take a value: the parser accepts exactly these names, and `taipo sim --help` lists every one,
@@ -37,6 +38,8 @@ enum TaipoSubcommand {
     static let valuedOptions: [ValuedOption] = [
         .init(name: "--model", value: "DIR", fallback: "$TAIPO_KEY2TEXT_MODEL, else the installed Taipo's model",
               help: "Key2Text model folder. The installed model is the one in your user folder, else the copy inside Taipo.app.\n"
+                  + "The report names the one used: modelSource (\(ModelSource.allCases.map(\.rawValue).joined(separator: ", "))),\n"
+                  + "modelName and modelSha256 (every file in the folder). A notice on stderr says when the user folder is used by default.\n"
                   + "Exits with 2 when no complete folder is found."),
         .init(name: "--domain", value: "none|mac|ios", fallback: defaultDomain.rawValue,
               help: "Platform the model is told it types on. To test the Mac version, pass --domain mac.\n"
@@ -47,7 +50,8 @@ enum TaipoSubcommand {
               help: "pause: stop typing, get the pause candidates, then Enter. fast-enter: press Enter at once\n"
                   + "(beam 1). A case's \"mode\" wins."),
         .init(name: "--beam", value: "1..4", fallback: "\(Key2TextPolicy.pauseMaxCandidates) for profile mac, \(SimConfig.iosMaxBeam) for ios",
-              help: "Beam size used on a pause. The iPhone keyboard never uses more than \(SimConfig.iosMaxBeam), and neither does profile ios."),
+              help: "Beam size used on a pause. With --confirmed-draft-rail on (the default), profile ios never uses more than \(SimConfig.iosMaxBeam),\n"
+                  + "like the iPhone keyboard. With it off, profile ios uses the size given here, or \(Key2TextPolicy.pauseMaxCandidates) when none is given."),
         .init(name: "--learning", value: "on|off", fallback: "on for profile mac, off for ios",
               help: "Learn from picks within a case. Never saved. A case's \"learning\" wins."),
         .init(name: "--user-dict", value: "PATH", fallback: "an empty temporary dictionary",
@@ -111,11 +115,6 @@ enum TaipoSubcommand {
         var help = false
     }
 
-    static func fail(_ message: String) -> Int32 {
-        FileHandle.standardError.write(Data((message + "\n").utf8))
-        return 2
-    }
-
     /// `helpFlags`: only `sim` has any. For `trace` and `model`, `-h` stays a valid key sequence.
     static func parse(_ args: [String], helpFlags: Set<String> = []) throws -> Options {
         let valued = Set(valuedOptions.map(\.name))
@@ -151,30 +150,30 @@ enum TaipoSubcommand {
         URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
     }
 
-    /// `--model`, else `$TAIPO_KEY2TEXT_MODEL`, else `Key2TextModelFiles.resolveDirectory` over the
-    /// user folder and the installed app bundles (read only). Nil when no complete folder exists.
-    static func resolveModel(_ explicit: String?) -> URL? {
-        if let explicit { return expand(explicit) }
-        if let env = ProcessInfo.processInfo.environment["TAIPO_KEY2TEXT_MODEL"], !env.isEmpty { return expand(env) }
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        let dir = Key2TextModelFiles.resolveDirectory(appBundles: [URL(fileURLWithPath: "/Applications/Taipo.app"),
-                                                                   home.appendingPathComponent("Applications/Taipo.app")])
-        return Key2TextModelFiles.missing(in: dir).isEmpty ? dir : nil
+    /// What a run takes from the outside. A test replaces the places to look in, the loader and both outputs.
+    struct Runtime {
+        var search = ModelSearch.live
+        var load: (URL, Key2TextComputeUnits, Key2TextDomainPrefix) throws -> Key2TextConverter = {
+            try Key2TextConverter.load(directory: $0, computeUnits: $1, domainPrefix: $2)
+        }
+        var out: (String) -> Void = { print($0) }
+        var err: (String) -> Void = { FileHandle.standardError.write(Data(($0 + "\n").utf8)) }
     }
 
-    static func run(_ argv: [String]) -> Int32 {
+    static func run(_ argv: [String], runtime: Runtime = Runtime()) -> Int32 {
+        func fail(_ message: String) -> Int32 { runtime.err(message); return 2 }
         guard let command = argv.first else { return fail(usage) }
         do {
             let o = try parse(Array(argv.dropFirst()), helpFlags: command == "sim" ? ["-h", "--help"] : [])
-            if o.help { print(simHelp); return 0 }
+            if o.help { runtime.out(simHelp); return 0 }
             guard o.positional.count == 1 else { return fail(usage) }
-            return try execute(command, o)
+            return try execute(command, o, runtime)
         } catch {
             return fail("\(error)\n\(usage)")
         }
     }
 
-    static func execute(_ command: String, _ o: Options) throws -> Int32 {
+    static func execute(_ command: String, _ o: Options, _ runtime: Runtime) throws -> Int32 {
         guard let domain = Key2TextDomainPrefix(rawValue: o.values["--domain"] ?? defaultDomain.rawValue) else { throw Message("--domain expects none, mac, or ios") }
         guard let units = Key2TextComputeUnits(rawValue: o.values["--compute-units"] ?? Key2TextComputeUnits.default.rawValue) else {
             throw Message("--compute-units expects cpuOnly or cpuAndNeuralEngine")
@@ -186,19 +185,33 @@ enum TaipoSubcommand {
         // Model: loaded once per invocation.
         var converter: Key2TextConverter?
         var loadMs = 0.0
+        // Every text about the model goes through this. The one exception is `model` in the JSON report.
+        var hide: (String) -> String = { $0 }
         if !o.noModel {
-            guard let dir = resolveModel(o.values["--model"]) else {
+            guard let resolved = runtime.search.resolve(explicit: o.values["--model"]) else {
                 throw Message("no complete Key2Text model folder found; pass --model DIR (or --no-model for the rule engine only)")
             }
+            let dir = resolved.directory
+            hide = { runtime.search.hidingAccount($0, of: dir) }
             let start = Date()
-            do { converter = try Key2TextConverter.load(directory: dir, computeUnits: units, domainPrefix: domain) } catch {
-                throw Message("model load failed (\(dir.path)): \(error)")
+            do { converter = try runtime.load(dir, units, domain) } catch {
+                throw Message("model load failed (\(resolved.source.rawValue) \(hide(dir.path))): \(hide("\(error)"))")
             }
             loadMs = Date().timeIntervalSince(start) * 1000
+            // After the load: reading every file first would make `loadMs` look like a warm start.
+            let report: ModelReport
+            do {
+                report = ModelReport(model: resolved, name: runtime.search.name(of: resolved), sha256: try ModelDigest.sha256(of: dir))
+            } catch {
+                throw Message(hide("\(error)"))
+            }
+            if let notice = report.notice { runtime.err(notice) }
+            if command == "model" { runtime.err(report.line) }
+            header.merge(report.header) { $1 }
             header["model"] = dir.path
             header["domain"] = domain.rawValue + (converter?.domainTokenID.map { " (token \($0))" } ?? "")
             if domain != .none, converter?.domainTokenID == nil {
-                FileHandle.standardError.write(Data("warning: this model has no <\(domain.rawValue)> token; --domain is ignored\n".utf8))
+                runtime.err("warning: this model has no <\(domain.rawValue)> token; --domain is ignored")
                 header["domain"] = "\(domain.rawValue) (not in model: ignored)"
             }
         } else {
@@ -209,8 +222,10 @@ enum TaipoSubcommand {
             guard let converter else { throw Message("taipo model needs a model (drop --no-model)") }
             let keys = o.positional[0]
             let b = Int(beamText ?? "1") ?? 1
-            for (rank, candidate) in try converter.convertTopK(keys, beamSize: b).enumerated() {
-                print(b == 1 ? candidate.text : "#\(rank + 1)\t\(String(format: "%.4f", candidate.score))\t\(candidate.text)")
+            let candidates: [Key2TextCandidate]
+            do { candidates = try converter.convertTopK(keys, beamSize: b) } catch { throw Message(hide("\(error)")) }
+            for (rank, candidate) in candidates.enumerated() {
+                runtime.out(b == 1 ? candidate.text : "#\(rank + 1)\t\(String(format: "%.4f", candidate.score))\t\(candidate.text)")
             }
             return 0
         }
@@ -257,14 +272,18 @@ enum TaipoSubcommand {
         }
         let runner = SimRunner(lexicon: try Lexicon.bundled(), model: model, config: config)
 
+        // Only the JSON report keeps the full path: scripts/k2t_snapshot_bench.py compares it with the folder it asked for.
+        var shownHeader = header
+        shownHeader["model"] = header["model"].map(hide)
+
         if command == "trace" {
             let keys = o.positional[0]
             let actions = o.values["--actions"].map { $0.split(separator: ",").map(String.init) }
             let result = try runner.run(SimCase(id: "trace", keys: keys, actions: actions))
             let b1 = model?.run(keys, beam: 1)
             let b4 = model?.run(keys, beam: 4)
-            print(SimReport.trace(result, b1: b1, b4: b4, header: header,
-                                  limits: SimReport.limits([result.profile], scoresModel: result.profile == .ios && !config.usesConfirmedDraftRail)))
+            runtime.out(SimReport.trace(result, b1: b1, b4: b4, header: shownHeader,
+                                        limits: SimReport.limits([result.profile], scoresModel: result.profile == .ios && !config.usesConfirmedDraftRail)))
             return 0
         }
 
@@ -287,11 +306,12 @@ enum TaipoSubcommand {
             do { results.append(try runner.run(c)) } catch { errors.append("\(c.id): \(error)") }
         }
         let runMs = Date().timeIntervalSince(start) * 1000
-        let modelErrors = model?.errors ?? []
-        let summary = SimSummary(results: results, errors: errors, modelErrors: modelErrors, modelCalls: model?.calls ?? 0,
+        let modelErrors = (model?.errors ?? []).map(hide)
+        var summary = SimSummary(results: results, errors: errors, modelErrors: modelErrors, modelCalls: model?.calls ?? 0,
                                  loadMs: loadMs, runMs: runMs, header: header,
                                  limits: SimReport.limits(profiles, scoresModel: profiles.contains(.ios) && !config.usesConfirmedDraftRail))
-        print(SimReport.render(results, summary: summary, format: format))
+        if format != .json { summary.header["model"] = shownHeader["model"] }
+        runtime.out(SimReport.render(results, summary: summary, format: format))
         return summary.failed == 0 && modelErrors.isEmpty ? 0 : 1
     }
 }

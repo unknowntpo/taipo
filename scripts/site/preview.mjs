@@ -66,6 +66,7 @@ html = swap(html, 'src="assets/film/slip.png"', `src="${data("assets/film/slip.p
 for (const name of ["typing", "slip"]) html = swap(html, `src="assets/film/${name}.mp4"`, `src="${data(`assets/film/${name}.mp4`, "video/mp4")}"`);
 html = swap(html, "</body>", policy + inline(film) + inline(text("app.js")) + inline(pages) + "\n</body>");
 html = html.replaceAll('href="assets/fonts/LICENSES.txt"', `href="${data("assets/fonts/LICENSES.txt", "text/plain;charset=utf-8")}" download="LICENSES.txt"`);
+html = swap(html, 'href="/ios/"', 'href="https://taipo.dev/ios/"'); /* iPhone 頁不收進來 */
 const left = [...html.matchAll(/(?:src|href)=["'](?!https?:|#|data:|mailto:|\/\/)([^"']*)["']/g)].map((m) => m[1]);
 if (left.length) throw new Error("still external: " + left.join(", "));
 writeFileSync(process.argv[2], html);
