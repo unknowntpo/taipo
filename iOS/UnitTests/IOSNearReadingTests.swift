@@ -1,7 +1,7 @@
 import Foundation
 import TaipoCore
 @testable import TaipoIME
-import TaipoIOSShared
+@testable import TaipoIOSShared
 @testable import TaipoKey2Text
 import XCTest
 
@@ -743,12 +743,12 @@ final class IOSNearReadingEngineTests: XCTestCase {
                                                                     merges: [("ä", "½"), ("ä½", "ł")]))
     }
 
-    private func makeEngine(_ network: Network) throws -> IOSKey2TextEngine {
+    private func makeEngine(_ network: Network, settings: IOSKey2TextSettings? = nil) throws -> IOSKey2TextEngine {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("taipo-068-model-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         for name in Key2TextModelFiles.all { try Data().write(to: directory.appendingPathComponent(name)) }
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-        let engine = IOSKey2TextEngine(modelDirectories: [.v4: directory], initialVariant: .v4, settings: nil,
+        let engine = IOSKey2TextEngine(modelDirectories: [.v4: directory], initialVariant: .v4, settings: settings,
                                        converterLoader: { _, _ in Self.converter(network) })
         XCTAssertTrue(engine.isModelBundled)
         return engine
@@ -891,5 +891,97 @@ final class IOSNearReadingEngineTests: XCTestCase {
             if !isOrdinary { XCTAssertEqual(engine.telemetryWriteCountForTesting, before.writes) }
         }
         XCTAssertEqual(log.all, ["next su4 answer", "next su3 answer"], "the answer itself is not held back here")
+    }
+
+    /// Settings of this test only, with Developer Mode on. Without settings the engine writes no telemetry at all.
+    private func developerSettings() throws -> IOSKey2TextSettings {
+        let name = "taipo-mf19-\(UUID().uuidString)", defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        addTeardownBlock { defaults.removePersistentDomain(forName: name) }
+        let settings = IOSKey2TextSettings(defaults: defaults)
+        settings.developerModeEnabled = true
+        return settings
+    }
+
+    /// Spec 053 MF19: the main thread answers the question of DF11 and writes nothing itself, also not when it reports a change.
+    @MainActor
+    func testMF19TheTelemetryIsNotWrittenOnTheMainThread() throws {
+        final class Seen: @unchecked Sendable { let lock = NSLock(); var onMain: [Bool] = [] }
+        let seen = Seen(), network = Network(), log = Log(), engine = try makeEngine(network, settings: developerSettings())
+        func writes(_ act: () -> Void) -> [Bool] {
+            seen.lock.withLock { seen.onMain = [] }
+            act()
+            finish(engine)
+            engine.drainWorkerForTesting()
+            return seen.lock.withLock { seen.onMain }
+        }
+        engine.mayRecordDiagnostics = { true }
+        engine.beforeTelemetryWriteForTesting = { seen.lock.withLock { seen.onMain.append(Thread.isMainThread) } }
+        let steps: [(String, () -> Void)] = [
+            ("an ordinary field", { engine.setSecureInputActive(false) }),
+            ("a decode with its load", { self.ask(engine, "su3", log) }),
+            ("turned off", { engine.setDisabledState(true) }),
+            ("turned on", { engine.setDisabledState(false) }),
+        ]
+        for (what, act) in steps {
+            let onMain = writes(act)
+            XCTAssertFalse(onMain.isEmpty, "MF19 control: no telemetry was written: \(what)")
+            XCTAssertFalse(onMain.contains(true), "MF19-TELEMETRY-ON-MAIN: \(what)")
+        }
+    }
+
+    /// Spec 053 MF19: Enter waits at most a moment for its decode (Spec 043 FK3). A write that takes longer must not use that up.
+    @MainActor
+    func testMF19ADecodeDoesNotWaitForATelemetryWrite() throws {
+        let engine = try makeEngine(Network(), settings: developerSettings())
+        engine.setSecureInputActive(false)
+        XCTAssertNotNil(engine.convertSync(keys: "su3", timeout: 10), "MF19 control: the network answers")
+        engine.drainWorkerForTesting()
+        let writing = DispatchSemaphore(value: 0), goOn = DispatchSemaphore(value: 0)
+        engine.duringTelemetryWriteForTesting = {
+            writing.signal()
+            _ = goOn.wait(timeout: .now() + 4)
+        }
+        // It is turned on again only once the write of turning it off is in progress. Two changes at once may both be looked at
+        // after the second one: that is the state which was written last, so nothing would be written.
+        engine.setDisabledState(true)
+        XCTAssertEqual(writing.wait(timeout: .now() + 10), .success, "MF19 control: no write is in progress")
+        engine.setDisabledState(false)
+        XCTAssertEqual(engine.convertSync(keys: "ji3", timeout: 1)?.keys, "ji3", "MF19-DECODE-WAITED-FOR-DIAGNOSTICS")
+        for _ in 0 ..< 20 { goOn.signal() }
+        finish(engine)
+        engine.duringTelemetryWriteForTesting = nil
+    }
+
+    /// Spec 053 MF19, Spec 058 SB27: while the engine writes the telemetry, only the change to a password field waits. The write
+    /// lets go after two seconds, so that a key that waits fails here and does not hang.
+    @MainActor
+    func testMF19AKeyDoesNotWaitForATelemetryWrite() throws {
+        let network = Network(), log = Log(), engine = try makeEngine(network, settings: developerSettings())
+        engine.setSecureInputActive(false)
+        engine.drainWorkerForTesting()
+        let writing = DispatchSemaphore(value: 0), goOn = DispatchSemaphore(value: 0)
+        engine.duringTelemetryWriteForTesting = {
+            writing.signal()
+            _ = goOn.wait(timeout: .now() + 2)
+        }
+        ask(engine, "su3", log)
+        XCTAssertEqual(writing.wait(timeout: .now() + 10), .success, "MF19 control: no write is in progress")
+
+        var start = ProcessInfo.processInfo.systemUptime
+        engine.setSecureInputActive(false)  // every key says so
+        engine.clearMemoryWarningHoldForNextComposition()
+        engine.prewarmIfNeeded()
+        engine.setDisabledState(true)
+        engine.setDisabledState(false)
+        XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - start, 0.5, "MF19-KEY-WAITED-FOR-TELEMETRY")
+
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { goOn.signal() }
+        start = ProcessInfo.processInfo.systemUptime
+        engine.setSecureInputActive(true)
+        XCTAssertGreaterThan(ProcessInfo.processInfo.systemUptime - start, 0.2, "SB27: a password field waits for the write in progress")
+        let writes = engine.telemetryWriteCountForTesting
+        finish(engine)
+        XCTAssertEqual(engine.telemetryWriteCountForTesting, writes, "SB27: nothing is written in a password field")
+        engine.duringTelemetryWriteForTesting = nil
     }
 }

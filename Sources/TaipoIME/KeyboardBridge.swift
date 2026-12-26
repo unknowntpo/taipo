@@ -191,6 +191,14 @@ public final class KeyboardBridge {
         target.writeDraft([.marked(""), .unmark])
     }
 
+    /// Spec 065 Behavior 14: puts a kept draft back and shows it.
+    public func restore(_ kept: CompositionSession.KeptComposition) -> Bool {
+        guard session.restore(kept) else { return false }
+        shownMarked = ""
+        refreshMarked()
+        return true
+    }
+
     /// Drops an active composition after an external cursor or field change in the host app.
     public func discardComposition() {
         session.discardComposition()

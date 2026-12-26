@@ -1618,6 +1618,32 @@ final class IOSSegmentPrefixKeyboardTests: XCTestCase {
         XCTAssertEqual(model.railCandidates.map(\.text), slow)
     }
 
+    /// Spec 043 KX64: the letters that Chinese went ahead of are in the first 4 chips of the default rail, homophones
+    /// included, and a tap on that chip sends them. With 「分段上字」 off too.
+    func testKX64TypedLettersStayInTheFirstFourChipsAndCanBeSent() throws {
+        _ = try requireBundledKey2TextV4()
+        let words = [("dj", "哭"), ("cp", "很"), ("dl", "考"), ("jpy", "文字"), ("gpu", "審議"), ("gcp", "是很"), ("jpg", "問世")]
+        for (keys, chinese, trial) in words.map({ ($0.0, $0.1, true) }) + [("dj", "哭", false)] {
+            let field = FakeHostField()
+            hostField = field
+            let model = try show(trial: trial, keys: keys, sentence: chinese)
+            layout()
+            let row = try strip(), rail = model.railCandidates.map(\.text)
+            print("[IOS_KX64_RAIL] \(keys) trial=\(trial) place=\((rail.firstIndex(of: keys) ?? -1) + 1) \(rail)")
+            XCTAssertEqual(row.chips.map(\.item.text), rail, keys)
+            XCTAssertEqual(rail.first, chinese, keys)
+            XCTAssertEqual(model.segmentPrefixes.contains(where: \.replacesFirstCharacter), trial, "homophones: \(rail)")
+            XCTAssertLessThan(try XCTUnwrap(rail.firstIndex(of: keys), "\(rail)"), 4, "\(rail)")
+            let chip = try XCTUnwrap(row.chips.first { $0.item.text == keys }, "\(rail)")
+            XCTAssertLessThanOrEqual(chip.frame.maxX, row.bounds.width, "on screen without scrolling: \(rail)")
+            row.chipTouchBegan(chip)
+            row.chipTouchEnded(chip, travel: 0)
+            XCTAssertEqual(field.sent, [keys], keys)
+            XCTAssertEqual(model.bridge?.session.buffer, "", keys)
+            window.isHidden = true
+        }
+    }
+
     func testSC18CurrentDraftChipConfirmsOnce() throws {
         _ = try requireBundledKey2TextV4()
         let field = FakeHostField("前文")

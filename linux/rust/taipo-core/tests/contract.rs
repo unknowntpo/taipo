@@ -3,7 +3,6 @@
 
 use serde_json::{json, Value};
 use std::ffi::{c_char, CStr, CString};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use taipo_core::ffi::*;
 
@@ -54,6 +53,15 @@ fn xdg(dir: &Path, var: &str) -> PathBuf {
     p
 }
 
+/// The mode of a file must be `want` ("0600"). Windows has no mode bits: there the file only has to exist.
+fn check_mode(p: &Path, want: &str, at: &str) {
+    let meta = std::fs::metadata(p).unwrap();
+    #[cfg(unix)]
+    assert_eq!(format!("{:04o}", std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o7777), want, "{at}");
+    #[cfg(windows)]
+    assert!(meta.is_file(), "{at} ({want})");
+}
+
 fn check(case: &Case, exp: &Value, last: Option<bool>, name: &str, data: &Path, state: &Path) {
     let st = case.state();
     let dict = data.join("taipo/user.json");
@@ -92,10 +100,7 @@ fn check(case: &Case, exp: &Value, last: Option<bool>, name: &str, data: &Path, 
                 let n = std::fs::read_to_string(&dict).ok().map(|t| serde_json::from_str::<Value>(&t).unwrap()["entries"].as_array().unwrap().len()).unwrap_or(0);
                 assert_eq!(n as u64, v.as_u64().unwrap(), "{at}")
             }
-            "dict_mode" => {
-                let m = std::fs::metadata(&dict).unwrap().permissions().mode() & 0o7777;
-                assert_eq!(format!("{m:04o}"), v.as_str().unwrap(), "{at}")
-            }
+            "dict_mode" => check_mode(&dict, v.as_str().unwrap(), &at),
             "dict_exists" => assert_eq!(dict.exists(), v.as_bool().unwrap(), "{at}"),
             "log_exists" => assert_eq!(log.exists(), v.as_bool().unwrap(), "{at}"),
             "log_last_has_text" => {
@@ -103,10 +108,7 @@ fn check(case: &Case, exp: &Value, last: Option<bool>, name: &str, data: &Path, 
                 assert_eq!(r.get("text").is_some() || r.get("keys").is_some(), v.as_bool().unwrap(), "{at}")
             }
             "log_last_n_keys" => assert_eq!(last_log()["n_keys"], *v, "{at}"),
-            "log_mode" => {
-                let m = std::fs::metadata(&log).unwrap().permissions().mode() & 0o7777;
-                assert_eq!(format!("{m:04o}"), v.as_str().unwrap(), "{at}")
-            }
+            "log_mode" => check_mode(&log, v.as_str().unwrap(), &at),
             "log_absent" => {
                 let body = std::fs::read_to_string(&log).unwrap_or_default();
                 for t in v.as_array().unwrap() {
@@ -157,10 +159,13 @@ fn composer_cases() {
                     last = Some(cs.key(s[1].as_str().unwrap(), ch, &mods, rel));
                 }
                 "flush" => taipo_core_flush_timers(cs.core),
+                #[cfg(unix)]
                 "chmod_log" => {
-                    let log = state.join("taipo/commits.jsonl");
-                    std::fs::set_permissions(&log, std::fs::Permissions::from_mode(u32::from_str_radix(s[1].as_str().unwrap(), 8).unwrap())).unwrap();
+                    let mode = u32::from_str_radix(s[1].as_str().unwrap(), 8).unwrap();
+                    std::fs::set_permissions(state.join("taipo/commits.jsonl"), std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
                 }
+                #[cfg(windows)]
+                "chmod_log" => {}
                 "env" => match s[2].as_str() {
                     Some(val) => std::env::set_var(s[1].as_str().unwrap(), val),
                     None => std::env::remove_var(s[1].as_str().unwrap()),

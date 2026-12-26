@@ -27,6 +27,34 @@ private final class KeyboardFlightState: @unchecked Sendable {
     }
 }
 
+/// Spec 053 MF22: the bottom subview of the keyboard's container. It stays when the keyboard UI is torn down. While the
+/// UI is gone its 1/255 fill keeps the transparent container hit-testable: a tap on a blank keyboard reaches
+/// `KeyboardViewController.touchesBegan`.
+final class KeyboardBackstopView: UIView {
+    /// The container came into a window or left it.
+    var onWindowChange: (() -> Void)?
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        onWindowChange?()
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isAccessibilityElement = false
+        accessibilityElementsHidden = true
+        setCatchesTouches(true)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func setCatchesTouches(_ catches: Bool) {
+        backgroundColor = catches ? UIColor.black.withAlphaComponent(1.0 / 255.0) : .clear
+        isUserInteractionEnabled = catches
+    }
+}
+
 /// The keyboard extension (Spec 009, Spec 037, Item #136 Key2Text v2.0 + Gboard Taiwan Zhuyin):
 /// hosts the SwiftUI keyboard, talks to the host app's text field through `UITextDocumentProxy`,
 /// runs in-process Key2Text v2.0 CoreML with strict memory/privacy guards, and forwards voice
@@ -68,32 +96,62 @@ final class KeyboardViewController: UIInputViewController {
         return targetModel.cachedHostExplicitlyOrdinary && !targetModel.isSecureInput && targetModel.isFocusSettledForDiagnostics
     }
 
+    /// Spec 053 MF22: asks about the field when iOS or a timer tells something and no key does: the same questions with and without
+    /// Developer Mode. True only when the host says now that the field is an ordinary one, and tells its identifier: only then may a
+    /// row about it be written. The owner of the silence is asked too: the recorder goes by its field.
+    private func asksField() -> Bool {
+        if let owner = Self.secureInputSilenceOwner, owner !== self { _ = owner.model?.asksField() }
+        return model?.asksField() == true
+    }
+
     var isDiagnosticEligibleNow: Bool {
         guard IOSKey2TextSettings().developerModeEnabled else { return false }
         return isDiagnosticFieldConfirmed()
     }
 
-    /// Spec 058 SB27: applies `secure` to the process-wide diagnostic silence. `claim`: the call comes from this
-    /// controller's own host or user event, so it becomes the owner. A controller that is not the owner (an
-    /// older keyboard whose late disappear, timer or write arrives after a newer one appeared) can switch the
-    /// silence on but never off, so it cannot unblock a Secure Input field shown by the keyboard in front.
+    /// Spec 058 SB27: the keyboards that found themselves in a password field. While one of them is open the silence stays,
+    /// whoever owns it. Apart from the owner on purpose: a timer, a notice or a close of another keyboard is no reason to lift.
+    private static let passwordFields = NSHashTable<KeyboardViewController>.weakObjects()
+
+    /// Spec 058 SB27: applies `secure` to the process-wide diagnostic silence. Every controller can switch it on. Only the
+    /// owner can switch it off, and only when no other keyboard is open in a password field. `claim`: the user is at this
+    /// keyboard now (it appears, or a key or a tap), so it becomes the owner, and its ordinary field ends what older
+    /// keyboards said. One that is still in a password field says so again with its next event, its timer at the latest.
+    /// A host that does not tell what its field is (nil) ends nothing and lifts nothing.
     static func applySecureInputSilence(_ secure: Bool, from controller: KeyboardViewController?,
                                         model: KeyboardModel? = nil, claim: Bool) {
         let focusConfirmed = !secure && (controller?.isDiagnosticFieldConfirmed(for: model) ?? false)
         let eligible = focusConfirmed && IOSKey2TextSettings().developerModeEnabled
         controller?.flightState.setSecure(secure)
         controller?.flightState.setEligible(eligible)
-        if claim, let controller { secureInputSilenceOwner = controller }
+        // Spec 053 MF22: a model whose controller iOS freed knows no field. It must not silence the keyboard in front.
+        if controller == nil, secureInputSilenceOwner != nil { return }
+        // `enter` has just asked for the model; without one the controller has.
+        let isOrdinary = !secure && (model?.cachedHostExplicitlyOrdinary ?? (controller?.lastObservedHostSecure == false))
+        if let controller {
+            if claim { secureInputSilenceOwner = controller }
+            if claim, isOrdinary { passwordFields.removeAllObjects() }
+            if secure { passwordFields.add(controller) } else if isOrdinary { passwordFields.remove(controller) }
+        }
         let isOwner = (controller != nil && secureInputSilenceOwner === controller)
         guard secure || isOwner else { return }
-        IOSMemoryFlightRecorder.shared.setDiagnosticEligibility(isSecure: secure, focusConfirmed: focusConfirmed)
-        KeyboardModel.key2TextEngine.setSecureInputActive(secure)
+        let isSilent = !isOrdinary || passwordFields.allObjects.contains { $0.isOpen }
+        IOSMemoryFlightRecorder.shared.setDiagnosticEligibility(isSecure: isSilent, focusConfirmed: focusConfirmed)
+        KeyboardModel.key2TextEngine.setSecureInputActive(isSilent)
     }
 
-    /// Spec 058 SB27: this controller's `viewWillAppear`, touch or host text activity makes it the owner.
+    /// Spec 053 MF22: the user sees it, and it has its keys or lost them without a close. iOS also tells keyboards that are
+    /// closed, hidden or without a window about their fields, late: such a one takes neither the place of the owner nor the
+    /// first place in the pool from the keyboard in front.
+    private var isInUse: Bool { isKeyboardAttached ? isSeen : blankKind != nil }
+
+    /// Spec 058 SB27: in use, or not closed yet under a hidden view, or announced by iOS and not in its window yet.
+    private var isOpen: Bool { isAnnounced || isInUse || (isKeyboardAttached && !isOffScreen) }
+
+    /// Spec 058 SB27: asks the host about the field. `viewWillAppear`, a touch and the rebuild of the only keyboard claim.
     /// Broadcast-driven heals (host foreground, layout) and a late `viewDidAppear` do not call this.
-    private func claimSecureInputSilence() {
-        Self.applySecureInputSilence(isHostFieldSecure, from: self, claim: true)
+    private func updateSecureInputSilence(claim: Bool) {
+        Self.applySecureInputSilence(isHostFieldSecure, from: self, claim: claim)
         model?.enter(.host)
     }
 
@@ -107,6 +165,9 @@ final class KeyboardViewController: UIInputViewController {
         }
         return !owner.flightState.read().secure
     }
+
+    /// Spec 053 MF22: the user sees the keys of `model`. SwiftUI calls `onDisappear` of the keys of a closed keyboard later.
+    func shows(_ model: KeyboardModel) -> Bool { self.model === model && isKeyboardAttached && isSeen }
 
     /// Spec 053 MF10: the lifecycle leak test holds this weakly.
     var modelForLeakTest: KeyboardModel? { model }
@@ -135,10 +196,55 @@ final class KeyboardViewController: UIInputViewController {
     /// keyboard while it was shown. Host activity, layout, foreground, or a tap rebuilds it;
     /// `viewDidDisappear` clears it.
     private var detachedWhileShown = false
+    /// Spec 053 MF22, an experiment (OD2): the keyboard that was shown last and got no `viewDidDisappear` yet. When an app is
+    /// covered (the screenshot editor), iOS can take the container away, free this controller and later show the same
+    /// container again, which then has only its background. This holds the controller until `viewDidDisappear` or until
+    /// another keyboard shows. One slot. Off screen it keeps only the controller and the model with the draft.
+    private static var held: KeyboardViewController?
+    /// Spec 053 MF22: keyboards without a window that still have their model. The next new keyboard takes the models back.
+    private static var offScreen: [WeakController] = []
+    fileprivate var isInWindow: Bool { backstop.window != nil }
+    /// Spec 053 MF22: its keys were in a window and it got no `viewDidDisappear` since. Set only in `hold()`, cleared only by
+    /// `viewDidDisappear`; it stays when a newer keyboard or a memory warning takes the model.
+    private var wasShown = false
+    /// Spec 053 MF22: the one rule for every keyboard, held or not. Whether it is in a window is asked each time and never
+    /// remembered: iOS can send the calls in any order, and more than one in the same turn.
+    fileprivate var isOffScreen: Bool { wasShown && !isInWindow }
+    /// Spec 058 SB27: `viewWillAppear` came and the window did not yet, the first time or again. Its keys may be gone meanwhile
+    /// (`shelve`). A window, or `viewDidDisappear`, ends it.
+    private var isAnnounced = false
+    /// Spec 053 MF22: the container came into a window without `viewWillAppear`, which clears it.
+    private var hasReturned = false
+    /// Spec 053 MF22: in place of the keys when iOS cut the link to the app. Keys that write nowhere are worse than none.
+    private var linkNotice: UILabel?
+    /// Spec 053 MF22: the controller that came into a window or appeared last. Only it may find itself blank.
+    private static weak var latest: KeyboardViewController?
+    /// Spec 053 MF22: how long after `viewDidDisappear` a container may stay in its window. A normal close takes it out first.
+    static var blankDelay: TimeInterval = 0.25
+    private var hasAppeared = false
+    private var hadExtensionContext = false
+    /// Spec 053 MF22 unit-test seam: iOS cut the link to the app.
+    var hostLinkCutForTesting: Bool?
+    /// Spec 053 MF22: the container came back, iOS had ended the extension's context, and the app has not spoken since.
+    /// Nothing this controller writes arrives. A keyboard that got `viewWillAppear` is never judged.
+    var isHostLinkCut: Bool {
+        hostLinkCutForTesting ?? (hasReturned && !hostToldSinceAway && hasContextEnded)
+    }
+    /// Spec 053 MF22 unit-test seam: a test has no extension context. This one ended, and all other rules hold.
+    var contextEndedForTesting = false
+    private var hasContextEnded: Bool { contextEndedForTesting || (hadExtensionContext && extensionContext == nil) }
+    /// Spec 053 MF22: the app sent a text or selection notice since the container left its window. iOS sends one at every
+    /// appearance, but none for the keyboard's own writes (151 of 159 in the simulator), so writes tell nothing.
+    private var hostToldSinceAway = false
+    private let backstop = KeyboardBackstopView()
     /// Spec 053 MF13 unit-test seam: called with the method name of every host write.
     var hostWriteObserverForTesting: ((String) -> Void)?
     /// Spec 053 MF13: true while this controller holds a model and its keyboard UI is in `view`.
-    private var isKeyboardAttached: Bool { model != nil && hostingView?.superview != nil }
+    private var isKeyboardAttached: Bool {
+        guard model != nil, let container = hostingView?.superview else { return false }
+        return container === viewIfLoaded
+    }
+    var inputVCIDForTesting: Int { flightState.read().lifecycle.vcID }
     var isKeyboardAttachedForTesting: Bool { isKeyboardAttached }
     var detachedWhileShownForTesting: Bool { detachedWhileShown }
     /// Spec 053 MF15 unit-test seam: pool entries, including ones whose controller is gone.
@@ -153,6 +259,12 @@ final class KeyboardViewController: UIInputViewController {
         KeyboardModel.hsbSessionCache.invalidate()
         // Spec 058 SB27: back to the cold-process state: no owner, silent until a controller confirms a field.
         secureInputSilenceOwner = nil
+        passwordFields.removeAllObjects()
+        held = nil
+        offScreen = []
+        KeyboardModel.draftKeeper.forget()  // after the held one went: it can put its draft there
+        latest = nil
+        blankDelay = 60  // test windows keep a closed container, which iOS does not; a test of the check sets its own delay
         KeyboardModel.key2TextEngine.setSecureInputActive(true)
         IOSMemoryFlightRecorder.shared.setSecureInputActive(true)
         idleUnloadTimeout = IOSKey2TextEngine.defaultIdleUnloadTimeout
@@ -172,22 +284,47 @@ final class KeyboardViewController: UIInputViewController {
         // Spec 053 MF15: iOS also frees a shown controller without `viewDidDisappear`
         // (Build 202612141206, 22:35:33: `vcDeinit` 0/320, CoreML still loaded 4.5 min later).
         // Its weak pool entry reads nil here; drop it so the idle unload still runs.
-        let hostingView = hostingView
+        // Spec 065 Behavior 14: then nobody closed the model, and its draft is kept here. Nothing is written to the host.
+        let hostingView = hostingView, model = model
+        // Spec 053 MF22: these too, or UIKit's kept `UIInputView` keeps them (3 KB per keyboard open).
+        let backstop = backstop, linkNotice = linkNotice
+        // Spec 053 MF22: UIKit can keep the container on screen after this controller is gone. Nothing in this
+        // process can type into the host then; the report tells whether that is the blank keyboard a user saw.
+        let isInWindow = Thread.isMainThread ? MainActor.assumeIsolated { backstop.window != nil } : nil
+        if countedByFlightRecorder {
+            let saved = flightState.read()
+            IOSMemoryFlightRecorder.shared.viewControllerDidDeinit(lifecycle: saved.lifecycle, recordRow: !saved.secure && saved.eligible,
+                                                                    isInWindow: isInWindow)
+        }
         if Thread.isMainThread {
             MainActor.assumeIsolated {
+                // Spec 053 MF22: after the row above: a model without a controller knows no field, so it switches the diagnostic
+                // silence on (SB27). Before the view goes: a key's late `onDisappear` also enters the model.
+                Self.closeFreed(model)
                 hostingView?.removeFromSuperview()
+                linkNotice?.removeFromSuperview()
+                backstop.onWindowChange = nil
+                backstop.removeFromSuperview()
                 Self.dropFreedControllers()
             }
         } else {
             DispatchQueue.main.async {
+                Self.closeFreed(model)
                 hostingView?.removeFromSuperview()
+                linkNotice?.removeFromSuperview()
+                backstop.onWindowChange = nil
+                backstop.removeFromSuperview()
                 Self.dropFreedControllers()
             }
         }
-        if countedByFlightRecorder {
-            let saved = flightState.read()
-            IOSMemoryFlightRecorder.shared.viewControllerDidDeinit(lifecycle: saved.lifecycle, recordRow: !saved.secure && saved.eligible)
-        }
+    }
+
+    /// Spec 065 Behavior 14: iOS freed the controller of `model` without `viewDidDisappear`.
+    private static func closeFreed(_ model: KeyboardModel?) {
+        // Only the newest keyboard, whose entry reads nil now: closing an older one would stop the decode of the one in front,
+        // and that one has already looked for a kept draft. Spec 053 MF22: a keyboard that left the screen has no entry any more.
+        guard attachedControllers.last?.value == nil else { return }
+        model?.disappeared(commitToHost: false)
     }
 
     /// Spec 053 MF15: removes pool entries whose controller is gone. When that frees the last
@@ -204,6 +341,11 @@ final class KeyboardViewController: UIInputViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .clear
+        backstop.frame = view.bounds
+        backstop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.insertSubview(backstop, at: 0)
+        backstop.onWindowChange = { [weak self] in self?.windowChanged() }
+        _ = Self.hostObservers
         // Spec 053: only the keyboard process records; numbers and enum codes only.
         IOSMemoryFlightRecorder.shared.activate { KeyboardModel.key2TextEngine.flightRecorderState }
         countedByFlightRecorder = true
@@ -231,9 +373,16 @@ final class KeyboardViewController: UIInputViewController {
         super.viewWillAppear(animated)
         // Spec 058 SB27: no diagnostic or engine-telemetry write for a Secure Input field. This controller takes
         // the silence and sets it both ways here, before the model exists (its init applies settings, which can
-        // publish engine telemetry) and before the first row of this controller.
-        claimSecureInputSilence()
+        // publish engine telemetry) and before the first row of this controller. iOS announces the keyboard that comes to the
+        // front, often before its window.
+        isAnnounced = !isInWindow
+        updateSecureInputSilence(claim: true)
+        hasAppeared = true
+        hasReturned = false
+        Self.latest = self
         showKeyboard()
+        // Spec 053 MF22: announced again and then not shown: no window in this turn, so its keys go again.
+        if isOffScreen { DispatchQueue.main.async { [weak self] in self?.shelve() } }
         reserveMountID()
         recordAppearance()
     }
@@ -243,18 +392,252 @@ final class KeyboardViewController: UIInputViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         model?.enter(.later)
-        if !isKeyboardAttached { showKeyboard() }
+        // Spec 053 MF22: not without a window; the container brings the keys back when it enters one.
+        if !isKeyboardAttached, isInWindow { showKeyboard() }
         if isKeyboardAttached { recordLifecycle(.shown) }
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         detachedWhileShown = false
+        wasShown = false  // first: a close writes, also when the container left its window before
+        isAnnounced = false
         flightState.update {
             if $0.closePath == .unexpectedNoDisappear { $0.closePath = .afterDisappear }
         }
         hideKeyboard(commitToHost: true, recordDisappear: true)
+        removeLinkNotice()  // after the model went: a closed keyboard has nothing to say, and the notice would keep its keys away
+        watchForBlank(after: Self.blankDelay)
     }
+
+    /// Spec 053 MF22: the container came into a window or left it.
+    private func windowChanged() {
+        let isInWindow = isInWindow
+        isAnnounced = false
+        // Its keys went when it left; a container that shows the notice of a cut link keeps the notice.
+        let comesBack = isInWindow && wasShown && !isKeyboardAttached && linkNotice == nil
+        if extensionContext != nil { hadExtensionContext = true }
+        // Nobody announced it, and the last owner may be closed.
+        if comesBack, isSeen { Self.secureInputSilenceOwner = self }
+        // The field may have changed without a word, and no timer runs off screen: ask before anything is built or recorded.
+        if asksField() { recordState(isInWindow ? .windowEntered : .windowLeft) }
+        if isInWindow {
+            Self.latest = self
+            // `viewWillAppear` starts the timer: it did not come. Before anything is built: a cut link must be known by then, or
+            // the kept draft is used up in a field that gets nothing.
+            if statusTimer == nil { hasReturned = true }
+            // Now, not in the next turn: the keys are there when the container slides in.
+            if comesBack { attachKeyboardIfNeeded() }
+            hold()
+        } else {
+            hostToldSinceAway = false
+        }
+        // `viewWillAppear` or `viewDidDisappear` comes in this turn of the main queue, if it comes. A container that goes
+        // straight into another window did not leave.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, isInWindow == self.isInWindow else { return }
+            guard isInWindow else { return self.shelve() }
+            if self.wasShown, self.statusTimer == nil {
+                self.showKeyboard()
+            } else if !self.isKeyboardAttached {
+                self.rebuildIfLeftBlank()
+                guard self.isKeyboardAttached else { return }
+            } else {
+                self.model?.cameOnScreen()  // `viewWillAppear` came before the window
+                guard comesBack else { return }
+            }
+            self.reportReturn(.containerReturned)
+        }
+    }
+
+    /// Spec 053 MF22: off screen without `viewDidDisappear`. The keyboard UI goes at once and Key2Text unloads as after a
+    /// normal close; the model with the draft stays, and `held` keeps the last controller. It can run again at any time.
+    private func shelve() {
+        guard isOffScreen else { return }
+        Self.offScreen.removeAll { $0.value == nil || $0.value === self }
+        Self.offScreen.append(WeakController(self))
+        statusTimer?.invalidate()
+        statusTimer = nil
+        model?.wentOffScreen()
+        removeLinkNotice()
+        unmountKeyboardView()
+        leavePool()
+    }
+
+    /// Spec 053 MF22: the same container (same `vcID`) is on screen again, or a new one took the place of a keyboard that got
+    /// no `viewDidDisappear`. Two seconds later the report tells whether the app has spoken to it: without that, typing may
+    /// go nowhere.
+    private func reportReturn(_ kind: IOSTimelineEventKind) {
+        if asksField() { recordState(kind, keep: .containerReturned) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.reportLink() }
+    }
+
+    /// Two seconds after the return.
+    func reportLink() {
+        guard let model, isKeyboardAttached, isInWindow else { return }
+        let isOrdinary = asksField()
+        if refusesKeyBehindCutLink() {
+            recordCutLink(of: model)
+        } else if isOrdinary {
+            recordState(hostToldSinceAway ? .hostTold : .hostSilent, keep: .containerReturned)
+        }
+    }
+
+    /// Spec 053 MF22: only after a question about the field in this same event, and only in an ordinary field.
+    func recordCutLink(of model: KeyboardModel) {
+        guard isHostLinkCut, isKeyboardAttached, linkNotice == nil, isDiagnosticFieldConfirmed(for: model) else { return }
+        recordState(.linkCut, keep: .hostLinkLost)
+    }
+
+    /// Spec 053 MF22: true when the link to the app is cut; the keys then make room for the notice, after this touch, in any
+    /// field. It records nothing.
+    func refusesKeyBehindCutLink() -> Bool {
+        guard isHostLinkCut else { return false }
+        guard isKeyboardAttached, linkNotice == nil else { return true }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isHostLinkCut, self.isKeyboardAttached, self.linkNotice == nil else { return }
+            self.showLinkNotice()
+        }
+        return true
+    }
+
+    private func removeLinkNotice() {
+        linkNotice?.removeFromSuperview()
+        linkNotice = nil
+    }
+
+    private func showLinkNotice() {
+        unmountKeyboardView()
+        let label = UILabel()
+        label.text = "鍵盤和 App 的連線中斷了，現在打字不會出現。請再點一次輸入框，或切換到其他鍵盤再切回來。"
+        label.font = .preferredFont(forTextStyle: .body)
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = .label
+        label.textAlignment = .center
+        label.numberOfLines = 0
+        label.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
+            label.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
+            label.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            label.topAnchor.constraint(greaterThanOrEqualTo: view.topAnchor, constant: 8),
+        ])
+        linkNotice = label
+        UIAccessibility.post(notification: .layoutChanged, argument: label)
+    }
+    var linkNoticeForTesting: String? { linkNotice?.text }
+
+    /// Keys on screen are held. Keys that iOS asked for before the container is in a window are iOS's own, as at the first
+    /// appearance: off screen the slot never keeps a keyboard with its keys.
+    private func hold() {
+        guard isKeyboardAttached else { return }
+        guard isInWindow else { return letGo() }
+        wasShown = true
+        Self.held = self
+    }
+
+    private func letGo() {
+        if Self.held === self { Self.held = nil }
+    }
+
+    /// Spec 053 MF22 unit-test seam: iOS frees the controller and nothing holds it.
+    static func letGoForTesting() { held = nil }
+
+    /// Spec 053 MF22: looks once whether this container is seen in a window without a keyboard. No other keyboard may be open
+    /// then: a closed keyboard behind the one in use, or one that iOS closed by hiding a view above it, stays closed (MF11).
+    private func watchForBlank(after delay: TimeInterval) {
+        guard backstop.window != nil, !isKeyboardAttached else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.rebuildIfLeftBlank() }
+    }
+
+    /// In a window, and no view from here up to the window is hidden.
+    private var isSeen: Bool { isInWindow && sequence(first: view, next: \.superview).allSatisfy { !$0.isHidden } }
+
+    private func rebuildIfLeftBlank() {
+        guard Self.latest === self, !isKeyboardAttached, linkNotice == nil, !Self.evictionInProgress,
+              isSeen, view.bounds.height > 1,
+              !Self.attachedControllers.contains(where: { $0.value != nil }) else { return }
+        // It is the only keyboard, so it answers for the diagnostic silence, as in `viewWillAppear`.
+        updateSecureInputSilence(claim: true)
+        rebuild(blankKind ?? (hasAppeared ? .rebuiltAfterDisappear : .rebuiltNeverAppeared))
+    }
+
+    /// Spec 053 MF22: the notices of iOS about the app around the keyboard, once per process: they reach every controller.
+    /// Without a keyboard nobody can ask about the field, and there is no row. No name of the app, no text.
+    private static let hostObservers: [NSObjectProtocol] = {
+        let rows: [(Notification.Name, IOSTimelineEventKind)] = [
+            (.NSExtensionHostWillResignActive, .hostInactive), (.NSExtensionHostDidEnterBackground, .hostBackground),
+            (.NSExtensionHostWillEnterForeground, .hostForeground), (.NSExtensionHostDidBecomeActive, .hostActive),
+            (UIApplication.userDidTakeScreenshotNotification, .screenshot),
+        ]
+        return rows.map { name, kind in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { KeyboardViewController.hostNoticed(kind) }
+            }
+        }
+    }()
+
+    private static func hostNoticed(_ kind: IOSTimelineEventKind) {
+        let isInterruption = kind == .hostActive || kind == .screenshot
+        if latest?.asksField() == true {
+            IOSMemoryFlightRecorder.shared.keyboardState(kind, heldCount: heldOffScreenCount, keep: isInterruption ? .hostInterrupted : nil)
+        }
+        guard isInterruption else { return }
+        // After the app is back: does the keyboard still have its keys? Then once more for the report.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            latest?.watchForBlank(after: 0)
+            latest?.checkDrawing()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { reportDrawing() }
+    }
+
+    /// The field is asked first, also without Developer Mode: diagnostics never ask the host more.
+    static func reportDrawing() {
+        guard let latest, latest.asksField(), IOSKey2TextSettings().developerModeEnabled else { return }
+        latest.recordState(latest.isDrawn ? .drawn : .notDrawn, keep: .hostInterrupted)
+    }
+
+    private func recordState(_ kind: IOSTimelineEventKind, keep reason: IOSFrozenAnomalyReason? = nil) {
+        let lifecycle = flightState.read().lifecycle
+        IOSMemoryFlightRecorder.shared.keyboardState(kind, vcID: lifecycle.vcID, mountID: lifecycle.mountID,
+                                                     isVisible: backstop.window != nil, heldCount: Self.heldOffScreenCount, keep: reason)
+    }
+
+    private static var heldOffScreenCount: Int { held?.isInWindow == false ? 1 : 0 }
+
+    /// Spec 053 MF22: the keyboard is there but shows nothing: build its view again, once per interruption. The draft stays.
+    private func checkDrawing() {
+        guard isKeyboardAttached, backstop.window != nil, let model, !isDrawn else { return }
+        mountKeyboardView(for: model)
+        view.layoutIfNeeded()
+        recordRebuild(.rebuiltNotDrawn)
+    }
+
+    /// The keys have an area and paint more than one shade. A small picture in memory that is thrown away at once.
+    private var isDrawn: Bool {
+        guard isKeyboardAttached, let hostingView, !hostingView.isHidden, hostingView.alpha > 0.01,
+              hostingView.bounds.width > 1, hostingView.bounds.height > 1 else { return false }
+        let width = 64, height = 40
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let isPainted = pixels.withUnsafeMutableBytes { bytes -> Bool in
+            guard let context = CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.scaleBy(x: CGFloat(width) / hostingView.bounds.width, y: CGFloat(height) / hostingView.bounds.height)
+            hostingView.layer.render(in: context)
+            return true
+        }
+        guard isPainted else { return true }
+        var darkest = Int.max, brightest = 0
+        for start in stride(from: 0, to: pixels.count, by: 4) {
+            let shade = pixels[start..<start + 4].reduce(0) { sum, byte in sum + Int(byte) }
+            darkest = min(darkest, shade)
+            brightest = max(brightest, shade)
+        }
+        return brightest - darkest > 24
+    }
+    var isDrawnForTesting: Bool { isDrawn }
 
     private func reserveMountID() {
         guard mountID == nil, isDiagnosticEligibleNow else { return }
@@ -282,15 +665,40 @@ final class KeyboardViewController: UIInputViewController {
     /// notification's `object` is not checked: on device it did not match `extensionContext`
     /// (Build 202612131451), and an evicted keyboard in a window is the only one that reacts.
     @objc private func hostWillEnterForeground(_ notification: Notification) {
-        guard !Self.evictionInProgress, view.window != nil else { return }
-        rebuildIfDetachedWhileShown()
+        rebuildIfBlankOnScreen()
     }
 
-    /// Spec 053 MF14: iOS can show an evicted keyboard again without `viewWillAppear` (the
-    /// user returns to its app). Any sign that it is in use rebuilds it.
-    private func rebuildIfDetachedWhileShown() {
-        guard detachedWhileShown, !isKeyboardAttached else { return }
+    /// Spec 053 MF22: what removed the keyboard UI while the keyboard was shown; nil when the UI is there, nobody sees the
+    /// container or the keyboard was closed. After `viewDidDisappear` only an appearance callback or a tap opens it again:
+    /// iOS keeps closed controllers and sends them layout and the host foreground too (MF11).
+    private var blankKind: IOSTimelineEventKind? {
+        guard !isKeyboardAttached, isSeen, linkNotice == nil else { return nil }
+        if model != nil { return .rebuiltMissingView }
+        return detachedWhileShown ? .rebuiltAfterEviction : nil
+    }
+
+    /// Spec 053 MF22: layout, the host foreground and the status timer end here. It never claims the diagnostic silence
+    /// and never asks the host itself.
+    private func rebuildIfBlankOnScreen() {
+        guard !Self.evictionInProgress, let kind = blankKind else { return }
+        rebuild(kind)
+    }
+
+    private func rebuild(_ kind: IOSTimelineEventKind) {
         showKeyboard()
+        recordRebuild(kind)
+    }
+
+    private func recordRebuild(_ kind: IOSTimelineEventKind) {
+        guard isKeyboardAttached, asksField() else { return }
+        let reason: IOSFrozenAnomalyReason = switch kind {
+        case .rebuiltAfterEviction: .blankAfterEviction
+        case .rebuiltMissingView: .blankMissingView
+        case .rebuiltNeverAppeared: .blankNeverAppeared
+        case .rebuiltNotDrawn: .blankNotDrawn
+        default: .blankAfterDisappear
+        }
+        recordState(kind, keep: reason)
     }
 
     /// Spec 053 MF14: host text activity reaches only the keyboard in use. Rebuild it if it was
@@ -302,17 +710,28 @@ final class KeyboardViewController: UIInputViewController {
     /// and nothing scheduled it again. A rebuild cancels it in `showKeyboard()`; an attached
     /// keyboard never has a pending unload (TLC `Inv_AttachedTimerOff`).
     private func hostActivity() {
-        claimSecureInputSilence()
-        rebuildIfDetachedWhileShown()
-        guard isKeyboardAttached,
+        let wasCut = isHostLinkCut
+        hostToldSinceAway = true
+        // The app spoke again: the keys come back.
+        if linkNotice != nil {
+            if isSeen { showKeyboard() }
+        } else if wasCut {
+            // The keys never went. The kept draft waited for the link; the field has told all of its change in the next turn.
+            DispatchQueue.main.async { [weak self] in self?.model?.cameOnScreen() }
+        }
+        let isInUse = isInUse
+        // It owns the silence, but claims nothing: this can be the echo of a key that waited.
+        if isInUse { Self.secureInputSilenceOwner = self }
+        updateSecureInputSilence(claim: false)
+        if let kind = blankKind { rebuild(kind) }
+        guard isInUse, isKeyboardAttached,
               let index = Self.attachedControllers.firstIndex(where: { $0.value === self }) else { return }
         Self.attachedControllers.append(Self.attachedControllers.remove(at: index))
     }
 
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
-        guard !Self.evictionInProgress, view.window != nil else { return }
-        rebuildIfDetachedWhileShown()
+        rebuildIfBlankOnScreen()
     }
 
     override func textWillChange(_ textInput: UITextInput?) {
@@ -335,16 +754,19 @@ final class KeyboardViewController: UIInputViewController {
     /// Rebuild the keyboard so a blank keyboard always recovers on the first tap.
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesBegan(touches, with: event)
-        claimSecureInputSilence()
-        guard !isKeyboardAttached else { return }
-        showKeyboard()
+        updateSecureInputSilence(claim: true)
+        // The app can have spoken while the notice was hidden: then a tap brings the keys.
+        guard !isKeyboardAttached, linkNotice == nil || !isHostLinkCut else { return }
+        rebuild(blankKind ?? .rebuiltAfterDisappear)
     }
 
     private func showKeyboard() {
         KeyboardModel.key2TextEngine.cancelIdleUnload()
         detachedWhileShown = false
+        removeLinkNotice()
         attachKeyboardIfNeeded()
         model?.appeared()
+        hold()
         statusTimer?.invalidate()
         lastStatusTick = ProcessInfo.processInfo.systemUptime
         statusTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
@@ -353,6 +775,7 @@ final class KeyboardViewController: UIInputViewController {
                 let tick = ProcessInfo.processInfo.systemUptime
                 let lagMs = Int((max(0, tick - self.lastStatusTick - 1) * 1_000).rounded())
                 self.lastStatusTick = tick
+                self.rebuildIfBlankOnScreen()
                 // Refresh live settings & focus state BEFORE heartbeat or flushing diagnostics.
                 model.refreshStatus()
                 if model.canTraceInput {
@@ -404,6 +827,15 @@ final class KeyboardViewController: UIInputViewController {
     /// make a rebuild cheap and keep pending voice results.
     private func attachKeyboardIfNeeded() {
         KeyboardModel.key2TextEngine.cancelIdleUnload()
+        // Spec 053 MF22: this keyboard is in front now, so the held one goes. Off screen it gives its model back first, also
+        // when iOS still holds its controller: the hold never makes a second model. On screen MF14 decides, as before.
+        if let old = Self.held, old !== self {
+            Self.held = nil
+            if !old.isInWindow {
+                old.hideKeyboard(commitToHost: false, scheduleIdleUnload: false)
+                DispatchQueue.main.async { [weak self] in self?.reportReturn(.containerReplaced) }
+            }
+        }
         // Spec 053 MF14: at most `maxAttachedControllers` live `KeyboardModel`s per process, even
         // when iOS never sent `viewDidDisappear` to the older controllers. This controller
         // becomes the newest; an already attached one is only promoted, not rebuilt.
@@ -416,7 +848,15 @@ final class KeyboardViewController: UIInputViewController {
         // Spec 053 MF15: an attached keyboard never has a pending idle unload, whatever ran
         // while the older keyboards were evicted.
         KeyboardModel.key2TextEngine.cancelIdleUnload()
-        guard model == nil else { return }
+        if let model {
+            // Spec 053 MF22: the model lives but its view is gone. Keep the draft, build the view again.
+            if !isKeyboardAttached { mountKeyboardView(for: model) }
+            return
+        }
+        for old in Self.offScreen.compactMap(\.value) where old !== self && old.isOffScreen {
+            old.hideKeyboard(commitToHost: false, scheduleIdleUnload: false)
+        }
+        Self.offScreen = []
         reserveMountID()
         let model = KeyboardModel(controller: self, notifier: notifier)
         if !model.isSecureInput && !model.isFieldSecure {
@@ -433,6 +873,17 @@ final class KeyboardViewController: UIInputViewController {
             $0.hadModel = true
             $0.closePath = .unexpectedNoDisappear
         }
+        mountKeyboardView(for: model)
+        self.model = model
+        Self.applySecureInputSilence(model.isSecureInput, from: self, model: model, claim: false)
+        startInputDiagnostics(for: model)
+        if let mountID = model.inputMountID, model.canTraceInput {
+            IOSMemoryFlightRecorder.shared.inputMountValidity(inputValidity(for: model), mountID: mountID)
+        }
+    }
+
+    private func mountKeyboardView(for model: KeyboardModel) {
+        unmountKeyboardView()
         let host = UIHostingController(rootView: KeyboardView(model: model, controller: self,
                                                               opaqueKeyboardCompatibility: opaqueKeyboardCompatibility))
         addChild(host)
@@ -448,12 +899,23 @@ final class KeyboardViewController: UIInputViewController {
         host.didMove(toParent: self)
         hostingController = host
         hostingView = host.view
-        self.model = model
-        Self.applySecureInputSilence(model.isSecureInput, from: self, model: model, claim: false)
-        startInputDiagnostics(for: model)
-        if let mountID = model.inputMountID, model.canTraceInput {
-            IOSMemoryFlightRecorder.shared.inputMountValidity(inputValidity(for: model), mountID: mountID)
-        }
+        backstop.setCatchesTouches(false)
+    }
+
+    private func unmountKeyboardView() {
+        hostingController?.willMove(toParent: nil)
+        hostingView?.removeFromSuperview()
+        hostingController?.removeFromParent()
+        hostingController = nil
+        hostingView = nil
+        backstop.setCatchesTouches(true)
+    }
+
+    /// Spec 053 MF22: the Key2Text engine is one per process. Only the newest attached keyboard may drop its pending decode
+    /// late: an older one that closes, is evicted or loses its field would drop the decode of the newer one.
+    static func mayCancelSharedDecode(_ controller: KeyboardViewController?) -> Bool {
+        let newest = attachedControllers.last { $0.value != nil }?.value
+        return newest == nil || newest === controller
     }
 
     func inputValidity(for model: KeyboardModel) -> IOSInputMountValidity {
@@ -501,18 +963,20 @@ final class KeyboardViewController: UIInputViewController {
     /// `view` and the 270 pt height; the model and the SwiftUI tree are freed here.
     private func detachKeyboard(scheduleIdleUnload: Bool = true) {
         let wasEligible = model?.canTraceInput ?? false
-        hostingController?.willMove(toParent: nil)
-        hostingView?.removeFromSuperview()
-        hostingController?.removeFromParent()
-        hostingController = nil
-        hostingView = nil
+        unmountKeyboardView()
         if wasEligible, let mountID {
-            IOSMemoryFlightRecorder.shared.inputUnmounted(mountID: mountID)
+            IOSMemoryFlightRecorder.shared.inputUnmounted(mountID: mountID, isInWindow: backstop.window != nil)
             IOSMemoryFlightRecorder.shared.flushInputPipeline()
         }
         mountID = nil
         model = nil
-        flightState.update { $0.hadModel = false; $0.inPool = false }
+        letGo()  // closed, whether the container already left its window or leaves it later
+        flightState.update { $0.hadModel = false }
+        leavePool(scheduleIdleUnload: scheduleIdleUnload)
+    }
+
+    private func leavePool(scheduleIdleUnload: Bool = true) {
+        flightState.update { $0.inPool = false }
         Self.attachedControllers.removeAll { $0.value == nil || $0.value === self }
         if scheduleIdleUnload, Self.attachedControllers.isEmpty {
             malloc_zone_pressure_relief(nil, 0)
@@ -537,6 +1001,12 @@ final class KeyboardViewController: UIInputViewController {
             let older = Self.attachedControllers.dropLast().compactMap(\.value)
             Self.attachedControllers.removeAll { $0.value !== self }
             older.forEach { $0.evict() }
+        }
+        // Spec 053 MF22: a keyboard nobody sees gives its model back too; the held controller stays held.
+        if isOffScreen {
+            let wasHeld = Self.held === self
+            hideKeyboard(commitToHost: false)
+            if wasHeld { Self.held = self }
         }
         model?.handleMemoryWarning()
         KeyboardModel.releaseMemoryWarningCaches()
@@ -584,11 +1054,20 @@ final class ProxyTarget: TextTarget {
     /// `HostTextChangeGuard` and never adding any host context reads).
     var onDidInsert: (() -> Void)?
     var onWillMutate: (() -> Void)?
+    /// Spec 065 Behavior 14: marked text goes into the field now.
+    var onWillMark: (() -> Void)?
     var onDidMutate: (() -> Void)?
     /// Spec 062 TG7: text went to the host: an insert, or marked text made permanent.
     var onSend: (() -> Void)?
     /// Spec 065: the text of the field, without marked text, was changed.
     var onEdited: (() -> Void)?
+    /// Spec 053 MF22: asked right before each write.
+    var mayWrite: () -> Bool = { true }
+    /// What `HostOutlet` just learned about the field. Reads no host.
+    var fieldIsOrdinary: () -> Bool = { false }
+    /// The last `insert` reached the host, and the field was an ordinary one right before the write. The host may change the
+    /// field and call the keyboard inside `insertText`, so what the keyboard knows afterwards can be about another field.
+    private(set) var lastInsertWasOrdinary = false
     /// Spec 053 MF13 unit-test seam: the method name of each write.
     private let onWrite: (String) -> Void
 
@@ -599,7 +1078,7 @@ final class ProxyTarget: TextTarget {
 
     private func performMutation(_ name: String, _ body: (UITextDocumentProxy) -> Void) {
         onInputEvent?(.proxyMutationAttempt)
-        guard let proxy = proxy() else {
+        guard mayWrite(), let proxy = proxy() else {
             onInputEvent?(.proxyMissing)
             return
         }
@@ -611,9 +1090,10 @@ final class ProxyTarget: TextTarget {
 
     func insert(_ string: String) {
         onSend?()
-        var inserted = false
+        var inserted = false, isOrdinary = false
         performMutation("insertText") { proxy in
             onInputEvent?(.hostInsertCount)
+            isOrdinary = fieldIsOrdinary()
             proxy.insertText(string)
             onInputEvent?(.insertExit)
             inserted = true
@@ -622,10 +1102,13 @@ final class ProxyTarget: TextTarget {
         if inserted {
             onDidInsert?()
         }
+        // At the end: an insert inside `insertText` set it for itself.
+        lastInsertWasOrdinary = isOrdinary
     }
     func setMarked(_ string: String) {
         let count = string.utf16.count
         performMutation("setMarkedText") {
+            onWillMark?()
             onInputEvent?(.setMarkedEnter)
             $0.setMarkedText(string, selectedRange: NSRange(location: count, length: 0))
             onInputEvent?(.setMarkedExit)
@@ -751,13 +1234,12 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
     /// The keys the candidates are for, as a hash: nothing typed is kept here.
     private var railKeys = "".hashValue
     private var lastSegmentLockCount = 0
-    /// Spec 063: the usage line is on (the badge choice, persisted) and Developer Mode is on.
+    /// Spec 063 US1: the line with the model name and the usage is on: the switch in 「開發者選項」 and Developer Mode.
     @Published private(set) var showsUsage = false
-    let usageMonitor = KeyboardUsageMonitor()
+    let usageMonitor = KeyboardUsageMonitor(read: KeyboardModel.usageReadingForTesting ?? KeyboardUsageMonitor.Reading.current)
     private var isAppeared = false
-    /// Spec 050 Behavior 10 / Spec 063 US1: the usage badge exists only in Developer Mode (default off).
-    @Published private(set) var developerModeEnabled = false
-    @Published private(set) var engineState: IOSKey2TextEngineState = .unloaded
+    /// Spec 050 Behavior 10 / Spec 063 US1: off by default. Nothing in the draft rail depends on it.
+    private(set) var developerModeEnabled = false
     @Published private(set) var lastLatencyMs: Double = 0
     @Published private(set) var lastFootprintMiB: Double = 0
     @Published private(set) var supportsSoftKeyMix: Bool = false
@@ -769,7 +1251,7 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
     @Published private(set) var beamSize: Int = IOSKey2TextSettings.defaultBeamSize
     /// Spec 054 Behavior 5: EN 26-key Key2Text slip rescue (App Group, defaults to `true`).
     @Published private(set) var enKey2TextEnabled: Bool = true
-    /// Spec 054 Behavior 4: loaded (else selected) Key2Text model tag for the usage badge.
+    /// Spec 054 Behavior 4: loaded (else selected) Key2Text model tag for the usage line.
     @Published private(set) var modelVariantTag: String = ""
     /// Spec 057: the draft rail. UI state only; every write goes through the session.
     let inlineDraft = InlineDraftCoordinator()
@@ -792,6 +1274,8 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
     private var voiceInsertReachedProxy = false
     /// Cached from normal `isFieldSecure` flow (`true` only when host explicitly returned `false`).
     private(set) var cachedHostExplicitlyOrdinary = false
+    /// The same, but it stays when the controller is gone. Only for the row of a keyboard that closes (Spec 053 MF21).
+    private var lastAnswerWasOrdinary = false
     private var pauseWork: DispatchWorkItem?
     /// Model per-grain confidence scores shared with Spec 062 segmented commit to cut before the least certain grain.
     var spacebarConfidence: (revision: Int, tokens: [String], scores: [SpacebarConfidence.GrainScore])?
@@ -863,6 +1347,8 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
     static var voiceStoreForTesting: VoiceStore?
     /// Spec 063 US1: tests set a model name, so they do not need a bundled model. Always `nil` in the app.
     static var modelVariantTagForTesting: String?
+    /// Spec 063: tests set the numbers, so the pictures are always the same. Always `nil` in the app.
+    static var usageReadingForTesting: (() -> KeyboardUsageMonitor.Reading)?
     private var englishShownMarked = ""
     /// Unit-test seam (Spec 054 AB9): stands in for `textDocumentProxy.isSecureTextEntry`.
     var secureInputOverrideForTesting: Bool?
@@ -920,7 +1406,10 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
         focusGate = DraftFocusGate(owner: self) { delay, act in
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated(act) }
         }
-        ordinaryField = { [weak self] in MainActor.assumeIsolated { self?.focusGate.ordinaryField() } }
+        ordinaryField = { [weak self] in
+            MainActor.assumeIsolated { self.flatMap { $0.mayReachHost ? $0.focusGate.ordinaryField() : nil } }
+        }
+        host.mayWrite = { [weak self] in MainActor.assumeIsolated { self?.mayReachHost ?? false } }
         document = { [weak self] in MainActor.assumeIsolated { self?.hostDocument } }
         mayTakeKey = { [weak self] id in MainActor.assumeIsolated { self?.focusGate.mayWriteKey(into: id) ?? true } }
         focusGate.onDraftDrop = { [weak self] reason in
@@ -930,6 +1419,11 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
             case .documentChanged: self?.traceInput(.dropDocChanged)
             }
         }
+        focusGate.onHeldBack = { [weak self] in
+            guard let self else { return }
+            self.controller?.recordCutLink(of: self)
+        }
+        focusGate.onWaitingKeysDrop = { [weak self] in self?.holdInput(.keyDroppedCount, count: $0) }
         target.onRefusal = { [weak self] reason in
             MainActor.assumeIsolated {
                 switch reason {
@@ -948,6 +1442,9 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
                     self.traceVoiceTimeline(.voiceProxyMissing)
                 }
             }
+        }
+        host.fieldIsOrdinary = { [weak self] in
+            MainActor.assumeIsolated { self.map { !$0.isSecureInput && $0.cachedHostExplicitlyOrdinary } ?? false }
         }
         host.onDidInsert = { [weak self] in
             MainActor.assumeIsolated {
@@ -969,6 +1466,7 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
                 self?.hostChangeGuard.beginSelfMutation(now: ProcessInfo.processInfo.systemUptime)
             }
         }
+        host.onWillMark = { [weak self] in MainActor.assumeIsolated { self?.focusGate.marksDraft() } }
         host.onEdited = { [weak self] in MainActor.assumeIsolated { self?.focusGate.edited() } }
         host.onDidMutate = { [weak self] in
             MainActor.assumeIsolated {
@@ -1112,17 +1610,46 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
     // MARK: - Spec 065 Behavior 10: the entrance
 
     /// Who asks. `closing`: the proxy may no longer tell about the field, so only a password field counts.
-    enum Event { case user, host, later, closing }
+    /// `key`: a key of the user that asks `DraftFocusGate.waits` before it does anything.
+    enum Event { case user, key, host, later, closing }
 
     /// The first step of every key, tap, reply, timer and report: false in a password field. The change to or from one is
     /// made here (`fieldBecameSecure`), before anything else looks at the draft, asks the model or writes diagnostics.
-    /// Spec 058 SB27: only an event of the user or the host tells which keyboard is in front and may lift the silence.
+    /// Spec 058 SB27: a key or a tap of the user tells which keyboard is in front and may lift the silence. A key that waited
+    /// told it when it was pressed (Spec 053 MF22), and a notice of the host tells nothing about the user.
+    /// Spec 053 MF22: also false behind a link that iOS cut (`user`; only the question about the field is asked then), and off
+    /// screen for what comes late (`later`): the draft waits as it is. A `key` is not refused: the gate keeps it until it may write.
     @discardableResult
     func enter(_ event: Event) -> Bool {
-        let isOrdinary = focusGate.enter(closing: event == .closing)
+        let isOrdinary = focusGate.enter(closing: event == .closing), isPress = event == .user || event == .key
+        if isPress { lastInput = .now }
         KeyboardViewController.applySecureInputSilence(!isOrdinary, from: controller, model: self,
-                                                       claim: event == .user || event == .host)
-        return isOrdinary
+                                                       claim: isPress && !focusGate.isReplaying && controller?.shows(self) == true)
+        // A key asks about its field itself (`onHeldBack`).
+        if isPress, let controller, controller.refusesKeyBehindCutLink(), event == .user {
+            if asksField() { controller.recordCutLink(of: self) }
+            return false
+        }
+        return isOrdinary && !(event == .later && controller?.isOffScreen == true)
+    }
+
+    /// Spec 053 MF22: behind a cut link there is no field, and off screen nobody sees it. The draft stays, and nothing counts
+    /// as sent. A normal close may come after the container left its window; it is not off screen then, and its commit is written.
+    var mayReachHost: Bool {
+        guard let controller else { return false }
+        return !controller.isHostLinkCut && !controller.isOffScreen
+    }
+
+    /// Spec 053 MF22: what also works in a password field asks this too: `enter(.user)` is false for both.
+    private var isLinkCut: Bool { controller?.isHostLinkCut == true }
+
+    /// Spec 053 MF22: one look at the field for an event that writes nothing. True: surely an ordinary field, and the focus does
+    /// not move.
+    func asksField() -> Bool {
+        enter(.host)
+        focusGate.look()
+        KeyboardViewController.applySecureInputSilence(isSecureInput, from: controller, model: self, claim: false)
+        return controller?.isDiagnosticFieldConfirmed(for: self) == true
     }
 
     /// The only way to wait: what comes later enters first, and does nothing in a password field.
@@ -1154,15 +1681,54 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
     /// NEVER calls the host proxy, and requires explicitly ordinary field + settled focus.
     var canTraceInput: Bool {
         guard key2TextSettings.developerModeEnabled else { return false }
-        return cachedHostExplicitlyOrdinary && !isSecureInput && focusGate.isFocusSettledForDiagnostics
+        return cachedHostExplicitlyOrdinary && !isSecureInput && focusGate.isFocusSettledForDiagnostics && focusGate.mayCount(nil)
+    }
+    private var mayRecordAfterHost: Bool {
+        key2TextSettings.developerModeEnabled && lastAnswerWasOrdinary && !isSecureInput && focusGate.isFocusSettledForDiagnostics
     }
     var bridgeReadyForDiagnostics: Bool { bridge != nil }
 
-    func traceInput(_ event: IOSInputPipelineEvent, count: Int = 1, elapsedMs: Int = 0) {
-        guard key2TextSettings.developerModeEnabled, canTraceInput else { return }
+    /// `origin`: of the finger it is about, when there is one.
+    func traceInput(_ event: IOSInputPipelineEvent, of origin: KeyTouchOrigin? = nil, count: Int = 1, elapsedMs: Int = 0) {
+        guard key2TextSettings.developerModeEnabled, canTraceInput, focusGate.mayCount(origin) else { return }
         let validity = event.recordsSendBoundary ? currentMountValidityForDiagnostics() : nil
         IOSMemoryFlightRecorder.shared.countInput(event, count: count, elapsedMs: elapsedMs,
                                                   mountID: inputMountID, vcID: inputVCID, validity: validity)
+    }
+
+    /// Spec 053 MF20: what happened to a key while its field was not known, or without asking the host for it. Counted when the
+    /// next finger lands in a confirmed ordinary field, and forgotten when the field turns out to be a password field.
+    private var heldInput: [IOSInputPipelineEvent: Int] = [:]
+
+    func holdInput(_ event: IOSInputPipelineEvent, of origin: KeyTouchOrigin? = nil, count: Int = 1) {
+        guard key2TextSettings.developerModeEnabled, !isSecureInput, focusGate.mayCount(origin) else { return }
+        heldInput[event, default: 0] += count
+    }
+
+    /// After `enter(.user)` and `match`.
+    private func traceHeldInput() {
+        guard !heldInput.isEmpty, canTraceInput else { return }
+        let held = heldInput
+        heldInput = [:]
+        for (event, count) in held { traceInput(event, count: count) }
+    }
+
+    func traceDelay(_ delay: IOSInputDelay, seconds: TimeInterval, of origin: KeyTouchOrigin?) {
+        guard key2TextSettings.developerModeEnabled, canTraceInput, focusGate.mayCount(origin), seconds.isFinite else { return }
+        let limit = Double(Int32.max)
+        IOSMemoryFlightRecorder.shared.recordDelay(delay, ms: Int(min(max(seconds * 1_000, 0), limit).rounded()))
+    }
+
+    private func takesKey() -> Bool {
+        if focusGate.takesKey() { return true }
+        holdInput(.keyDroppedCount)
+        return false
+    }
+
+    private func keepsDraftFromSending() -> Bool {
+        guard focusGate.keepsDraftFromSending() else { return false }
+        holdInput(.sendKeptCount)
+        return true
     }
 
     private func currentMountValidityForDiagnostics() -> IOSInputMountValidity {
@@ -1310,12 +1876,26 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
         return origin
     }
 
+    /// Spec 053 MF20: a finger goes down on a key that goes in wherever the focus is when it lifts. Only for the counts.
+    func controlTouchDown() -> KeyTouchOrigin {
+        enter(.user)
+        return focusGate.touchOrigin()
+    }
+
+    /// What that finger does, or does not do. Nothing is counted when a password field came since it went down.
+    func handleControlTouch(_ origin: KeyTouchOrigin?, _ act: () -> Void) {
+        enter(.user)
+        focusGate.counting(origin, act)
+    }
+
     /// The field of one of these fingers, once the letter before it is in: a code field may have moved the focus on, and then
     /// this letter belongs there. It keeps the recording only in the field where it landed. `afterLetter`: this finger made that
     /// letter go in just now, so the focus may still move on.
     func beginKeyTouch(landed: KeyTouchOrigin, afterLetter: Bool = false) -> KeyTouchOrigin {
         enter(.user)
         focusGate.match()
+        if key2TextSettings.developerModeEnabled { reloadSettingsIfStale() }  // looks for a clear before this finger is counted
+        traceHeldInput()
         var origin = focusGate.touchOrigin()
         if origin.isSameField(as: landed) { origin.recording = landed.recording }
         origin.mayMoveOn = afterLetter && lastLetterWentIn && !isDraftOpen && !isSecureInput
@@ -1325,7 +1905,7 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
     /// Spec 080 Behavior 14: one deletion of the finger that went down on `⌫` at `origin`. False: the finger deletes nothing
     /// more. Its field was left, or it went down while the focus moved: then no later field can be told from its own.
     func holdBackspace(from origin: KeyTouchOrigin, isControlTap: Bool = false) -> Bool {
-        enter(.user)
+        guard enter(.key) || isSecureInput else { return false }
         guard !focusGate.hasLeft(origin) else { return false }
         focusGate.during(origin) {
             if activePage == .zhuyin { press(.backspace) } else { pressDirectBackspace(isControlTap: isControlTap) }
@@ -1336,18 +1916,20 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
     /// Commits a resolved Zhuyin grid touch and updates grip calibration. `waited`: the letter goes in later than the finger
     /// left, so it is not recorded.
     func commitResolvedZhuyinTouch(_ resolution: TouchResolution, needsHaptic: Bool = true, waited: Bool = false) {
-        enter(.user)  // Spec 058 SB27: the field may have changed between resolve and commit.
+        guard enter(.key) || isSecureInput else { return }  // Spec 058 SB27: the field may have changed between resolve and commit.
         lastLetterWentIn = false  // it goes into the draft
         focusGate.during(resolution.origin) {
             // Nothing is recorded before the field of the key is known: it may be a password field.
             if focusGate.waits({ [unowned self] in
                 self.commitResolvedZhuyinTouch(resolution, needsHaptic: needsHaptic, waited: true)
             }) {
-                traceInput(.focusWaitCount)
+                holdInput(.focusWaitCount)
                 return
             }
             focusGate.match()
-            guard focusGate.takesKey() else { return }
+            guard takesKey() else { return }
+            countProfilingTouch(.sent, of: resolution.origin)
+            if waited { countProfilingTouch(.notRecorded, of: resolution.origin) }
             if !waited { recordProfilingTap(resolution, mode: "zh", horizontalPadding: Double(GboardKeyboardMetrics.horizontalPadding)) }
             recordCalibrationTap(resolution.tapObservation)
             let softKey = (isSoftKeyMixActive && !isSecureInput) ? resolution.softKey : nil
@@ -1399,7 +1981,7 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
 
     /// Commits a resolved 26-key English QWERTY touch with Shift/CapsLock casing and grip calibration.
     func commitResolvedEnglishTouch(_ resolution: TouchResolution, needsHaptic: Bool = true) {
-        enter(.user)  // Spec 058 SB27: the field may have changed between resolve and commit.
+        guard enter(.key) || isSecureInput else { return }  // Spec 058 SB27: the field may have changed between resolve and commit.
         let text = shiftState != .off
             ? String(resolution.key).uppercased()
             : String(resolution.key)
@@ -1411,15 +1993,17 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
     /// `text` is the letter as Shift was when the finger left it, also when the key waits. Recorded only once the
     /// field of the key is known: it may be a password field. `waited`: as for a Zhuyin key.
     private func commitEnglishTouch(_ resolution: TouchResolution, as text: String, needsHaptic: Bool, waited: Bool = false) {
-        enter(.user)
+        guard enter(.key) || isSecureInput else { return }
         if focusGate.waits({ [unowned self] in
             self.commitEnglishTouch(resolution, as: text, needsHaptic: needsHaptic, waited: true)
         }) {
-            traceInput(.focusWaitCount)
+            holdInput(.focusWaitCount)
             return
         }
         focusGate.match()
-        guard focusGate.takesKey() else { return }
+        guard takesKey() else { return }
+        countProfilingTouch(.sent, of: resolution.origin)
+        if waited { countProfilingTouch(.notRecorded, of: resolution.origin) }
         if !waited { recordProfilingTap(resolution, mode: "en", horizontalPadding: Double(GboardKeyboardMetrics.englishHorizontalPadding)) }
         recordCalibrationTap(resolution.tapObservation)
         typeEnglishCharacter(text, softKey: resolution.softKey, needsHaptic: needsHaptic)
@@ -1429,14 +2013,14 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
     /// composition with its Top-3 soft key. Otherwise (disabled, Secure Input, no model):
     /// exactly the original `insertDirect(text, resetOneShotShift: true)`.
     func typeEnglishCharacter(_ text: String, softKey: Key2TextSoftKey? = nil, needsHaptic: Bool = true) {
-        enter(.user)
+        guard enter(.key) || isSecureInput else { return }
         if focusGate.waits({ [unowned self] in self.typeEnglishCharacter(text, softKey: softKey, needsHaptic: needsHaptic) }) {
-            traceInput(.focusWaitCount)
+            holdInput(.focusWaitCount)
             return
         }
         reloadSettingsIfStale()
         focusGate.match()
-        guard focusGate.takesKey() else { return }
+        guard takesKey() else { return }
         if englishComposition.isEmpty, !isSecureInput {
             Self.key2TextEngine.clearMemoryWarningHoldForNextComposition()
         }
@@ -1447,7 +2031,7 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
         dismissBannerOnTyping()
         exitSegmentEditIfNeeded()
         triggerHaptic(for: ch, needsHaptic: needsHaptic)
-        if bridge?.session.buffer.isEmpty == false || englishComposition.isFull, focusGate.keepsDraftFromSending() { return }
+        if bridge?.session.buffer.isEmpty == false || englishComposition.isFull, keepsDraftFromSending() { return }
         if bridge?.session.buffer.isEmpty == false {
             commitAnyComposition()
         }
@@ -1455,15 +2039,15 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
             commitEnglishComposition()
         }
         if focusGate.waits({ [unowned self] in self.typeEnglishCharacter(text, softKey: softKey, needsHaptic: false) }) {
-            traceInput(.focusWaitCount)
+            holdInput(.focusWaitCount)
             return
         }
-        guard focusGate.takesKey() else { return }
+        guard takesKey() else { return }
         if shiftState == .once {
             shiftState = .off
         }
         // The field may have changed while the last sentence went out.
-        guard enter(.user) else { return target.insert(text) }
+        guard enter(.key) else { return target.insert(text) }
         let wasEmpty = englishComposition.isEmpty
         englishTypingPrefix = ""
         let isLost = target.losesKey {
@@ -1489,16 +2073,14 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
 
     func press(_ key: Key, softKey: Key2TextSoftKey? = nil, needsHaptic: Bool = true,
                isControlTap: Bool = false, confirming: Bool = false) {
-        enter(.user)
+        guard enter(.key) || isSecureInput else { return }
         if focusGate.waits({ [unowned self] in
             self.press(key, softKey: softKey, needsHaptic: needsHaptic, isControlTap: isControlTap, confirming: confirming)
         }) {
-            traceInput(.focusWaitCount)
+            holdInput(.focusWaitCount)
             return
         }
         focusGate.match()
-        if isControlTap { traceInput(.controlButtonTapCount) }
-        if confirming { observeConfirmation(.confirmKeyEnter) }
         if case .char(let ch) = key {
             triggerHaptic(for: ch, needsHaptic: needsHaptic)
         } else {
@@ -1508,9 +2090,12 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
         dismissBannerOnTyping()
         collapseDraftPicker()
         reloadSettingsIfStale()
+        // After the look for a clear, which keeps only what is counted later (Spec 053 MF19).
+        if isControlTap { traceInput(.controlButtonTapCount) }
+        if confirming { observeConfirmation(.confirmKeyEnter) }
         focusGate.match()
-        guard focusGate.takesKey() else { return }
-        if sendsDraft(key), focusGate.keepsDraftFromSending() { return }
+        guard takesKey() else { return }
+        if sendsDraft(key), keepsDraftFromSending() { return }
 
         switch key {
         case .backspace:
@@ -1598,9 +2183,9 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
     }
 
     func pressPunctuation(_ char: Character, needsHaptic: Bool = true, isControlTap: Bool = false) {
-        enter(.user)
+        guard enter(.key) || isSecureInput else { return }
         if focusGate.waits({ [unowned self] in self.pressPunctuation(char, needsHaptic: needsHaptic, isControlTap: isControlTap) }) {
-            traceInput(.focusWaitCount)
+            holdInput(.focusWaitCount)
             return
         }
         exitSegmentEditIfNeeded()
@@ -1609,7 +2194,7 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
             if isControlTap { traceInput(.controlButtonTapCount) }
             // Only the direct-insert branch fires here; `press(.punctuation)` fires its own haptic.
             triggerHaptic(needsHaptic: needsHaptic)
-            if focusGate.keepsDraftFromSending() { return }
+            if keepsDraftFromSending() { return }
             confirmPendingCalibrationTap(forcePersist: true)
             if isComposing {
                 if isEnglishComposing {
@@ -1618,7 +2203,7 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
                     commitAnyComposition()
                 }
                 if focusGate.waits({ [unowned self] in self.pressPunctuation(char, needsHaptic: false) }) {
-                    traceInput(.focusWaitCount)
+                    holdInput(.focusWaitCount)
                     return
                 }
             }
@@ -1629,12 +2214,15 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
     }
 
     /// Direct character insertion for English QWERTY and Numbers/Symbols sub-layouts.
-    func insertDirect(_ text: String, resetOneShotShift: Bool = false, needsHaptic: Bool = true, isControlTap: Bool = false) {
-        enter(.user)
+    /// `isEmoji`: it goes into the recents once it was written into a field that the host calls ordinary, also when it waited.
+    func insertDirect(_ text: String, resetOneShotShift: Bool = false, needsHaptic: Bool = true, isControlTap: Bool = false,
+                      isEmoji: Bool = false) {
+        guard enter(.key) || isSecureInput else { return }
         if focusGate.waits({ [unowned self] in
-            self.insertDirect(text, resetOneShotShift: resetOneShotShift, needsHaptic: needsHaptic, isControlTap: isControlTap)
+            self.insertDirect(text, resetOneShotShift: resetOneShotShift, needsHaptic: needsHaptic, isControlTap: isControlTap,
+                              isEmoji: isEmoji)
         }) {
-            traceInput(.focusWaitCount)
+            holdInput(.focusWaitCount)
             return
         }
         dismissBannerOnTyping()
@@ -1645,16 +2233,19 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
         triggerHaptic(for: isLetterPage && text.count == 1 ? text.first : nil, needsHaptic: needsHaptic)
         focusGate.match()
         if isControlTap { traceInput(.controlButtonTapCount) }
-        if focusGate.keepsDraftFromSending() { return }
+        if keepsDraftFromSending() { return }
         if isComposing {
             commitAnyComposition()
-            if focusGate.waits({ [unowned self] in self.insertDirect(text, resetOneShotShift: resetOneShotShift, needsHaptic: false) }) {
-                traceInput(.focusWaitCount)
+            if focusGate.waits({ [unowned self] in
+                self.insertDirect(text, resetOneShotShift: resetOneShotShift, needsHaptic: false, isEmoji: isEmoji)
+            }) {
+                holdInput(.focusWaitCount)
                 return
             }
         }
-        guard focusGate.takesKey() else { return }
+        guard takesKey() else { return }
         target.insert(text)
+        if isEmoji, proxyTarget.lastInsertWasOrdinary { emojiRecents.record(text) }
         if !isSecureInput, activePage == .english, text.count == 1, let ch = text.first, ch.isASCII, ch.isLetter {
             if englishTypingPrefix.count > EnglishWordChips.maxWordLength * 2 {
                 englishTypingPrefix.removeFirst(englishTypingPrefix.count - EnglishWordChips.maxWordLength * 2)
@@ -1669,14 +2260,14 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
     }
 
     func pressDirectBackspace(isControlTap: Bool = false) {
-        enter(.user)
+        guard enter(.key) || isSecureInput else { return }
         if focusGate.waits({ [unowned self] in self.pressDirectBackspace(isControlTap: isControlTap) }) {
-            traceInput(.focusWaitCount)
+            holdInput(.focusWaitCount)
             return
         }
         collapseDraftPicker()
         focusGate.match()
-        guard focusGate.takesKey() else { return }
+        guard takesKey() else { return }
         if isControlTap { traceInput(.controlButtonTapCount) }
         cancelPendingCalibrationTap()
         if !isComposing || isEnglishComposing {
@@ -1709,9 +2300,9 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
     }
 
     func pressDirectSpace(needsHaptic: Bool = true, isControlTap: Bool = false) {
-        enter(.user)
+        guard enter(.key) || isSecureInput else { return }
         if focusGate.waits({ [unowned self] in self.pressDirectSpace(needsHaptic: needsHaptic, isControlTap: isControlTap) }) {
-            traceInput(.focusWaitCount)
+            holdInput(.focusWaitCount)
             return
         }
         focusGate.match()
@@ -1725,10 +2316,10 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
             // Spec 054 Behavior 7: Space stays in the composition so v4 sees the whole sentence.
             confirmPendingCalibrationTap(forcePersist: false)
             if englishComposition.isFull {
-                if focusGate.keepsDraftFromSending() { return }
+                if keepsDraftFromSending() { return }
                 if commitEnglishComposition(appending: " ") { return }
                 if focusGate.waits({ [unowned self] in self.pressDirectSpace(needsHaptic: false) }) {
-                    traceInput(.focusWaitCount)
+                    holdInput(.focusWaitCount)
                     return
                 }
                 target.insert(" ")
@@ -1744,12 +2335,12 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
             scheduleEnglishConversion()
         } else {
             if isControlTap { traceInput(.controlButtonTapCount) }
-            if focusGate.keepsDraftFromSending() { return }
+            if keepsDraftFromSending() { return }
             confirmPendingCalibrationTap(forcePersist: false)
             if isComposing {
                 commitAnyComposition()
                 if focusGate.waits({ [unowned self] in self.pressDirectSpace(needsHaptic: false) }) {
-                    traceInput(.focusWaitCount)
+                    holdInput(.focusWaitCount)
                     return
                 }
             }
@@ -1758,17 +2349,17 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
     }
 
     func pressDirectReturn(needsHaptic: Bool = true, isControlTap: Bool = false, confirming: Bool = false) {
-        enter(.user)
+        guard enter(.key) || isSecureInput else { return }
         if focusGate.waits({ [unowned self] in
             self.pressDirectReturn(needsHaptic: needsHaptic, isControlTap: isControlTap, confirming: confirming)
         }) {
-            traceInput(.focusWaitCount)
+            holdInput(.focusWaitCount)
             return
         }
         focusGate.match()
         collapseDraftPicker()
         if activePage != .zhuyin || isSecureInput { triggerHaptic(needsHaptic: needsHaptic) }
-        if activePage != .zhuyin, focusGate.keepsDraftFromSending() { return }
+        if activePage != .zhuyin, keepsDraftFromSending() { return }
         englishTypingPrefix = ""
         if activePage == .zhuyin && !isSecureInput {
             press(.enter, needsHaptic: needsHaptic, isControlTap: isControlTap, confirming: confirming)
@@ -1787,7 +2378,7 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
             if isComposing {
                 commitAnyComposition()
                 if focusGate.waits({ [unowned self] in self.pressDirectReturn(needsHaptic: false) }) {
-                    traceInput(.focusWaitCount)
+                    holdInput(.focusWaitCount)
                     return
                 }
             }
@@ -1892,7 +2483,7 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
 
     /// Gboard spacebar horizontal drag cursor glide (idle only; no-op while composing).
     func glideCursor(by offset: Int) {
-        enter(.user)
+        guard enter(.user) || isSecureInput, !isLinkCut else { return }
         guard offset != 0, !isComposing, !isEnglishComposing, focusGate.mayWriteNow() || !isDraftOpen else { return }
         glideStepTick()
         exitSegmentEditIfNeeded()
@@ -2128,7 +2719,8 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
         let fixes = isEnglishComposing ? Array(englishWordChips.dropFirst()) : []
         let shown = isEnglishComposing ? englishComposition.markedText : bridge?.session.displayedRailCandidate
         let chips = RailCandidate.list(sentences: candidates, shown: shown, prefixes: isEnglishComposing ? [] : segmentPrefixes,
-                                       fixes: fixes, isTrialOn: isTrialOn)
+                                       fixes: fixes, typedLetters: isEnglishComposing ? nil : bridge?.session.typedLettersBehindChinese,
+                                       isTrialOn: isTrialOn)
         guard !isEnglishComposing, let session = bridge?.session, !session.offersRestAfterPick,
               let modelTexts = session.generatedTextsForCurrentBuffer else { return chips }
         // An anchored partial depends on which answers arrived between key presses.
@@ -2346,7 +2938,7 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
     func isTrialEnabled(_ feature: GboardTrialFeature) -> Bool { trialFeatures.contains(feature) }
 
     func toggleEmojiPanel() {
-        enter(.user)
+        guard enter(.user) || isSecureInput, !isLinkCut else { return }
         if isEmojiPanelOpen {
             isEmojiPanelOpen = false
             return
@@ -2358,12 +2950,12 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
     }
 
     func insertEmoji(_ emoji: String) {
-        enter(.user)
-        insertDirect(emoji)
+        guard enter(.key) || isSecureInput else { return }
+        insertDirect(emoji, isEmoji: true)
     }
 
     func insertIdlePunctuation(_ symbol: String) {
-        enter(.user)
+        guard enter(.key) || isSecureInput else { return }
         traceInput(.directPunctTap)
         insertDirect(symbol)
     }
@@ -2373,7 +2965,7 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
     /// `flush` puts the letters that are still held down into the draft; false: the page may not change any more. The field of
     /// the tap is read before that. The settings are not read again here (Spec 080 Behavior 9).
     func switchPage(_ page: KeyboardPage, isControlTap: Bool = false, after flush: () -> Bool = { true }) {
-        enter(.user)
+        guard enter(.user) || isSecureInput, !isLinkCut else { return }
         focusGate.userActs()
         let tapped = focusGate.touchOrigin()
         guard flush() else { return }
@@ -2415,7 +3007,7 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
     }
 
     func toggleZhuyinEnglish() {
-        enter(.user)
+        guard enter(.user) || isSecureInput, !isLinkCut else { return }
         if isSecureInput {
             activePage = .english
             return
@@ -2461,16 +3053,6 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
         lastShiftTapTime = now
     }
 
-    /// Spec 063 US1: the badge turns the usage line on or off and remembers the choice.
-    func toggleUsage() {
-        enter(.user)
-        guard developerModeEnabled else { return }
-        triggerHaptic()
-        syncTelemetry()
-        key2TextSettings.keyboardUsageShown.toggle()
-        syncUsage()
-    }
-
     /// Spec 063 US3: readings are taken only while the line is on and the keyboard is on screen.
     private func syncUsage() {
         let shows = developerModeEnabled && key2TextSettings.keyboardUsageShown
@@ -2484,10 +3066,10 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
 
     // MARK: - Voice & Lifecycle
 
-    func voiceKey() { enter(.user); focusGate.userActs(); exitSegmentEditIfNeeded(); triggerHaptic(); voice.voiceKeyTapped(); syncVoice() }
+    func voiceKey() { guard enter(.user) || isSecureInput, !isLinkCut else { return }; focusGate.userActs(); exitSegmentEditIfNeeded(); triggerHaptic(); voice.voiceKeyTapped(); syncVoice() }
     func finishVoice() { enter(.user); voiceKey() }
-    func cancelVoice() { enter(.user); triggerHaptic(); voice.cancelVoiceTapped(); syncVoice() }
-    func insertResult() { enter(.user); triggerHaptic(); voice.insertButtonTapped(); syncVoice() }
+    func cancelVoice() { enter(.user); guard !isLinkCut else { return }; triggerHaptic(); voice.cancelVoiceTapped(); syncVoice() }
+    func insertResult() { guard enter(.user) || isSecureInput, !isLinkCut else { return }; triggerHaptic(); voice.insertButtonTapped(); syncVoice() }
     func previewUpdated() { enter(.later); voice.previewUpdatedSignal(); syncVoice() }
 
     func appeared() {
@@ -2512,12 +3094,46 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
         syncTelemetry()
         isAppeared = true
         syncUsage()
+        cameOnScreen()
+    }
+
+    var takesVoiceTextForTesting: Bool { voice.isVisible }
+
+    /// Spec 053 MF22: for everything an older keyboard can do late: it leaves, it closes, its field changes.
+    private func cancelSharedDecode() {
+        if KeyboardViewController.mayCancelSharedDecode(controller) { Self.key2TextEngine.cancelPending() }
+    }
+
+    /// Spec 053 MF22: the keyboard left the screen and may come back. The draft stays; a voice text waits (Spec 037 Behavior 6).
+    /// No conversion may write into the field now: what is on its way is dropped and asked for again in `appeared`.
+    func wentOffScreen() {
+        enter(.later)
+        voice.viewDidDisappear()
+        pauseWork?.cancel()
+        recompute = nil
+        cancelSharedDecode()
+        isAppeared = false
+        syncUsage()
+    }
+
+    /// Spec 053 MF22: the container is in its window, or the app speaks again after a cut link. The keys that waited go in.
+    /// Then it writes only what the field does not show yet, and asks for the answer the draft still lacks.
+    func cameOnScreen() {
+        enter(.later)
+        focusGate.cameOnScreen()
+        let hadDraft = isDraftOpen
+        restoreKeptDraft()
+        guard hadDraft, isDraftOpen, focusGate.mayWriteLate(), isDraftOpen else { return }
+        resumeDraft(rewrite: false)
+        if isEnglishComposing, englishComposition.converted == nil { scheduleEnglishConversion() }
     }
 
     /// Spec 053 MF13: `commitToHost` is `false` when another controller tears this one down;
     /// then nothing is written to the (possibly suspended) host.
     func disappeared(commitToHost: Bool) {
         enter(.closing)
+        // Spec 053 MF21: when iOS already freed the controller nobody can be asked, so the last answer of the field counts.
+        let mayRecord = controller == nil ? mayRecordAfterHost : canTraceInput, hadDraft = !shownMarked.isEmpty
         rustProbe?.cancel()
         // Without a commit nothing may reach the host: the keys that wait go first, before any check can let them go.
         if !commitToHost { focusGate.closed() }
@@ -2530,20 +3146,40 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
         bannerDismissWork = nil
         // Spec 053 MF11: this model is freed right after; commit what is shown so the host
         // keeps no orphaned marked text that the next model would overwrite.
-        if commitToHost, focusGate.mayWriteOnClose() {
-            isClosing = true
-            defer { isClosing = false }
-            if isEnglishComposing {
-                commitEnglishText(englishComposition.commitText)
+        // Spec 065 Behavior 14: iOS may have taken the draft away before it told the keyboard; then this write reaches no field.
+        var isKept = false, isWritten = false
+        if !commitToHost {
+            isKept = keepDraft(in: controller == nil ? nil : hostField, stillShown: true)
+        } else if focusGate.mayWriteOnClose() {
+            // One look for all three: whether it is the field of the draft, what is kept, and where the last write goes.
+            let seen = hostField
+            if !focusGate.isElsewhere(seen) {
+                isKept = keepDraft(in: seen, stillShown: false)
+                isClosing = true
+                defer { isClosing = false }
+                isWritten = target.only(into: { [unowned self] in $0 == seen.document && isStill(seen) }) {
+                    if isEnglishComposing {
+                        commitEnglishText(englishComposition.commitText)
+                    }
+                    bridge?.commitComposition()
+                }
             }
-            bridge?.commitComposition()
+            // Another field came in between: the draft goes into none, also when this keyboard is shown again.
+            if !isWritten, isDraftOpen { dropDraft() }
+        }
+        // Asked again: the field may be another kind of field than before the write. With Developer Mode off too, so that a record
+        // never asks the host (Spec 053 MF17, MF21).
+        let isOrdinary = enter(.closing)
+        if mayRecord, isOrdinary, controller == nil ? mayRecordAfterHost : canTraceInput {
+            let outcome: IOSDraftOutcome = !hadDraft ? .noDraft : isKept ? (isWritten ? .keptAndWritten : .kept) : isWritten ? .written : .lost
+            recordDraft(.draftClosed, IOSDraftRecord(hasDraft: hadDraft, outcome: outcome, secondsSinceInput: secondsSinceInput))
         }
         confirmPendingCalibrationTap(forcePersist: true)
         englishTypingPrefix = ""
         spatialTouchBuffer.clear()
         hostChangeGuard.reset()
         pauseWork?.cancel()
-        Self.key2TextEngine.cancelPending()
+        cancelSharedDecode()
         voice.viewDidDisappear()
     }
 
@@ -2587,7 +3223,7 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
         if isEnglishComposing {
             // Spec 054 Behavior 8: a real host change (caret moved) keeps the typed text as is.
             pauseWork?.cancel()
-            Self.key2TextEngine.cancelPending()
+            cancelSharedDecode()
             englishComposition.clear()
             englishShownMarked = ""
             target.writeDraft([.unmark])
@@ -2616,6 +3252,7 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
     var isFieldSecure: Bool {
         if let override = secureInputOverrideForTesting {
             cachedHostExplicitlyOrdinary = !override
+            lastAnswerWasOrdinary = !override
             return override
         }
         guard let controller else {
@@ -2624,6 +3261,7 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
         }
         let secure = controller.isHostFieldSecure
         cachedHostExplicitlyOrdinary = (controller.lastObservedHostSecure == false)
+        lastAnswerWasOrdinary = cachedHostExplicitlyOrdinary
         return secure
     }
 
@@ -2634,6 +3272,23 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
         return HostFieldSnapshot(document: hostDocument, before: text.before,
                                  after: controller?.hostProxy.documentContextAfterInput, selected: text.selected,
                                  hasText: controller?.hostProxy.hasText)
+    }
+
+    /// Behavior 14: the last look before a write, at the identifier and then at the text, twice: a host that changes the field
+    /// while it tells an identifier then shows the text or the identifier of the new field.
+    private func isStill(_ field: HostFieldSnapshot) -> Bool {
+        for _ in 0 ..< 2 {
+            guard hostDocument == field.document else { return false }
+            var seen = HostFieldSnapshot(document: field.document)
+            if !isSecureInput, !isFieldSecure {
+                let text = hostTextContext
+                seen = HostFieldSnapshot(document: field.document, before: text.before,
+                                         after: controller?.hostProxy.documentContextAfterInput, selected: text.selected,
+                                         hasText: controller?.hostProxy.hasText)
+            }
+            guard seen == field else { return false }
+        }
+        return true
     }
 
     /// Read by selector: the Swift property traps when the host has no document (while the focus moves).
@@ -2657,10 +3312,110 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
         if bridge?.session.hasGeneratedForCurrentBuffer == false { schedulePauseConversion() }
     }
 
+    // MARK: Behavior 14: the keyboard was taken away and is back in the same field
+
+    struct KeptDraft {
+        let zhuyin: CompositionSession.KeptComposition?
+        let english: EnglishKey2TextComposition
+        let touches: SpatialTouchBuffer
+        let startDocument: UUID?
+    }
+    /// One for the process: iOS builds a new keyboard when it comes back.
+    static let draftKeeper = DraftKeeper<KeptDraft>()
+
+    private func place(_ field: HostFieldSnapshot) -> DraftKeeper<KeptDraft>.Place {
+        .init(field: field, clears: IOSDeviceRecords.clearMark())
+    }
+
+    /// The last thing the user did here. A time only.
+    private var lastInput: ContinuousClock.Instant?
+    private var secondsSinceInput: Int? { lastInput.map { Int((ContinuousClock.now - $0).components.seconds) } }
+
+    private func recordDraft(_ event: IOSMemoryEvent, _ record: IOSDraftRecord) {
+        guard !isSecureInput else { return }
+        IOSMemoryFlightRecorder.shared.record(event, lifecycle: IOSKeyboardLifecycle(mountID: inputMountID ?? 0), draft: record)
+    }
+
+    @discardableResult
+    private func keepDraft(in host: HostFieldSnapshot?, stillShown: Bool) -> Bool {
+        guard !shownMarked.isEmpty, let field = focusGate.placeToKeep(host), isSurelyOrdinary else { return false }
+        let zhuyin = isEnglishComposing ? nil : bridge?.session.keptComposition()
+        guard isEnglishComposing || zhuyin != nil else { return false }
+        Self.draftKeeper.keep(KeptDraft(zhuyin: zhuyin, english: englishComposition, touches: spatialTouchBuffer, startDocument: draftStartDocument),
+                              in: place(field), stillShown: stillShown)
+        return true
+    }
+
+    /// Not a password field, and the host said so itself: a host that does not tell is not enough. Without a controller the last
+    /// answer counts.
+    private var isSurelyOrdinary: Bool {
+        guard controller != nil else { return lastAnswerWasOrdinary && !isSecureInput }
+        return !isFieldSecure && cachedHostExplicitlyOrdinary && !isSecureInput
+    }
+
+    /// Looked at once, when the keyboard appears. Whatever does not fit is gone.
+    /// Spec 053 MF22: `viewWillAppear` can come while the container is still in no window, or behind a cut link. Nothing can be
+    /// written then, so the draft is neither looked at nor forgotten: `cameOnScreen` asks again.
+    private func restoreKeptDraft() {
+        guard Self.draftKeeper.holdsDraft, mayReachHost else { return }
+        let age = Self.draftKeeper.age()
+        func note(_ outcome: IOSDraftOutcome) {
+            guard canTraceInput else { return }
+            recordDraft(.draftChecked, IOSDraftRecord(hasDraft: true, outcome: outcome, secondsSinceClose: age))
+        }
+        enter(.later)
+        focusGate.match()
+        guard isSurelyOrdinary, !isDraftOpen, !focusGate.hasWaitingKeys, !focusGate.isMoving else {
+            Self.draftKeeper.forget()
+            return isDraftOpen ? note(.newDraft) : ()
+        }
+        let field = hostField
+        guard let kept = Self.draftKeeper.take(in: place(field)) else {
+            switch Self.draftKeeper.lastRefusal {
+            case .noIdentifier, nil: return
+            case .otherField: return note(.otherField)
+            case .cleared: return note(.cleared)
+            case .tooLate: return note(.tooLate)
+            case .otherText: return note(.otherText)
+            case .selection: return note(.selection)
+            case .unsure: return note(.unsure)
+            }
+        }
+        focusGate.putBack(into: field)
+        var isBack = target.only(into: { [unowned self] in $0 == field.document && isStill(field) },
+                                 isReady: { [unowned self] in isSurelyOrdinary }) {
+            if let zhuyin = kept.zhuyin {
+                _ = bridge?.restore(zhuyin)
+            } else {
+                englishComposition = kept.english
+                refreshEnglishMarked()
+            }
+        }
+        // The field became another one around the write itself. Nothing is taken out again: the marked text that is there now can
+        // be the one of the new field, and the host does not tell whose it is.
+        if isBack, hostDocument != field.document { isBack = false }
+        guard isBack, isDraftOpen else {
+            // The field became another one in between: the draft goes into none, now or later.
+            dropDraft()
+            focusGate.match()
+            return note(.unsure)
+        }
+        note(.restoreCalled)
+        if kept.zhuyin == nil { activePage = .english } else { spatialTouchBuffer = kept.touches }
+        draftStartDocument = kept.startDocument
+        railEpoch += 1
+        update(railTyping: false)
+        if isEnglishComposing {
+            if englishComposition.converted == nil { scheduleEnglishConversion() }
+        } else if bridge?.session.hasGeneratedForCurrentBuffer == false {
+            schedulePauseConversion()
+        }
+    }
+
     /// The old field keeps the text it shows; the new one gets nothing, not even an empty marked text.
     func dropDraft() {
         pauseWork?.cancel()
-        Self.key2TextEngine.cancelPending()
+        cancelSharedDecode()
         closeSegmentEditWithoutWriting()
         bridge?.discardComposition()
         englishComposition.clear()
@@ -2692,7 +3447,7 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
     }
 
     /// Spec 065 Behavior 11: the one gate of both drafts. Closing is the last chance to keep the text, so it is written.
-    private var maySendDraft: Bool { isClosing || focusGate.knowsField }
+    private var maySendDraft: Bool { isClosing || (mayReachHost && focusGate.knowsField) }
     private var isClosing = false
 
     /// Spec 054 Behavior 8: commits the v4 output for the current keys; without one, waits at most
@@ -2745,7 +3500,7 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
     private func commitEnglishText(_ text: String) -> Bool {
         guard maySendDraft else { return false }
         pauseWork?.cancel()
-        Self.key2TextEngine.cancelPending()
+        cancelSharedDecode()
         englishComposition.clear()
         englishShownMarked = ""
         let written = target.commitDraft(text)
@@ -2930,7 +3685,7 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
     /// Cheap keystroke hook: re-reads App Group settings at most once per 0.35 s.
     private func reloadSettingsIfStale() {
         if settingsReloadThrottle.shouldReload(now: ProcessInfo.processInfo.systemUptime) {
-            applySettings()
+            applySettings(onKey: true)
         }
     }
 
@@ -2939,7 +3694,7 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
         applySettings()
     }
 
-    private func applySettings() {
+    private func applySettings(onKey: Bool = false) {
         keyHaptics.apply(key2TextSettings.keyHapticPreset)
         let enabled = key2TextSettings.key2textEnabled
         let beam = key2TextSettings.key2textBeamSize
@@ -2965,12 +3720,13 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
         glideHapticThrottle.isEnabled = key2TextSettings.glideHapticCooldownEnabled
         let developerMode = key2TextSettings.developerModeEnabled
         if !developerMode {
+            heldInput = [:]
             inputMountID = nil
             inputVCID = nil
             controller?.clearInputMountForDiagnostics()
             IOSMemoryFlightRecorder.shared.configureInputPipeline(enabled: false)
         } else if canTraceInput {
-            IOSMemoryFlightRecorder.shared.configureInputPipeline(enabled: true)
+            IOSMemoryFlightRecorder.shared.refreshInputPipeline(onKey: onKey)
             controller?.ensureInputDiagnosticsStarted(for: self)
         }
         let enKey2Text = key2TextSettings.enKey2TextEnabled
@@ -2981,10 +3737,9 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
         if softKeyMix != softKeyMixEnabled {
             softKeyMixEnabled = softKeyMix
         }
-        if developerMode != developerModeEnabled {
-            developerModeEnabled = developerMode
-            syncUsage()
-        }
+        developerModeEnabled = developerMode
+        // Every time, not only when Developer Mode changes: the switch alone can change while the keyboard stays loaded.
+        syncUsage()
         if homingHaptics != homingHapticsEnabled {
             homingHapticsEnabled = homingHaptics
         }
@@ -3079,7 +3834,8 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
             keyCenterX: tap.keyCenterX,
             keyCenterY: tap.keyCenterY,
             keyboardWidth: tap.keyboardWidth + horizontalPadding * 2,
-            calibrationMode: TouchProfilingCalibrationMode(appliedVariant: resolution.appliedCalibrationVariant)
+            calibrationMode: TouchProfilingCalibrationMode(appliedVariant: resolution.appliedCalibrationVariant),
+            onNotRecorded: { [weak self] in self?.countProfilingTouch(.notRecorded, of: origin) }
         )
     }
 
@@ -3093,6 +3849,18 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
             contentType: (contentType ?? nil)?.rawValue,
             document: hostDocument)
     }
+
+    private let profilingCounter = TouchProfilingTouchCounter()
+
+    /// Spec 055 Behavior 17: only for a finger that went down in the test field of a running recording, and never while the
+    /// keyboard is in a password field or once it was in one since.
+    func countProfilingTouch(_ code: TouchProfilingTouchCode, of origin: KeyTouchOrigin?) {
+        guard !isSecureInput, focusGate.mayCount(origin), let recording = origin?.recording, let bridge = Self.activeProfilingBridge else { return }
+        profilingCounter.count(code, recording: recording, in: bridge, mayWrite: { [weak self] in self?.mayWriteTouchCounts ?? false })
+    }
+
+    /// The host is asked again: no report may have come yet from a password field. Without an identifier the field is not known.
+    private var mayWriteTouchCounts: Bool { profilingField.map { $0.hasFullAccess && !$0.isSecureInput && $0.document != nil } ?? false }
 
     private static let profilingBridge = TouchProfilingAppGroupBridge.appGroup()
     private static var activeProfilingBridge: TouchProfilingAppGroupBridge? { profilingBridgeForTesting ?? profilingBridge }
@@ -3315,6 +4083,8 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
         // Spec 058 SB27: drops both staged taps too.
         spatialCalibrator.setSecureInput(true)
         rustSpatialPipeline?.cancelPendingTap()
+        heldInput = [:]
+        profilingCounter.forget()
         traceInput(.dropSecureSwitch) // The secure-input gate deliberately suppresses this event.
         dropDraft()
         draftStartDocument = nil
@@ -3345,7 +4115,6 @@ final class KeyboardModel: ObservableObject, DraftFocusOwner {
 
     private func syncTelemetry() {
         let snapshot = Self.key2TextEngine.currentTelemetry()
-        engineState = snapshot.state
         lastLatencyMs = snapshot.lastLatencyMs
         lastFootprintMiB = snapshot.lastFootprintMB
         supportsSoftKeyMix = snapshot.supportsSoftKeyMix

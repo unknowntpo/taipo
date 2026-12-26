@@ -1824,10 +1824,9 @@ impl Composer {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(path) {
+        if let Ok(mut f) = crate::platform::private_file_options().create(true).append(true).open(path) {
             // An older log may have been created 0644: tighten it before writing.
-            let _ = f.set_permissions(std::fs::Permissions::from_mode(0o600));
+            crate::platform::restrict_file(&f);
             let _ = writeln!(f, "{rec}");
         }
     }

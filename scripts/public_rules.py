@@ -48,7 +48,11 @@ SHA = r"[0-9a-f]{40}"
 TEST_BRANCH = "ci/ios-test"
 APPROVALS = "refs/heads/public-approvals"
 RECORDS = "test-branch/"
-MAIN_RECORDS, MAIN_USED = "public-main/", "public-main-used/"  # the one-time exception of Behavior 24
+MAIN_RECORDS, MAIN_USED = "public-main/", "public-main-used/"  # the fallback of Behavior 24
+MAIN_ITEM, MAIN_NAME = r"[1-9][0-9]*", r"[A-Za-z0-9]+(-[A-Za-z0-9]+)*"  # an Item number, a GitHub account
+NO_NAMES = {"account", "approver", "example", "github-account", "github-username", "login", "name", "none", "owner", "placeholder", "tbd", "todo",
+            "user", "username", "xxx", "your-name"}
+MAIN_DAYS = 3  # an approval for public main is valid on its day and this many days after it
 RECORD_FIELDS = ("commit", "item", "approved_by", "approved_on", "reason")
 # Behavior 21: the records of the leak check (scripts/public_scan.py) on the same branch. scan_inputs says for which program,
 # prompt and private files a record was made; nobody has to raise a version number by hand.
@@ -384,8 +388,9 @@ def unique_keys(pairs):
     return dict(pairs)
 
 
-def record_findings(repo, ref, source, path=None, more=None):
-    """What is wrong with the record of `source`, without any value of the record. `more` = {another field: its value or None}."""
+def record_findings(repo, ref, source, path=None, more=None, days=None):
+    """What is wrong with the record of `source`, without any value of the record. `more` = {another field: its value or None}.
+    `days`: only for public main: how old the record may be. Its Item and its approver must then be real values, too."""
     more = more or {}
     path = path or f"{RECORDS}{source}.json"
     if path not in tree_entries(repo, ref):
@@ -409,6 +414,13 @@ def record_findings(repo, ref, source, path=None, more=None):
         datetime.date.fromisoformat(record["approved_on"])
     except ValueError:
         findings.append(f"{source}: approved_on is not a date like 2026-12-19")
+    day = record["approved_on"]
+    if days is not None and is_date(day) and not 0 <= (datetime.date.today() - datetime.date.fromisoformat(day)).days <= days:
+        findings.append(f"{source}: the approval has expired ({days} days), or its date is not reached yet")
+    if days is not None and not re.fullmatch(MAIN_ITEM, record["item"]):
+        findings.append(f"{source}: item of the approval record is not an Item number")
+    if days is not None and (not re.fullmatch(MAIN_NAME, record["approved_by"]) or record["approved_by"].lower() in NO_NAMES):
+        findings.append(f"{source}: approved_by of the approval record is not a GitHub account")
     return findings
 
 
@@ -434,7 +446,7 @@ def main_approval(repo, ref, source, run, parent=None, tree=None):
     if not names:
         return None, [f"{source}: no approval record for public main"]
     name = max(names, key=lambda n: int(n[len(source) + 1:-len(".json")]))
-    findings = record_findings(repo, ref, source, MAIN_RECORDS + name, {"public_parent": parent, "public_tree": tree})
+    findings = record_findings(repo, ref, source, MAIN_RECORDS + name, {"public_parent": parent, "public_tree": tree}, MAIN_DAYS)
     mark = git(repo, "cat-file", "blob", f"{ref}:{MAIN_USED}{name}") if MAIN_USED + name in files else None
     if run == "unused" and mark is not None:
         findings.append(f"{source}: the approval was used already")

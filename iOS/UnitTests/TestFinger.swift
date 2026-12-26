@@ -21,6 +21,23 @@ enum AccessibilityTree {
         unsafeBitCast(set, to: (@convention(c) (UInt8) -> Void).self)(isOn ? 1 : 0)
         return before
     }
+
+    /// The first element with this label.
+    static func find(_ label: String, in root: UIView) -> NSObject? {
+        var seen: Set<ObjectIdentifier> = []
+        func walk(_ any: Any) -> NSObject? {
+            guard let node = any as? NSObject, seen.insert(ObjectIdentifier(node)).inserted else { return nil }
+            if node.accessibilityLabel == label { return node }
+            let count = node.accessibilityElementCount()
+            let children = (node.accessibilityElements ?? [])
+                + (count != NSNotFound && count > 0 ? (0 ..< count).compactMap { node.accessibilityElement(at: $0) } : [])
+                + ((node as? UIView)?.subviews ?? [])
+            // Not `lazy.compactMap(walk).first`: it calls `walk` twice for the match, and the second time the node is seen.
+            for child in children { if let found = walk(child) { return found } }
+            return nil
+        }
+        return walk(root)
+    }
 }
 
 /// A finger on the letters, through the touch layer of the real keyboard.
@@ -81,6 +98,15 @@ final class LetterFinger {
 
     func lift() { layer.touchesEnded([touch], with: nil) }
 
+    /// Moves up, off the letters.
+    func slideOut() {
+        touch.point.y = -60
+        layer.touchesMoved([touch], with: nil)
+    }
+
+    /// The system takes the finger away.
+    func cancel() { layer.touchesCancelled([touch], with: nil) }
+
     private func point(of key: Character, page: KeyboardPage) throws -> CGPoint {
         let width = layer.bounds.width + 2 * (page == .english ? GboardKeyboardMetrics.englishHorizontalPadding : GboardKeyboardMetrics.horizontalPadding)
         let keys = page == .english ? GboardKeyboardMetrics.englishKeyGeometries(forKeyboardWidth: width)
@@ -92,15 +118,17 @@ final class LetterFinger {
 
 /// A tap that goes the whole way of a real one: `UIApplication.sendEvent`, UIKit's hit test and the gestures of SwiftUI.
 /// `accessibilityActivate` cannot show which key gets a touch on an edge. UIKit has no public way to make a touch, so
-/// this uses its private setters; every test with it needs a tap that is known to work.
+/// this uses its private setters; every test with it needs a tap that is known to work. The keyboard must begin at the top left
+/// corner of `window`: with the keyboard lower in a taller window no key gets the touch.
 @MainActor
 enum ScreenFinger {
     /// Fails the test: a skipped one would look as if the edges were checked.
     private struct Missing: Error { let name: String }
 
-    /// `during` runs while the finger is down.
+    /// `during` runs while the finger is down, before it moves through `path`; it lifts at the last point, or the system takes
+    /// it away there (`cancels`).
     static func tap(_ point: CGPoint, in window: UIWindow, hold: TimeInterval = 0.02, rest: TimeInterval = 0.03,
-                    during: () -> Void = {}) throws {
+                    path: [CGPoint] = [], cancels: Bool = false, during: () -> Void = {}) throws {
         let touch = UITouch()
         try set(touch, "setWindow:", window)
         let target = try target(at: point, in: window)
@@ -120,7 +148,12 @@ enum ScreenFinger {
         try send(touch, .began, at: point)
         RunLoop.main.run(until: Date().addingTimeInterval(hold))
         during()
-        try send(touch, .ended, at: point)
+        for next in path {
+            locate(touch, locateName, next, false)
+            try send(touch, .moved, at: next)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        try send(touch, cancels ? .cancelled : .ended, at: path.last ?? point)
         RunLoop.main.run(until: Date().addingTimeInterval(rest))
     }
 
@@ -167,7 +200,7 @@ enum ScreenFinger {
         setPhase(touch, phaseName, phase.rawValue)
         let (setTime, timeName) = try method(touch, "setTimestamp:", SetDouble.self)
         setTime(touch, timeName, ProcessInfo.processInfo.systemUptime)
-        let hid = try hidEvent(at: point, isDown: phase != .ended)
+        let hid = try hidEvent(at: point, isDown: phase != .ended && phase != .cancelled)
         defer { Unmanaged<AnyObject>.fromOpaque(hid).release() }
         let (setTouchHID, touchHIDName) = try method(touch, "_setHidEvent:", SetPointer.self)
         setTouchHID(touch, touchHIDName, hid)

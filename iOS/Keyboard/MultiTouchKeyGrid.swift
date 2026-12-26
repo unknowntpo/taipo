@@ -22,7 +22,11 @@ struct MultiTouchTouchCaptureView: UIViewRepresentable {
     var shiftFrame: PanelRect? = nil
     var flusher: MultiTouchRolloverFlusher? = nil
     var keyLayoutCount = 0
-    var onDiagnostics: (IOSInputPipelineEvent) -> Void = { _ in }
+    var onDiagnostics: (IOSInputPipelineEvent, KeyTouchOrigin?) -> Void = { _, _ in }
+    var onLostTouch: (KeyTouchOrigin?) -> Void = { _ in }
+    var onProfilingTouch: (TouchProfilingTouchCode, KeyTouchOrigin?) -> Void = { _, _ in }
+    var timesInput: () -> Bool = { false }
+    var onDelay: (IOSInputDelay, TimeInterval, KeyTouchOrigin?) -> Void = { _, _, _ in }
     var onCaptureLayout: (Int, Int, Int) -> Void = { _, _, _ in }
     /// Asked first when fingers go down, before the letter of an earlier finger goes in (Spec 080 Behavior 13).
     let fingersLand: () -> KeyTouchOrigin
@@ -56,6 +60,10 @@ struct MultiTouchTouchCaptureView: UIViewRepresentable {
         view.backspaceFrame = backspaceFrame
         view.shiftFrame = shiftFrame
         view.onDiagnostics = onDiagnostics
+        view.onLostTouch = onLostTouch
+        view.onProfilingTouch = onProfilingTouch
+        view.timesInput = timesInput
+        view.onDelay = onDelay
         view.onCaptureLayout = onCaptureLayout
         view.keyLayoutCount = keyLayoutCount
         view.reportCaptureLayout()
@@ -85,9 +93,18 @@ struct MultiTouchTouchCaptureView: UIViewRepresentable {
 final class MultiTouchCaptureUIView: UIView {
     var backspaceFrame = PanelRect(x: 0, y: 0, width: 0, height: 0)
     var shiftFrame: PanelRect?
-    /// Spec 053 MF17, Spec 058 SB27: called only after the callback of the key, which asks for the field of the key first.
-    /// Before that a touch may already be in a password field, so touches and hit tests are not counted at all.
-    var onDiagnostics: (IOSInputPipelineEvent) -> Void = { _ in }
+    /// Spec 053 MF17, Spec 058 SB27: called only after a callback of the same event that asks for the field: `fingersLand`,
+    /// or the one of the key. Before that a touch may already be in a password field, so hit tests are not counted at all.
+    var onDiagnostics: (IOSInputPipelineEvent, KeyTouchOrigin?) -> Void = { _, _ in }
+    /// Spec 053 MF20: a finger is gone and its letter goes nowhere. Nothing asks for the field here.
+    var onLostTouch: (KeyTouchOrigin?) -> Void = { _ in }
+    /// Spec 055 Behavior 17: what happened to a letter finger, with where it went down. Nothing asks for the field here.
+    var onProfilingTouch: (TouchProfilingTouchCode, KeyTouchOrigin?) -> Void = { _, _ in }
+    /// Whether `onDelay` counts now.
+    var timesInput: () -> Bool = { false }
+    var onDelay: (IOSInputDelay, TimeInterval, KeyTouchOrigin?) -> Void = { _, _, _ in }
+    /// When the event that is handled now came in; nil outside of one.
+    private var receivedAt: TimeInterval?
     var onCaptureLayout: (Int, Int, Int) -> Void = { _, _, _ in }
     var keyLayoutCount = 0
     private var lastCaptureSize: CGSize = .zero
@@ -126,6 +143,8 @@ final class MultiTouchCaptureUIView: UIView {
     private var tracker = MultiTouchRolloverTracker()
     // A new character commits the previous contact first, so only one uncommitted character owns this flag.
     private var uncommittedCharNeedsHaptic = true
+    /// Where the finger of that character went down.
+    private var uncommittedOrigin: KeyTouchOrigin?
     private var lastHighlightedChar: TouchResolution?
     private var lastBackspacePressed = false
     private var lastShiftPressed = false
@@ -191,15 +210,24 @@ final class MultiTouchCaptureUIView: UIView {
     /// Cancels all active touches and stops any repeat timers (e.g., when view detaches on page switch).
     func resetAllTouches() {
         deleting = []
+        if tracker.hasUncommittedCharTouch { loseTouch() }
         apply(tracker.reset())
     }
 
     // MARK: - UIResponder Multi-Touch Events
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        let received = ProcessInfo.processInfo.systemUptime
+        receivedAt = received
+        defer { receivedAt = nil }
         let ordered = sortedTouches(touches)
         let landed = fingersLand?()
         for touch in ordered {
+            // After the field of this finger is known.
+            func count(_ origin: KeyTouchOrigin?) {
+                onDiagnostics(.touchesBeganCount, origin)
+                onDelay(.touchToKeyboard, received - touch.timestamp, origin)
+            }
             let pt = touch.location(in: self)
             let x = Double(pt.x)
             let y = Double(pt.y)
@@ -208,12 +236,15 @@ final class MultiTouchCaptureUIView: UIView {
             if hitsBackspace(x: x, y: y) {
                 if onBackspaceSwipe != nil { backspaceSwipe = (id, pt.x, 0) }
                 deleting.removeAll { $0.id == id }
-                if let origin = landed.flatMap({ touchOrigin?($0, false) }) { deleting.append((id, origin)) }
+                let origin = landed.flatMap { touchOrigin?($0, false) }
+                if let origin { deleting.append((id, origin)) }
+                count(origin)
                 apply(tracker.touchBegan(id: id, kind: .backspace), finger: id)
                 // A finger that lost its field stopped the repeats and is still down: this one begins its own.
                 if backspaceDelayWork == nil, deleting.first?.id == id { startBackspaceRepeatTimer() }
             } else if hitsShift(x: x, y: y) {
                 apply(tracker.touchBegan(id: id, kind: .shift))
+                count(nil)
             } else {
                 // Commit prior uncommitted char touch(es) FIRST so `resolveChar` sees the updated buffer!
                 let isAfterLetter = tracker.hasUncommittedCharTouch
@@ -221,10 +252,16 @@ final class MultiTouchCaptureUIView: UIView {
                     apply(tracker.commitPendingCharTouches())
                 }
                 let origin = landed.flatMap { touchOrigin?($0, isAfterLetter) }
+                count(origin)
+                onProfilingTouch(.down, origin)
                 if var resolution = resolveChar?(x, y) {
                     resolution.origin = origin
+                    uncommittedOrigin = origin
                     uncommittedCharNeedsHaptic = onCharTouchDown?(resolution) ?? true
                     apply(tracker.touchBegan(id: id, kind: .char(resolution)))
+                } else {
+                    onDiagnostics(.resolveNilCount, origin)
+                    onProfilingTouch(.notRecorded, origin)
                 }
             }
         }
@@ -257,6 +294,8 @@ final class MultiTouchCaptureUIView: UIView {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        receivedAt = ProcessInfo.processInfo.systemUptime
+        defer { receivedAt = nil }
         let ordered = sortedTouches(touches)
         for touch in ordered {
             let id = touchID(for: touch)
@@ -266,15 +305,21 @@ final class MultiTouchCaptureUIView: UIView {
             }
             deleting.removeAll { $0.id == id }
             let resolution: TouchResolution?
+            var isOut = false
             if tracker.isUncommittedCharTouch(id: id) {
                 let pt = touch.location(in: self)
                 let x = Double(pt.x)
                 let y = Double(pt.y)
-                resolution = isWithinDragBounds(x: x, y: y) ? resolveChar?(x, y) : nil
+                isOut = !isWithinDragBounds(x: x, y: y)
+                resolution = isOut ? nil : resolveChar?(x, y)
             } else {
                 resolution = nil
             }
             apply(tracker.touchEnded(id: id, resolution: resolution))
+            if isOut {
+                onDiagnostics(.touchSlidOutCount, uncommittedOrigin)  // its last letter went in, which asked for the field
+                onProfilingTouch(.slidOut, uncommittedOrigin)
+            }
         }
     }
 
@@ -282,11 +327,17 @@ final class MultiTouchCaptureUIView: UIView {
         for touch in touches {
             if backspaceSwipe?.id == touchID(for: touch) { backspaceSwipe = nil }
             deleting.removeAll { $0.id == touchID(for: touch) }
+            if tracker.isUncommittedCharTouch(id: touchID(for: touch)) { loseTouch() }
             apply(tracker.touchCancelled(id: touchID(for: touch)))
         }
     }
 
     // MARK: - Helpers
+
+    private func loseTouch() {
+        onLostTouch(uncommittedOrigin)
+        onProfilingTouch(.cancelled, uncommittedOrigin)
+    }
 
     private func touchID(for touch: UITouch) -> RolloverTouchID {
         UInt(bitPattern: ObjectIdentifier(touch))
@@ -339,17 +390,20 @@ final class MultiTouchCaptureUIView: UIView {
                 let needsHaptic = uncommittedCharNeedsHaptic
                 uncommittedCharNeedsHaptic = true
                 onCommitChar?(resolution, needsHaptic)
-                onDiagnostics(.commitCharCount)
+                if resolution.origin?.isOfPasswordField == true { continue }
+                onDiagnostics(.commitCharCount, resolution.origin)
+                if let receivedAt { timeUntilScreen(from: receivedAt, of: resolution.origin) }
             case .backspaceDelete:
+                let origin = finger.flatMap { self.origin(ofDeleting: $0) }
                 if let finger { deleteOnce(finger) }
-                onDiagnostics(.gridBackspace)
+                onDiagnostics(.gridBackspace, origin)
             case .startBackspaceRepeat:
                 if !deleting.isEmpty { startBackspaceRepeatTimer() }
             case .stopBackspaceRepeat:
                 stopBackspaceRepeatTimer()
             case .triggerShift:
                 onShift?()
-                onDiagnostics(.gridShift)
+                onDiagnostics(.gridShift, nil)
             }
         }
 
@@ -365,6 +419,24 @@ final class MultiTouchCaptureUIView: UIView {
             lastShiftPressed = result.isShiftPressed
             onShiftPressedChange?(result.isShiftPressed)
         }
+    }
+
+    /// Runs once, at the first screen update after the work of this event.
+    private final class NextFrame: NSObject {
+        let act: () -> Void
+        init(_ act: @escaping () -> Void) { self.act = act }
+        @objc func tick(_ link: CADisplayLink) {
+            link.invalidate()
+            act()
+        }
+    }
+
+    private func timeUntilScreen(from received: TimeInterval, of origin: KeyTouchOrigin?) {
+        guard timesInput() else { return }
+        let next = NextFrame { [weak self] in
+            self?.onDelay(.liftToScreen, ProcessInfo.processInfo.systemUptime - received, origin)
+        }
+        CADisplayLink(target: next, selector: #selector(NextFrame.tick)).add(to: .main, forMode: .common)
     }
 
     private func startBackspaceRepeatTimer() {

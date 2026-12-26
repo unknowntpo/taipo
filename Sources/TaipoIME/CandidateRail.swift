@@ -11,8 +11,9 @@ public struct RailCandidate: Equatable, Sendable {
 
     /// With segmentation on, the prefix words, first character and homophones precede the English fixes
     /// and other sentences. The sentence already in the field has no chip in either mode.
+    /// Spec 043 KX64: `typedLetters` (dj, shown as 哭) are at the latest in the 4th place, the shown draft being the first.
     public static func list(sentences: [String], shown: String?, prefixes: [SegmentPrefixCandidate],
-                            fixes: [String] = [], isTrialOn: Bool) -> [RailCandidate] {
+                            fixes: [String] = [], typedLetters: String? = nil, isTrialOn: Bool) -> [RailCandidate] {
         let alternatives = sentences.enumerated().map { index, text in
             RailCandidate(text: text, action: .sentence(index), accessibilityLabel: "送出「\(text)」")
         }
@@ -31,7 +32,11 @@ public struct RailCandidate: Equatable, Sendable {
             ? words.map(chip(for:)) + characters.map(chip(for:)) + corrections + alternatives
             : alternatives + corrections
         var seen = Set(shown.map { [$0] } ?? [])
-        return ordered.filter { seen.insert($0.text).inserted }
+        var rail = ordered.filter { seen.insert($0.text).inserted }
+        if let typedLetters, let place = rail.firstIndex(where: { $0.text == typedLetters }), place > 2 {
+            rail.insert(rail.remove(at: place), at: 2)
+        }
+        return rail
     }
 
     /// Spec 072 SC18: the current result is the leftmost chip while typing. It confirms the draft.

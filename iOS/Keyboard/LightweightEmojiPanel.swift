@@ -53,6 +53,11 @@ final class EmojiRecents: ObservableObject {
         items = next
         defaults.set(next, forKey: EmojiCatalog.recentsKey)
     }
+
+    func clear() {
+        items = []
+        defaults.removeObject(forKey: EmojiCatalog.recentsKey)
+    }
 }
 
 struct LightweightEmojiPanel: View {
@@ -61,11 +66,15 @@ struct LightweightEmojiPanel: View {
     /// The page under the panel: closing it shows that page again.
     let returnsTo: KeyboardPage
     let opaqueKeyboardCompatibility: Bool
+    /// Writes the emoji and records it: only the keyboard knows whether the field is a password field.
     let onEmoji: (String) -> Void
     let onBackspace: () -> Void
     let onClose: () -> Void
 
     @State private var categoryID: String
+    /// What 「最近使用」 shows. A tap is recorded but moves nothing under the finger: the new order shows when the panel
+    /// opens again or the user comes back from another tab.
+    @State private var recentOrder: [String]
 
     init(recents: EmojiRecents, colorScheme: ColorScheme, returnsTo: KeyboardPage = .zhuyin, initialCategoryID: String = "recent",
          opaqueKeyboardCompatibility: Bool = false,
@@ -78,6 +87,7 @@ struct LightweightEmojiPanel: View {
         self.onBackspace = onBackspace
         self.onClose = onClose
         _categoryID = State(initialValue: initialCategoryID)
+        _recentOrder = State(initialValue: recents.items)
     }
     private var palette: DraftRailPalette { DraftRailPalette(colorScheme: colorScheme) }
     /// Spec 037 IV74: invisible 1/255 black fill keeps transparent emoji controls hit-testable on remote keyboards.
@@ -104,7 +114,7 @@ struct LightweightEmojiPanel: View {
 
     private var shown: [String] {
         if categoryID == "recent" {
-            return recents.items.isEmpty ? (EmojiCatalog.categories.first?.emoji ?? []) : recents.items
+            return recentOrder.isEmpty ? (EmojiCatalog.categories.first?.emoji ?? []) : recentOrder
         }
         return EmojiCatalog.categories.first { $0.id == categoryID }?.emoji ?? []
     }
@@ -114,10 +124,7 @@ struct LightweightEmojiPanel: View {
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVGrid(columns: columns, spacing: 2) {
                     ForEach(Array(shown.enumerated()), id: \.offset) { _, emoji in
-                        Button {
-                            recents.record(emoji)
-                            onEmoji(emoji)
-                        } label: {
+                        Button { onEmoji(emoji) } label: {
                             Text(emoji)
                                 .font(.system(size: 28))
                                 .frame(maxWidth: .infinity, minHeight: 40)
@@ -165,10 +172,14 @@ struct LightweightEmojiPanel: View {
             .overlay(alignment: .top) { Rectangle().fill(palette.panelDivider).frame(height: 1) }
         }
         .frame(height: GboardKeyboardMetrics.keyAreaHeight)
+        .onChange(of: recents.items.isEmpty) { _, isEmpty in if isEmpty { recentOrder = [] } }
     }
 
     private func tab(_ id: String, symbol: String, title: String) -> some View {
-        Button { categoryID = id } label: {
+        Button {
+            if id == "recent", categoryID != id { recentOrder = recents.items }
+            categoryID = id
+        } label: {
             Image(systemName: symbol)
                 .font(.system(size: 15, weight: categoryID == id ? .bold : .regular))
                 .foregroundStyle(categoryID == id ? palette.slotBorder : palette.iconForeground)

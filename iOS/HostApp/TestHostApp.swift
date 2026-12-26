@@ -54,6 +54,8 @@ struct TestHostApp: App {
                         }
                     }
                     Button("收起鍵盤") { UIResponder.currentFirst?.resignFirstResponder() }.accessibilityIdentifier("hostDone")
+                    // HX9d: 傳送 in an app that also closes the keyboard.
+                    Button("清除並收起") { text = ""; UIResponder.currentFirst?.resignFirstResponder() }.accessibilityIdentifier("hostClearDone")
                 }
                 if fieldName != nil { MarkedTextProbe() }
                 Spacer()

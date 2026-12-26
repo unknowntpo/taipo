@@ -3,9 +3,10 @@
 use std::sync::Arc;
 
 use super::memory::MemoryApplier;
+use super::numbers::{keeps_numbers, may_hold_grouped_number, number_ranges, text_holds_long_number};
 use super::text::{
     align_with_budget, case_variants, is_single_syllable, joined, keep_typed_case, raw_grains, split_text,
-    AlignBudget, AlignBudgetExceeded, Grain, GrainKind, Lexicon, LexiconSource,
+    verbatim_grain, AlignBudget, AlignBudgetExceeded, Grain, GrainKind, Lexicon, LexiconSource,
 };
 use super::types::*;
 use crate::guards::{has_phone_number, is_protected_digits};
@@ -75,7 +76,72 @@ struct Pending {
     /// Grains before this index are fixed for the request; `kend` is their key end.
     fixed: usize,
     kend: usize,
+    /// The answer rows are the text after the fixed prefix, not whole sentences.
+    tail: bool,
     forced: Option<String>,
+    /// The key ranges to decode, one request each: the keys between the long numbers (Spec 078 外殼 3).
+    parts: Vec<(usize, usize)>,
+    /// Answer rows of the parts before the one the core waits for.
+    answers: Vec<Vec<Row>>,
+    /// The model gave a row for at least one of them.
+    answered: bool,
+}
+
+/// An answer row as grains, aligned to the keys.
+type Row = Vec<Grain>;
+
+/// The grains `from..to` for the keys `start..end` between two long numbers.
+struct Part {
+    from: usize,
+    to: usize,
+    start: usize,
+    end: usize,
+}
+
+/// The caret as a place in the keys: an answer or a deletion can change the number of grains before it.
+enum Place {
+    End,
+    /// The framed grain.
+    Frame(Grain),
+    At(usize),
+}
+
+/// How many grains stay when the keys become `keys`: up to the last decoded or chosen grain (the raw tail after it is
+/// split again), and up to the first grain that no longer matches the long numbers in `keys`.
+struct Kept {
+    decoded: usize,
+    matching: usize,
+}
+
+fn kept<'a>(mut grains: impl DoubleEndedIterator<Item = &'a Grain> + ExactSizeIterator + Clone, keys: &[char]) -> Kept {
+    let numbers = number_ranges(keys);
+    let matches = |g: &Grain| match g.kind {
+        GrainKind::Verbatim => numbers.contains(&(g.start, g.end)),
+        _ => !numbers.iter().any(|n| g.start < n.1 && n.0 < g.end),
+    };
+    let matching = grains.clone().position(|g| !matches(g)).unwrap_or(grains.len());
+    let decoded = grains
+        .rposition(|g| g.chosen || !matches!(g.kind, GrainKind::Raw | GrainKind::Verbatim))
+        .map_or(0, |i| i + 1);
+    Kept { decoded: decoded.min(matching), matching }
+}
+
+/// `new` as the text of grain `i` keeps the long numbers: a number takes no other text, and the text next to one gets
+/// no digit there that it does not have now (Spec 078 外殼 3).
+fn pick_keeps_numbers<G>(grains: &[G], view: impl Fn(&G) -> (&str, bool), i: usize, new: &str) -> bool {
+    let (old, verbatim) = view(&grains[i]);
+    if old == new || !grains.iter().any(|g| view(g).1) {
+        return true;
+    }
+    let from = grains[..i].iter().rposition(|g| view(g).1).map_or(0, |n| n + 1);
+    let to = grains[i..].iter().position(|g| view(g).1).map_or(grains.len(), |n| i + n);
+    let text = |range: &[G]| -> String { range.iter().map(|g| view(g).0).collect() };
+    !verbatim && {
+        let (left, right) = (text(&grains[from..i]), text(&grains[i + 1..to]));
+        let before = from.checked_sub(1).map(|n| view(&grains[n]).0);
+        let after = grains.get(to).map(|g| view(g).0);
+        keeps_numbers(&format!("{left}{new}{right}"), &format!("{left}{old}{right}"), before, after)
+    }
 }
 
 /// Is the event `PickCharacter` or `TapHomophone` an end-of-draft send (Spec 078 第 3 節 末格自動送出)?
@@ -92,6 +158,7 @@ pub fn ends_draft(display: &DisplayState, event: &InputEvent) -> bool {
                 && *index + 1 == n
                 && *index >= display.locked
                 && !shows_verbatim(display)
+                && pick_keeps_numbers(&display.grains, |g| (g.text.as_str(), g.verbatim), *index, text)
                 && {
                     let old_text = display.grains[*index].text.as_str();
                     grain_replacement_fits(total_bytes, old_text, text, text.as_str() == old_text)
@@ -235,7 +302,10 @@ impl CompositionCore {
                 }
             }
         }
-        if !reply && self.signature() != before {
+        // An answer keeps the revision, unless it took the frame or the place inside the draft away: a click on a row
+        // of that grain must not count as one on a whole sentence.
+        let lost_place = reply && before.3 < before.1.len() + usize::from(before.4) && self.at_end();
+        if !reply && self.signature() != before || lost_place {
             self.revision += 1;
         }
         Step { display: self.view(consumed), effects: fx }
@@ -275,7 +345,8 @@ impl CompositionCore {
                 } else if in_frame {
                     self.caret <= self.locked || !self.can_replace_grain(self.caret - 1, text)
                 } else {
-                    false
+                    // Shell 3: no row sends a draft with other digits than its long numbers have.
+                    !self.row_keeps_numbers(&(self.text_to(self.cand_base.min(self.grains.len())) + text))
                 }
             }
             _ => false,
@@ -349,8 +420,8 @@ impl CompositionCore {
                     self.cand_base = 0;
                 }
             }
-            InputEvent::DecodeReply { rows, .. } => self.reply(rows, fx),
-            InputEvent::DecodeFailed { .. } => self.reply(Vec::new(), fx),
+            InputEvent::DecodeReply { rows, .. } => self.reply(Some(rows), fx),
+            InputEvent::DecodeFailed { .. } => self.reply(None, fx),
             InputEvent::TapSegment { text, .. } => self.tap_segment(&text, fx),
             InputEvent::TapHomophone { text, .. } => self.tap_homophone(text, fx),
             InputEvent::PickCharacter { index, text, .. } => self.pick(index, text, fx),
@@ -377,13 +448,58 @@ impl CompositionCore {
         is_protected_digits(&self.keys())
     }
 
-    /// What every send writes (Spec 078 外殼 3): protected digits as typed, else the preedit.
+    /// What every send writes (Spec 078 外殼 3): protected digits as typed, else the preedit with
+    /// its long numbers as typed.
     fn send_text(&self) -> String {
         if self.protected() {
-            self.keys()
-        } else {
-            self.preedit()
+            return self.keys();
         }
+        // The last check: `settle` and the click checks keep the screen sound, so this does not change it.
+        Some(self.preedit()).filter(|t| self.row_keeps_numbers(t)).unwrap_or_else(|| self.keys())
+    }
+
+    fn keys_in(&self, start: usize, end: usize) -> String {
+        self.keys[start..end].iter().collect()
+    }
+
+    /// The grains between the long numbers, one entry per gap, also for an empty one.
+    fn parts(&self, numbers: &[(usize, usize)]) -> Vec<Part> {
+        let marks = self.grains.iter().enumerate().filter(|(_, g)| g.kind == GrainKind::Verbatim).map(|(i, _)| i);
+        let starts = std::iter::once((0, 0)).chain(marks.clone().map(|i| i + 1).zip(numbers.iter().map(|n| n.1)));
+        let ends = marks.zip(numbers.iter().map(|n| n.0)).chain([(self.grains.len(), self.keys.len())]);
+        starts.zip(ends).map(|((from, start), (to, end))| Part { from, to, start, end }).collect()
+    }
+
+    fn part_text(&self, p: &Part) -> String {
+        joined(&self.grains[p.from..p.to])
+    }
+
+    /// What the screen shows for the keys of `p` may stand next to the numbers around them.
+    fn part_is_sound(&self, numbers: &[(usize, usize)], p: &Part) -> bool {
+        numbers.is_empty() || self.may_stand_for(numbers, &self.part_text(p), p.start, p.end)
+    }
+
+    /// `text` may stand for `keys[start..end]`, all keys between two long numbers: the keys as typed, or an answer that
+    /// adds no digit to the numbers.
+    fn may_stand_for(&self, numbers: &[(usize, usize)], text: &str, start: usize, end: usize) -> bool {
+        let keys = self.keys_in(start, end);
+        text == keys || !text.is_empty() && !keys.is_empty() && self.is_answer(numbers, text, start, end)
+    }
+
+    fn is_answer(&self, numbers: &[(usize, usize)], text: &str, start: usize, end: usize) -> bool {
+        let number = |n: &(usize, usize)| self.keys_in(n.0, n.1);
+        let before = numbers.iter().find(|n| n.1 == start).map(number);
+        let after = numbers.iter().find(|n| n.0 == end).map(number);
+        numbers.is_empty() || keeps_numbers(text, &self.keys_in(start, end), before.as_deref(), after.as_deref())
+    }
+
+    /// The whole-draft text `full` has every long number as typed, and between them only texts that may stand there.
+    fn row_keeps_numbers(&self, full: &str) -> bool {
+        let numbers = number_ranges(&self.keys);
+        numbers.is_empty()
+            || self
+                .split_at_numbers(full, 0)
+                .is_some_and(|parts| parts.iter().all(|&(t, start, end)| self.may_stand_for(&numbers, t, start, end)))
     }
 
     fn text_to(&self, n: usize) -> String {
@@ -407,7 +523,7 @@ impl CompositionCore {
     }
 
     fn is_verbatim(&self) -> bool {
-        self.grains.len() == 1 && self.grains[0].kind == GrainKind::Verbatim
+        !self.grains.is_empty() && self.grains.iter().all(|g| g.kind == GrainKind::Verbatim)
     }
 
     fn at_end(&self) -> bool {
@@ -443,7 +559,7 @@ impl CompositionCore {
         let mut out = Vec::new();
         for cut in self.locked + 1..self.grains.len() {
             let g = &self.grains[cut - 1];
-            if !g.kind.decoded() || g.kind == GrainKind::Verbatim || !g.aligned {
+            if !g.kind.decoded() || !g.aligned {
                 break;
             }
             out.push(joined(&self.grains[self.locked..cut]));
@@ -459,8 +575,40 @@ impl CompositionCore {
         grains_bytes(&self.grains[..n.min(self.grains.len())])
     }
 
+    fn place(&self) -> Place {
+        if self.framed {
+            Place::Frame(self.grains[self.caret - 1].clone())
+        } else if self.caret == self.grains.len() {
+            Place::End
+        } else {
+            Place::At(self.key_end(self.caret))
+        }
+    }
+
+    /// Puts the caret back after the grains changed. Only the one grain with the same keys takes the frame, and only
+    /// the one gap at the same key takes the caret; else the caret goes to the end, never to another grain.
+    fn put_back(&mut self, place: Place) {
+        let one = |mut found: Vec<usize>| if found.len() == 1 { found.pop() } else { None };
+        let caret = match &place {
+            Place::End => None,
+            Place::Frame(old) => one((self.locked..self.grains.len())
+                .filter(|&i| {
+                    let g = &self.grains[i];
+                    (g.start, g.end) == (old.start, old.end) && (g.aligned || g.text == old.text)
+                })
+                .map(|i| i + 1)
+                .collect()),
+            Place::At(key) => one((self.locked..=self.grains.len()).filter(|&i| self.key_end(i) == *key).collect()),
+        };
+        self.framed = caret.is_some() && matches!(place, Place::Frame(_));
+        self.caret = caret.unwrap_or(self.grains.len());
+    }
+
     fn can_replace_grain(&self, i: usize, new_text: &str) -> bool {
         let Some(g) = self.grains.get(i) else { return false };
+        if !self.pick_keeps_numbers(i, new_text) {
+            return false;
+        }
         let keeps_old_text = self.lex.text_eq(&g.text, new_text);
         grain_replacement_fits(self.draft_bytes(), &g.text, new_text, keeps_old_text)
     }
@@ -470,7 +618,12 @@ impl CompositionCore {
             return false;
         }
         let old_text = self.grains[index].text.as_str();
-        grain_replacement_fits(self.draft_bytes(), old_text, new_text, old_text == new_text)
+        self.pick_keeps_numbers(index, new_text)
+            && grain_replacement_fits(self.draft_bytes(), old_text, new_text, old_text == new_text)
+    }
+
+    fn pick_keeps_numbers(&self, i: usize, new_text: &str) -> bool {
+        pick_keeps_numbers(&self.grains, |g| (g.text.as_str(), g.kind == GrainKind::Verbatim), i, new_text)
     }
 
     fn can_append_key(&self, ch: char) -> bool {
@@ -480,16 +633,12 @@ impl CompositionCore {
         if self.keys.len() >= MAX_KEYS {
             return false;
         }
-        let mut next_keys = self.keys();
-        next_keys.push(ch);
-        if is_protected_digits(&next_keys) {
-            return next_keys.len() <= MAX_DRAFT_BYTES;
+        let next_keys: Vec<char> = self.keys.iter().copied().chain([ch]).collect();
+        let next_keys_str: String = next_keys.iter().collect();
+        if is_protected_digits(&next_keys_str) {
+            return next_keys_str.len() <= MAX_DRAFT_BYTES;
         }
-        let decoded = self
-            .grains
-            .iter()
-            .rposition(|g| g.chosen || !matches!(g.kind, GrainKind::Raw | GrainKind::Verbatim))
-            .map_or(0, |i| i + 1);
+        let decoded = kept(self.grains.iter(), &next_keys).decoded;
         let kept_bytes = grains_bytes(&self.grains[..decoded]);
         let from = if decoded == 0 { 0 } else { self.grains[decoded - 1].end };
         let raw_tail_bytes: usize =
@@ -562,6 +711,7 @@ impl CompositionCore {
                     chosen: g.chosen,
                     locked: i < self.locked,
                     margin: g.margin,
+                    verbatim: g.kind == GrainKind::Verbatim,
                 })
                 .collect(),
             locked: self.locked,
@@ -621,38 +771,72 @@ impl CompositionCore {
         }
     }
 
-    fn send_decode(&mut self, purpose: Purpose, fixed: usize, forced: Option<String>, fx: &mut Vec<Effect>) {
+    /// Starts a request; `tail`: only for the text after the `fixed` grains. A draft with long numbers needs one
+    /// request per part between them; the numbers stay as typed (Spec 078 外殼 3).
+    fn send_decode(&mut self, purpose: Purpose, fixed: usize, tail: bool, fx: &mut Vec<Effect>) {
         self.cancel_pending(fx);
         if is_protected_digits(&self.keys()) {
             return; // Shell 3: protected digits never send `Decode`.
         }
-        let beam = match purpose {
+        self.redo = false;
+        let kend = self.key_end(fixed);
+        let numbers = number_ranges(&self.keys);
+        let mut parts = Vec::new();
+        let mut at = 0;
+        for &(start, stop) in &numbers {
+            parts.push((at, start));
+            at = stop;
+        }
+        parts.push((at, self.keys.len()));
+        if !numbers.is_empty() {
+            parts.retain(|&(start, end)| start < end && !(tail && end <= kend));
+        }
+        if parts.is_empty() {
+            // Only numbers are left: the draft is ready as it is.
+            if purpose == Purpose::CommitWait {
+                self.send_ready(SendKind::Confirm, fx);
+            }
+            return;
+        }
+        self.decode_part(
+            Pending { id: 0, purpose, fixed, kend, tail, forced: None, parts, answers: Vec::new(), answered: false },
+            fx,
+        );
+    }
+
+    /// Sends the request for the next part without an answer.
+    fn decode_part(&mut self, mut p: Pending, fx: &mut Vec<Effect>) {
+        let (start, end) = p.parts[p.answers.len()];
+        p.forced = (p.tail && (start < p.kend || start == 0)).then(|| {
+            let fixed = &self.grains[..p.fixed];
+            let from = fixed.iter().rposition(|g| g.kind == GrainKind::Verbatim).map_or(0, |i| i + 1);
+            joined(&fixed[from..])
+        });
+        let beam = match p.purpose {
             Purpose::CommitWait => 1,
-            _ if forced.is_some() => 2,
+            _ if p.forced.is_some() => 2,
             _ => 4,
         };
-        self.redo = false;
-        let id = self.next_id;
+        p.id = self.next_id;
         self.next_id += 1;
-        let keys = self.keys();
+        let keys: String = self.keys[start..end].iter().collect();
         let hints = self.applier.hints(&keys, &self.context);
         fx.push(Effect::Decode(DecodeRequest {
-            id,
-            purpose,
+            id: p.id,
+            purpose: p.purpose,
             keys,
-            forced_prefix: forced.clone(),
+            forced_prefix: p.forced.clone(),
             beam,
             hints,
-            touches: self.touches.clone(),
+            touches: self.touches[start..end].to_vec(),
         }));
-        self.pending = Some(Pending { id, purpose, fixed, kend: self.key_end(fixed), forced });
+        self.pending = Some(p);
     }
 
     /// A `Pause` or `CommitWait` decode: with the fixed prefix when forcing is on.
     fn request(&mut self, purpose: Purpose, fx: &mut Vec<Effect>) {
         let f = self.fixed();
-        let forced = (f > 0 && self.forcing).then(|| self.text_to(f));
-        self.send_decode(purpose, f, forced, fx);
+        self.send_decode(purpose, f, f > 0 && self.forcing, fx);
     }
 
     fn send_ready(&mut self, kind: SendKind, fx: &mut Vec<Effect>) {
@@ -688,16 +872,53 @@ impl CompositionCore {
     /// Re-splits the undecoded tail into raw grains after the last decoded or chosen grain. A raw grain the user
     /// picked (`PickCharacter` on an undecoded grain) keeps its `chosen` text when more keys follow.
     fn reraw(&mut self) {
-        let decoded = self
-            .grains
-            .iter()
-            .rposition(|g| g.chosen || !matches!(g.kind, GrainKind::Raw | GrainKind::Verbatim))
-            .map_or(0, |i| i + 1);
-        self.grains.truncate(decoded);
+        let k = kept(self.grains.iter(), &self.keys);
+        self.split_from(k.decoded);
+        self.unlock_from(k.matching);
+        self.settle();
+    }
+
+    /// After the keys changed: every long number is one grain, and the text next to it adds no digit to it. An answer
+    /// that was fine without the number (`u4` as `74`, then `0912345678`) goes back to its keys, so the next `Pause` or
+    /// `Confirm` decodes it again; the other parts stay.
+    fn settle(&mut self) {
+        let place = self.place();
+        let matching = kept(self.grains.iter(), &self.keys).matching;
+        if matching < self.grains.len() {
+            self.split_from(matching);
+            self.unlock_from(matching);
+        }
+        let numbers = number_ranges(&self.keys);
+        for p in self.parts(&numbers).into_iter().rev() {
+            if !self.part_is_sound(&numbers, &p) {
+                self.grains.splice(p.from..p.to, raw_grains(&self.keys[..p.end], p.start, &[]));
+                self.unlock_from(p.from);
+                self.cands.clear();
+                self.cand_base = 0;
+            }
+        }
+        if self.draft_bytes() > MAX_DRAFT_BYTES {
+            self.split_from(0);
+            self.unlock_from(0);
+        }
+        self.put_back(place);
+    }
+
+    /// Splits the keys after the first `n` grains again: raw units and verbatim numbers.
+    fn split_from(&mut self, n: usize) {
+        self.grains.truncate(n);
         let from = self.grains.last().map_or(0, |g| g.end);
-        self.grains.extend(raw_grains(&self.keys, from));
+        self.grains.extend(raw_grains(&self.keys, from, &number_ranges(&self.keys)));
         self.locked = self.locked.min(self.grains.len());
         self.caret = self.caret.min(self.grains.len());
+    }
+
+    /// A locked grain that became part of a number is no longer locked, nor is any grain after it.
+    fn unlock_from(&mut self, n: usize) {
+        if n < self.locked {
+            self.locked = n;
+            self.stack.retain(|l| l.before.locked < n);
+        }
     }
 
     /// Shell 3 (Spec 078 第 4 節): once the keys are protected digits, the draft is one verbatim grain. Earlier
@@ -708,15 +929,7 @@ impl CompositionCore {
         }
         self.cancel_pending(fx);
         let keys = self.keys();
-        self.grains = vec![Grain {
-            text: keys.clone(),
-            start: 0,
-            end: self.keys.len(),
-            kind: GrainKind::Verbatim,
-            chosen: false,
-            margin: None,
-            aligned: true,
-        }];
+        self.grains = vec![verbatim_grain(&self.keys, 0, self.keys.len())];
         self.locked = 0;
         self.stack.clear();
         self.caret = 1;
@@ -783,9 +996,8 @@ impl CompositionCore {
 
     fn apply_sentence_empty(&mut self, p: &Pending) {
         let keys = self.keys();
-        let whole = p.forced.is_none();
         let f = p.fixed.min(self.grains.len());
-        if !whole {
+        if p.tail {
             self.forcing = false;
             self.redo = true;
         }
@@ -797,66 +1009,152 @@ impl CompositionCore {
         }
     }
 
-    fn reply(&mut self, rows: Vec<ReplyRow>, fx: &mut Vec<Effect>) {
-        let Some(p) = self.pending.take() else { return };
-        let rows: Vec<ReplyRow> = rows.into_iter().filter(|r| !r.text.is_empty()).collect();
+    /// `rows`: the answer to the part the core waits for; `None` when the request failed. After the last part, the
+    /// answers join into rows of the whole draft.
+    fn reply(&mut self, rows: Option<Vec<ReplyRow>>, fx: &mut Vec<Effect>) {
+        let Some(mut p) = self.pending.take() else { return };
+        let failed = rows.is_none();
         let mut budget = AlignBudget::default();
-        match p.purpose {
-            Purpose::Pause => {
-                if self.apply_sentence(&p, rows, &mut budget).is_err() {
-                    self.fail_pending(&p, fx);
-                }
+        let Ok(rows) = self.part_rows(&p, rows.unwrap_or_default(), &mut budget) else {
+            return self.fail_pending(&p, fx);
+        };
+        if !rows.is_empty() {
+            p.answered = true;
+            p.answers.push(rows);
+        } else if p.parts.len() > 1 && !p.tail && matches!(p.purpose, Purpose::Pause | Purpose::CommitWait) {
+            // This part keeps what the screen shows. After a failure there is no time for the other parts either.
+            // With a fixed prefix it is one request: without an answer to every part, nothing changes.
+            let parts = if failed { p.parts.len() } else { p.answers.len() + 1 };
+            for &(start, end) in &p.parts[p.answers.len()..parts] {
+                p.answers.push(vec![self.screen_row(self.part_start(&p, start), end)]);
             }
-            Purpose::CommitWait => {
-                if self.apply_sentence(&p, rows, &mut budget).is_err() {
-                    self.fail_pending(&p, fx);
-                } else {
-                    self.send_ready(SendKind::Confirm, fx);
-                }
-            }
-            Purpose::Lock => {
-                if self.apply_lock(&p, rows, &mut budget).is_err() {
-                    self.fail_pending(&p, fx);
-                }
-            }
-            Purpose::Recompute => {
-                if self.apply_recompute(&p, rows, &mut budget).is_err() {
-                    self.fail_pending(&p, fx);
-                }
-            }
+        } else {
+            return self.finish(&p, Vec::new(), budget, fx);
+        }
+        if p.answers.len() < p.parts.len() {
+            return self.decode_part(p, fx);
+        }
+        let rows = if p.answered { self.join_parts(&p) } else { Vec::new() };
+        self.finish(&p, rows, budget, fx)
+    }
+
+    /// Applies the rows of the whole draft, or of the text after the fixed prefix.
+    fn finish(&mut self, p: &Pending, rows: Vec<Row>, mut budget: AlignBudget, fx: &mut Vec<Effect>) {
+        let done = match p.purpose {
+            Purpose::Pause | Purpose::CommitWait => self.apply_sentence(p, rows, &mut budget),
+            Purpose::Lock => self.apply_lock(p, rows),
+            Purpose::Recompute => self.apply_recompute(p, rows),
+        };
+        if done.is_err() {
+            self.fail_pending(p, fx);
+        } else if p.purpose == Purpose::CommitWait {
+            self.send_ready(SendKind::Confirm, fx);
         }
     }
 
-    /// Aligned grains of one answer row over the keys the request reads after its fixed prefix.
-    fn row_grains(
+    /// The first key an answer to the part from `start` on stands for.
+    fn part_start(&self, p: &Pending, start: usize) -> usize {
+        if p.tail {
+            start.max(p.kend)
+        } else {
+            start
+        }
+    }
+
+    fn screen_row(&self, start: usize, end: usize) -> Row {
+        self.grains.iter().filter(|g| start <= g.start && g.end <= end).cloned().collect()
+    }
+
+    /// The answer rows of the current part, aligned to its keys. A row that would add digits to a number next to it, or
+    /// that makes up a phone number, is no answer: every backend can read `u4` before a number as `74`.
+    fn part_rows(
         &self,
         p: &Pending,
-        row: &ReplyRow,
+        rows: Vec<ReplyRow>,
         budget: &mut AlignBudget,
-    ) -> Result<Vec<Grain>, AlignBudgetExceeded> {
-        let from = if p.forced.is_some() { p.kend } else { 0 };
-        let mut g = align_with_budget(&self.lex, &row.text, &self.keys[from..], from, budget)?;
-        keep_typed_case(&mut g, &self.keys);
-        if let Some(m) = &row.margins {
-            if m.len() == g.len() {
-                for (g, m) in g.iter_mut().zip(m) {
-                    g.margin = Some(*m);
-                }
+    ) -> Result<Vec<Row>, AlignBudgetExceeded> {
+        let (first, end) = p.parts[p.answers.len()];
+        let start = self.part_start(p, first);
+        let numbers = number_ranges(&self.keys);
+        let fixed = joined(&self.screen_row(first, start));
+        let mut out = Vec::with_capacity(rows.len());
+        for r in rows {
+            if r.text.is_empty() || !self.is_answer(&numbers, &(fixed.clone() + &r.text), first, end) {
+                continue;
             }
+            let mut g = align_with_budget(&self.lex, &r.text, &self.keys[start..end], start, budget)?;
+            keep_typed_case(&mut g, &self.keys);
+            let margins = r.margins.filter(|m| {
+                m.len() == g.len() && matches!(p.purpose, Purpose::Pause | Purpose::CommitWait)
+            });
+            for (g, m) in g.iter_mut().zip(margins.into_iter().flatten()) {
+                g.margin = Some(m);
+            }
+            out.push(g);
         }
-        Ok(g)
+        Ok(out)
+    }
+
+    /// Whole rows from the rows of the parts, best first: every part's best row, then one part at a time with its next
+    /// best row.
+    fn join_parts(&self, p: &Pending) -> Vec<Row> {
+        let numbers = number_ranges(&self.keys);
+        let from = if p.tail { p.kend } else { 0 };
+        let row = |part: usize, rank: usize| -> Row {
+            let mut numbers = numbers.iter().filter(|n| n.0 >= from).peekable();
+            let mut out = Vec::new();
+            for (i, rows) in p.answers.iter().enumerate() {
+                while let Some(n) = numbers.next_if(|n| n.1 <= p.parts[i].0) {
+                    out.push(verbatim_grain(&self.keys, n.0, n.1));
+                }
+                out.extend_from_slice(&rows[if i == part { rank } else { 0 }]);
+            }
+            out.extend(numbers.map(|n| verbatim_grain(&self.keys, n.0, n.1)));
+            out
+        };
+        let ranks = p.answers.iter().map(Vec::len).max().unwrap_or(0);
+        let others = (1..ranks).flat_map(|rank| (0..p.answers.len()).map(move |part| (part, rank)));
+        let others = others.filter(|&(part, rank)| rank < p.answers[part].len());
+        std::iter::once((0, 0)).chain(others).take(MAX_REPLY_ROWS).map(|(part, rank)| row(part, rank)).collect()
+    }
+
+    /// Cuts `text`, which stands for `keys[from..]`, at the long numbers: every other piece with its key range.
+    /// `None`: a number is missing.
+    fn split_at_numbers<'a>(&self, text: &'a str, from: usize) -> Option<Vec<(&'a str, usize, usize)>> {
+        let (mut rest, mut at) = (text, from);
+        let mut out = Vec::new();
+        for &(start, end) in number_ranges(&self.keys).iter().filter(|n| n.0 >= from) {
+            let number: String = self.keys[start..end].iter().collect();
+            let (piece, after) = rest.split_once(number.as_str())?;
+            out.push((piece, at, start));
+            (rest, at) = (after, end);
+        }
+        out.push((rest, at, self.keys.len()));
+        Some(out)
     }
 
     /// Aligned grains of a row that is not a model row (memory, or a case row memory moved up): its own spelling
     /// stays, so row 1, the screen and `Confirm` agree (Spec 078 第 5 節 CA1 applies to model rows only).
-    fn own_grains(
-        &self,
-        p: &Pending,
-        text: &str,
-        budget: &mut AlignBudget,
-    ) -> Result<Vec<Grain>, AlignBudgetExceeded> {
-        let from = if p.forced.is_some() { p.kend } else { 0 };
-        align_with_budget(&self.lex, text, &self.keys[from..], from, budget)
+    /// The row keeps the long numbers (`offer`).
+    fn own_grains(&self, text: &str, budget: &mut AlignBudget) -> Result<Row, AlignBudgetExceeded> {
+        let mut out = Vec::new();
+        let mut at = 0;
+        for (piece, start, end) in self.split_at_numbers(text, 0).unwrap_or_default() {
+            if at < start {
+                out.push(verbatim_grain(&self.keys, at, start));
+            }
+            out.extend(align_with_budget(&self.lex, piece, &self.keys[start..end], start, budget)?);
+            at = end;
+        }
+        Ok(out)
+    }
+
+    /// The rows after grain `f` that a click may send: the whole draft keeps its long numbers and fits
+    /// `MAX_DRAFT_BYTES`, the most an adapter takes back in a click.
+    fn offer(&self, mut list: Vec<Candidate>, f: usize) -> Vec<Candidate> {
+        let fixed = self.text_to(f);
+        list.retain(|c| fixed.len() + c.text.len() <= MAX_DRAFT_BYTES && self.row_keeps_numbers(&(fixed.clone() + &c.text)));
+        list
     }
 
     /// Rule 2 (`Pause`, `CommitWait`): row 1 replaces the grains after the fixed prefix (Spec 062 LK2).
@@ -864,29 +1162,26 @@ impl CompositionCore {
     /// the prefix's key end, and a row that cannot be cut there safely is dropped, so no row, screen or send ever
     /// overwrites a locked or chosen grain (Spec 078 第 3 節 失敗處理、`ChooseCandidate`).
     /// Compute-before-mutate: returns `Err(())` without touching state on budget exhaustion or `MAX_DRAFT_BYTES` overflow.
-    fn apply_sentence(&mut self, p: &Pending, rows: Vec<ReplyRow>, budget: &mut AlignBudget) -> Result<(), ()> {
+    fn apply_sentence(&mut self, p: &Pending, rows: Vec<Row>, budget: &mut AlignBudget) -> Result<(), ()> {
         let keys = self.keys();
-        let whole = p.forced.is_none();
         let f = p.fixed.min(self.grains.len());
         if rows.is_empty() {
             self.apply_sentence_empty(p);
             return Ok(());
         }
-        let mut built: Vec<(Candidate, Vec<Grain>)> = Vec::with_capacity(rows.len());
-        for r in &rows {
-            let g = self.row_grains(p, r, budget).map_err(|_| ())?;
-            built.push((Candidate::new(joined(&g), CandidateKind::Sentence), g));
-        }
+        let built: Vec<(Candidate, Row)> =
+            rows.into_iter().map(|g| (Candidate::new(joined(&g), CandidateKind::Sentence), g)).collect();
         if f == 0 {
             let mut list: Vec<Candidate> = built.iter().map(|(c, _)| c.clone()).collect();
             list.extend(case_variants(&built[0].1).into_iter().map(|t| Candidate::new(t, CandidateKind::CaseVariant)));
             list.extend(self.exact(&keys));
             let mut list = self.dedupe(self.applier.rerank(&keys, &self.context, list));
-            let mut new_grains: Option<Vec<Grain>> = None;
+            list.retain(|c| self.row_keeps_numbers(&c.text)); // A memory row can have another number.
+            let mut new_grains: Option<Row> = None;
             if let Some(first) = list.first().filter(|c| c.kind != CandidateKind::Raw).cloned() {
                 let new = match built.iter().find(|(c, _)| c.text == first.text) {
                     Some((_, g)) => g.clone(),
-                    None => self.own_grains(p, &first.text, budget).map_err(|_| ())?,
+                    None => self.own_grains(&first.text, budget).map_err(|_| ())?,
                 };
                 if grains_bytes(&new) > MAX_DRAFT_BYTES {
                     return Err(());
@@ -903,7 +1198,7 @@ impl CompositionCore {
                 }
                 new_grains = Some(new);
             }
-            let final_cands = self.dedupe(list);
+            let final_cands = self.offer(self.dedupe(list), 0);
             if let Some(new) = new_grains {
                 self.replace_tail(0, new);
             }
@@ -912,16 +1207,19 @@ impl CompositionCore {
             return Ok(());
         }
         // Tail rows after the fixed prefix.
-        let tails: Vec<(Candidate, Vec<Grain>)> = if whole {
+        let tails: Vec<(Candidate, Row)> = if !p.tail {
             let sentences: Vec<Candidate> = built.iter().map(|(c, _)| c.clone()).collect();
             let reranked = self.applier.rerank(&keys, &self.context, sentences);
             let mut out = Vec::with_capacity(reranked.len());
             for c in reranked {
                 let g = match built.iter().find(|(b, _)| b.text == c.text) {
                     Some((_, g)) => g.clone(),
-                    None => self.own_grains(p, &c.text, budget).map_err(|_| ())?,
+                    None if !self.row_keeps_numbers(&c.text) => continue,
+                    None => self.own_grains(&c.text, budget).map_err(|_| ())?,
                 };
-                if let Some(tail) = cut_at(g, p.kend) {
+                // The fixed text and the tail of another row can stand next to the same number.
+                let tail = cut_at(g, p.kend).filter(|t| self.row_keeps_numbers(&(self.text_to(f) + &joined(t))));
+                if let Some(tail) = tail {
                     out.push((Candidate::new(joined(&tail), c.kind), tail));
                 }
             }
@@ -946,7 +1244,7 @@ impl CompositionCore {
         let first = first.clone();
         let mut list: Vec<Candidate> = tails.into_iter().map(|(c, _)| c).collect();
         list.extend(case_variants(&first).into_iter().map(|t| Candidate::new(t, CandidateKind::CaseVariant)));
-        let final_cands = self.dedupe(list);
+        let final_cands = self.offer(self.dedupe(list), f);
         self.replace_tail(f, first);
         self.cands = final_cands;
         self.cand_base = f;
@@ -962,50 +1260,27 @@ impl CompositionCore {
         }
     }
 
-    /// Answer rows as tail rows after key `kend`: aligned, typed letter case kept (Spec 078 CA1).
-    fn tail_rows(
-        &self,
-        rows: &[ReplyRow],
-        kend: usize,
-        budget: &mut AlignBudget,
-    ) -> Result<Vec<Candidate>, AlignBudgetExceeded> {
-        let mut out = Vec::with_capacity(rows.len());
-        for r in rows {
-            let mut g = align_with_budget(&self.lex, &r.text, &self.keys[kend..], kend, budget)?;
-            keep_typed_case(&mut g, &self.keys);
-            out.push(Candidate::new(joined(&g), CandidateKind::Sentence));
-        }
-        Ok(out)
-    }
-
     /// The case rows (Spec 078 CA3) of the final row 1 after grain `f`: the screen tail once the answer is applied.
     fn tail_variants(&self, f: usize) -> Vec<Candidate> {
         case_variants(&self.grains[f..]).into_iter().map(|t| Candidate::new(t, CandidateKind::CaseVariant)).collect()
     }
 
     /// The row as the new tail after grain `f`, if it fits (Swift `CompositionSession.fitting`).
-    fn fit(
-        &self,
-        text: &str,
-        f: usize,
-        kend: usize,
-        budget: &mut AlignBudget,
-    ) -> Result<Option<Vec<Grain>>, AlignBudgetExceeded> {
+    fn fit(&self, row: &Row, f: usize) -> Option<Row> {
         let old = &self.grains[f..];
-        let mut new = align_with_budget(&self.lex, text, &self.keys[kend..], kend, budget)?;
-        keep_typed_case(&mut new, &self.keys);
+        let mut new = row.clone();
         if new.len() != old.len() {
-            return Ok(None);
+            return None;
         }
         for (n, o) in new.iter_mut().zip(old) {
             let kinds = n.kind == o.kind || o.kind == GrainKind::Raw || n.kind == GrainKind::Raw;
             let punct = (n.kind != GrainKind::Punct && o.kind != GrainKind::Punct) || n.text == o.text;
             if !kinds || !punct || (o.chosen && n.text != o.text) || n.start != o.start || n.end != o.end {
-                return Ok(None);
+                return None;
             }
             n.chosen = o.chosen;
         }
-        Ok(Some(new))
+        Some(new)
     }
 
     /// Final filter (Spec 078 候選的最後過濾): with a chosen grain or a mark in the tail, every later row keeps them.
@@ -1024,29 +1299,40 @@ impl CompositionCore {
             .enumerate()
             .filter(|(i, c)| {
                 *i == 0 || {
-                    let pieces = split_text(&c.text);
-                    pieces.len() == tail.len() && marks.iter().all(|(j, t)| pieces[*j].0 == *t)
+                    let pieces = self.pieces(&c.text, f);
+                    pieces.len() == tail.len() && marks.iter().all(|(j, t)| pieces[*j] == *t)
                 }
             })
             .map(|(_, c)| c)
             .collect()
     }
 
+    /// The grain texts of a row after grain `f`: a long number is one grain.
+    fn pieces(&self, text: &str, f: usize) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut at = self.key_end(f);
+        for (piece, start, end) in self.split_at_numbers(text, at).unwrap_or_default() {
+            if at < start {
+                out.push(self.keys[at..start].iter().collect());
+            }
+            out.extend(split_text(piece).into_iter().map(|(t, _)| t));
+            at = end;
+        }
+        out
+    }
+
     /// Rule 1 (`Lock`, Spec 069 SH18): a different, fitting row 1 replaces the tail; the old tail stays a candidate.
-    /// Compute-before-mutate: returns `Err(())` without touching state on empty rows, budget exhaustion, or overflow.
-    fn apply_lock(&mut self, p: &Pending, rows: Vec<ReplyRow>, budget: &mut AlignBudget) -> Result<(), ()> {
+    /// Compute-before-mutate: returns `Err(())` without touching state on empty rows or overflow.
+    fn apply_lock(&mut self, p: &Pending, rows: Vec<Row>) -> Result<(), ()> {
         let f = p.fixed.min(self.grains.len());
         if rows.is_empty() {
             return Err(());
         }
         let tail = Candidate::new(self.text_to_end(f), CandidateKind::Sentence);
-        let texts = self.tail_rows(&rows, p.kend, budget).map_err(|_| ())?;
+        let texts: Vec<Candidate> =
+            rows.iter().map(|g| Candidate::new(joined(g), CandidateKind::Sentence)).collect();
         let differs = strip_ws(&texts[0].text) != strip_ws(&tail.text);
-        let fitted = if differs {
-            self.fit(&texts[0].text, f, p.kend, budget).map_err(|_| ())?
-        } else {
-            None
-        };
+        let fitted = if differs { self.fit(&rows[0], f) } else { None };
         if let Some(ref new) = fitted {
             if self.prefix_bytes(f).saturating_add(grains_bytes(new)) > MAX_DRAFT_BYTES {
                 return Err(());
@@ -1069,7 +1355,7 @@ impl CompositionCore {
             }
         };
         list.extend(variants);
-        let deduped = self.dedupe(list);
+        let deduped = self.offer(self.dedupe(list), f);
         self.cands = self.final_filter(deduped, f);
         self.cand_base = f;
         self.update_after();
@@ -1077,15 +1363,16 @@ impl CompositionCore {
     }
 
     /// Rule 3 (`Recompute`, Spec 062 LK7): the right side changes only when row 1 fits; else it may be offered.
-    /// Compute-before-mutate: returns `Err(())` without touching state on budget exhaustion or overflow.
-    fn apply_recompute(&mut self, p: &Pending, rows: Vec<ReplyRow>, budget: &mut AlignBudget) -> Result<(), ()> {
+    /// Compute-before-mutate: returns `Err(())` without touching state on overflow.
+    fn apply_recompute(&mut self, p: &Pending, rows: Vec<Row>) -> Result<(), ()> {
         let f = p.fixed;
         if rows.is_empty() || f >= self.grains.len() {
             return Ok(());
         }
         let right = Candidate::new(self.text_to_end(f), CandidateKind::Sentence);
-        let texts = self.tail_rows(&rows, p.kend, budget).map_err(|_| ())?;
-        let fitted = self.fit(&texts[0].text, f, p.kend, budget).map_err(|_| ())?;
+        let texts: Vec<Candidate> =
+            rows.iter().map(|g| Candidate::new(joined(g), CandidateKind::Sentence)).collect();
+        let fitted = self.fit(&rows[0], f);
         let prefix_chosen = (0..f).all(|i| i < self.locked || self.grains[i].chosen) && !self.grains[f].chosen;
         let replace_with = match fitted {
             Some(new) if !self.lex.text_eq(&joined(&new), &right.text) => {
@@ -1115,20 +1402,20 @@ impl CompositionCore {
             }
         };
         list.extend(variants);
-        let deduped = self.dedupe(list);
+        let deduped = self.offer(self.dedupe(list), f);
         self.cands = self.final_filter(deduped, f);
         self.cand_base = f;
         self.update_after();
         Ok(())
     }
 
-    /// Replaces the grains from `f` on; a caret at the end stays at the end.
+    /// Replaces the grains from `f` on; the caret or the frame stays at its keys.
     fn replace_tail(&mut self, f: usize, new: Vec<Grain>) {
-        let at_end = self.at_end();
+        let place = self.place();
         self.grains.truncate(f);
         self.grains.extend(new);
         self.locked = self.locked.min(self.grains.len());
-        self.caret = if at_end { self.grains.len() } else { self.caret.min(self.grains.len()) };
+        self.put_back(place);
     }
 
     fn text_to_end(&self, f: usize) -> String {
@@ -1144,8 +1431,7 @@ impl CompositionCore {
         self.cand_base = cut;
         self.push_layer(LayerKind::Segment, before);
         if self.forcing {
-            let forced = Some(self.text_to(cut));
-            self.send_decode(Purpose::Lock, cut, forced, fx);
+            self.send_decode(Purpose::Lock, cut, true, fx);
         } else {
             self.cancel_pending(fx);
         }
@@ -1168,8 +1454,7 @@ impl CompositionCore {
             self.cancel_pending(fx);
             self.send_ready(SendKind::EndOfDraft, fx);
         } else if self.forcing {
-            let forced = Some(self.text_to(self.locked));
-            self.send_decode(Purpose::Lock, self.locked, forced, fx);
+            self.send_decode(Purpose::Lock, self.locked, true, fx);
         } else {
             self.cancel_pending(fx);
         }
@@ -1177,7 +1462,9 @@ impl CompositionCore {
 
     fn recompute_ok(&self, index: usize) -> bool {
         self.grains[..=index].iter().all(|g| g.aligned && g.kind.decoded() && g.kind != GrainKind::Punct)
-            && self.grains[index + 1..].iter().any(|g| !g.chosen && g.kind != GrainKind::Punct)
+            && self.grains[index + 1..]
+                .iter()
+                .any(|g| !g.chosen && !matches!(g.kind, GrainKind::Punct | GrainKind::Verbatim))
             && self.keys.len() <= RECOMPUTE_MAX_KEYS
     }
 
@@ -1201,15 +1488,15 @@ impl CompositionCore {
             self.cancel_pending(fx);
             self.send_ready(SendKind::EndOfDraft, fx);
         } else if self.settings.segment_prefix && self.recompute_ok(index) {
-            let forced = Some(self.text_to(index + 1));
-            self.send_decode(Purpose::Recompute, index + 1, forced, fx);
+            self.send_decode(Purpose::Recompute, index + 1, true, fx);
         } else {
             self.cancel_pending(fx);
         }
     }
 
-    /// `text` is the clicked row, `full` everything the click sends. A phone number in the keys or in `full` is
-    /// never learned, also inside other text (`u40912345678`).
+    /// `text` is the clicked row, `full` everything the click sends. A long number in the keys or in `full` is never
+    /// learned, also inside other text (`u40912345678`), in groups (`u409 12 34 56 78`), or as keys that can be Zhuyin
+    /// (`u403186186186`).
     fn learn_ok(&self, text: &str, full: &str, kind: CandidateKind) -> bool {
         let keys = self.keys();
         self.settings.learning
@@ -1219,7 +1506,8 @@ impl CompositionCore {
             && kind != CandidateKind::CaseVariant
             && !is_protected_digits(&keys)
             && !has_phone_number(&keys)
-            && !has_phone_number(full)
+            && !may_hold_grouped_number(&keys)
+            && !text_holds_long_number(full)
     }
 
     fn replace(&mut self, i: usize, text: String, fx: &mut Vec<Effect>) {
@@ -1355,7 +1643,7 @@ impl CompositionCore {
         self.locked = 0;
         self.stack.clear();
         self.forcing = false;
-        if self.pending.as_ref().is_some_and(|p| p.forced.is_some()) {
+        if self.pending.as_ref().is_some_and(|p| p.tail) {
             let p = self.pending.take().expect("checked");
             fx.push(Effect::CancelDecode { id: p.id });
             if p.purpose == Purpose::CommitWait {
@@ -1483,10 +1771,7 @@ impl CompositionCore {
         let next_keys = &self.keys[..n];
         let next_keys_str: String = next_keys.iter().collect();
         let retained: Vec<&Grain> = self.grains.iter().filter(|g| g.end <= n).collect();
-        let decoded = retained
-            .iter()
-            .rposition(|g| g.chosen || !matches!(g.kind, GrainKind::Raw | GrainKind::Verbatim))
-            .map_or(0, |i| i + 1);
+        let decoded = kept(retained.iter().copied(), next_keys).decoded;
         let kept_bytes: usize = retained[..decoded].iter().map(|g| g.text.len()).sum();
         let from = if decoded == 0 { 0 } else { retained[decoded - 1].end };
         let fits_single_pop = if is_protected_digits(&next_keys_str) {
@@ -1547,6 +1832,7 @@ impl CompositionCore {
         self.cand_base = 0;
         self.caret = self.grains.len();
         self.framed = false;
+        self.settle();
         self.protect(fx);
     }
 
@@ -1574,6 +1860,8 @@ impl CompositionCore {
         self.framed = false;
         self.caret = i;
         self.locked = self.locked.min(self.grains.len());
+        // The keys on both sides now stand together: they can hold a long number that was none before, or the reverse.
+        self.settle();
         self.protect(fx);
     }
 
@@ -1592,6 +1880,7 @@ impl CompositionCore {
             }
         }
         self.locked = from.min(self.grains.len());
+        self.settle(); // The first text of a homophone lock may add a digit to a number typed after it.
         self.cancel_pending(fx);
     }
 
@@ -1642,6 +1931,8 @@ pub(crate) struct Probe {
     pub stack_full: Vec<String>,
     /// Purpose, fixed grains, key end and forced prefix of the request the core waits for.
     pub pending: Option<(Purpose, usize, usize, Option<String>)>,
+    /// The answers so far to the parts of a draft with a long number.
+    pub answers: Vec<Vec<Vec<Grain>>>,
     pub pending_id: Option<u64>,
     pub forcing: bool,
     pub redo: bool,
@@ -1681,6 +1972,7 @@ impl CompositionCore {
                 })
                 .collect(),
             pending: self.pending.as_ref().map(|p| (p.purpose, p.fixed, p.kend, p.forced.clone())),
+            answers: self.pending.as_ref().map(|p| p.answers.clone()).unwrap_or_default(),
             pending_id: self.pending_id(),
             forcing: self.forcing,
             redo: self.redo,
@@ -1731,6 +2023,20 @@ mod internal_tests {
         Settings { segment_prefix: sp, learning }
     }
 
+    fn waiting(id: u64) -> Pending {
+        Pending {
+            id,
+            purpose: Purpose::Pause,
+            fixed: 0,
+            kend: 0,
+            tail: false,
+            forced: None,
+            parts: vec![(0, 0)],
+            answers: Vec::new(),
+            answered: false,
+        }
+    }
+
     fn key_ev(ch: char) -> InputEvent {
         InputEvent::Key { ch, touch: None }
     }
@@ -1744,7 +2050,7 @@ mod internal_tests {
             core.handle(key_ev(c));
         }
         core.grains[0].margin = Some(0.15);
-        core.pending = Some(Pending { id: 99, purpose: Purpose::Pause, fixed: 0, kend: 0, forced: None });
+        core.pending = Some(waiting(99));
         let mut fx = Vec::new();
         // External 17-scalar replacement rejected directly by `replace`.
         core.replace(0, "b".repeat(17), &mut fx);
@@ -1775,7 +2081,7 @@ mod internal_tests {
             margin: Some(0.2),
             aligned: true,
         }];
-        core_nfc.pending = Some(Pending { id: 7, purpose: Purpose::Pause, fixed: 0, kend: 0, forced: None });
+        core_nfc.pending = Some(waiting(7));
         let mut fx2 = Vec::new();
         core_nfc.replace(0, "\u{5140}".into(), &mut fx2); // 兀
         assert_eq!(core_nfc.grains[0].text, "\u{FA0C}");
@@ -1844,7 +2150,7 @@ mod internal_tests {
         }
         core.caret = 64;
         assert_eq!(core.draft_bytes(), MAX_DRAFT_BYTES);
-        core.pending = Some(Pending { id: 5, purpose: Purpose::Pause, fixed: 0, kend: 0, forced: None });
+        core.pending = Some(waiting(5));
         core.send_wait = Some(SendWait { token: 11, kind: SendKind::EndOfDraft });
 
         // Direct `key('b')` at 4096B is rejected and preserves pending + send_wait + keys/touches.
@@ -1976,6 +2282,34 @@ mod internal_tests {
         assert!(parsed.learn_ok("\u{FA0C}", "\u{FA0C}", CandidateKind::Homophone)); // exact scalar != top-1
     }
 
+    /// Item 392: each side is checked on its own: Han text for keys with a number, a number for keys without one.
+    #[test]
+    fn internal_learn_ok_phone_number_on_one_side() {
+        let ok = |keys: &str, text: &str| {
+            let mut core = CompositionCore::with_lexicon(settings(false, true), LexiconSource::Bundled, Box::new(NoMemory));
+            core.keys = keys.chars().collect();
+            core.cands = vec![Candidate::new("一", CandidateKind::Sentence)];
+            core.learn_ok(text, text, CandidateKind::Sentence)
+        };
+        assert!(ok("u4", "意"), "positive control");
+        assert!(!ok("u40912345678", "意零九一二三四五六七八"));
+        assert!(!ok("u40912 345 678", "意"));
+        assert!(!ok("u4", "意0912345678"));
+    }
+
+    /// The last check of every send: should the screen ever have a digit next to a number, the keys are sent.
+    #[test]
+    fn internal_send_text_checks_the_numbers() {
+        let mut core = CompositionCore::with_lexicon(settings(false, false), LexiconSource::Bundled, Box::new(NoMemory));
+        for ch in "u40912345678".chars() {
+            core.handle(InputEvent::Key { ch, touch: None });
+        }
+        for (text, sent) in [("意", "意0912345678"), ("以4", "u40912345678")] {
+            core.grains[0].text = text.into();
+            assert_eq!(core.send_text(), sent);
+        }
+    }
+
     #[test]
     fn chosen_fit_scalars() {
         let mut core = CompositionCore::with_lexicon(settings(false, false), LexiconSource::Bundled, Box::new(NoMemory));
@@ -1990,7 +2324,8 @@ mod internal_tests {
             margin: None,
             aligned: true,
         }];
-        let mut budget = AlignBudget::default();
-        assert!(core.fit("\u{5140}", 0, 0, &mut budget).unwrap().is_none());
+        let mut row = core.grains.clone();
+        row[0].text = "\u{5140}".into();
+        assert!(core.fit(&row, 0).is_none());
     }
 }

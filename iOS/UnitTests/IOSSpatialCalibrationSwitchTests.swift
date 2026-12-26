@@ -319,6 +319,7 @@ final class IOSKeyboardSpatialCalibrationTests: XCTestCase {
         XCTAssertNotNil(model.spatialCalibrator.twoZone.pendingTap)
         let before = (model.spatialCalibrator, model.spatialTelemetry, disk())
         let baseline = writes
+        KeyboardModel.key2TextEngine.drainWorkerForTesting()  // a write from the ordinary field before
         let engineBaseline = KeyboardModel.key2TextEngine.telemetryWriteCountForTesting
 
         // 1. Resolved in a normal field, committed after the host switched to a secure field.
@@ -533,6 +534,7 @@ final class IOSSecureInputSilenceRaceTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
         // Leaving the field writes the held state.
         engine.setSecureInputActive(false)
+        engine.drainWorkerForTesting()  // Spec 053 MF19: another queue writes
         XCTAssertEqual(IOSKey2TextSettings(defaults: defaults).readTelemetry().state, .disabled)
     }
 
@@ -561,6 +563,7 @@ final class IOSSecureInputSilenceRaceTests: XCTestCase {
         let settings = IOSKey2TextSettings(defaults: defaults)
         let engine = IOSKey2TextEngine(modelDirectories: [:], settings: settings)
         engine.setSecureInputActive(false)
+        engine.drainWorkerForTesting()
         XCTAssertEqual(engine.telemetryWriteCountForTesting, 1)
         XCTAssertEqual(settings.readTelemetry().state, .missingModel)
         engine.beforeTelemetryWriteForTesting = { engine.setSecureInputActive(true) }
@@ -570,11 +573,13 @@ final class IOSSecureInputSilenceRaceTests: XCTestCase {
             done.fulfill()
         }
         wait(for: [done], timeout: 5)
+        engine.drainWorkerForTesting()
         engine.beforeTelemetryWriteForTesting = nil
         XCTAssertTrue(engine.isSecureInputActiveForTesting)
         XCTAssertEqual(engine.telemetryWriteCountForTesting, 1)
         XCTAssertEqual(settings.readTelemetry().state, .missingModel, "no write after the field turned secure")
         engine.setSecureInputActive(false)
+        engine.drainWorkerForTesting()
         XCTAssertEqual(settings.readTelemetry().state, .disabled)
     }
 }

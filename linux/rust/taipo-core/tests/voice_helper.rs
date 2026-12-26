@@ -1,6 +1,8 @@
 //! Live voice path (service.rs VoiceHelper) against stub `bin/taipo-voice-helper` scripts:
 //! spawn on first start, JSON lines with request ids both ways, one {"id":N,"text":...} per stop,
 //! cancelled ids never delivered, and an empty text when the helper dies while a stop waits.
+// The live service (service.rs) is Unix only.
+#![cfg(unix)]
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;

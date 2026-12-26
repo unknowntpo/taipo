@@ -142,11 +142,11 @@ private let twoWays: [[Int]: [(Int, Double)]] = [
 
     @Test("SP7: the space between the forced prefix and the continuation stays (taipo 一下); a space between two CJK characters does not")
     func spaceAfterPrefixStays() {
-        #expect(Key2TextConverter.forcedSuffix(prefix: "taipo", raw: " 一下", keys: "taipo u vu84") == " 一下")
-        #expect(Key2TextConverter.forcedSuffix(prefix: "taipo", raw: "一下", keys: "taipo u vu84") == "一下")
-        #expect(Key2TextConverter.forcedSuffix(prefix: "我朋友黃志", raw: " 偉", keys: "ji3q/6u.3cj;654jo3") == "偉")
-        #expect(Key2TextConverter.forcedSuffix(prefix: "taipo ", raw: " 一下", keys: "taipo u vu84") == "一下")
-        #expect(Key2TextConverter.forcedSuffix(prefix: "我", raw: "吃 lunch ", keys: "ji3t lunch") == "吃 lunch")
-        #expect(Key2TextConverter.forcedSuffix(prefix: "我", raw: "  ", keys: "ji3t") == "")
+        #expect(Key2TextConverter.forcedSuffix(prefix: "taipo", raw: " 一下") == " 一下")
+        #expect(Key2TextConverter.forcedSuffix(prefix: "taipo", raw: "一下") == "一下")
+        #expect(Key2TextConverter.forcedSuffix(prefix: "我朋友黃志", raw: " 偉") == "偉")
+        #expect(Key2TextConverter.forcedSuffix(prefix: "taipo ", raw: " 一下") == "一下")
+        #expect(Key2TextConverter.forcedSuffix(prefix: "我", raw: "吃 lunch ") == "吃 lunch")
+        #expect(Key2TextConverter.forcedSuffix(prefix: "我", raw: "  ") == "")
     }
 }

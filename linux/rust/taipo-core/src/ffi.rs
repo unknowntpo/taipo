@@ -7,6 +7,7 @@ use crate::config::Config;
 use crate::core::{Core, Driver, FakeBackend, FakeVoice, VoiceCounts};
 use crate::k2t::Model;
 use crate::lexicon::Homophones;
+#[cfg(unix)]
 use crate::service::Service;
 use crate::userdict::UserDict;
 use crate::{guards, paths, text};
@@ -56,6 +57,7 @@ pub extern "C" fn taipo_core_version() -> *const c_char {
 }
 
 // ---------------------------------------------------------------- service
+#[cfg(unix)]
 #[no_mangle]
 pub extern "C" fn taipo_service_new(root: *const c_char, threads: i32) -> *mut Service {
     guard(std::ptr::null_mut(), || match Service::new(Path::new(s(root)), threads.max(0) as usize) {
@@ -67,6 +69,7 @@ pub extern "C" fn taipo_service_new(root: *const c_char, threads: i32) -> *mut S
     })
 }
 
+#[cfg(unix)]
 #[no_mangle]
 pub extern "C" fn taipo_service_free(sv: *mut Service) {
     if !sv.is_null() {
@@ -80,11 +83,13 @@ pub extern "C" fn taipo_service_free(sv: *mut Service) {
 
 /// Readable when a timer, model result or voice text is waiting: call taipo_service_drain, then
 /// taipo_core_dispatch on the focused core.
+#[cfg(unix)]
 #[no_mangle]
 pub extern "C" fn taipo_service_fd(sv: *const Service) -> i32 {
     unsafe { sv.as_ref() }.map(|x| x.fd()).unwrap_or(-1)
 }
 
+#[cfg(unix)]
 #[no_mangle]
 pub extern "C" fn taipo_service_drain(sv: *const Service) {
     if let Some(x) = unsafe { sv.as_ref() } {
@@ -92,12 +97,14 @@ pub extern "C" fn taipo_service_drain(sv: *const Service) {
     }
 }
 
+#[cfg(unix)]
 #[no_mangle]
 pub extern "C" fn taipo_service_model_loaded(sv: *const Service) -> i32 {
     unsafe { sv.as_ref() }.map(|x| x.model_loaded() as i32).unwrap_or(0)
 }
 
 // ---------------------------------------------------------------- core (live)
+#[cfg(unix)]
 #[no_mangle]
 pub extern "C" fn taipo_core_new(sv: *const Service) -> *mut Core {
     guard(std::ptr::null_mut(), || match unsafe { sv.as_ref() } {
@@ -113,6 +120,7 @@ pub extern "C" fn taipo_core_free(c: *mut Core) {
     }
 }
 
+#[cfg(unix)]
 #[no_mangle]
 pub extern "C" fn taipo_core_dispatch(c: *mut Core) -> u32 {
     guard(0, || {
@@ -269,7 +277,16 @@ pub extern "C" fn taipo_core_new_test(opts: *const c_char) -> *mut Core {
     let hom = Arc::new(Homophones::parse(v["lexicon_text"].as_str().unwrap_or("")));
     let ud = Arc::new(Mutex::new(UserDict::open(paths::user_dict_file())));
     let composer = Composer::new(Config::default(), Some(ud), hom, Some(paths::log_file()));
-    Box::into_raw(Box::new(Core { composer, driver: Driver::Fake(be), marked: 0, voice_counts: None, service: None, inbox: None }))
+    Box::into_raw(Box::new(Core {
+        composer,
+        driver: Driver::Fake(be),
+        marked: 0,
+        voice_counts: None,
+        #[cfg(unix)]
+        service: None,
+        #[cfg(unix)]
+        inbox: None,
+    }))
 }
 
 #[no_mangle]

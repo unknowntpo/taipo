@@ -1,0 +1,14 @@
+{
+  "about": "taipo sim 的範例：台灣日常會打的句子。keys 是照大千鍵盤按的鍵，空白鍵是一聲；expectCommit 是按 Enter 後應該送出的字。執行方式見 taipo sim --help。",
+  "cases": [
+    {"id": "milk-tea", "keys": "ji3ul4u41o 5p 5j s93t86", "expectCommit": "我要一杯珍珠奶茶", "note": "買飲料"},
+    {"id": "burger", "keys": "5j/ j3t burgercl31j4cl3", "expectCommit": "中午吃 burger 好不好", "note": "點餐，中英混打：英文前後會送出空格"},
+    {"id": "bus-late", "keys": "ej/ tk cl3ru.32. ao6x96", "expectCommit": "公車好久都沒來", "note": "聊天"},
+    {"id": "coupon", "keys": "ji3u.3coupondk3u3m/4", "expectCommit": "我有 coupon 可以用", "note": "結帳"},
+    {"id": "lunch-box", "keys": "vu,4vu,4su31; ji3a931u042; ", "expectCommit": "謝謝你幫我買便當", "note": "道謝；最後一個空白鍵是一聲"},
+    {"id": "overtime", "keys": "rup wu0 ul4ru8 10 ", "expectCommit": "今天要加班", "note": "跟家人說會晚回家"},
+    {"id": "coffee", "keys": "vu84j3ul4ck coffeea87", "expectCommit": "下午要喝 coffee 嗎", "note": "揪人喝咖啡，英文夾在句子中間"},
+    {"id": "photo", "keys": "5l4qu04tj06eo3ji3", "expectCommit": "照片傳給我", "note": "聊天"},
+    {"id": "meeting", "keys": "au/6wu0 yl3g;4ul4meeting", "expectCommit": "明天早上要 meeting", "note": "上班，句尾是英文"}
+  ]
+}

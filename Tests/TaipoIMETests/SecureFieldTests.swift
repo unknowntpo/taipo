@@ -140,6 +140,8 @@ struct SecureFieldTests {
         ("enter", { $0.gate.enter() }),
         ("match", { $0.gate.match() }),
         ("hostReported", { $0.gate.hostReported() }),
+        ("cameOnScreen", { $0.gate.cameOnScreen() }),
+        ("look", { $0.gate.look() }),
         ("waits", { _ = $0.gate.waits {} }),
         ("mayWriteNow", { _ = $0.gate.mayWriteNow() }),
         ("mayTap", { _ = $0.gate.mayTap() }),
@@ -152,6 +154,7 @@ struct SecureFieldTests {
         ("mayWriteLate, no identifier at the first key", { _ = $0.gate.mayWriteLate(startedIn: nil) }),
         ("mayWriteLate, another identifier", { _ = $0.gate.mayWriteLate(startedIn: UUID()) }),
         ("mayWriteOnClose", { _ = $0.gate.mayWriteOnClose() }),
+        ("placeToKeep", { _ = $0.gate.placeToKeep(nil) }),
         ("ordinaryField", { _ = $0.gate.ordinaryField() }),
         ("takesKey", { keyboard in keyboard.gate.during(keyboard.gate.touchOrigin()) { _ = keyboard.gate.takesKey() } }),
     ]
@@ -183,12 +186,14 @@ struct SecureFieldTests {
     func theGateHasNoOtherQuestion() throws {
         let source = try String(contentsOf: repoRoot.appendingPathComponent("Sources/TaipoIME/DraftFocusGate.swift"), encoding: .utf8)
         // What the keyboard tells the gate; nothing is decided there.
-        let told = ["hostChanged", "selectionChanged", "closed", "willWrite", "edited", "wrote"]
+        let told = ["hostChanged", "selectionChanged", "closed", "willWrite", "edited", "wrote", "marksDraft", "putBack"]
         let names = source.matches(of: #/public func (\w+)\(/#).map { String($0.1) }
         // Asked after the entrance, of the field it found.
         let afterEntrance = ["touchOrigin": "every caller enters first", "userActs": "every caller enters first",
                              "hasLeft": "a key asks for the field first; a late record checks the secure state and the field itself",
-                             "during": "whose key it is; nothing is asked", "isSameField": "compares two fingers",
+                             "during": "whose key it is; nothing is asked", "isElsewhere": "gets the field that was looked at after `mayWriteOnClose`", "isSameField": "compares two fingers",
+                             "counting": "whose key it is, for the counters alone; nothing is asked",
+                             "mayCount": "whether a counter may go up, from memory; it lets nothing be written",
                              "mayWriteKey": "HostOutlet asked ordinaryField for this write; the host is not asked again"]
         let asked = Set(Self.questions.map { String($0.name.prefix { $0 != "," }) })
         #expect(Set(names).subtracting(told).subtracting(afterEntrance.keys) == asked)
@@ -295,6 +300,51 @@ struct SecureFieldTests {
         #expect(!outlet.writeDraft([.insert("A"), .insert("B")]))
         #expect(host.calls == ["insert A"])
         #expect(reasons == [.notOrdinary])
+    }
+
+    @Test("DF23: a draft that belongs to one field: the whole field is looked at once more, right before the first step")
+    func onlyIntoItsField() {
+        let own = UUID()
+        for (name, document, isIt, writes, reason) in [
+            ("its field", own, true, 2, nil), ("the field looks different", own, false, 0, .documentMismatch),
+            ("no identifier", nil, false, 0, .documentUnknown),
+        ] as [(String, UUID?, Bool, Int, HostOutlet.Refusal?)] {
+            let host = HostField()
+            var reasons: [HostOutlet.Refusal] = [], looks = 0
+            let outlet = HostOutlet(host: host, ordinaryField: { 1 }, document: { document })
+            outlet.onRefusal = { reasons.append($0) }
+            let isWritten = outlet.only(into: { #expect($0 == document); looks += 1; return isIt }) {
+                outlet.writeDraft([.marked("A"), .insert("B")])
+            }
+            #expect(isWritten == isIt, "\(name)")
+            #expect(host.calls.count == writes, "\(name)")
+            #expect(looks == 1, "\(name): not after its own first step, which changes the text")
+            #expect(reasons == (reason.map { [$0] } ?? []), "\(name)")
+            #expect(!outlet.only(into: { _ in true }) {}, "nothing was written")
+            #expect(outlet.writeDraft([.insert("C")]), "\(name): afterwards the outlet is as before")
+        }
+        // The look itself lets the host make it a password field.
+        let host = HostField()
+        var isSecure = false
+        let outlet = HostOutlet(host: host, ordinaryField: { isSecure ? nil : 1 }, document: { own })
+        #expect(!outlet.only(into: { _ in isSecure = true; return true }) { outlet.setMarked("A") })
+        #expect(host.calls.isEmpty)
+
+        // From then on the host does not tell what kind of field it is: `ordinaryField` lets it pass, `isReady` does not.
+        isSecure = false
+        var isTold = true
+        #expect(outlet.only(into: { _ in true }, isReady: { isTold }) { outlet.setMarked("A") }, "positive control")
+        let calls = host.calls
+        #expect(!outlet.only(into: { _ in isTold = false; return true }, isReady: { isTold }) { outlet.setMarked("B") })
+        #expect(host.calls == calls)
+    }
+
+    @Test("DF23: an identifier that is gone in the last look is no longer the field of the draft")
+    func theIdentifierIsGone() throws {
+        let id = UUID(), host = HostField(id: id), keyboard = try Keyboard(host, "ji3")
+        #expect(!keyboard.gate.isElsewhere(HostFieldSnapshot(document: id, before: "")), "positive control")
+        #expect(keyboard.gate.isElsewhere(HostFieldSnapshot(document: nil, before: "")))
+        #expect(keyboard.gate.isElsewhere(HostFieldSnapshot(document: UUID(), before: "")), "the same text")
     }
 
     @Test("DF17: a tap sends the draft only into the field it was made in; a refusal leaves the draft, its field takes it once",
@@ -875,7 +925,33 @@ enum KeyboardSource {
         "keepSpacebarScores": "caches model confidence scores for segmented commit after checked replies",
         "returnKeyPresentation": "reads the cached title for drawing",
         "traceInput": "anonymous diagnostic counter gated by developerModeEnabled and canTraceInput, writes nothing to host",
+        "holdInput": "counter in memory; nothing while the field or the finger is of a password field",
+        "traceDelay": "as traceInput, for a time",
+        "countProfilingTouch": "counter of a running touch test, only for a finger of its field and never in a password field",
     ]
+    /// Exempt because they only count. All that each of them may name, its own signature included: whatever is not here could reach
+    /// the host or the draft. `laterQuestion` reads the kind of the field, a moment later: only as this very text.
+    static let laterQuestion = "mayWrite: { [weak self] in self?.mayWriteTouchCounts ?? false })"
+    static let counters: [String: Set<String>] = [
+        "holdInput": ["func", "holdInput", "_", "event", "IOSInputPipelineEvent", "of", "origin", "KeyTouchOrigin", "nil", "count", "Int",
+                      "guard", "else", "return", "default",
+                      "key2TextSettings.developerModeEnabled", "isSecureInput", "focusGate.mayCount", "heldInput"],
+        "traceDelay": ["func", "traceDelay", "_", "delay", "IOSInputDelay", "seconds", "TimeInterval", "of", "origin", "KeyTouchOrigin",
+                       "guard", "else", "return", "let", "limit", "Double", "Int", "Int32.max", "min", "max", "rounded", "seconds.isFinite", "ms",
+                       "key2TextSettings.developerModeEnabled", "canTraceInput", "focusGate.mayCount", "IOSMemoryFlightRecorder.shared.recordDelay"],
+        "countProfilingTouch": ["func", "countProfilingTouch", "_", "code", "TouchProfilingTouchCode", "of", "origin", "KeyTouchOrigin",
+                                "guard", "else", "return", "let", "in", "recording", "bridge",
+                                "isSecureInput", "focusGate.mayCount", "origin.recording", "Self.activeProfilingBridge", "profilingCounter.count"],
+    ]
+
+    /// What the counter `f` names and may not. `a?.b` is one name, so a part of an allowed one is not allowed alone.
+    static func reachedBeyondCounting(_ f: SourceFunction) -> [String] {
+        code(f.body).flatMap { line in
+            String(line.prefix(upTo: line.range(of: "//")?.lowerBound ?? line.endIndex)).replacingOccurrences(of: laterQuestion, with: ")")
+                .matches(of: #/\b[A-Za-z_]\w*(?:[?!]?\.[A-Za-z_]\w*)*/#.wordBoundaryKind(.simple))
+                .map { String($0.output).filter { $0 != "?" && $0 != "!" } }
+        }.filter { counters[f.name]?.contains($0) != true }
+    }
     static let coordinatorExempt = [
         "attach": "set up", "sync": "draws what the session holds", "reset": "clears", "trialEnded": "clears",
         "showsGrains": "a question", "homophones": "a question", "collapse": "only closes", "leave": "only closes",
@@ -974,6 +1050,60 @@ struct KeyboardSourceTests {
         #expect(KeyboardSource.modelExempt.keys.filter { !names.contains($0) } == [])
         let pickerNames = Set(SourceFunction.all(in: coordinator).map(\.name))
         #expect(KeyboardSource.coordinatorExempt.keys.filter { !pickerNames.contains($0) } == [])
+    }
+
+    @Test("DF13, MF20: what only counts a key names nothing but what it needs for that")
+    func theCountersReachNothing() throws {
+        func counters(_ source: String) -> [SourceFunction] {
+            SourceFunction.all(in: source).filter { KeyboardSource.counters[$0.name] != nil }
+        }
+        let found = counters(model)
+        #expect(found.map(\.name).sorted() == KeyboardSource.counters.keys.sorted(), "each is there once")
+        #expect(KeyboardSource.counters.keys.filter { KeyboardSource.modelExempt[$0] == nil } == [])
+        for f in found { #expect(KeyboardSource.reachedBeyondCounting(f) == [], "\(f.name)") }
+        #expect(model.contains("private var mayWriteTouchCounts: Bool { profilingField.map { $0.hasFullAccess && !$0.isSecureInput && $0.document != nil } ?? false }"),
+                "the only look at the host, right before the counts of a touch test are written")
+        #expect(found.filter { $0.body.contains(KeyboardSource.laterQuestion) }.map(\.name) == ["countProfilingTouch"], "it is asked there")
+
+        // Positive controls: each of these in any counter is found.
+        for code in ["dropDraft()", "self.dropDraft()", "_ = isFieldSecure", "guard !isFieldSecure else { return }", "enter(.user)", "focusGate.enter()",
+                     "focusGate.match()", "(focusGate).match()", "let gate = focusGate", "controller?.dismissKeyboard()", "_ = hostDocument",
+                     "controller?.hostProxy.insertText(\"\")", "target.insert(\"\")", "bridge?.session.reset()", "englishComposition.clear()", "update()",
+                     "_ = mayWriteTouchCounts", "_ = self.mayWriteTouchCounts", "if self.mayWriteTouchCounts { heldInput = [:] }",
+                     "let ask = { [weak self] in self?.mayWriteTouchCounts ?? false }", "ask(mayWrite: { true })"] {
+            for f in found {
+                let body = f.body.replacingOccurrences(of: "else { return }\n", with: "else { return }\n        \(code)\n")
+                #expect(body != f.body, "\(f.name)")
+                let changed = SourceFunction(name: f.name, isPrivate: f.isPrivate, body: body, first: f.first)
+                #expect(KeyboardSource.reachedBeyondCounting(changed) != [], "\(f.name): \(code)")
+            }
+        }
+    }
+
+    @Test("DF13, MF20: the keys tell the counters which finger it was")
+    func theViewsNameTheFinger() throws {
+        let view = try KeyboardSource.read("iOS/Keyboard/KeyboardView.swift")
+        #expect(view.components(separatedBy: ".environment(\\.controlKeys, ControlKeys(model: model))\n").count == 2, "the keys know the model")
+        // A finger on the letters is told with each count. The default boundary finds none in `model.holdInput(`: there a dot
+        // between letters is inside a word.
+        let counts = #/\b(holdInput|traceInput|traceDelay|countProfilingTouch)\(/#.wordBoundaryKind(.simple)
+        let calls = KeyboardSource.code(view).filter { $0.contains(counts) }
+        #expect(calls.count == 11, "positive control")
+        #expect(calls.filter { !$0.contains(" of: $") }.map { $0.trimmingCharacters(in: .whitespaces) }
+            == Array(repeating: "onNotSent: { model.holdInput(.spaceNotSentCount) },", count: 3), "the spacebar tells it as the other keys do")
+        // On every other key the finger is remembered when it goes down, and named around all it does.
+        let does = #/\b(action|onTap|onNotSent|onGlide|onSelect|Self\.tap)\(/#.wordBoundaryKind(.simple)
+        let keys = ["SpacebarKey", "PlainKeyButton", "ReturnActionKey", "FunctionalActionKey", "LanguageSwitchKey", "PopupPunctuationKey"]
+        for name in keys {
+            let start = try #require(view.range(of: "struct \(name): View {\n")), end = try #require(view.range(of: "\n}\n", range: start.upperBound ..< view.endIndex))
+            let lines = KeyboardSource.code(String(view[start.upperBound ..< end.lowerBound]))
+            #expect(lines.filter { $0.contains("origin = controlKeys.touchDown()") }.count == 1, "\(name)")
+            let acts = lines.filter { $0.contains(does) && !$0.contains(".accessibilityAction") }
+            #expect(!acts.isEmpty, "positive control: \(name)")
+            #expect(acts.filter { !$0.contains("controlKeys.handle(origin) {") } == [], "\(name)")
+        }
+        #expect(view.components(separatedBy: "controlKeys.touchDown()").count - 1 == keys.count, "no other key")
+        #expect(view.contains("keys.handle(origin) { glide(direction) }"), "the timer of the glide at the edge")
     }
 
     @Test("DF13: timers and replies of the engine enter too")
@@ -1097,6 +1227,69 @@ struct KeyboardSourceTests {
                                        rightDx: $0.right.dx, rightDy: $0.right.dy, rightCount: $0.right.count)
             }
             """))
+    }
+}
+
+@Suite("Spec 053 MF19: a key does not wait for the files of Developer Mode")
+struct DiagnosticFilesSourceTests {
+    @Test("MF19: a key leaves the files of the flight recorder to the queue of the recorder")
+    func theRecorderReadsOnItsQueue() throws {
+        let keyboard = try KeyboardSource.read("iOS/Keyboard/KeyboardViewController.swift")
+        #expect(KeyboardSource.code(keyboard).filter { $0.contains("InputPipeline(") && !$0.contains(".flushInputPipeline()") }
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            == ["IOSMemoryFlightRecorder.shared.configureInputPipeline(enabled: false)", "IOSMemoryFlightRecorder.shared.refreshInputPipeline(onKey: onKey)"],
+            "the keyboard never asks for the files itself")
+        let recorder = SourceFunction.all(in: try KeyboardSource.read("iOS/Shared/IOSMemoryFlightRecorder.swift"))
+        let refresh = try #require(recorder.first { $0.name == "refreshInputPipeline" })
+        #expect(refresh.body.contains(compact: """
+            guard isDue else { return }
+            inputQueue.async {
+                self.lock.withLock { self.checkQueued = false }
+                self.syncClearAndDiskState()
+            }
+            """))
+        // Read at once only before a mount is there, and not for a key.
+        #expect(KeyboardSource.code(refresh.body).filter { $0.contains("syncClearAndDiskState()") }.count == 1)
+        #expect(KeyboardSource.code(refresh.body).filter { $0.contains("configureInputPipeline(") || $0.contains("readClearGenerationUnlocked()") }
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            == ["guard let known else { return configureInputPipeline(enabled: true) }",
+                "if !onKey, case let .value(clear) = readClearGenerationUnlocked(), clear.generation != known { return configureInputPipeline(enabled: true) }"])
+        let flush = try #require(recorder.first { $0.name == "flushInputPipeline" })
+        #expect(flush.body.contains(compact: "inputWritePending = true\nlet epoch = inputEpoch\ninputQueue.async {"))
+    }
+
+    @Test("MF19: neither a key nor a decode writes the telemetry of the engine itself")
+    func theEngineWritesOnItsQueue() throws {
+        let source = try KeyboardSource.read("iOS/Shared/IOSKey2TextEngine.swift")
+        #expect(source.contains(compact: #"private let diagnostics = DispatchQueue(label: "com.unknowntpo.taipo.ios.key2text.diagnostics", qos: .utility)"#),
+                "a queue of its own, not the one of the decodes")
+        let diagnose = try #require(SourceFunction.all(in: source).first { $0.name == "diagnose" })
+        #expect(diagnose.body.components(separatedBy: "write").count - 1 == 3, "the parameter, and twice handed on")
+        #expect(diagnose.body.components(separatedBy: "diagnostics.async(execute: write)").count - 1 == 2)
+        let code = KeyboardSource.code(source).joined().filter { !$0.isWhitespace }
+        func count(_ text: String) -> Int { code.components(separatedBy: text).count - 1 }
+        #expect(count("diagnose{self.publishTelemetry(") > 10, "positive control")
+        #expect(count("publishTelemetry(") == count("diagnose{self.publishTelemetry(") + 2, "all but the function and the first one in `init`")
+        #expect(count("diagnostics.sync") == 1, "only `drainWorkerForTesting` waits")
+    }
+
+    @Test("MF19: the iPhone tests that hold the files while a key comes are there")
+    func theTestsWithTheFilesAreThere() throws {
+        // They need UIKit and run on the simulator only. Here they cannot be lost without notice.
+        let tests = [
+            "iOS/UnitTests/IOSMemoryFlightRecorderTests.swift": [
+                "testMF19AKeyDoesNotWaitForTheFilesOfTheRecorder", "testMF19AClearByAnotherProcessKeepsTheKeyThatComesNext",
+                "testMF19AClearByAnotherProcessTakesWhatCameBefore", "testMF19AClearWithoutATimeOrFromBeforeTheRestart",
+            ],
+            "iOS/UnitTests/IOSNearReadingTests.swift": [
+                "testMF19TheTelemetryIsNotWrittenOnTheMainThread", "testMF19ADecodeDoesNotWaitForATelemetryWrite",
+                "testMF19AKeyDoesNotWaitForATelemetryWrite",
+            ],
+        ]
+        for (path, names) in tests {
+            let source = try KeyboardSource.read(path)
+            #expect(source.matches(of: #/func (testMF19\w*)\(\)/#).map { String($0.1) }.sorted() == names.sorted(), "\(path)")
+        }
     }
 }
 

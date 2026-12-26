@@ -37,6 +37,12 @@ final class TouchProfilingSessionModel: ObservableObject {
     /// Zhuyin row alignment the keyboard used while recording (read when recording starts).
     @Published private(set) var layoutAlignment: IOSZhuyinLayoutAlignment
 
+    /// Of the last recording (Spec 055 Behavior 17).
+    private(set) var touchCounts: [String: Int]?
+    private(set) var stopReason: TouchProfilingStopReason?
+    /// `.inactive` ended the recording and the app is not back yet: `.background` may still follow.
+    private var isLeavingFront = false
+
     private let settings: IOSKey2TextSettings
 
     private let bridge: TouchProfilingAppGroupBridge?
@@ -44,6 +50,9 @@ final class TouchProfilingSessionModel: ObservableObject {
     private let now: () -> Date
     private let makeMetadata: @MainActor (IOSKey2TextModelVariant, Date) -> TouchProfilingSessionMetadata
     private(set) var lock: TouchProfilingRecordingLock?
+    /// The last recording of this page. Whatever belongs to another one that runs now stays: a new page may already record when
+    /// this one hears that its lock was replaced, or when it closes.
+    private var ownSessionID: String?
     private var metadata: TouchProfilingSessionMetadata?
     private var heartbeatTimer: Timer?
     private var pollTimer: Timer?
@@ -134,10 +143,13 @@ final class TouchProfilingSessionModel: ObservableObject {
             errorMessage = "無法開始錄製：\(error.localizedDescription)"
             return
         }
+        ownSessionID = lock?.sessionID
         metadata = makeMetadata(activeModelVariant, date)
         layoutAlignment = settings.zhuyinLayoutAlignment
         errorMessage = nil
         clearError = nil
+        touchCounts = nil
+        stopReason = nil
         analysis = TouchProfilingAnalysis(events: [])
         stats = .empty
         liveTapCount = 0
@@ -146,17 +158,19 @@ final class TouchProfilingSessionModel: ObservableObject {
     }
 
     /// Clears the lock first, so the keyboard stops at once, then reads and analyzes the taps.
-    func stopRecording() {
+    func stopRecording(_ reason: TouchProfilingStopReason = .user) {
         guard isRecording else { return }
+        stopReason = reason
         stopTimers()
         isRecording = false
-        if bridge?.clearLock() == false {
+        guard let bridge, let lock else { return }
+        if !bridge.clearLock(of: lock.sessionID) {
             testFieldID = UUID().uuidString
             errorMessage = "錄製已停止，但還有檔案沒刪掉，按「清除結果」再試一次"
         }
-        guard let bridge, let lock else { return }
         let taps = bridge.readTaps(sessionID: lock.sessionID)
-        bridge.deleteEvents()
+        touchCounts = bridge.readTouchCounts(sessionID: lock.sessionID)
+        bridge.deleteEvents(of: lock.sessionID)
         analysis = TouchProfilingAnalysis(taps: taps, startedAt: lock.startedAt)
         stats = analysis.stats()
         liveTapCount = analysis.tapCount
@@ -168,13 +182,13 @@ final class TouchProfilingSessionModel: ObservableObject {
         isRecording ? stopRecording() : startRecording()
     }
 
-    /// Refreshes the lock; stops when the lock vanished (another sandbox or a cleanup removed it).
+    /// Refreshes the lock; stops when that fails, for example because another sandbox or a cleanup removed it.
     func heartbeatTick() {
         guard isRecording, let lock else { return }
-        if let next = bridge?.heartbeat(sessionID: lock.sessionID, now: now().timeIntervalSince1970) {
-            self.lock = next
-        } else {
-            stopRecording()
+        switch bridge?.refreshLock(sessionID: lock.sessionID, now: now().timeIntervalSince1970) {
+        case let .success(next)?: self.lock = next
+        case let .failure(reason)?: stopRecording(reason)
+        case nil: stopRecording(.other)
         }
     }
 
@@ -185,23 +199,31 @@ final class TouchProfilingSessionModel: ObservableObject {
     }
 
     /// Spec 055 Behavior 3: recording only while the sandbox is in the foreground.
-    func handleScenePhase(isActive: Bool) {
-        if !isActive { stopRecording() }
+    /// On the way to the background `.inactive` comes first and ends the recording; the reason follows.
+    func handleScenePhase(isActive: Bool, isBackground: Bool = false) {
+        if isActive {
+            isLeavingFront = false
+        } else if isRecording {
+            stopRecording(isBackground ? .appBackground : .appInactive)
+            isLeavingFront = true
+        } else if isBackground, isLeavingFront, stopReason == .appInactive {
+            stopReason = .appBackground
+        }
     }
 
     // MARK: Files (Spec 055 Behavior 12)
 
     /// Page opened, or a recording stopped. Only looks: 「清除結果」 deletes.
     func findLeftoverFiles() {
-        hasLeftoverFiles = !isRecording && (bridge?.hasFiles == true || reportFiles.hasFiles)
+        hasLeftoverFiles = !isRecording && (bridge?.hasFiles(own: ownSessionID, now: now().timeIntervalSince1970) == true || reportFiles.hasFiles)
     }
 
     /// Page closed: stop and delete the files of this version. The file of a running share goes in
     /// `shareFinished(_:)`. Files of an older version wait for 「清除結果」.
     func teardown() {
-        stopRecording()
+        stopRecording(.pageClosed)
         stopTimers()
-        try? bridge?.deleteAllFiles()
+        try? bridge?.deleteAllFiles(own: ownSessionID, now: now().timeIntervalSince1970)
         if share == nil { try? reportFiles.deleteShared() }
     }
 
@@ -221,6 +243,8 @@ final class TouchProfilingSessionModel: ObservableObject {
         }
         clearError = nil
         errorMessage = nil
+        touchCounts = nil
+        stopReason = nil
         analysis = TouchProfilingAnalysis(events: [])
         stats = .empty
         liveTapCount = 0
@@ -240,7 +264,7 @@ final class TouchProfilingSessionModel: ObservableObject {
         }
         attempt {
             guard let bridge else { throw CocoaError(.fileReadUnknown) } // nobody knows what is in the folder
-            try bridge.deleteAllFiles()
+            try bridge.deleteAllFiles(own: ownSessionID, now: now().timeIntervalSince1970)
         }
         attempt { try reportFiles.deleteShared() }
         attempt { try reportFiles.deleteOldVersionFiles() }
@@ -286,6 +310,8 @@ final class TouchProfilingSessionModel: ObservableObject {
             typingHabit: typingHabit,
             typingHabitCustom: customTypingHabit,
             layoutAlignment: layoutAlignment,
+            touchCounts: touchCounts,
+            stopReason: stopReason,
             intendedText: intendedText,
             userNote: userNote
         )

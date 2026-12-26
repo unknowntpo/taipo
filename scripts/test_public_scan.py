@@ -667,6 +667,31 @@ class RecordTests(ScanCase):
             with mock.patch.object(S, "TEST_MODE", test_mode), self.assertRaises(S.Failed):
                 S.add_record(self.priv, "x", {}, "x")
 
+    def test_G70_a_record_is_not_pushed_to_another_address(self):
+        """The fetch address of origin is right, but it pushes somewhere else, or to a second repo too."""
+        other = os.path.join(self.dir, "other.git")
+        git(self.dir, "init", "-q", "--bare", other)
+        before = git(self.origin, "rev-parse", APPROVALS)
+        config = os.path.join(self.priv, ".git", "config")
+        with open(config, encoding="utf-8") as f:
+            text = f.read()
+        for name, settings in (("another repo", [("remote.origin.pushurl", other)]),
+                               ("two push addresses", [("remote.origin.pushurl", self.origin), ("remote.origin.pushurl", other)]),
+                               ("a second address", [("remote.origin.url", other)]),
+                               ("a rewritten push address", [(f"url.{other}.pushInsteadOf", self.origin)])):
+            with self.subTest(name=name):
+                for key, value in settings:
+                    git(self.priv, "config", "--add", key, value)
+                with self.assertRaises(S.Failed):
+                    S.add_record(self.priv, "x", {}, "x")
+                code, out, _ = self.scan({"new.txt": name + "\n"})
+                self.assertEqual((code, self.prompts()), (1, 0), out)  # it stops before the model reads anything
+                self.assertEqual((git(self.origin, "rev-parse", APPROVALS), git(other, "for-each-ref")), (before, ""))
+                with open(config, "w", encoding="utf-8") as f:
+                    f.write(text)
+        git(self.priv, "config", "remote.origin.pushurl", self.origin)  # control: a push address that is the same repo
+        self.assertEqual(S.add_record(self.priv, "x", {}, "x"), git(self.origin, "rev-parse", APPROVALS))
+
 
 class ReleaseTests(T.Case):
     """scripts/public-sync.sh: a release reads the record and never calls a model."""

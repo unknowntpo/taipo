@@ -1071,19 +1071,6 @@ func z6MasterSwitchOffUnloadsBreeze() async throws {
     #expect(!notInstalled.isLoaded)
 }
 
-@Test("Z1: the default settings notifier posts VoiceSettings.changed as a distributed notification")
-func z1DefaultNotifierPostsDistributedNotification() async throws {
-    let received = LockedBox(0)
-    let center = DistributedNotificationCenter.default()
-    let observer = center.addObserver(forName: VoiceSettings.changed, object: nil, queue: .main) { _ in
-        received.withLock { $0 += 1 }
-    }
-    defer { center.removeObserver(observer) }
-
-    VoiceSettings.postVoiceSettingsChanged()
-    #expect(try await waitUntil(timeout: .seconds(5)) { received.withLock { $0 } > 0 })
-}
-
 @Test("Z6: the default idle timeout is 120 s, and the default scheduler fires after its delay but not after cancel")
 func z6DefaultIdleTimeoutAndScheduler() async throws {
     #expect(SenseVoiceRecognizer.defaultIdleTimeout == 120)

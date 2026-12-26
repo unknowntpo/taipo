@@ -14,10 +14,13 @@ pub mod lexicon;
 pub mod paths;
 #[cfg(feature = "apple-modules")]
 pub mod personal_memory;
+mod platform;
 #[cfg(feature = "apple-modules")]
 pub mod spatial_pipeline;
 #[cfg(feature = "apple-modules")]
 pub mod zhuyin_lexicon;
+/// Live driver of the Linux frontends: it wakes them through a Unix socket fd.
+#[cfg(unix)]
 pub mod service;
 pub mod text;
 pub mod userdict;

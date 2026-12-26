@@ -52,6 +52,7 @@ final class IOSSettingsCategoriesTests: XCTestCase {
         XCTAssertEqual(m.spatialCalibrationVariant, .twoZone)
         XCTAssertTrue(m.s2Enabled)
         XCTAssertFalse(m.developerModeEnabled)
+        XCTAssertFalse(m.keyboardUsageShown)
         XCTAssertEqual(m.englishLegendStyle, .systemBlue)
         XCTAssertEqual(m.zhuyinLayoutAlignment, .standard)
         XCTAssertTrue(m.key2TextEnabled)
@@ -85,6 +86,7 @@ final class IOSSettingsCategoriesTests: XCTestCase {
         m.gripCalibrationEnabled = false
         m.spatialCalibrationVariant = .hierarchical
         m.developerModeEnabled = true
+        m.keyboardUsageShown = true
         m.englishLegendStyle = .neutralGray
         m.zhuyinLayoutAlignment = .grid
         m.key2TextEnabled = false
@@ -97,9 +99,41 @@ final class IOSSettingsCategoriesTests: XCTestCase {
         }
         XCTAssertEqual(defaults.string(forKey: "ios.keyboard.spatialCalibration.variant"), SpatialCalibrationVariant.hierarchical.rawValue)
         XCTAssertEqual(defaults.object(forKey: "ios.developerModeEnabled") as? Bool, true)
+        XCTAssertEqual(defaults.object(forKey: "ios.keyboard.usageShown") as? Bool, true)
+        XCTAssertTrue(model(defaults).keyboardUsageShown, "the switch shows the stored choice")
         XCTAssertEqual(defaults.string(forKey: "ios.keyboard.englishLegendStyle"), "neutral_gray")
         XCTAssertEqual(defaults.string(forKey: "ios.keyboard.zhuyinLayoutAlignment"), "grid")
         XCTAssertEqual(defaults.object(forKey: "ios.key2text.beamSize") as? Int, 1)
+    }
+
+    /// Spec 063 US1: pictures of 「開發者選項」 with the switch, for a person to look at.
+    func testUS1DeveloperPagePictures() throws {
+        let (defaults, suite) = try emptyDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let m = model(defaults)
+        m.developerModeEnabled = true
+        m.keyboardUsageShown = true
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        for width in [402.0, 375.0] {
+            for dark in [false, true] {
+                let window = UIWindow(windowScene: scene)
+                window.frame = CGRect(x: 0, y: 0, width: width, height: 874)
+                window.overrideUserInterfaceStyle = dark ? .dark : .light
+                window.rootViewController = UIHostingController(rootView: NavigationStack { DeveloperPage(model: m) })
+                window.isHidden = false
+                window.layoutIfNeeded()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+                let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                    window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+                }
+                window.isHidden = true
+                window.rootViewController = nil
+                let png = try XCTUnwrap(image.pngData())
+                if let dir = ProcessInfo.processInfo.environment["TAIPO_SHOT_DIR"] {
+                    try png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("developer-page-\(dark ? "dark" : "light")-\(Int(width)).png"))
+                }
+            }
+        }
     }
 
     /// HP12: the app model without the voice model: no microphone, no recording, no standby. The end of
@@ -309,7 +343,8 @@ final class IOSSettingsCategoriesTests: XCTestCase {
         XCTAssertGreaterThan(height(version.merging(["TaipoBuildDate": date]) { $1 }), height(version) + 10, "the row does not show the date")
     }
 
-    /// HP5: the approved rows, in order.
+    /// HP5: the approved rows, in order. 「回報問題」 and the version are not pages: they are the first and the last
+    /// row of the group of 「隱私與授權」 (`testHP5FeedbackAndVersionRows`).
     func testHP5HomeRowsAndTrialOrder() {
         XCTAssertEqual(SettingsHomePage.groups.map { $0.map(\.title) },
                        [["試打", "啟用鍵盤"], ["外觀與手感", "手滑修正", "語音輸入", "試用功能"], ["隱私與授權"]])

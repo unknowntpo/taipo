@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use super::core::CompositionCore;
+use super::core::{CompositionCore, MAX_DRAFT_BYTES};
 use super::memory::{HintBeforeDecode, LearnOutcome, MemoryApplier, MemoryStore, NoMemory, ReplaceAfterDecode, SharedStore};
 use super::text::Lexicon;
 use super::types::*;
@@ -91,9 +91,12 @@ fn settings(segment_prefix: bool, learning: bool) -> Settings {
     Settings { segment_prefix, learning }
 }
 
-/// A temporary `user.json` (never the real one).
+/// A temporary `user.json` (never the real one). Each call has its own directory: tests on other threads use the
+/// same `name`, and one that removes the directory of another makes `create_dir_all` fail.
 fn temp_store(name: &str) -> (Arc<Mutex<PersonalMemory>>, PathBuf) {
-    let dir = std::env::temp_dir().join(format!("taipo-v2-unit-{}-{name}", std::process::id()));
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("taipo-v2-unit-{}-{name}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("user.json");
@@ -1318,7 +1321,11 @@ fn learn_gate_refusals() {
 
 /// Types `keys`, pauses, clicks the second row and checks that it is sent whole.
 fn learn_second_row(name: &str, keys: &str, rows: [&str; 2]) -> (Learner, Step) {
-    let mut l = learner(name, settings(false, true), Fake::default().beam(keys, &rows), false);
+    learn_second_row_of(name, keys, Fake::default().beam(keys, &rows), rows)
+}
+
+fn learn_second_row_of(name: &str, keys: &str, fake: Fake, rows: [&str; 2]) -> (Learner, Step) {
+    let mut l = learner(name, settings(false, true), fake, false);
     typ(&mut l.d, keys);
     let v = l.d.handle(InputEvent::Pause).display;
     assert_eq!(texts(&v)[..2], rows, "{keys}");
@@ -1338,26 +1345,20 @@ fn assert_not_learned(l: &Learner, s: &Step, why: &str) {
 /// Item 392: a phone number after Zhuyin (`u4` + number) is sent and never learned.
 #[test]
 fn learn_gate_mixed_phone_number() {
-    let (l, s) = learn_second_row("phone-mixed", "u40912345678", ["一0912345678", "意0912345678"]);
+    let fake = Fake::default().beam("u4", &["一", "意"]);
+    let (l, s) = learn_second_row_of("phone-mixed", "u40912345678", fake, ["一0912345678", "意0912345678"]);
     assert_not_learned(&l, &s, "keys and text hold the number");
 }
 
-/// The keys alone hold the number: the text spells it in Han characters.
-#[test]
-fn learn_gate_phone_number_only_in_keys() {
-    let han = "意零九一二三四五六七八";
-    assert!(!crate::guards::has_phone_number(han));
-    let (l, s) = learn_second_row("phone-keys", "u40912345678", ["一0912345678", han]);
-    assert_not_learned(&l, &s, "keys");
-}
-
-/// The sent text alone holds the number: spaces split it in the keys, or a picked prefix completes it.
+/// Spaces split the number, in the keys and in the text (`internal_learn_ok_phone_number_on_one_side` in `core.rs`
+/// has a number in only one of them); or a picked prefix completes it.
 #[test]
 fn learn_gate_phone_number_only_in_text() {
     let keys = "u40912 345 678";
     assert!(!crate::guards::has_phone_number(keys));
-    let (l, s) = learn_second_row("phone-text", keys, ["一0912345678", "意0912345678"]);
-    assert_not_learned(&l, &s, "text");
+    let fake = Fake::default().beam("u4", &["一", "意"]);
+    let (l, s) = learn_second_row_of("phone-text", keys, fake, ["一0912 345 678", "意0912 345 678"]);
+    assert_not_learned(&l, &s, "a number with spaces");
 
     // The clicked tail row is `345678`; only prefix + tail is a number.
     assert!(!crate::guards::has_phone_number(DRAFT));
@@ -3327,4 +3328,911 @@ fn cp4_memory_poison_and_513_scalar_skip() {
     let v1 = core.handle(InputEvent::DecodeReply { id: r1.id, rows: vec![ReplyRow::plain("我兀")] }).display;
     assert_eq!(v1.grains[1].text, "兀");
     assert_eq!(v1.candidates[0], Candidate::new("兀", CandidateKind::Sentence));
+}
+
+// ---------------------------------------------------------------- Item 232: long numbers in a mixed draft
+
+/// A backend that answers by the keys of the request and keeps every request. Unknown keys get `other`: what a CoreML
+/// or `k2t` model could say, whatever it was asked.
+#[derive(Default)]
+struct Parts {
+    rows: HashMap<String, Vec<String>>,
+    other: Vec<String>,
+    fail: Option<String>,
+    asked: std::cell::RefCell<Vec<DecodeRequest>>,
+}
+
+impl Parts {
+    fn new(rows: &[(&str, &[&str])], other: &[&str]) -> Parts {
+        let list = |v: &[&str]| v.iter().map(|t| t.to_string()).collect::<Vec<_>>();
+        Parts { rows: rows.iter().map(|(k, v)| (k.to_string(), list(v))).collect(), other: list(other), ..Parts::default() }
+    }
+
+    fn keys(&self) -> Vec<String> {
+        self.asked.borrow().iter().map(|r| r.keys.clone()).collect()
+    }
+}
+
+impl InferenceBackend for Parts {
+    fn decode(&self, r: &DecodeRequest) -> Result<Vec<ReplyRow>, DecodeError> {
+        assert_eq!(r.touches.len(), r.keys.chars().count());
+        self.asked.borrow_mut().push(r.clone());
+        if self.fail.as_ref() == Some(&r.keys) {
+            return Err(DecodeError::Failed("test".into()));
+        }
+        let rows = self.rows.get(&r.keys).unwrap_or(&self.other);
+        Ok(rows.iter().take(usize::from(r.beam)).map(ReplyRow::plain).collect())
+    }
+}
+
+const PART_ROWS: &[(&str, &[&str])] = &[
+    ("u4", &["意", "易"]),
+    ("ji3", &["我", "握"]),
+    ("2u04cj84", &["電話", "變化"]),
+    ("cl3", &["好", "郝"]),
+    ("184184", &["爸爸", "把爸"]),
+    ("tel", &["tel", "ter"]),
+    ("2k7", &["的"]),
+    ("184184ji3", &["爸爸我"]),
+];
+/// What a whole-sentence decode of `u40912345678` really says (`k2t-v42-int8.tpk`, 2026-12-24), and worse.
+const BAD_ROWS: &[&str] = &["740912345678", "以40912345678", "74", "以4"];
+
+/// Types `keys` and sends them, after a pause or at once. Returns the driver, what was sent and all effects.
+fn send_draft(sp: bool, keys: &str, model: Parts, pause: bool) -> (Driver<Parts>, Vec<String>, Vec<Effect>) {
+    let core = CompositionCore::new(settings(sp, true), lexicon(), Box::new(NoMemory));
+    let mut d = Driver::new(core, model, None);
+    let mut fx = typ(&mut d, keys);
+    if pause {
+        fx.extend(d.handle(InputEvent::Pause).effects);
+    }
+    let s = d.handle(InputEvent::Confirm);
+    fx.extend(s.effects.clone());
+    if let Some(w) = ready(&s.effects) {
+        fx.extend(d.handle(InputEvent::SendPicked { token: w.token }).effects);
+    }
+    let sent = commits(&fx);
+    (d, sent, fx)
+}
+
+/// The number is sent as typed and never reaches the backend; the keys on both sides convert; nothing is learned.
+#[test]
+fn long_number_mixed_draft_is_sent_as_typed() {
+    let cases: &[(&str, &str, &[&str])] = &[
+        ("u40912345678", "意0912345678", &["u4"]),
+        ("ji30912345678", "我0912345678", &["ji3"]),
+        ("2u04cj840912345678", "電話0912345678", &["2u04cj84"]),
+        ("0912345678cl3", "0912345678好", &["cl3"]),
+        ("09123456782k7", "0912345678的", &["2k7"]),
+        ("ji30912345678cl3", "我0912345678好", &["ji3", "cl3"]),
+        ("ji3 0912345678 cl3", "我 0912345678 好", &["ji3", "cl3"]),
+        ("ji302-2345-6789cl3", "我02-2345-6789好", &["ji3", "cl3"]),
+        ("ji30912 345 678cl3", "我0912 345 678好", &["ji3", "cl3"]),
+        ("ji30912345678cl302-2345-6789u4", "我0912345678好02-2345-6789意", &["ji3", "cl3", "u4"]),
+        ("ji30912345678 0223456789", "我0912345678 0223456789", &["ji3"]),
+        ("1841840912345678", "1841840912345678", &[]), // only digits with a phone number: as in `composer.rs`
+        ("ji30912345678184184", "我0912345678爸爸", &["ji3", "184184"]),
+        ("184184ji30912345678", "爸爸我0912345678", &["184184ji3"]),
+        ("tel0912345678cl3", "tel0912345678好", &["tel", "cl3"]),
+        ("u40912", "意0912", &["u4"]), // still being typed
+        ("0912345678", "0912345678", &[]),
+        ("0912345678 ", "0912345678 ", &[]),
+    ];
+    for &(keys, want, asked) in cases {
+        for (sp, pause) in [(false, false), (false, true), (true, false), (true, true)] {
+            let (d, sent, fx) = send_draft(sp, keys, Parts::new(PART_ROWS, BAD_ROWS), pause);
+            assert_eq!(sent, [want], "{keys} pause={pause}");
+            assert_eq!(d.backend.keys(), asked, "{keys} pause={pause}");
+            assert_eq!(learns(&fx), 0, "{keys}");
+            let beam = if pause { 4 } else { 1 };
+            assert!(d.backend.asked.borrow().iter().all(|r| r.beam == beam && r.forced_prefix.is_none()));
+            assert!(d.core.pending_id().is_none() && d.core.keys().is_empty());
+        }
+    }
+}
+
+/// Tone and initial keys that are digits stay Zhuyin; short numbers go to the model with the keys around them.
+#[test]
+fn long_number_rule_leaves_zhuyin_digits_and_short_numbers_to_the_model() {
+    let cases = [
+        ("184184", "爸爸"),
+        ("284", "大"),
+        ("5k4", "這"),
+        ("u4184184", "意爸爸"),
+        ("28604", "答案"),
+        ("300dj94", "300塊"),
+        ("5k42024su06", "這2024年"),
+        ("h264cl3", "h264好"),
+    ];
+    for (keys, text) in cases {
+        for pause in [false, true] {
+            let (d, sent, _) = send_draft(false, keys, Parts::new(&[(keys, &[text])], &[]), pause);
+            assert_eq!((sent, d.backend.keys()), (vec![text.to_string()], vec![keys.to_string()]), "{keys}");
+        }
+    }
+}
+
+/// Whatever a backend answers for the keys before or after a number, no digit joins the number. The next good row
+/// wins; with none, those keys are sent as typed.
+#[test]
+fn long_number_answer_with_extra_digits_is_refused() {
+    for pause in [false, true] {
+        for bad in ["740912345678", "以40912345678", "意0912345678", "74", "以4", "意７", "意-", "u4", "0912345678意"] {
+            let (_, sent, _) = send_draft(false, "u40912345678", Parts::new(&[], &[bad]), pause);
+            assert_eq!(sent, ["u40912345678"], "{bad}");
+        }
+        let (_, sent, _) = send_draft(false, "0912345678cl3", Parts::new(&[], &["9好"]), pause);
+        assert_eq!(sent, ["0912345678cl3"]);
+    }
+    let (mut d, _, _) = send_draft(false, "", Parts::new(&[("u4", &["74", "以4", "意", "易"])], &[]), false);
+    typ(&mut d, "u40912345678");
+    let v = d.handle(InputEvent::Pause).display;
+    assert_eq!(texts(&v), ["意0912345678", "易0912345678"]);
+    assert_eq!(v.preedit, "意0912345678");
+}
+
+/// Two parts: the best row of both, then one part at a time. A click sends the whole draft and learns nothing.
+#[test]
+fn long_number_rows_join_the_parts() {
+    let (mut d, _, _) = send_draft(false, "", Parts::new(PART_ROWS, &[]), false);
+    typ(&mut d, "ji30912345678cl3");
+    let v = d.handle(InputEvent::Pause).display;
+    assert_eq!(texts(&v), ["我0912345678好", "握0912345678好", "我0912345678郝"]);
+    let kinds: Vec<_> = v.grains.iter().map(|g| (g.text.as_str(), g.start, g.end, g.verbatim)).collect();
+    assert_eq!(kinds, [("我", 0, 3, false), ("0912345678", 3, 13, true), ("好", 13, 16, false)]);
+    for wrong in ["我好", "我091234567好", "我0912-345-678好", "740912345678好", "我0912345678 9好"] {
+        let s = choose(&mut d, wrong, CandidateKind::Sentence);
+        assert!(s.effects.is_empty() && s.display == v, "{wrong}: a row without the number is no row");
+    }
+    let s = choose(&mut d, "握0912345678好", CandidateKind::Sentence);
+    assert_eq!((commits(&s.effects), learns(&s.effects)), (vec!["握0912345678好".to_string()], 0));
+}
+
+/// A part without an answer keeps its keys; the others still convert. After a failure no other part is asked.
+#[test]
+fn long_number_part_without_an_answer_keeps_its_keys() {
+    for pause in [false, true] {
+        let rows = &[("ji3", &["我"][..]), ("cl3", &[][..]), ("u4", &["意"][..])];
+        let keys = "ji30912345678cl302-2345-6789u4";
+        let (d, sent, _) = send_draft(false, keys, Parts::new(rows, &[]), pause);
+        assert_eq!(sent, ["我0912345678cl302-2345-6789意"]);
+        assert_eq!(d.backend.keys()[..3], ["ji3", "cl3", "u4"]);
+
+        let mut model = Parts::new(PART_ROWS, &[]);
+        model.fail = Some("cl3".into());
+        let (d, sent, _) = send_draft(false, keys, model, false);
+        assert_eq!(sent, ["我0912345678cl302-2345-6789u4"]);
+        assert_eq!(d.backend.keys(), ["ji3", "cl3"]);
+    }
+    // No answer at all: the same screen and rows as for any other draft.
+    let (mut d, _, _) = send_draft(false, "", Parts::new(&[], &[]), false);
+    typ(&mut d, "ji30912345678cl3");
+    let v = d.handle(InputEvent::Pause).display;
+    assert_eq!((v.preedit.as_str(), texts(&v)), ("ji30912345678cl3", vec!["ji30912345678cl3".to_string()]));
+    // Keys without an answer can be clicked as typed, also Zhuyin digits that touch the number.
+    for (rows, want) in [(&[][..], "ji30912345678184184"), (&[("ji3", &["我"][..])][..], "我0912345678184184")] {
+        let (mut d, _, _) = send_draft(false, "", Parts::new(rows, &[]), false);
+        typ(&mut d, "ji30912345678184184");
+        let row = d.handle(InputEvent::Pause).display.candidates[0].clone();
+        assert_eq!(row.text, want);
+        assert_eq!(commits(&choose(&mut d, want, row.kind).effects), [want]);
+    }
+}
+
+/// The number is found again after every key: a wrong decode of its first digits does not stay, and a deleted digit
+/// gives the keys back.
+#[test]
+fn long_number_is_found_again_after_every_key() {
+    let rows = &[("u409", &["740 9"][..]), ("u4", &["意"][..]), ("184", &["爸"][..])];
+    let (mut d, _, _) = send_draft(false, "", Parts::new(rows, &[]), false);
+    let numbers = |d: &Driver<Parts>| -> Vec<String> {
+        d.core.display().grains.iter().filter(|g| g.verbatim).map(|g| g.text.clone()).collect()
+    };
+    typ(&mut d, "u409");
+    assert_eq!(d.handle(InputEvent::Pause).display.preedit, "740 9");
+    typ(&mut d, "12");
+    assert_eq!((d.core.display().preedit.as_str(), numbers(&d)), ("u40912", vec!["0912".to_string()]));
+    typ(&mut d, "345678");
+    assert_eq!(d.handle(InputEvent::Pause).display.preedit, "意0912345678");
+    // One digit more is another number; Zhuyin digits after it are not part of it.
+    typ(&mut d, "1");
+    assert_eq!((d.core.display().preedit.as_str(), numbers(&d)), ("意09123456781", vec!["09123456781".to_string()]));
+    typ(&mut d, "84");
+    assert_eq!(numbers(&d), ["0912345678"]);
+    assert_eq!(d.handle(InputEvent::Pause).display.preedit, "意0912345678爸");
+    for _ in 0..3 {
+        d.handle(InputEvent::Backspace);
+    }
+    assert_eq!((d.core.display().preedit.as_str(), numbers(&d)), ("意0912345678", vec!["0912345678".to_string()]));
+    for _ in 0..7 {
+        d.handle(InputEvent::Backspace);
+    }
+    assert_eq!((d.core.keys().as_str(), numbers(&d).len()), ("u4091", 0));
+}
+
+/// Deleting the character between digits joins them into one number.
+#[test]
+fn long_number_from_a_deleted_character() {
+    let rows = &[("ji30912", &["我0912"][..]), ("ji309cl312", &["我09好12"][..])];
+    let (mut d, _, _) = send_draft(false, "", Parts::new(rows, &[]), false);
+    typ(&mut d, "ji309cl312");
+    let v = d.handle(InputEvent::Pause).display;
+    assert_eq!((v.preedit.as_str(), v.grains.len()), ("我09好12", 4));
+    d.handle(InputEvent::Step(Side::Left));
+    d.handle(InputEvent::Step(Side::Left));
+    let v = d.handle(InputEvent::Backspace).display;
+    assert_eq!((d.core.keys().as_str(), v.preedit.as_str()), ("ji30912", "我0912"));
+    assert!(v.grains[1].verbatim && v.grains[1].text == "0912" && !v.framed && v.caret <= v.grains.len());
+}
+
+/// iPhone 「分段上字」: a lock may end before or behind the number, and a forced prefix never holds it.
+#[test]
+fn long_number_with_locks_and_picks() {
+    let start = || {
+        let (mut d, _, _) = send_draft(true, "", Parts::new(PART_ROWS, &[]), false);
+        typ(&mut d, "ji30912345678cl3");
+        assert_eq!(d.handle(InputEvent::Pause).display.segments, ["我", "我0912345678"]);
+        d.backend.asked.borrow_mut().clear();
+        d
+    };
+    let asked = |d: &Driver<Parts>| -> Vec<(Purpose, String, Option<String>)> {
+        d.backend.asked.borrow().iter().map(|r| (r.purpose, r.keys.clone(), r.forced_prefix.clone())).collect()
+    };
+    for (segment, locked) in [("我", 1), ("我0912345678", 2)] {
+        let mut d = start();
+        let v = tap_segment(&mut d, segment).display;
+        assert_eq!((v.locked, v.preedit.as_str()), (locked, "我0912345678好"));
+        assert_eq!(asked(&d), [(Purpose::Lock, "cl3".into(), None)], "{segment}");
+        // New keys after the lock: only they are asked for, and the lock and the number stay.
+        d.backend.rows.insert("cl3u4".into(), vec!["好意".into()]);
+        typ(&mut d, "u4");
+        let v = d.handle(InputEvent::Pause).display;
+        assert_eq!((v.locked, v.preedit.as_str()), (locked, "我0912345678好意"));
+        assert_eq!(asked(&d).last().unwrap(), &(Purpose::Pause, "cl3u4".into(), None));
+        assert_eq!(commits(&d.handle(InputEvent::Confirm).effects), ["我0912345678好意"]);
+    }
+    // A pick behind the number: the forced prefix is the fixed text of that part only.
+    let mut d = start();
+    d.backend.rows.insert("cl3u4".into(), vec!["好意".into()]);
+    typ(&mut d, "u4");
+    d.handle(InputEvent::Pause);
+    d.backend.asked.borrow_mut().clear();
+    d.backend.rows.insert("cl3u4".into(), vec!["易".into()]);
+    let v = pick(&mut d, 2, "郝").display;
+    assert_eq!(asked(&d), [(Purpose::Recompute, "cl3u4".into(), Some("郝".into()))]);
+    assert_eq!(v.preedit, "我0912345678郝易");
+    // Only the number is right of the pick or the lock: nothing to ask, nothing to send.
+    let (mut d, _, _) = send_draft(true, "", Parts::new(PART_ROWS, &[]), false);
+    typ(&mut d, "u40912345678");
+    let v = d.handle(InputEvent::Pause).display;
+    d.backend.asked.borrow_mut().clear();
+    // The number itself takes no other text; `ends_draft` says the same.
+    let ev = InputEvent::PickCharacter { revision: v.revision, index: 1, text: "零九".into() };
+    assert!(!ends_draft(&v, &ev));
+    let s = d.handle(ev);
+    assert!(s.effects.is_empty() && s.display == v);
+    let s = pick(&mut d, 0, "易");
+    assert!(s.effects.is_empty() && s.display.preedit == "易0912345678", "{:?}", s.effects);
+    let s = tap_segment(&mut d, "易");
+    assert!(s.effects.is_empty() && s.display.locked == 1 && asked(&d).is_empty());
+    let s = d.handle(InputEvent::Confirm);
+    assert_eq!((commits(&s.effects), learns(&s.effects)), (vec!["易0912345678".to_string()], 0));
+}
+
+/// A frame on the number offers the number only.
+#[test]
+fn long_number_in_a_frame_has_no_other_row() {
+    let (mut d, _, _) = send_draft(false, "", Parts::new(PART_ROWS, &[]), false);
+    typ(&mut d, "u40912345678");
+    d.handle(InputEvent::Pause);
+    let v = d.handle(InputEvent::Step(Side::Left)).display;
+    assert!(v.framed && texts(&v) == ["0912345678"]);
+    for text in ["零九", "0912345679"] {
+        assert_eq!(choose(&mut d, text, CandidateKind::Homophone).display, v);
+    }
+    d.handle(InputEvent::Flick(Dir::Up));
+    assert_eq!(d.core.display().preedit, "意0912345678");
+}
+
+/// More digits after a lock: the locked keys that are now part of the number unlock, the ones before stay locked.
+/// Deleting those digits brings the lock back.
+#[test]
+fn long_number_unlocks_only_its_own_keys() {
+    let lex = Arc::new(Lexicon::parse_zh("ji3\t我\t9\n04\t暗\t9\n"));
+    let core = CompositionCore::new(settings(true, true), lex, Box::new(NoMemory));
+    let mut d = Driver::new(core, Parts::new(&[("ji30404", &["我暗暗"])], &[]), None);
+    typ(&mut d, "ji30404");
+    d.handle(InputEvent::Pause);
+    let v = tap_segment(&mut d, "我暗").display;
+    assert_eq!((v.locked, v.preedit.as_str()), (2, "我暗暗"));
+    typ(&mut d, "1");
+    let v = d.core.display();
+    assert_eq!((v.locked, v.preedit.as_str()), (1, "我04041"));
+    let v = d.handle(InputEvent::Backspace).display;
+    assert_eq!((v.locked, v.preedit.as_str()), (2, "我暗暗"));
+    assert_eq!(d.handle(InputEvent::Backspace).display.locked, 0);
+}
+
+/// A remembered row that changes the number is no row; one that keeps it may be row 1.
+#[test]
+fn long_number_memory_row_keeps_the_number() {
+    for (memory, want) in [
+        ("易0912345678", "易0912345678"),
+        ("易0912345679", "意0912345678"),
+        ("740912345678", "意0912345678"),
+        ("0912345678", "意0912345678"),
+        ("易", "意0912345678"),
+    ] {
+        let (store, dir) = seeded("long-number", "u40912345678", memory);
+        let shared: SharedStore = store;
+        let core = CompositionCore::new(settings(false, true), lexicon(), Box::new(ReplaceAfterDecode(shared)));
+        let mut d = Driver::new(core, Parts::new(PART_ROWS, &[]), None);
+        typ(&mut d, "u40912345678");
+        let v = d.handle(InputEvent::Pause).display;
+        assert_eq!((v.preedit.as_str(), texts(&v)[0].as_str()), (want, want), "{memory}");
+        assert_eq!(commits(&d.handle(InputEvent::Confirm).effects), [want]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+// ---------------------------------------------------------------- Item 232: the review of 17b4c76d
+
+/// A driver with a temporary `user.json`, `learning` on, and the answers `rows`.
+fn stored(name: &str, sp: bool, model: Parts, replace: bool) -> (Driver<Parts>, Arc<Mutex<PersonalMemory>>, PathBuf) {
+    let (store, dir) = temp_store(name);
+    let shared: SharedStore = store.clone();
+    let applier: Box<dyn MemoryApplier> =
+        if replace { Box::new(ReplaceAfterDecode(shared.clone())) } else { Box::new(NoMemory) };
+    let core = CompositionCore::new(settings(sp, true), lexicon(), applier);
+    (Driver::new(core, model, Some(shared)), store, dir)
+}
+
+/// Nothing was learned: no call of the store, no entry in it, and none after it is opened again.
+fn assert_store_is_empty(d: &Driver<Parts>, store: &Arc<Mutex<PersonalMemory>>, dir: &std::path::Path, why: &str) {
+    assert!(d.learned.is_empty(), "{why}: {:?}", d.learned);
+    assert!(store.lock().unwrap().list_entries().is_empty(), "{why}");
+    let again = PersonalMemory::open_with_now(dir.join("user.json"), Some(NOW)).unwrap();
+    assert!(again.list_entries().is_empty(), "{why}: after reopening");
+    let file = std::fs::read_to_string(dir.join("user.json")).unwrap_or_default();
+    assert!(!file.contains("34"), "{why}: digits on disk");
+}
+
+/// Every way to write a phone number in groups: the model never sees it, the draft is sent with it as typed (also the
+/// `+` and the brackets), and nothing about the draft is stored.
+#[test]
+fn long_number_in_groups_stays_whole_private_and_unlearned() {
+    let numbers = [
+        "09 12 34 56 78",
+        "09.12.34.56.78",
+        "(02) 23 45 67 89",
+        "(02)2345-6789",
+        "+886 912 345 678",
+        "09 1234 5678",
+        "0912 34 56 78",
+        "0912 345 184",
+    ];
+    let (mut d, store, dir) = stored("groups", false, Parts::new(PART_ROWS, &["甲方", "乙方"]), false);
+    for number in numbers {
+        for (before, after, asked, first, second) in [
+            ("u4", "", &["u4"][..], ("意", ""), ("易", "")),
+            ("ji3", "cl3", &["ji3", "cl3"], ("我", "好"), ("握", "好")),
+            ("", "cl3", &["cl3"], ("", "好"), ("", "郝")),
+        ] {
+            let keys = format!("{before}{number}{after}");
+            let whole = |(a, b): (&str, &str)| format!("{a}{number}{b}");
+            for sp in [false, true] {
+                d.handle(InputEvent::SetSegmentPrefix(sp));
+                // Pause, then the second row; Pause, then Confirm; Confirm at once.
+                for way in 0..3 {
+                    d.backend.asked.borrow_mut().clear();
+                    let mut fx = typ(&mut d, &keys);
+                    if way < 2 {
+                        let s = d.handle(InputEvent::Pause);
+                        assert_eq!(texts(&s.display)[..2], [whole(first), whole(second)], "{keys}");
+                        assert!(s.display.grains.iter().any(|g| g.verbatim && g.text == number), "{keys}");
+                        fx.extend(s.effects);
+                    }
+                    let last = match way {
+                        0 => choose(&mut d, &whole(second), CandidateKind::Sentence),
+                        _ => d.handle(InputEvent::Confirm),
+                    };
+                    fx.extend(last.effects.clone());
+                    if let Some(w) = ready(&last.effects) {
+                        fx.extend(d.handle(InputEvent::SendPicked { token: w.token }).effects);
+                    }
+                    assert_eq!(commits(&fx), [whole(if way == 0 { second } else { first })], "{keys} way {way}");
+                    assert_eq!(d.backend.keys(), asked, "{keys} way {way}");
+                    assert_eq!(learns(&fx), 0, "{keys} way {way}");
+                }
+            }
+        }
+        assert_store_is_empty(&d, &store, &dir, number);
+    }
+    // Digits that are Zhuyin or a short number are no phone number: the model reads the whole draft, and it learns.
+    for keys in ["184184", "284", "5k4", "5k4ek7300dj94", "300dj94"] {
+        d.backend.asked.borrow_mut().clear();
+        typ(&mut d, keys);
+        d.handle(InputEvent::Pause);
+        let s = choose(&mut d, "乙方", CandidateKind::Sentence);
+        if keys != "184184" {
+            assert_eq!((learns(&s.effects), d.backend.keys()), (1, vec![keys.to_string()]), "{keys}");
+            assert_eq!(store.lock().unwrap().best_match(keys, "").map(|e| e.text).as_deref(), Some("乙方"), "{keys}");
+        } else {
+            assert_eq!(d.backend.keys(), [keys]); // 爸爸, 把爸: 乙方 is no row
+            d.handle(InputEvent::Cancel);
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `u403186186186`: `has_phone_number` sees a phone number, the segment rule sees Zhuyin (`186` ㄅㄛˊ). The model reads
+/// it, but nothing is learned: only `has_phone_number(&keys)` in `learn_ok` stops it.
+#[test]
+fn learn_gate_phone_number_only_in_keys() {
+    for keys in ["u403186186186", "u403286286286", "u403183183183"] {
+        assert!(crate::guards::has_phone_number(keys));
+        assert!(super::numbers::number_ranges(&keys.chars().collect::<Vec<_>>()).is_empty());
+        assert!(!super::numbers::may_hold_grouped_number(keys));
+        let (mut d, store, dir) = stored("phone-keys", false, Parts::new(&[(keys, &["甲方", "乙方"])], &[]), false);
+        typ(&mut d, keys);
+        assert_eq!(texts(&d.handle(InputEvent::Pause).display)[..2], ["甲方", "乙方"]);
+        let s = choose(&mut d, "乙方", CandidateKind::Sentence);
+        assert_eq!((commits(&s.effects), learns(&s.effects)), (vec!["乙方".to_string()], 0), "{keys}");
+        assert_eq!(d.backend.keys(), [keys]);
+        assert_store_is_empty(&d, &store, &dir, keys);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// A decode before the number was typed can end in digits. They go back to their keys when the number comes.
+#[test]
+fn long_number_typed_after_a_decode_gets_no_extra_digits() {
+    let bad = ["74", "以4", "0912345678", "74.", "以4)", "以4\u{200B}", "意-", "7"];
+    for first in bad {
+        for (second, want) in [(first, "u4"), ("意", "意")] {
+            for pause in [false, true] {
+                for sp in [false, true] {
+                    let (mut d, _, _) = send_draft(sp, "", Parts::new(&[("u4", &[first])], &[]), false);
+                    typ(&mut d, "u4");
+                    assert_eq!(d.handle(InputEvent::Pause).display.preedit, first);
+                    typ(&mut d, "0912345678");
+                    assert_eq!(d.core.display().preedit, "u40912345678", "{first:?}: back to the keys");
+                    d.backend.rows.insert("u4".into(), vec![second.into()]);
+                    if pause {
+                        d.handle(InputEvent::Pause);
+                    }
+                    let mut fx = d.handle(InputEvent::Confirm).effects;
+                    if let Some(w) = ready(&fx) {
+                        fx.extend(d.handle(InputEvent::SendPicked { token: w.token }).effects);
+                    }
+                    assert_eq!(commits(&fx), [format!("{want}0912345678")], "{first:?} then {second:?}");
+                    assert!(d.backend.keys().iter().all(|k| k == "u4"), "{:?}", d.backend.keys());
+                    assert_eq!(learns(&fx), 0);
+                }
+            }
+        }
+    }
+    // A good decode stays, and nothing is asked again.
+    let (mut d, _, _) = send_draft(false, "", Parts::new(PART_ROWS, &[]), false);
+    typ(&mut d, "u4");
+    d.handle(InputEvent::Pause);
+    typ(&mut d, "0912345678");
+    assert_eq!(commits(&d.handle(InputEvent::Confirm).effects), ["意0912345678"]);
+    assert_eq!(d.backend.keys(), ["u4"]);
+}
+
+/// Only the part next to the new number goes back to its keys: another part, its pick and its lock stay.
+#[test]
+fn long_number_recheck_leaves_the_other_parts() {
+    let rows = &[("ji3", &["我"][..]), ("u4", &["以4"][..])];
+    let (mut d, _, _) = send_draft(true, "", Parts::new(rows, &[]), false);
+    typ(&mut d, "ji30912345678u4");
+    assert_eq!(d.handle(InputEvent::Pause).display.preedit, "我0912345678以4");
+    pick(&mut d, 0, "握");
+    assert_eq!(tap_segment(&mut d, "握").display.locked, 1);
+    typ(&mut d, "02-2345-6789");
+    let v = d.core.display();
+    assert_eq!((v.preedit.as_str(), v.locked), ("握0912345678u402-2345-6789", 1));
+    assert!(chosen(&v, "握"));
+    d.backend.asked.borrow_mut().clear();
+    d.backend.rows.insert("u4".into(), vec!["意".into()]);
+    assert_eq!(d.handle(InputEvent::Pause).display.preedit, "握0912345678意02-2345-6789");
+    assert_eq!(d.backend.keys(), ["u4"]);
+
+    // A locked text that ends in a digit unlocks when a number comes next to it.
+    let (mut d, _, _) = send_draft(true, "", Parts::new(&[("ji3su3cl3", &["我你好"])], &[]), false);
+    typ(&mut d, "ji3su3cl3");
+    d.handle(InputEvent::Pause);
+    pick(&mut d, 1, "以4");
+    assert_eq!(tap_segment(&mut d, "我以4").display.locked, 2);
+    typ(&mut d, "0912345678");
+    let v = d.core.display();
+    assert_eq!((v.preedit.as_str(), v.locked), ("我以4好0912345678", 2), "好 is between them");
+    d.handle(InputEvent::Step(Side::Left));
+    d.handle(InputEvent::Step(Side::Left));
+    let v = d.handle(InputEvent::Backspace).display;
+    assert_eq!((v.preedit.as_str(), v.locked), ("ji3su30912345678", 0));
+}
+
+/// Both parts have a bad first row: the first good row of each part makes the sentence.
+#[test]
+fn long_number_bad_first_rows_of_two_parts() {
+    let rows = &[("ji3", &["74", "我", "握"][..]), ("cl3", &["7好", "好"][..])];
+    let (mut d, _, _) = send_draft(false, "", Parts::new(rows, &[]), false);
+    typ(&mut d, "ji30912345678cl3");
+    let v = d.handle(InputEvent::Pause).display;
+    assert_eq!(texts(&v), ["我0912345678好", "握0912345678好"]);
+}
+
+/// Backspace on a homophone lock brings the first text back; next to a number it is checked again.
+#[test]
+fn long_number_recheck_after_a_lock_is_opened() {
+    let lex = Arc::new(Lexicon::parse_zh("u4\t意\t9\nu4\t易\t8\nji3\t我\t9\n"));
+    let core = CompositionCore::new(settings(true, true), lex, Box::new(NoMemory));
+    let mut d = Driver::new(core, Parts::new(&[("u4", &["意"]), ("u4ji3", &["我"])], &[]), None);
+    typ(&mut d, "u4");
+    d.handle(InputEvent::Pause);
+    let v = pick(&mut d, 0, "以4").display; // no number yet: the pick stands
+    assert_eq!(v.preedit, "以4");
+    let v = d.handle(InputEvent::TapHomophone { revision: v.revision, text: "易".into() }).display;
+    assert_eq!((v.preedit.as_str(), v.locked), ("易", 1));
+    typ(&mut d, "ji30912345678");
+    let v = d.handle(InputEvent::Pause).display;
+    assert_eq!((v.preedit.as_str(), v.locked), ("易我0912345678", 1));
+    d.handle(InputEvent::Step(Side::Left));
+    d.handle(InputEvent::Step(Side::Left));
+    let v = d.handle(InputEvent::Backspace).display;
+    assert_eq!((v.preedit.as_str(), v.locked, v.caret), ("易0912345678", 1, 1));
+    let v = d.handle(InputEvent::Backspace).display;
+    assert_eq!((v.preedit.as_str(), v.locked), ("u40912345678", 0));
+}
+
+/// A pick and a homophone tap follow the rule for answers: no digit joins the number, whichever side it is on.
+/// `ends_draft` says the same as the core.
+#[test]
+fn long_number_pick_adds_no_digit() {
+    let (mut d, _, _) = send_draft(true, "", Parts::new(PART_ROWS, &[]), false);
+    typ(&mut d, "ji30912345678cl3");
+    let v = d.handle(InputEvent::Pause).display;
+    let refused = [
+        (0, "以4"), (0, "74"), (0, "74."), (0, "以4)"), (0, "以4\u{200B}"), (0, "以４"), (0, "意-"),
+        (2, "7好"), (2, "7"), (2, ".7好"), (2, "\u{200B}7好"), (2, "-好"), (0, "我0912345678"), (2, "好02-2345-6789"),
+    ];
+    for (index, text) in refused {
+        let ev = InputEvent::PickCharacter { revision: v.revision, index, text: text.into() };
+        assert!(!ends_draft(&v, &ev), "{text:?}");
+        let s = d.handle(ev);
+        assert!(s.effects.is_empty() && s.display == v, "{index} {text:?}: {:?}", s.display.preedit);
+    }
+    for (index, text) in [(0, "4我"), (2, "郝"), (2, "好7")] {
+        let mut copy = Driver::new(d.core.fork(Box::new(NoMemory)), Parts::new(PART_ROWS, &[]), None);
+        let ev = InputEvent::PickCharacter { revision: v.revision, index, text: text.into() };
+        let ends = ends_draft(&v, &ev);
+        let s = copy.handle(ev);
+        assert_eq!((ends, ready(&s.effects).is_some()), (index == 2, index == 2), "{text:?}");
+        assert_eq!(s.display.grains[index].text, text);
+    }
+    // A framed character takes no such row either.
+    let v = d.handle(InputEvent::Step(Side::Left)).display;
+    assert!(v.framed && v.grains[v.caret - 1].text == "好");
+    for text in ["7好", "-好"] {
+        assert_eq!(choose(&mut d, text, CandidateKind::Homophone).display, v);
+    }
+}
+
+/// Answers and remembered rows with a digit, then a mark or an invisible character, before the number.
+#[test]
+fn long_number_rows_with_hidden_digits_are_refused() {
+    let digits = ["74.", "以4)", "以4\u{200B}", "以4\u{2060}", "以4 ", "以4。", "以４", "意+", "09\u{200B}12345678"];
+    for bad in digits {
+        for pause in [false, true] {
+            let (_, sent, _) = send_draft(false, "u40912345678", Parts::new(&[], &[bad]), pause);
+            assert_eq!(sent, ["u40912345678"], "{bad:?}");
+        }
+        let (store, dir) = seeded("hidden-digits", "u40912345678", &format!("{bad}0912345678"));
+        let shared: SharedStore = store;
+        let core = CompositionCore::new(settings(false, true), lexicon(), Box::new(ReplaceAfterDecode(shared)));
+        let mut d = Driver::new(core, Parts::new(PART_ROWS, &[]), None);
+        typ(&mut d, "u40912345678");
+        let v = d.handle(InputEvent::Pause).display;
+        assert_eq!(texts(&v), ["意0912345678", "易0912345678"], "{bad:?} from memory");
+        assert_eq!(commits(&d.handle(InputEvent::Confirm).effects), ["意0912345678"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// An answer that changes the number of characters before the frame: the frame stays on its keys, so Backspace deletes
+/// them and never the number.
+#[test]
+fn long_number_frame_stays_on_its_keys() {
+    let moves = [InputEvent::Step(Side::Left), InputEvent::Flick(Dir::Left)];
+    let framed = |v: &DisplayState| v.framed.then(|| (v.grains[v.caret - 1].start, v.grains[v.caret - 1].end));
+    let answer = |d: &mut Driver<Parts>, rows: &[&str]| -> DisplayState {
+        let r = d.held.take().expect("a request");
+        d.hold = true;
+        let rows = rows.iter().map(|t| ReplyRow::plain(*t)).collect();
+        d.handle(InputEvent::DecodeReply { id: r.id, rows }).display
+    };
+    for step in &moves {
+        for (first, second) in [("我們", "好"), ("我", "好"), ("我們大家", "好")] {
+            let (mut d, _, _) = send_draft(false, "", Parts::new(&[], &[]), false);
+            d.hold = true;
+            typ(&mut d, "ji30912345678cl3");
+            d.handle(InputEvent::Pause);
+            answer(&mut d, &[first]);
+            let v = d.handle(step.clone()).display;
+            assert_eq!(framed(&v), Some((13, 16)));
+            let v = answer(&mut d, &[second]);
+            assert_eq!(v.preedit, format!("{first}0912345678{second}"));
+            assert_eq!(framed(&v), Some((13, 16)), "{first} {step:?}");
+            let v = d.handle(InputEvent::Backspace).display;
+            assert_eq!((d.core.keys().as_str(), v.preedit), ("ji30912345678", format!("{first}0912345678")));
+        }
+        // The first part gets shorter: `ao6`, or `ji3`, has no grain of its own any more, so the frame goes away.
+        for (steps, keys) in [(3, (3, 6)), (4, (0, 3))] {
+            let (mut d, _, _) = send_draft(false, "", Parts::new(&[], &[]), false);
+            d.hold = true;
+            typ(&mut d, "ji3ao60912345678cl3");
+            d.handle(InputEvent::Pause);
+            for _ in 1..steps {
+                d.handle(step.clone());
+            }
+            let before = d.handle(step.clone()).display;
+            assert_eq!(framed(&before), Some(keys));
+            answer(&mut d, &["我"]);
+            assert_eq!(rev(&d), before.revision, "only the last answer changes the screen");
+            let v = answer(&mut d, &["好"]);
+            assert_eq!(v.preedit, "我0912345678好");
+            assert_eq!((v.framed, v.caret), (false, v.grains.len()));
+            // The rows on the screen are other rows now: a click on an old one is stale.
+            assert_eq!(v.revision, before.revision + 1);
+            let text = v.candidates[0].text.clone();
+            let old = InputEvent::ChooseCandidate { revision: before.revision, text, kind: CandidateKind::Homophone };
+            assert!(d.handle(old).effects.is_empty());
+            d.handle(InputEvent::Backspace);
+            assert_eq!(d.core.keys(), "ji3ao60912345678cl", "the last key, not the number");
+        }
+    }
+}
+
+/// Every row on the screen can be clicked: with its fixed prefix it has at most `MAX_DRAFT_BYTES` bytes, the most an
+/// adapter takes back.
+#[test]
+fn long_number_rows_fit_the_draft_limit() {
+    let long = |n: usize| "𠮷".repeat(n);
+    let keys = "ji30912345678cl302-2345-6789u4";
+    // 我 + 10 + 2048 + 12 + 4 × 505 = 4093 bytes; 506 make 4097, but only 4094 without the 我.
+    let (full, fits, over) = (long(512), long(505), long(506));
+    let tail = |last: &str| format!("0912345678{full}02-2345-6789{last}");
+    assert_eq!(("我".to_string() + &tail(&over)).len(), MAX_DRAFT_BYTES + 1);
+    let rows = [("ji3", &["我"][..]), ("cl3", &[&full]), ("u4", &["意", &over, &fits])];
+    for sp in [false, true] {
+        let (mut d, _, _) = send_draft(sp, "", Parts::new(&rows, &[]), false);
+        typ(&mut d, keys);
+        let v = d.handle(InputEvent::Pause).display;
+        let row = |last: &str| "我".to_string() + &tail(last);
+        assert_eq!(texts(&v), [row("意"), row(&fits)]);
+        if !sp {
+            assert_eq!(commits(&choose(&mut d, &row(&fits), CandidateKind::Sentence).effects), [row(&fits)]);
+            continue;
+        }
+        // After a lock the rows are only the rest, but a click sends the locked text too.
+        let v = tap_segment(&mut d, "我").display;
+        assert_eq!((v.locked, texts(&v)), (1, vec![tail("意"), tail(&fits)]));
+        assert_eq!(commits(&choose(&mut d, &tail(&fits), CandidateKind::Sentence).effects), [row(&fits)]);
+    }
+    // After a pick the rows are the text behind it, and a click sends the picked text too.
+    let rows = [("ji3", &["我"][..]), ("cl3", &["好"]), ("u4", &["意"])];
+    let (mut d, _, _) = send_draft(true, "", Parts::new(&rows, &[]), false);
+    typ(&mut d, keys);
+    d.handle(InputEvent::Pause);
+    d.backend.rows.insert("cl3".into(), vec![full.clone()]);
+    d.backend.rows.insert("u4".into(), vec!["易".into(), over.clone(), fits.clone()]);
+    let v = pick(&mut d, 0, "握").display;
+    let bytes: Vec<usize> = texts(&v).iter().map(|t| "握".len() + t.len()).collect();
+    assert_eq!(bytes, [31, 2076, 4093], "4097 is too long");
+}
+
+// ---------------------------------------------------------------- Item 232: the review of c772f22a
+
+/// Sends `keys` in every way (pause and the second row, pause and `Confirm`, `Confirm` at once) with 「分段上字」 on and
+/// off. `parts`: what the model is asked for. Its rows for unknown keys would change a number.
+fn assert_number_is_kept(keys: &str, number: &str, parts: &[&str], first: &str, second: &str) {
+    let (mut d, store, dir) = stored("kept", false, Parts::new(PART_ROWS, &["替換", "更換"]), false);
+    for sp in [false, true] {
+        d.handle(InputEvent::SetSegmentPrefix(sp));
+        for way in 0..3 {
+            d.backend.asked.borrow_mut().clear();
+            let mut fx = typ(&mut d, keys);
+            if way < 2 {
+                let v = d.handle(InputEvent::Pause).display;
+                assert_eq!(v.preedit, first, "{keys}");
+                assert!(v.grains.iter().any(|g| g.verbatim && g.text.trim() == number), "{keys}: {:?}", v.grains);
+                assert!(texts(&v).iter().all(|t| t.contains(number)), "{keys}");
+            }
+            let last = if way == 0 && first != second { choose(&mut d, second, CandidateKind::Sentence) } else { d.handle(InputEvent::Confirm) };
+            fx.extend(last.effects.clone());
+            if let Some(w) = ready(&last.effects) {
+                fx.extend(d.handle(InputEvent::SendPicked { token: w.token }).effects);
+            }
+            assert_eq!(commits(&fx), [if way == 0 { second } else { first }], "{keys} way {way}");
+            assert_eq!(d.backend.keys(), parts, "{keys} way {way}");
+            assert_eq!(learns(&fx), 0, "{keys}");
+        }
+    }
+    assert_store_is_empty(&d, &store, &dir, keys);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Two numbers typed without a gap, the second one with keys that can be Zhuyin (`03` ㄢˇ).
+#[test]
+fn long_number_two_numbers_without_a_gap() {
+    for number in ["09 1234 567803 123 4567", "09 1234 567804 2345 678", "09 1234 567806 123 4567"] {
+        assert_number_is_kept(number, number, &[], number, number);
+        assert_number_is_kept(&format!("u4{number}"), number, &["u4"], &format!("意{number}"), &format!("易{number}"));
+        assert_number_is_kept(&format!("ji3{number}cl3"), number, &["ji3", "cl3"], &format!("我{number}好"), &format!("握{number}好"));
+
+        // Pause after every key, delete back to the first number and type the rest again.
+        let keys = format!("u4{number}");
+        let (mut d, _, _) = send_draft(false, "", Parts::new(PART_ROWS, &["替換"]), false);
+        let pause_and_check = |d: &mut Driver<Parts>| {
+            let v = d.handle(InputEvent::Pause).display;
+            let mut at = 0;
+            for g in &v.grains {
+                assert_eq!(g.start, at, "{:?}", v.grains);
+                at = g.end;
+            }
+            assert_eq!(at, d.core.keys().chars().count());
+        };
+        for ch in keys.chars() {
+            d.handle(key(ch));
+            pause_and_check(&mut d);
+        }
+        assert_eq!(d.core.display().preedit, format!("意{number}"));
+        for _ in 0..keys.len() - 14 {
+            d.handle(InputEvent::Backspace);
+            pause_and_check(&mut d);
+        }
+        assert_eq!((d.core.keys().as_str(), d.core.display().preedit), (&keys[..14], format!("意{}", &number[..12])));
+        for ch in keys[14..].chars() {
+            d.handle(key(ch));
+        }
+        d.handle(InputEvent::Pause);
+        assert_eq!(commits(&d.handle(InputEvent::Confirm).effects), [format!("意{number}")]);
+    }
+}
+
+/// The code that starts a call abroad (`002`) is not cut in two when a number from abroad stands before it.
+#[test]
+fn long_number_two_numbers_from_abroad() {
+    let check = |number: String| {
+        assert_number_is_kept(&format!("ji3{number}cl3"), &number, &["ji3", "cl3"], &format!("我{number}好"), &format!("握{number}好"));
+    };
+    for gap in ["", " ", "-", "/"] {
+        for first in ["+81 90 1234 5678", "+44 20 7946 0304"] {
+            check(format!("{first}{gap}002 81 90 1234 0304"));
+        }
+        // The area code (`06`) in the second number starts no number of its own.
+        for second in ["002 39 06 123 4567", "002 39 06 1234 567", "002 39 02 1234 5678"] {
+            for tail in ["84", "8", "0304"] {
+                if (second, tail) != ("002 39 02 1234 5678", "0304") { // 16 digits: more than a phone number has
+                    check(format!("+65 9123 4567{gap}{second} {tail}"));
+                }
+            }
+        }
+    }
+}
+
+/// The last group of a number from abroad, and an extension, stay with the number also when they can be Zhuyin.
+#[test]
+fn long_number_last_group_and_extension_that_read_as_zhuyin() {
+    for number in ["+81 90 1234 0304", "+81 90 1234 9394", "+81 90 1234 0305", "02 2345 6789-4", "02 2345 6789-3", "02 2345 6789-6", "02 2345 6789-5", "02-2345-6789-4"] {
+        assert_number_is_kept(&format!("ji3{number}cl3"), number, &["ji3", "cl3"], &format!("我{number}好"), &format!("握{number}好"));
+        assert_number_is_kept(&format!("ji3{number}"), number, &["ji3"], &format!("我{number}"), &format!("握{number}"));
+    }
+    for keys in ["ji3+cl3", "1+1", "184184", "5k4ek7300dj94", "ji3-4cl3"] {
+        let (d, sent, _) = send_draft(false, keys, Parts::new(&[(keys, &["整串"])], &[]), true);
+        assert_eq!((sent, d.backend.keys()), (vec!["整串".to_string()], vec![keys.to_string()]), "{keys}");
+    }
+}
+
+/// A phone number with any marks between its groups is never learned, in the text and in the keys. Other text is.
+#[test]
+fn learn_gate_phone_number_with_any_marks() {
+    let second_row = |keys: &str, text: &str| {
+        let (mut d, store, dir) = stored("marks", false, Parts::new(&[(keys, &["第一", text])], &[]), false);
+        typ(&mut d, keys);
+        assert_eq!(texts(&d.handle(InputEvent::Pause).display)[..2], ["第一", text], "{keys}");
+        let s = choose(&mut d, text, CandidateKind::Sentence);
+        assert_eq!(commits(&s.effects), [text], "{keys}");
+        assert_eq!(d.backend.keys(), [keys]);
+        (d, store, dir, learns(&s.effects))
+    };
+    for (keys, text) in [
+        ("ji3", "09·12·34·56·78"),
+        ("ji3", "09。12。34。56。78"),
+        ("ji3", "09‧12‧34‧56‧78"),
+        ("ji3", "09•12•34•56•78"),
+        ("ji3", "09\t12\t34\t56\t78"),
+        ("ji3", "09\u{0345}12\u{0345}34\u{0345}56\u{0345}78意"),
+        ("ji3", "我0304"),
+        ("ji3", "0304意"),
+        ("ji3", "０３０４意"),
+        ("ji3", "03184意"),
+        ("ji3", "030403意"),
+        ("ji3", "٠٣٠٤意"),
+        ("ji3", "\u{11066}\u{11069}\u{11066}\u{1106a}"),
+        ("ji3", "\u{11066}\u{11069}\u{11066}\u{1106a}意"),
+        ("ji3", "\u{116da}\u{116dd}\u{116da}\u{116de}"),
+        ("ji3", "\u{116da}\u{116dd}\u{116da}\u{116de}意"),
+        ("ji309:12:34:56:78cl3", "乙方"),
+        ("ji309_12_34_56_78cl3", "乙方"),
+    ] {
+        let (d, store, dir, learned) = second_row(keys, text);
+        assert_eq!(learned, 0, "{keys} {text:?}");
+        assert_store_is_empty(&d, &store, &dir, text);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    for (keys, text) in [("ji3", "我。"), ("5k42024su06", "這2024年"), ("ji3!cl3", "我！好"), ("5k408:30u4", "這08:30意"), ("184184!184184", "爸爸！爸爸"), ("184184", "爸爸"),
+        ("ji3", "意١٢٣٤年"), ("ji3", "意123٤年"), ("ji3", "意२०२४年")] {
+        let (_, store, dir, learned) = second_row(keys, text);
+        assert_eq!(learned, 1, "{keys} {text}");
+        drop(store);
+        let again = PersonalMemory::open_with_now(dir.join("user.json"), Some(NOW)).unwrap();
+        assert_eq!(again.best_match(keys, "").map(|e| e.text).as_deref(), Some(text));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// An answer for the keys next to a number brings no phone number of its own, whatever marks it has.
+#[test]
+fn long_number_answer_with_another_number_is_refused() {
+    for bad in ["09·12·34·56·78意", "09。12。34。56。78意", "09:12:34:56:78意", "09_12_34_56_78意", "09\t12\t34\t56\t78意",
+        "09\u{0345}12\u{0345}34\u{0345}56\u{0345}78意", "0304意", "０３０４意", "03184意", "030403意", "意4\u{0345}",
+        "\u{11066}\u{11069}\u{11066}\u{1106a}", "\u{11066}\u{11069}\u{11066}\u{1106a}意", "\u{116da}\u{116dd}\u{116da}\u{116de}", "\u{116da}\u{116dd}\u{116da}\u{116de}意"] {
+        for pause in [false, true] {
+            let (_, sent, _) = send_draft(false, "u40912345678", Parts::new(&[], &[bad]), pause);
+            assert_eq!(sent, ["u40912345678"], "{bad:?}");
+        }
+        let (mut d, _, _) = send_draft(false, "", Parts::new(&[("u4", &[bad, "意"])], &[]), false);
+        typ(&mut d, "u40912345678");
+        assert_eq!(texts(&d.handle(InputEvent::Pause).display), ["意0912345678"], "{bad:?}");
+    }
+}
+
+/// With a fixed prefix the parts are one request: when one of them has no answer, the screen stays as it is.
+#[test]
+fn long_number_part_failure_behind_a_fixed_prefix_changes_nothing() {
+    for pause in [true, false] {
+        for fails in [true, false] {
+            let rows = &[("ji3su3", &["我你"][..]), ("cl3", &["好"])];
+            let (mut d, _, _) = send_draft(true, "", Parts::new(rows, &[]), false);
+            typ(&mut d, "ji3su3");
+            d.handle(InputEvent::Pause);
+            d.backend.rows.insert("ji3su3".into(), vec!["你".into()]);
+            assert_eq!(tap_segment(&mut d, "我").display.preedit, "我你");
+            typ(&mut d, "0912345678cl3");
+            d.backend.asked.borrow_mut().clear();
+            d.backend.rows.insert("ji3su3".into(), vec!["妳".into()]);
+            if fails {
+                d.backend.fail = Some("cl3".into()); // no answer
+            } else {
+                d.backend.rows.insert("cl3".into(), vec!["7好".into()]); // no answer that may stand there
+            }
+            let s = d.handle(if pause { InputEvent::Pause } else { InputEvent::Confirm });
+            let asked: Vec<_> = d.backend.asked.borrow().iter().map(|r| (r.keys.clone(), r.forced_prefix.clone())).collect();
+            assert_eq!(asked, [("ji3su3".to_string(), Some("我".to_string())), ("cl3".to_string(), None)]);
+            assert_eq!((s.display.preedit.as_str(), s.display.locked), ("我你0912345678cl3", 1), "pause {pause} fails {fails}");
+            if pause {
+                // The next pause has no fixed prefix, so the parts are on their own again.
+                d.backend.fail = None;
+                d.backend.rows.insert("cl3".into(), vec!["好".into()]);
+                d.backend.rows.insert("ji3su3".into(), vec!["我妳".into()]);
+                assert_eq!(d.handle(InputEvent::Pause).display.preedit, "我妳0912345678好");
+            } else {
+                let w = ready(&s.effects).expect("SendReady");
+                assert_eq!(commits(&d.handle(InputEvent::SendPicked { token: w.token }).effects), ["我你0912345678cl3"]);
+            }
+        }
+    }
 }

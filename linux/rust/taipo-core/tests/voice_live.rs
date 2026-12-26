@@ -4,6 +4,8 @@
 //! the test controls when a "slow" transcript arrives.
 //!
 //! One #[test] on purpose: XDG_* and PATH are process-wide.
+// The live service (service.rs) is Unix only.
+#![cfg(unix)]
 
 use std::ffi::{c_char, CStr, CString};
 use std::os::unix::fs::PermissionsExt;

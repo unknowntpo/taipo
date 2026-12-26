@@ -211,6 +211,8 @@ def run_sim(taipo: Path, model_dir: str, cases: list[dict], domain: str, mode: s
     case_file.write_text(json.dumps(sent, ensure_ascii=False), encoding="utf-8")
     argv = [str(taipo), "sim", str(case_file), "--model", model_dir, "--domain", domain, "--profile", profile,
             "--mode", mode, "--beam", str(PAUSE_BEAM), "--compute-units", compute_units, "--format", "json"]
+    if profile == "ios":
+        argv += ["--confirmed-draft-rail", "off"]  # scores the model's whole sentence; the shipped keyboard has it on
     where = f"{Path(model_dir).name} {domain}/{profile}/{mode}"
     start = time.monotonic()
     try:

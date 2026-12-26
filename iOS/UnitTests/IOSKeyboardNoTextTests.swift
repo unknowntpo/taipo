@@ -364,7 +364,7 @@ final class IOSKeyboardNoTextTests: XCTestCase {
     }
 
     /// The old keyboard closes late, while the new one composes: with a draft of its own and without one, in another field
-    /// and in the same one. Its cancel ends the new keyboard's pending decode (Spec 053 MF18), but not its text.
+    /// and in the same one. It keeps its hands off the new keyboard's text and pending decode (Spec 053 MF22).
     func testTheLateCloseOfTheOldKeyboardLeavesTheNewDraft() throws {
         for (hasDraft, isSameField) in [(true, false), (false, false), (true, true), (false, true)] {
             let what = "old draft \(hasDraft), same field \(isSameField)"

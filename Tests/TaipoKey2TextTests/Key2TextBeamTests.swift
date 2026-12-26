@@ -213,8 +213,6 @@ private final class ResultMap: @unchecked Sendable {
         // Pin default beam options (kills defaultLengthPenaltyAlpha 1.2 -> 0.6 mutant).
         #expect(Key2TextBeamOptions.defaultLengthPenaltyAlpha == 1.2)
         #expect(Key2TextBeamOptions().lengthPenaltyAlpha == 1.2)
-        #expect(Key2TextBeamOptions.defaultKeystrokeWordBonus == 0.8)
-        #expect(Key2TextBeamOptions().keystrokeWordBonus == 0.8)
 
         // Token map: 5="a", 6="b", 7="c", 8="ab", 9=" ", 10="- "
         let tokens: [String?] = [nil, nil, nil, nil, nil, "a", "b", "c", "ab", "Ġ", "- "]
@@ -252,13 +250,13 @@ private final class ResultMap: @unchecked Sendable {
         ], cacheLen: 12)
         let converter = Key2TextConverter(network: tree, tokenizer: beamTokenizer, decoder: decoder)
 
-        let withAlpha0 = try converter.convertTopK("abc", options: .init(beamSize: 4, lengthPenaltyAlpha: 0.0, keystrokeWordBonus: 0.0))
+        let withAlpha0 = try converter.convertTopK("abc", options: .init(beamSize: 4, lengthPenaltyAlpha: 0.0))
         #expect(withAlpha0.map(\.text) == ["ab", "a", "bac"])
         #expect(withAlpha0[0].score > withAlpha0[1].score)
         #expect(withAlpha0[1].score > withAlpha0[2].score)
 
         // Length penalty alpha = 1.0 lifts 3-token "bac" above 1-token "a".
-        let withAlpha1 = try converter.convertTopK("abc", options: .init(beamSize: 4, lengthPenaltyAlpha: 1.0, keystrokeWordBonus: 0.0))
+        let withAlpha1 = try converter.convertTopK("abc", options: .init(beamSize: 4, lengthPenaltyAlpha: 1.0))
         #expect(withAlpha1.map(\.text) == ["ab", "bac", "a"])
 
         // Rank-gated `<eos>` admission (kills `rank < beamSize -> true` mutant):
@@ -277,7 +275,7 @@ private final class ResultMap: @unchecked Sendable {
             [5, 8]: [.init(id: Key2TextTokens.eos, logProb: -1.0)], // finishes at step 2: sum -1.3
         ], cacheLen: 6)
         let rankGateConverter = Key2TextConverter(network: rankGateTree, tokenizer: beamTokenizer, decoder: decoder)
-        let rankGated = try rankGateConverter.decodeBeamIDs("abc", options: .init(beamSize: 2, lengthPenaltyAlpha: 0.0, keystrokeWordBonus: 0.0))
+        let rankGated = try rankGateConverter.decodeBeamIDs("abc", options: .init(beamSize: 2, lengthPenaltyAlpha: 0.0))
         #expect(rankGated.map(\.ids) == [[5, 7], [5, 8]])
         #expect(!rankGated.map(\.ids).contains([5]))
 
@@ -311,20 +309,14 @@ private final class ResultMap: @unchecked Sendable {
         #expect(net.topKCalls == 0)
     }
 
-    @Test("KB4: keystroke-guided ASCII space restoration passes every case in space-restoration-cases.json")
+    @Test("KB4: the English spacing of the model text stays, for every case in space-restoration-cases.json")
     func spaceRestorationCases() throws {
         let url = beamRepoRoot.appendingPathComponent("Tests/TaipoKey2TextTests/Cases/space-restoration-cases.json")
         let cases = try JSONDecoder().decode([SpaceRestorationCase].self, from: Data(contentsOf: url))
         #expect(cases.count >= 15)
         for c in cases {
-            let got = Key2TextOutputFilter.restoreASCIISpaces(c.input, keys: c.keystrokes)
+            let got = Key2TextOutputFilter.apply(c.input)
             #expect(got == c.expected, "\(c.name): keys=\(c.keystrokes) input=\(c.input) got=\(got) expected=\(c.expected)")
-            // Also verify Key2TextOutputFilter.apply(..., restoreASCIISpaces: false) leaves glued input untouched
-            // when a case actually transforms input (positive control for the opt-out flag).
-            if c.input != c.expected {
-                let raw = Key2TextOutputFilter.apply(c.input, keys: c.keystrokes, restoreASCIISpaces: false)
-                #expect(raw == c.input, "\(c.name): restoreASCIISpaces=false should not alter input")
-            }
         }
     }
 
@@ -473,54 +465,25 @@ private final class ResultMap: @unchecked Sendable {
         }
     }
 
-    @Test("KB17: keystroke-faithful ASCII word reranking lifts English-preserving beams while leaving pure Chinese, Daqian Zhuyin syllables, and hallucinated words unaffected")
-    func keystrokeWordCoverageReranking() {
-        // Positive control 1: truncated beam dropping typed English words loses to faithful beam.
-        let mixed: [Key2TextCandidate] = [
-            .init(text: "依然卡在", score: -2.0),
-            .init(text: "consumer group 依然卡在", score: -2.9),
-        ]
-        let reranked = Key2TextOutputFilter.rerankByKeystrokeCoverage(mixed, keys: "consumer group u b06d83y94", bonusPerWord: 0.8)
-        #expect(reranked.map(\.text) == ["consumer group 依然卡在", "依然卡在"])
-
-        // Positive control 2: multiset cap prevents a candidate repeating one typed word from beating
-        // a candidate that preserves both distinct typed words.
-        let repeatTrap: [Key2TextCandidate] = [
-            .init(text: "kafka kafka", score: -1.0),
-            .init(text: "kafka streams", score: -1.2),
-        ]
-        let capped = Key2TextOutputFilter.rerankByKeystrokeCoverage(repeatTrap, keys: "kafka streams", bonusPerWord: 0.8)
-        #expect(capped.map(\.text) == ["kafka streams", "kafka kafka"])
-
-        // Negative control 1: pure Chinese keys/outputs are completely untouched.
-        let chinese: [Key2TextCandidate] = [
-            .init(text: "依然卡在", score: -1.0),
-            .init(text: "依然卡住", score: -1.2),
-        ]
-        #expect(Key2TextOutputFilter.rerankByKeystrokeCoverage(chinese, keys: "u b06d83y94", bonusPerWord: 0.8) == chinese)
-
-        // Negative control 2: valid Daqian tone-1 Zhuyin syllables (`su`, `wo`, `ji`, `go`, `do`, `to`, `no`, `so`, `up`, `rul`)
-        // must NEVER promote a literal-key failure over a Chinese decoding.
-        for zhuyin in ["su", "wo", "ji", "go", "do", "to", "no", "so", "up", "rul"] {
-            #expect(Key2TextOutputFilter.isValidDaqianTone1Syllable(zhuyin), "\(zhuyin) should be recognized as Daqian tone-1")
-            let pair: [Key2TextCandidate] = [
-                .init(text: "中文詞", score: -1.0),
-                .init(text: zhuyin, score: -1.1),
-            ]
-            #expect(Key2TextOutputFilter.rerankByKeystrokeCoverage(pair, keys: "\(zhuyin) su3", bonusPerWord: 0.8).first?.text == "中文詞")
+    @Test("KB17: the candidates keep the model's order and scores, however small the lead; one that repeats the typed keys is not lifted", arguments: [
+        ("wundows", "windows", "wundows"), ("guthub", "github", "guthub"), ("katte", "latte", "katte"),
+        ("kafka streams", "kafkaĠkafka", "kafkaĠstreams"),
+        ("consumer group su3", "ä½ł", "consumerĠgroupĠä½ł"), ("su su3", "ä½ł", "su"),
+        // Zhuyin without tone keys looks like an English word: 你好, 黑色, 日劇. So `cpu` gets no help either.
+        ("sucl", "ä½łå¥½", "sucl"), ("conk", "é»ĳèī²", "conk"), ("brm", "æĹ¥åĬĩ", "brm"), ("cpu", "å¾Īç¡¬", "cpu"),
+    ], [0.01, 0.2, 0.8])
+    func modelOrderStays(answer: (keys: String, first: String, second: String), lead: Double) throws {
+        let net = BeamTreeNetwork(transitions: [[]: [.init(id: 5, logProb: -0.1), .init(id: 6, logProb: -0.1 - lead)]])
+        let decoder = ByteLevelDecoder(tokens: [nil, nil, nil, nil, nil, answer.first, answer.second])
+        let converter = Key2TextConverter(network: net, tokenizer: beamTokenizer, decoder: decoder)
+        for beam in [2, 4] {
+            let options = Key2TextBeamOptions(beamSize: beam)
+            let raw = try converter.decodeBeamIDs(answer.keys, options: options)
+            let shown = try converter.convertTopK(answer.keys, options: options)
+            #expect(raw.map(\.ids) == [[5], [6]])
+            #expect(shown.map(\.text) == [decoder.decode([5]), decoder.decode([6])])
+            #expect(shown.map(\.score) == raw.map { Float($0.score) })
         }
-
-        // Positive control for non-Zhuyin short tech words (`log`, `api`, `cpu`, `k8s`, `in`, `on`, `id`).
-        for word in ["log", "api", "cpu", "k8s", "in", "on", "id", "consumer"] {
-            #expect(!Key2TextOutputFilter.isValidDaqianTone1Syllable(word), "\(word) is not a valid Daqian tone-1 syllable")
-        }
-
-        // Negative control 3: hallucinated English word NOT in `keys` earns zero bonus.
-        let hallucinated: [Key2TextCandidate] = [
-            .init(text: "依然卡在", score: -1.0),
-            .init(text: "consumer 依然卡在", score: -1.1),
-        ]
-        #expect(Key2TextOutputFilter.rerankByKeystrokeCoverage(hallucinated, keys: "u b06d83y94", bonusPerWord: 0.8).first?.text == "依然卡在")
     }
 
     @Test("KB18: Key2TextBatchedDecoding executes one batched step per position with identical candidates/scores to sequential decoding; ModelFiles keeps 5 required files")
@@ -544,7 +507,7 @@ private final class ResultMap: @unchecked Sendable {
 
         let sequentialNet = BeamTreeNetwork(transitions: transitions, cacheLen: 12)
         let seqConverter = Key2TextConverter(network: sequentialNet, tokenizer: beamTokenizer, decoder: decoder)
-        let options = Key2TextBeamOptions(beamSize: 4, lengthPenaltyAlpha: 1.2, restoreASCIISpaces: true, keystrokeWordBonus: 0.0)
+        let options = Key2TextBeamOptions(beamSize: 4, lengthPenaltyAlpha: 1.2)
         let seqResults = try seqConverter.convertTopK("abc", options: options)
 
         let batchedBase = BeamTreeNetwork(transitions: transitions, cacheLen: 12)

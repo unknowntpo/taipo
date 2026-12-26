@@ -4,7 +4,7 @@ import TaipoCore
 import TaipoIME
 @testable import TaipoSim
 
-@Suite struct MacFallbackTailTests {
+@MainActor @Suite struct MacFallbackTailTests {
     @Test("KX53: Mac disabled, failed and timed-out model keep the same lossless preview and commit")
     func kx53Fallback() throws {
         let url = try #require(Bundle.module.url(forResource: "Cases/mac-fallback-tail", withExtension: "json"))

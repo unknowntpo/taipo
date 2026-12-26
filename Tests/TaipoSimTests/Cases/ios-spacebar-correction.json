@@ -40,8 +40,8 @@
     "id": "caret-mixed-picks-keep-literal-space",
     "keys": "taipo u vu84",
     "profile": "ios",
-    "actions": ["pause", "pick:1:tail", "pick:3:與", "space", "pause", "enter"],
-    "expectCommit": "tail 一與  "
+    "actions": ["pause", "pick:1:TAIPO", "pick:3:夏", "space", "pause", "enter"],
+    "expectCommit": "TAIPO 一夏  "
   },
   {
     "id": "caret-mixed-draft-before-two-replacements",

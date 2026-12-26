@@ -42,9 +42,13 @@ public struct HostDraftField: Equatable, Sendable {
     private var hadText = false
     /// The host wrote or reported something since the anchor was learned. Two looks at one moment are one sight.
     private var isNewMoment = false
+    /// The host reported a change after the draft was last put into the field as marked text. In iOS no report follows a write of ours, so the app did something.
+    private var isReported = false
     /// Every version of this draft that was written, each once: the host may show any of them, also long after
     /// it, when it made plain text of the marked text on its own. Gone with the draft.
     private var written: Set<String> = []
+    /// The host as it last told its text without the draft: what `around` knows when it cannot be asked any more.
+    private var clean: HostFieldSnapshot
 
     public var hasDocument: Bool { document != nil }
 
@@ -53,6 +57,7 @@ public struct HostDraftField: Equatable, Sendable {
         document = host.document
         anchor = Self.plain(host.before)
         after = Self.start(host.after)
+        clean = host
     }
 
     /// `drafts`: what the field may show now: the draft, and the one before the last pick.
@@ -78,6 +83,15 @@ public struct HostDraftField: Equatable, Sendable {
     /// Something was written, or the host reported a change: what it tells from now on is a new sight.
     public mutating func newMoment() { isNewMoment = true }
 
+    /// The draft goes into the field as marked text now. New candidates for the same text write nothing, so they do not count.
+    public mutating func marked() { isReported = false }
+
+    /// The host reported a change of its text.
+    public mutating func reported() {
+        newMoment()
+        isReported = true
+    }
+
     /// Part of the draft was sent: the text before the rest is another one now.
     public mutating func sent() { isConfirmed = false }
 
@@ -87,6 +101,9 @@ public struct HostDraftField: Equatable, Sendable {
         if document == nil { document = host.document }
         if showsText(host) { hadText = true }
         let before = Self.plain(host.before)
+        defer {
+            if host.document != nil, before == anchor { clean = host } else if host.document != nil { clean.hasText = host.hasText }
+        }
         if mayBeLate, document != nil { isConfirmed = false }
         guard !isConfirmed, !before.isEmpty else { return }
         defer {
@@ -119,6 +136,26 @@ public struct HostDraftField: Equatable, Sendable {
         let before = plain(host.before)
         guard !before.isEmpty else { return nil }
         return drafts.map(plain).contains { !$0.isEmpty && (before.hasSuffix($0) || $0.hasSuffix(before)) }
+    }
+
+    /// Behavior 14: the text around the draft, without the draft. Nil when this is not surely the field of the draft, or
+    /// when it shows an older version of it, or when the app may have taken the draft out, as after 傳送. When iOS takes it out for
+    /// another keyboard, it tells the keyboard nothing: the field still says that it has text.
+    /// `told` nil: the keyboard lost its host and the last answer counts.
+    public func around(_ told: HostFieldSnapshot?, drafts: [String]) -> HostFieldSnapshot? {
+        let host = told ?? clean
+        guard document != nil, document == host.document, host.selected?.isEmpty ?? true else { return nil }
+        if Self.plain(host.before) == anchor {
+            // The draft is in none of the texts. In a field with nothing else, `hasText` tells that it is there; next to other
+            // text only this: the app did nothing since it was written.
+            let isAlone = [host.before, host.after].allSatisfy { $0?.isEmpty ?? true }
+            return (isAlone ? host.hasText == true : !isReported && host.hasText != false) ? host : nil
+        }
+        let before = host.before ?? ""
+        guard let draft = drafts.first(where: { !$0.isEmpty && before.hasSuffix($0) }) else { return nil }
+        var rest = host
+        rest.before = String(before.dropLast(draft.count))
+        return Self.plain(rest.before) == anchor ? rest : nil
     }
 
     private func isHere(_ host: HostFieldSnapshot, _ before: String, _ drafts: [String]) -> Bool {

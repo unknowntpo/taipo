@@ -1417,23 +1417,38 @@ func iv19EmptyNeverInserted() {
     #expect(h.store.state?.code == .empty)
 }
 
-@Test("IV21: on macOS the guarded settings notification is still posted")
-func iv21MacNotificationStillPosted() async throws {
-    #if os(macOS)
-    final class Count: @unchecked Sendable { let lock = NSLock(); var value = 0 }
-    let center = DistributedNotificationCenter.default()
-    func expectPost(_ name: Notification.Name, _ post: () -> Void) async throws {
-        let hits = Count()
-        let token = center.addObserver(forName: name, object: nil, queue: .main) { _ in hits.lock.withLock { hits.value += 1 } }
+#if os(macOS)
+/// One at a time: IV21 (voice) and Z1 wait for the same notification name, and each ends only after its own arrived.
+/// Limit: the name is shared, so a post by someone else at the same moment also counts. Key2TextSessionTests posts
+/// through the same setter; Key2TextModelSelectionTests posts through `selectModel`.
+@Suite(.serialized) struct SettingsNotificationTests {
+    /// Ends as soon as the notification arrives. It arrives on the main thread, which other tests may hold for long.
+    private func expectPost(_ name: Notification.Name, _ post: () -> Void) async {
+        let center = DistributedNotificationCenter.default()
+        let events = AsyncStream<Void>.makeStream()
+        let token = center.addObserver(forName: name, object: nil, queue: .main) { _ in events.continuation.yield() }
         defer { center.removeObserver(token) }
         post()
-        for _ in 0..<50 where hits.lock.withLock({ hits.value }) == 0 { try await Task.sleep(for: .milliseconds(100)) }
-        #expect(hits.lock.withLock { hits.value } > 0, "\(name.rawValue) not posted")
+        let arrived: Void? = await events.stream.first { _ in true } // nil: the time limit cancelled the wait
+        #expect(arrived != nil, "\(name.rawValue) not posted")
     }
-    try await expectPost(Key2TextSettings.changed) { Key2TextSettings.setEnabled(false, in: throwawayDefaults()) }
-    try await expectPost(TaipoIME.VoiceSettings.changed) { TaipoIME.VoiceSettings.setEnabled(false, in: throwawayDefaults()) }
-    #endif
+
+    @Test("IV21: on macOS the guarded Key2Text settings notification is still posted", .timeLimit(.minutes(2)))
+    func iv21Key2TextNotificationStillPosted() async {
+        await expectPost(Key2TextSettings.changed) { Key2TextSettings.setEnabled(false, in: throwawayDefaults()) }
+    }
+
+    @Test("IV21: on macOS the guarded voice settings notification is still posted", .timeLimit(.minutes(2)))
+    func iv21VoiceNotificationStillPosted() async {
+        await expectPost(TaipoIME.VoiceSettings.changed) { TaipoIME.VoiceSettings.setEnabled(false, in: throwawayDefaults()) }
+    }
+
+    @Test("Z1: the default settings notifier posts VoiceSettings.changed as a distributed notification", .timeLimit(.minutes(2)))
+    func z1DefaultNotifierPostsDistributedNotification() async {
+        await expectPost(TaipoIME.VoiceSettings.changed) { TaipoIME.VoiceSettings.postVoiceSettingsChanged() }
+    }
 }
+#endif
 
 @Test("IV38: auto return fails — opened once, no retry, manual return shown, result kept for the keyboard")
 func iv38OpenFails() throws {

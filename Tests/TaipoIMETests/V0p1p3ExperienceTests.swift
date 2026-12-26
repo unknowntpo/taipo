@@ -131,8 +131,8 @@ import TaipoKey2Text
         #expect(Key2TextOutputFilter.collapseInterCJKSpaces("我 覺得") == "我覺得")
         #expect(Key2TextOutputFilter.collapseInterCJKSpaces("我 覺 得") == "我覺得")
         #expect(Key2TextOutputFilter.collapseInterCJKSpaces("我  覺得 npm 好 用") == "我覺得 npm 好用")
-        #expect(Key2TextOutputFilter.apply("我 覺得", keys: "ji3rm,62k6") == "我覺得")
-        #expect(Key2TextOutputFilter.apply("我用 npm 裝套件", keys: "ji3m/4 npm 5j;") == "我用 npm 裝套件")
+        #expect(Key2TextOutputFilter.apply("我 覺得") == "我覺得")
+        #expect(Key2TextOutputFilter.apply("我用 npm 裝套件") == "我用 npm 裝套件")
 
         let (session, _, dir, _) = try makeSession()
         defer { try? FileManager.default.removeItem(at: dir) }

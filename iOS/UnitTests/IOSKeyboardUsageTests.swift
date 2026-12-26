@@ -7,7 +7,7 @@ import TaipoIOSShared
 import UIKit
 import XCTest
 
-/// Spec 063: the 「●」 badge with the model name while it is open, the usage line on the spacebar, and its one reading per second.
+/// Spec 063: the line with the model name and the usage on the spacebar, only in Developer Mode, and its one reading per second.
 @MainActor
 final class IOSKeyboardUsageTests: XCTestCase {
     private var window: UIWindow!
@@ -22,6 +22,7 @@ final class IOSKeyboardUsageTests: XCTestCase {
 
     override func tearDown() async throws {
         KeyboardModel.modelVariantTagForTesting = nil
+        KeyboardModel.usageReadingForTesting = nil
         hide()
         window?.rootViewController = nil
         window?.isHidden = true
@@ -76,32 +77,52 @@ final class IOSKeyboardUsageTests: XCTestCase {
         return image
     }
 
-    // MARK: US1 badge
+    // MARK: US1 only in Developer Mode, never in the draft rail
 
-    func testUS1BadgeOnlyInDeveloperModeAndChoiceIsRemembered() throws {
-        var model = try show(developer: false, usage: true)
-        XCTAssertFalse(model.showsUsage)
-        model.toggleUsage()
-        XCTAssertTrue(settings.keyboardUsageShown, "no badge, so nothing to toggle")
-        hide()
+    func testUS1ShowsOnlyInDeveloperModeAndIsRemembered() throws {
+        for (developer, usage) in [(false, false), (true, false), (false, true), (true, true)] {
+            let model = try show(developer: developer, usage: usage)
+            let state = "developer=\(developer) switch=\(usage)"
+            XCTAssertEqual(model.showsUsage, developer && usage, state)
+            XCTAssertEqual(model.usageMonitor.isRunning, developer && usage, state)
+            XCTAssertEqual(settings.keyboardUsageShown, usage, "\(state): the keyboard does not change the switch")
+            hide()
+            window.isHidden = true
+        }
+    }
 
-        model = try show(developer: true, usage: false)
-        XCTAssertFalse(model.showsUsage)
-        // Without a bundled model no variant is selected and the tag is empty.
-        XCTAssertEqual(model.modelVariantTag, KeyboardModel.key2TextEngine.selectedModelVariant?.displayTag ?? "")
-        model.toggleUsage()
+    /// Developer Mode is turned off and on again while the keyboard is loaded: the line goes and comes back.
+    func testUS1TheLineGoesWithDeveloperMode() throws {
+        let model = try show(developer: true, usage: true)
         XCTAssertTrue(model.showsUsage)
-        XCTAssertTrue(model.usageMonitor.isRunning)
-        hide()
-
-        settings = IOSKey2TextSettings()
-        XCTAssertTrue(settings.keyboardUsageShown)
-        model = try show(developer: true, usage: settings.keyboardUsageShown)
-        XCTAssertTrue(model.showsUsage, "the choice survives a new keyboard")
-        model.toggleUsage()
+        settings.developerModeEnabled = false
+        model.appeared()
         XCTAssertFalse(model.showsUsage)
         XCTAssertFalse(model.usageMonitor.isRunning)
-        XCTAssertFalse(settings.keyboardUsageShown)
+        XCTAssertNil(model.usageMonitor.usage)
+        settings.developerModeEnabled = true
+        model.appeared()
+        XCTAssertTrue(model.showsUsage)
+    }
+
+    /// The settings change while the keyboard stays loaded: its own timer applies them within a second or two, without `appeared()`.
+    func testUS1TheSwitchWorksWhileTheKeyboardStays() throws {
+        let model = try show(developer: true, usage: true)
+        XCTAssertTrue(model.usageMonitor.isRunning)
+        for (developer, usage) in [(true, false), (true, true), (false, true), (true, true), (true, false)] {
+            let state = "developer=\(developer) switch=\(usage)", shows = developer && usage
+            settings.developerModeEnabled = developer
+            settings.keyboardUsageShown = usage
+            let end = Date().addingTimeInterval(3)
+            while model.showsUsage != shows, Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+            XCTAssertEqual(model.showsUsage, shows, "\(state): the loaded keyboard did not follow")
+            XCTAssertEqual(model.usageMonitor.isRunning, shows, "\(state): the readings did not follow")
+            XCTAssertEqual(model.usageMonitor.usage != nil, shows, "\(state): the numbers did not follow")
+        }
+        let count = model.usageMonitor.readingCount
+        RunLoop.main.run(until: Date().addingTimeInterval(2.2))
+        XCTAssertEqual(model.usageMonitor.readingCount, count, "readings go on after the switch was turned off")
+        XCTAssertTrue(vc.modelForLeakTest === model, "the keyboard was built again")
     }
 
     /// Every node that VoiceOver can reach in the keyboard.
@@ -119,8 +140,94 @@ final class IOSKeyboardUsageTests: XCTestCase {
         return out
     }
 
-    /// Everybody else sees no dot and no model name: the punctuation starts at the left edge. VoiceOver never says the name.
-    func testUS1NoDotAndNoModelNameWithoutDeveloperMode() throws {
+    /// One picture of the keyboard as plain colors, in pixels.
+    private struct Picture {
+        let width: Int, height: Int, scale: CGFloat, data: [UInt8]
+
+        init(_ image: UIImage) throws {
+            let source = try XCTUnwrap(image.cgImage)
+            let w = source.width, h = source.height
+            var bytes = [UInt8](repeating: 0, count: w * h * 4)
+            try bytes.withUnsafeMutableBytes { buffer in
+                let context = try XCTUnwrap(CGContext(
+                    data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                context.draw(source, in: CGRect(x: 0, y: 0, width: w, height: h))
+            }
+            width = w
+            height = h
+            scale = image.scale
+            data = bytes
+        }
+
+        /// The biggest difference of the three colors.
+        func distance(_ x: Int, _ y: Int, to other: Picture, _ ox: Int, _ oy: Int) -> Int {
+            let a = (y * width + x) * 4, b = (oy * other.width + ox) * 4
+            return max(abs(Int(data[a]) - Int(other.data[b])), abs(Int(data[a + 1]) - Int(other.data[b + 1])),
+                       abs(Int(data[a + 2]) - Int(other.data[b + 2])))
+        }
+
+        /// The pixels that differ from `other`. Rows with the same bytes are passed over, or this takes seconds.
+        func changes(from other: Picture) -> [Pixel] {
+            guard width == other.width, height == other.height else { return [Pixel(x: 0, y: 0), Pixel(x: width - 1, y: height - 1)] }
+            let row = width * 4
+            var found: [Pixel] = []
+            for y in 0 ..< height {
+                let same = data.withUnsafeBytes { a in
+                    other.data.withUnsafeBytes { b in memcmp(a.baseAddress! + y * row, b.baseAddress! + y * row, row) == 0 }
+                }
+                if same { continue }
+                for x in 0 ..< width where distance(x, y, to: other, x, y) > 24 { found.append(Pixel(x: x, y: y)) }
+            }
+            return found
+        }
+    }
+
+    private struct Pixel { let x: Int, y: Int }
+
+    private func bounds(_ pixels: [Pixel], _ scale: CGFloat) -> CGRect {
+        let xs = pixels.map { $0.x }, ys = pixels.map { $0.y }
+        guard let left = xs.min(), let right = xs.max(), let top = ys.min(), let bottom = ys.max() else { return .null }
+        return CGRect(x: CGFloat(left) / scale, y: CGFloat(top) / scale,
+                      width: CGFloat(right + 1 - left) / scale, height: CGFloat(bottom + 1 - top) / scale)
+    }
+
+    private static let pages: [(page: KeyboardPage, name: String, space: String)] = [
+        (.zhuyin, "zhuyin", "空白"), (.english, "english", "space"), (.symbols1, "symbols", "空白"),
+    ]
+
+    /// Shows a new keyboard and takes a picture of each page.
+    private func pictures(developer: Bool, usage: Bool, dark: Bool, width: CGFloat, name: String?) throws -> [Picture] {
+        let model = try show(developer: developer, usage: usage, dark: dark, width: width)
+        XCTAssertEqual(vc.view.bounds.width, width)
+        // The first reading has no CPU yet.
+        if model.usageMonitor.isRunning { model.usageMonitor.takeReading() }
+        var out: [Picture] = []
+        for (page, pageName, space) in Self.pages {
+            model.switchPage(page)
+            layout()
+            let look = "\(pageName)-\(dark ? "dark" : "light")-\(Int(width))"
+            let nodes = spokenNodes()
+            XCTAssertTrue(nodes.contains { $0.accessibilityLabel == space }, "\(look): no spacebar")
+            if !model.modelVariantTag.isEmpty {
+                XCTAssertFalse(nodes.contains { "\($0.accessibilityLabel ?? "") \($0.accessibilityValue ?? "")".contains(model.modelVariantTag) },
+                               "\(look): VoiceOver says the model name")
+            }
+            if page == .zhuyin {
+                let first = try XCTUnwrap(nodes.first { $0.accessibilityLabel == "輸入\(IdlePunctuation.symbols[0])" }, look)
+                XCTAssertLessThanOrEqual(first.accessibilityFrame.minX - window.frame.minX, 12,
+                                         "\(look) developer=\(developer) switch=\(usage): something stands left of the punctuation")
+            }
+            out.append(try Picture(attachScreenshot(name.map { "\($0)-\(look)" } ?? "compare")))
+        }
+        hide()
+        window.isHidden = true
+        return out
+    }
+
+    /// Four keyboards, one for each choice of Developer Mode and the switch. Three of them are the same picture. In the fourth only the line
+    /// is new: it is on the spacebar, as long as its text, and no stroke of it touches the label. The draft rail never changes.
+    private func checkTheLine(expected: [CGFloat: String], screenshot: String) throws {
         let savedTree = AccessibilityTree.turn(on: true)
         let bar = GboardTrialFeature.idlePunctuationBar.defaultsKey
         let savedBar = IOSAppGroup.defaults.object(forKey: bar)
@@ -129,161 +236,88 @@ final class IOSKeyboardUsageTests: XCTestCase {
             AccessibilityTree.turn(on: savedTree)
             IOSAppGroup.defaults.set(savedBar, forKey: bar)
         }
-        let badge = [KeyboardUsageBadge.label(showing: false), KeyboardUsageBadge.label(showing: true)]
-        var left: [Bool: CGFloat] = [:]
-        for developer in [false, true] {
-            try show(developer: developer, usage: false)
-            let nodes = spokenNodes()
-            let first = try XCTUnwrap(nodes.first { $0.accessibilityLabel == "輸入\(IdlePunctuation.symbols[0])" }, "developer=\(developer)")
-            left[developer] = first.accessibilityFrame.minX - window.frame.minX
-            XCTAssertEqual(nodes.contains { badge.contains($0.accessibilityLabel ?? "") }, developer, "developer=\(developer)")
-            for variant in IOSKey2TextModelVariant.allCases {
-                XCTAssertFalse(nodes.contains { "\($0.accessibilityLabel ?? "") \($0.accessibilityValue ?? "")".contains(variant.displayTag) },
-                               "VoiceOver says \(variant.displayTag), developer=\(developer)")
-            }
-            hide()
-            window.isHidden = true
-        }
-        let off = try XCTUnwrap(left[false]), on = try XCTUnwrap(left[true])
-        XCTAssertLessThanOrEqual(off, 12, "nothing stands left of the punctuation")
-        XCTAssertGreaterThanOrEqual(on - off, KeyboardUsageBadge.hitSize.width)
-    }
-
-    /// Where the badge and the first punctuation mark stand, and the columns between the left edge of the badge and that mark
-    /// that something is drawn in. The gap after the badge counts too, so a name that is wider than its badge is seen.
-    private struct BadgeLook {
-        var badge: CGRect, ink: ClosedRange<CGFloat>, punctuation: CGFloat
-    }
-
-    private func assertSame(_ a: BadgeLook, _ b: BadgeLook, _ message: String) {
-        XCTAssertEqual(a.badge.minX, b.badge.minX, accuracy: 0.5, message)
-        XCTAssertEqual(a.badge.width, b.badge.width, accuracy: 0.5, message)
-        XCTAssertEqual(a.ink.lowerBound, b.ink.lowerBound, accuracy: 0.5, message)
-        XCTAssertEqual(a.ink.upperBound, b.ink.upperBound, accuracy: 0.5, message)
-        XCTAssertEqual(a.punctuation, b.punctuation, accuracy: 0.5, message)
-    }
-
-    private func badgeLook(showing: Bool, screenshot name: String) throws -> BadgeLook {
-        layout()
-        func frame(_ label: String) throws -> CGRect {
-            let node = try XCTUnwrap(spokenNodes().first { $0.accessibilityLabel == label }, "\(name): no \(label)")
-            return node.accessibilityFrame.offsetBy(dx: -window.frame.minX, dy: -window.frame.minY)
-        }
-        let badge = try frame(KeyboardUsageBadge.label(showing: showing))
-        let punctuation = try frame("輸入\(IdlePunctuation.symbols[0])").minX
-
-        let image = attachScreenshot(name), scale = image.scale
-        let area = CGRect(x: badge.minX, y: badge.minY + 6, width: punctuation - badge.minX, height: badge.height - 12)
-        let pixels = CGRect(x: area.minX * scale, y: area.minY * scale, width: area.width * scale, height: area.height * scale).integral
-        let crop = try XCTUnwrap(image.cgImage?.cropping(to: pixels))
-        let w = crop.width, h = crop.height
-        var data = [UInt8](repeating: 0, count: w * h * 4)
-        try data.withUnsafeMutableBytes { bytes in
-            let context = try XCTUnwrap(CGContext(
-                data: bytes.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-            context.draw(crop, in: CGRect(x: 0, y: 0, width: w, height: h))
-        }
-        // The top left corner of the badge is empty: a pixel far from its color is ink.
-        var inked: [Int] = []
-        for x in 0 ..< w {
-            for y in 0 ..< h {
-                let at = (y * w + x) * 4
-                let distance = (0 ..< 3).map { (c: Int) -> Int in abs(Int(data[at + c]) - Int(data[c])) }.max() ?? 0
-                if distance > 40 { inked.append(x); break }
-            }
-        }
-        let first = try XCTUnwrap(inked.first, "\(name): no dot"), last = try XCTUnwrap(inked.last)
-        return BadgeLook(badge: badge, ink: CGFloat(first) / scale ... CGFloat(last + 1) / scale, punctuation: punctuation)
-    }
-
-    /// Closed, the badge is the dot alone and the punctuation follows it. Open, the model name stands beside the dot. A new
-    /// keyboard keeps the choice. The fixed name makes this hold without a bundled model too (public CI).
-    func testUS1ModelNameShowsOnlyWhileTheUsageLineIsOn() throws {
-        let name = "Test-Model-Name v0p0-00k"
-        KeyboardModel.modelVariantTagForTesting = name
-        for width in Self.widths {
+        for (width, text) in expected.sorted(by: { $0.key > $1.key }) {
             for dark in [false, true] {
-                let moved = try checkBadgeOpensAndCloses(name: name, dark: dark, width: width, screenshot: "badge-test-name")
-                XCTAssertGreaterThan(moved, 60, "\(width) pt, dark=\(dark): the punctuation makes room for the name")
+                let plain = try pictures(developer: false, usage: false, dark: dark, width: width, name: "\(screenshot)-off")
+                for (developer, usage) in [(true, false), (false, true)] {
+                    let other = try pictures(developer: developer, usage: usage, dark: dark, width: width, name: nil)
+                    for (i, page) in Self.pages.enumerated() {
+                        let new = bounds(other[i].changes(from: plain[i]), plain[i].scale)
+                        XCTAssertTrue(new.isNull, "\(page.name) \(width) dark=\(dark) developer=\(developer) switch=\(usage): something changed at \(new)")
+                    }
+                }
+                let shown = try pictures(developer: true, usage: true, dark: dark, width: width, name: "\(screenshot)-on")
+                for (i, page) in Self.pages.enumerated() {
+                    try checkOneLine(shown[i], plain[i], text: page.page == .zhuyin ? text : nil, "\(page.name) \(width) dark=\(dark)")
+                }
             }
         }
+    }
+
+    private func checkOneLine(_ on: Picture, _ off: Picture, text: String?, _ message: String) throws {
+        XCTAssertEqual(on.width, off.width, message)
+        let pixels = on.changes(from: off), line = bounds(pixels, on.scale)
+        guard !line.isNull else { return XCTFail("\(message): no line") }
+        print("[US1] \(message) line \(line)")
+        XCTAssertGreaterThan(line.minY, CGFloat(on.height) / on.scale - GboardKeyboardMetrics.keyHeight - 12, "\(message): not in the last row")
+        XCTAssertLessThan(line.height, 12, "\(message): more than one line")
+        if let text {
+            let font = UIFont.monospacedDigitSystemFont(ofSize: KeyboardUsageLine.fontSize, weight: .regular)
+            XCTAssertEqual(line.width, (text as NSString).size(withAttributes: [.font: font]).width, accuracy: 3, "\(message): 「\(text)」")
+        }
+        // The label: what is drawn on the plain spacebar, from the left end of the line to the next key.
+        let keyX = max(Int(line.minX * on.scale) - 6, 0), keyY = Int(line.midY * on.scale)
+        func isInk(_ x: Int, _ y: Int) -> Bool { off.distance(x, y, to: off, keyX, keyY) > 24 }
+        // The light keycap is only 14 away from the color around it.
+        func isKey(_ x: Int, _ y: Int) -> Bool { off.distance(x, y, to: off, keyX, keyY) <= 6 }
+        // Left of the line nothing is drawn: up and down from there the next color is the end of the key.
+        var top = keyY, bottom = keyY
+        while top > 0, isKey(keyX, top - 1) { top -= 1 }
+        while bottom + 1 < off.height, isKey(keyX, bottom + 1) { bottom += 1 }
+        // Near the top of the key nothing is drawn: there the next color to the right is the end of the key.
+        let probe = min(top + Int(3 * on.scale), bottom), rows = probe ... bottom
+        var end = keyX
+        while end + 1 < off.width, isKey(end + 1, probe) { end += 1 }
+        guard end - 6 > keyX else { return XCTFail("\(message): the line at \(line) is not in the lower left corner of the spacebar") }
+        var label = Set<Int>()
+        for y in rows { for x in keyX ..< end - 6 where isInk(x, y) { label.insert(y * off.width + x) } }
+        XCTAssertGreaterThan(label.count, 50, "\(message): the label was not found")
+        XCTAssertLessThan(line.maxX * on.scale, CGFloat(end), "\(message): the line leaves the spacebar")
+        let touching = pixels.filter { p in
+            (-1 ... 1).contains { dy in (-1 ... 1).contains { dx in label.contains((p.y + dy) * off.width + p.x + dx) } }
+        }
+        XCTAssertEqual(touching.count, 0, "\(message): the line touches the label at \(bounds(touching, on.scale))")
+    }
+
+    /// Always the same numbers, as wide as they get: 「CPU 188%  88 MB  餘 88」.
+    private func fixTheNumbers() {
+        var time = 0.0
+        KeyboardModel.usageReadingForTesting = {
+            time += 1
+            return KeyboardUsageMonitor.Reading(uptime: time, cpuSeconds: time * 1.88, memoryMB: 88, remainingMB: 88)
+        }
+    }
+
+    /// The fixed name makes this hold without a bundled model too (public CI).
+    func testUS1TheLineIsOnTheSpacebarOnlyInDeveloperMode() throws {
+        fixTheNumbers()
+        KeyboardModel.modelVariantTagForTesting = "Test-Model-Name v0p0a-00k"
+        try checkTheLine(expected: [402: "v0p0a-00k  CPU 188%  88 MB  餘 88", 375: "v0p0a  CPU 188%  88 MB  餘 88"], screenshot: "line-test-name")
     }
 
     /// The same with the name of the bundled model, for the pictures.
-    func testUS1BundledModelNameShowsOnlyWhileTheUsageLineIsOn() throws {
+    func testUS1TheLineShowsTheBundledModel() throws {
+        fixTheNumbers()
         let name = try show(developer: true, usage: false).modelVariantTag
         hide()
         window.isHidden = true
-        for width in Self.widths {
-            for dark in [false, true] {
-                try checkBadgeOpensAndCloses(name: name, dark: dark, width: width, screenshot: "badge")
-            }
+        var expected: [CGFloat: String] = [:]
+        for width: CGFloat in [402, 375] {
+            let space = GboardKeyboardMetrics.row5Layout(forKeyboardWidth: width, showGlobe: false).spacebarWidth
+            expected[width] = KeyboardUsageLine.text(KeyboardUsageLine.widest, modelName: name, keyWidth: space)
         }
-    }
-
-    /// iPhone 17 Pro, and the narrowest iPhone with iOS 18 (SE, 13 mini).
-    private static let widths: [CGFloat] = [402, 375]
-
-    /// Returns how far the punctuation moves to the right when the badge opens.
-    @discardableResult
-    private func checkBadgeOpensAndCloses(name: String, dark: Bool, width: CGFloat, screenshot: String) throws -> CGFloat {
-        let savedTree = AccessibilityTree.turn(on: true)
-        let bar = GboardTrialFeature.idlePunctuationBar.defaultsKey
-        let savedBar = IOSAppGroup.defaults.object(forKey: bar)
-        IOSAppGroup.defaults.set(true, forKey: bar)
-        defer {
-            AccessibilityTree.turn(on: savedTree)
-            IOSAppGroup.defaults.set(savedBar, forKey: bar)
-        }
-        let look = "\(dark ? "dark" : "light")-\(Int(width))"
-        var model = try show(developer: true, usage: false, dark: dark, width: width)
-        XCTAssertEqual(vc.view.bounds.width, width, look)
-        XCTAssertEqual(model.modelVariantTag, name, look)
-        let closed = try badgeLook(showing: false, screenshot: "\(screenshot)-closed-\(look)")
-        model.toggleUsage()
-        let open = try badgeLook(showing: true, screenshot: "\(screenshot)-open-\(look)")
-        XCTAssertEqual(model.modelVariantTag, name, look)
-        print("[US1] \(look) name 「\(name)」 closed \(closed) open \(open)")
-        if !name.isEmpty {
-            XCTAssertFalse(spokenNodes().contains { "\($0.accessibilityLabel ?? "") \($0.accessibilityValue ?? "")".contains(name) },
-                           "\(look): VoiceOver says the name")
-        }
-
-        XCTAssertEqual(closed.badge.width, KeyboardUsageBadge.hitSize.width, accuracy: 0.5, look)
-        XCTAssertEqual(closed.badge.height, KeyboardUsageBadge.hitSize.height, accuracy: 0.5, look)
-        XCTAssertLessThanOrEqual(closed.ink.upperBound - closed.ink.lowerBound, 6, "\(look): the 5 pt dot and nothing else")
-        XCTAssertEqual(closed.punctuation - closed.badge.minX, KeyboardUsageBadge.hitSize.width + 6, accuracy: 0.5,
-                       "\(look): the punctuation follows the hit area")
-
-        let font = UIFont.monospacedDigitSystemFont(ofSize: 10, weight: .semibold)
-        let nameWidth = name.isEmpty ? 0 : 3 + (name as NSString).size(withAttributes: [.font: font]).width
-        XCTAssertEqual(open.ink.lowerBound, closed.ink.lowerBound, accuracy: 0.5, "\(look): the dot stays")
-        XCTAssertEqual(open.ink.upperBound - open.ink.lowerBound, 5 + nameWidth, accuracy: 3, "\(look): the dot and the whole name")
-        XCTAssertEqual(open.badge.width, max(KeyboardUsageBadge.hitSize.width, 5 + nameWidth), accuracy: 2, look)
-        XCTAssertLessThanOrEqual(open.ink.upperBound, open.badge.width + 0.5, "\(look): the name stays inside the badge, clear of the punctuation")
-        XCTAssertEqual(open.punctuation - closed.punctuation, open.badge.width - closed.badge.width, accuracy: 0.5,
-                       "\(look): no room is kept for the name")
-        hide()
-        window.isHidden = true
-
-        settings = IOSKey2TextSettings()
-        model = try show(developer: true, usage: settings.keyboardUsageShown, dark: dark, width: width)
-        assertSame(try badgeLook(showing: true, screenshot: "\(screenshot)-open-again-\(look)"), open, "\(look): a new keyboard stays open")
-        model.toggleUsage()
-        assertSame(try badgeLook(showing: false, screenshot: "\(screenshot)-closed-again-\(look)"), closed, "\(look): both are gone")
-        XCTAssertFalse(model.showsUsage)
-        hide()
-        window.isHidden = true
-        return open.punctuation - closed.punctuation
-    }
-
-    func testUS1BadgeHitAreaAndLabels() {
-        XCTAssertGreaterThanOrEqual(KeyboardUsageBadge.hitSize.width, 24)
-        XCTAssertGreaterThanOrEqual(KeyboardUsageBadge.hitSize.height, 24)
-        XCTAssertLessThanOrEqual(KeyboardUsageBadge.hitSize.height, GboardKeyboardMetrics.candidateBarHeight)
-        XCTAssertEqual(KeyboardUsageBadge.label(showing: false), "顯示鍵盤用量")
-        XCTAssertEqual(KeyboardUsageBadge.label(showing: true), "隱藏鍵盤用量")
+        print("[US1] name 「\(name)」 \(expected[402] ?? "") / \(expected[375] ?? "")")
+        try checkTheLine(expected: expected, screenshot: "line")
     }
 
     // MARK: US2 line
@@ -301,21 +335,50 @@ final class IOSKeyboardUsageTests: XCTestCase {
 
     func testUS2Contrast() {
         for dark in [false, true] {
-            let key = KeyboardColorTokens.keyBackground(dark: dark)
-            for level in [KeyboardUsage.Level.normal, .warning, .critical] {
-                let r = WCAGContrast.ratio(KeyboardUsageColors.line(level, dark: dark), key)
-                print("[US2] dark=\(dark) \(level): \(String(format: "%.2f", r)):1")
-                XCTAssertGreaterThanOrEqual(r, 4.5)
-            }
-            let rail: UInt32 = dark ? 0x1E2128 : 0xFFFFFF
-            for state in [IOSKey2TextEngineState.ready, .loading, .unloaded, .disabled] {
-                let r = WCAGContrast.ratio(KeyboardUsageColors.dot(state, key2TextEnabled: true, secureInput: false, dark: dark), rail)
-                XCTAssertGreaterThanOrEqual(r, 3, "dark=\(dark) \(state)")
+            let palette = GboardPalette(colorScheme: dark ? .dark : .light)
+            for (pressed, color) in [(false, palette.keyBackground), (true, palette.keyPressedBackground)] {
+                // The colors of the keycap as they are drawn, so a new color of the keys is checked too.
+                var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0
+                XCTAssertTrue(UIColor(color).getRed(&red, green: &green, blue: &blue, alpha: nil))
+                let key = WCAGContrast.RGB(r: Double(red), g: Double(green), b: Double(blue))
+                for level in [KeyboardUsage.Level.normal, .warning, .critical] {
+                    let r = WCAGContrast.ratio(WCAGContrast.RGB(hex: KeyboardUsageColors.line(level, dark: dark, pressed: pressed)), key)
+                    print("[US2] dark=\(dark) pressed=\(pressed) \(level): \(String(format: "%.2f", r)):1")
+                    XCTAssertGreaterThanOrEqual(r, 4.5, "dark=\(dark) pressed=\(pressed) \(level)")
+                }
             }
         }
     }
 
-    /// The widest text fits the spacebar on one line, under its label, at 9 pt.
+    /// The name gets shorter before the text gets smaller.
+    func testUS2TheNameGivesWayFirst() {
+        let name = "Clean-Room v2p9a-30k"
+        func shown(_ width: CGFloat) -> String { KeyboardUsageLine.shownName(name, keyWidth: width) }
+        XCTAssertEqual([240, 180, 155, 130, 100].map { shown($0) }, [name, "v2p9a-30k", "v2p9a", "v2p9a", ""])
+        XCTAssertEqual(KeyboardUsageLine.shownName("v4.2", keyWidth: 180), "v4.2")
+        XCTAssertEqual(KeyboardUsageLine.shownName("", keyWidth: 180), "")
+        let usage = KeyboardUsage(cpuPercent: 12, memoryMB: 48, remainingMB: 22)
+        XCTAssertEqual(KeyboardUsageLine.text(usage, modelName: name, keyWidth: 180), "v2p9a-30k  CPU 12%  48 MB  餘 22")
+        XCTAssertEqual(KeyboardUsageLine.text(usage, modelName: name, keyWidth: 100), "CPU 12%  48 MB  餘 22")
+        XCTAssertEqual(KeyboardUsageLine.text(usage, modelName: "", keyWidth: 180), "CPU 12%  48 MB  餘 22")
+        // Wider and wider keys never show less of the name.
+        let lengths = stride(from: CGFloat(60), through: 260, by: 1).map { shown($0).count }
+        XCTAssertEqual(lengths, lengths.sorted())
+        // On every iPhone with iOS 18, with and without the globe key, some of the name is there and the text is at least 80 % as big.
+        let font = UIFont.monospacedDigitSystemFont(ofSize: KeyboardUsageLine.fontSize, weight: .regular)
+        for width in [375.0, 390, 393, 402, 414, 420, 428, 430, 440] {
+            for globe in [false, true] {
+                for alignment in IOSZhuyinLayoutAlignment.allCases {
+                    let space = GboardKeyboardMetrics.row5Layout(forKeyboardWidth: width, showGlobe: globe, alignment: alignment).spacebarWidth
+                    let text = KeyboardUsageLine.text(KeyboardUsageLine.widest, modelName: name, keyWidth: space)
+                    XCTAssertTrue(text.hasPrefix("v2p9a"), "\(width) globe=\(globe) \(alignment): \(text)")
+                    XCTAssertLessThanOrEqual((text as NSString).size(withAttributes: [.font: font]).width * KeyboardUsageLine.minimumScale + 7, space)
+                }
+            }
+        }
+    }
+
+    /// The widest usage without a name fits the spacebar on one line, under its label, at 9 pt.
     func testUS2LineFitsUnderTheSpacebarLabel() throws {
         let font = UIFont.monospacedDigitSystemFont(ofSize: KeyboardUsageLine.fontSize, weight: .bold)
         let widest = KeyboardUsage(cpuPercent: 188, memoryMB: 188, remainingMB: 188).text

@@ -45,6 +45,10 @@ struct DeveloperPage: View {
                 SettingsCaption("模型")
             }
             Section {
+                Toggle(isOn: $model.keyboardUsageShown) {
+                    SettingsRowLabel(title: "顯示模型名稱與用量", caption: "顯示在空白鍵左下角")
+                }
+                .accessibilityIdentifier("keyboardUsageToggle")
                 page("引擎狀態") { EngineStatusPage(model: model) }
                 page("校準統計") { CalibrationStatsPage(model: model) }
                 page("記憶體取樣紀錄") { MemoryFlightRecorderPage() }

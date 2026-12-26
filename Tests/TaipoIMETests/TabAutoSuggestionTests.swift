@@ -482,7 +482,10 @@ struct TabAutoSuggestionTests {
         #expect(main.contains("case 48: return event.modifierFlags.contains(.shift) ? .shiftTab : .tab"))
         #expect(main.contains("key == .tab || (key == .enter && session.willEnterReviewOnEnter)"))
         #expect(main.contains("maxCandidates: Key2TextPolicy.pauseMaxCandidates"))
-        #expect(main.contains("vimEditNavigation: { ReviewSettings.isVimEditNavigationEnabled() }"))
+        // The app builds its session in the shared function.
+        #expect(main.contains("CompositionSession.macOS("))
+        let shared = try String(contentsOf: tabRepoRoot.appendingPathComponent("Sources/TaipoIME/CompositionSession+Mac.swift"), encoding: .utf8)
+        #expect(shared.contains("vimEditNavigation: { ReviewSettings.isVimEditNavigationEnabled(in: settings()) }"))
 
         let settings = try String(contentsOf: tabRepoRoot.appendingPathComponent("Sources/TaipoSettingsApp/TaipoSettingsApp.swift"), encoding: .utf8)
         #expect(settings.contains(#"FullRowDisclosureGroup("Vim 鍵位")"#))

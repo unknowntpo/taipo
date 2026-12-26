@@ -148,17 +148,21 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
     private let computeUnits: Key2TextComputeUnits
     private let settings: IOSKey2TextSettings?
     private let worker = DispatchQueue(label: "com.unknowntpo.taipo.ios.key2text", qos: .userInitiated)
+    /// The files of the telemetry and the flight recorder. They can wait for another process, so no decode waits for them.
+    private let diagnostics = DispatchQueue(label: "com.unknowntpo.taipo.ios.key2text.diagnostics", qos: .utility)
     private let lock = NSLock()
-    /// Spec 058 SB27: guards `secureInputActive` and every `settings.writeTelemetry` call, so a field change
-    /// never lands in the middle of a write. Lock order: `telemetryGate`, then `lock`.
+    /// Spec 058 SB27: held during every `settings.writeTelemetry` call. The change to a password field waits for it, so it never
+    /// lands in the middle of a write; no key does (Spec 053 MF19). Lock order: `telemetryGate`, then `lock`.
     private let telemetryGate = NSLock()
-    /// Guarded by `telemetryGate`. While the keyboard serves a Secure Input field, telemetry is not written.
+    /// Guarded by `lock`. While the keyboard serves a Secure Input field, telemetry is not written.
     /// The state change is still kept, so the first publish after leaving the field writes it. Starts `true`:
     /// nothing is published until `setSecureInputActive(false)` confirms a normal field.
     private var secureInputActive = true
     /// Spec 058 SB27 test seam: runs after a publish read its snapshot and before the gated write.
     public var beforeTelemetryWriteForTesting: (() -> Void)?
-    /// Spec 065 Behavior 10: asked on the main thread right before the worker counts or writes anything about a decode or
+    /// Spec 053 MF19 test seam: runs while a write is in progress.
+    var duringTelemetryWriteForTesting: (() -> Void)?
+    /// Spec 065 Behavior 10: asked on the main thread right before anything is counted or written about a decode or
     /// the model. False: a password field, perhaps not reported yet. Set before the first use; nil: nobody to ask.
     public var mayRecordDiagnostics: (@MainActor @Sendable () -> Bool)?
 
@@ -315,9 +319,18 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
     }
 
     /// Spec 053 MF16 (tests only): returns after every block already queued on the worker
-    /// queue ran, e.g. the converter release that `unload()` queues.
+    /// queue ran, e.g. the converter release that `unload()` queues, and after the diagnostics of those blocks were written.
     public func drainWorkerForTesting() {
         worker.sync {}
+        // With `mayRecordDiagnostics` every write asks on the main thread first.
+        if mayRecordDiagnostics != nil, Thread.isMainThread {
+            let asked = DispatchSemaphore(value: 0), end = Date(timeIntervalSinceNow: 5)
+            DispatchQueue.main.async { asked.signal() }
+            while asked.wait(timeout: .now()) == .timedOut, Date() < end {
+                RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01))
+            }
+        }
+        diagnostics.sync {}
     }
 
     /// Injectable timeout for deterministic idle-unload tests.
@@ -395,13 +408,15 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
         worker.async { [weak self] in self?.converter?.forgetLastKeys() }
     }
 
-    /// The worker's only way to the flight recorder and the telemetry.
+    /// The only way to the flight recorder and the telemetry. The main thread only answers; the files are written on
+    /// `diagnostics`, so neither a key nor a decode waits for them. Both check for a password field once more right before they
+    /// write.
     private func diagnose(_ write: @escaping @Sendable () -> Void) {
-        guard !telemetryGate.withLock({ secureInputActive }) else { return }
-        guard let mayRecordDiagnostics else { return write() }
+        guard !isSecureInputActive else { return }
+        guard let mayRecordDiagnostics else { return diagnostics.async(execute: write) }
         DispatchQueue.main.async {
-            guard !self.telemetryGate.withLock({ self.secureInputActive }) else { return }
-            if MainActor.assumeIsolated({ mayRecordDiagnostics() }) { write() }
+            guard !self.isSecureInputActive else { return }
+            if MainActor.assumeIsolated({ mayRecordDiagnostics() }) { self.diagnostics.async(execute: write) }
         }
     }
 
@@ -422,7 +437,7 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
             }
             return true
         }
-        if shouldPublish { publishTelemetry() }
+        if shouldPublish { diagnose { self.publishTelemetry() } }
     }
 
     /// Updates status when user toggles Key2Text on/off in settings.
@@ -440,7 +455,7 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
             }
             return false
         }
-        if changed { publishTelemetry() }
+        if changed { diagnose { self.publishTelemetry() } }
     }
 
     /// Lazily preloads the CoreML model on the background queue (e.g. on the first keystroke of a
@@ -461,7 +476,7 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
             if let epoch { recorder.inputPreloadFinished(skipped, epoch: epoch) }
             return
         }
-        publishTelemetry()
+        // `ensureLoadedOnWorker` publishes `.loading`.
         worker.async { [weak self] in
             guard let self else { return }
             autoreleasepool {
@@ -1022,7 +1037,6 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
             let options = Key2TextBeamOptions(
                 beamSize: beamSize,
                 maxCandidates: beamSize,
-                restoreASCIISpaces: true,
                 collectsCharacterMargins: collectsCharacterMargins
             )
             let candidates = try autoreleasepool {
@@ -1090,21 +1104,23 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
     /// (loaded / unloaded / variant / fallback / memory warning / disabled) in normal user mode,
     /// or on every decode when `developerModeEnabled` is on — avoiding 9 UserDefaults writes per decode.
     /// Spec 058 SB27: `true` suppresses every telemetry write; `false` writes any state change held meanwhile.
-    /// It waits for a write in progress, so once it returns with `true` no further write starts.
+    /// The change to `true` waits for a write in progress, so once it returns no further write starts. Every key asks for the
+    /// value it already has: that waits for nothing.
     public func setSecureInputActive(_ secure: Bool) {
-        let wasActive: Bool = telemetryGate.withLock {
-            let old = secureInputActive
-            secureInputActive = secure
-            return old
+        let changed: Bool = lock.withLock {
+            defer { secureInputActive = secure }
+            return secureInputActive != secure
         }
-        if wasActive && !secure { publishTelemetry() }
+        guard changed else { return }
+        if secure { telemetryGate.withLock {} } else { diagnose { self.publishTelemetry() } }
     }
 
+    private var isSecureInputActive: Bool { lock.withLock { secureInputActive } }
     /// Spec 058 SB27: the current telemetry silence flag (tests).
-    public var isSecureInputActiveForTesting: Bool { telemetryGate.withLock { secureInputActive } }
+    public var isSecureInputActiveForTesting: Bool { isSecureInputActive }
 
     private func publishTelemetry(isDecodeUpdate: Bool = false) {
-        guard let settings, !telemetryGate.withLock({ secureInputActive }) else { return }
+        guard let settings, !isSecureInputActive else { return }
         let (key, stateChanged): (PersistedTelemetryKey, Bool) = lock.withLock {
             let current = PersistedTelemetryKey(
                 state: state,
@@ -1119,12 +1135,16 @@ public final class IOSKey2TextEngine: @unchecked Sendable {
         let snapshot = currentTelemetry()
         beforeTelemetryWriteForTesting?()
         telemetryGate.withLock {
-            // Checked again with the write: the field can change after the snapshot was read.
-            guard !secureInputActive else { return }
-            lock.withLock {
+            // Checked again with the write: the field can change after the snapshot was read. A change after this check waits
+            // for the gate, so the write is over when `setSecureInputActive` returns.
+            let mayWrite: Bool = lock.withLock {
+                guard !secureInputActive else { return false }
                 lastPersistedTelemetryKey = key
                 telemetryWriteCount += 1
+                return true
             }
+            guard mayWrite else { return }
+            duringTelemetryWriteForTesting?()
             settings.writeTelemetry(snapshot)
         }
     }

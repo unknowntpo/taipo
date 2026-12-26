@@ -451,6 +451,7 @@ def origin_of(repo):
         raise Failed("origin is not the private repository")
     if git(repo, "remote", "get-url", "--push", "--all", "origin").strip() != url:
         raise Failed("origin pushes to another address than it reads from")
+    return url
 
 
 def fetch_records(repo):

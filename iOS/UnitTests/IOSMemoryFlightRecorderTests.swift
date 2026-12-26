@@ -38,6 +38,23 @@ final class IOSMemoryFlightRecorderTests: XCTestCase {
         return (recorder, url)
     }
 
+    func testMF21DraftRowsHoldCodesAndWholeSecondsOnly() throws {
+        let (recorder, url) = try makeRecorder(enabled: true)
+        recorder.record(.appear)
+        recorder.record(.disappear, lifecycle: IOSKeyboardLifecycle(vcID: 3, mountID: 4))
+        let drafts = IOSDraftOutcome.allCases.map { IOSDraftRecord(hasDraft: $0 != .noDraft, outcome: $0, secondsSinceInput: 12) }
+            + [IOSDraftRecord(hasDraft: true, outcome: .restoreCalled, secondsSinceClose: 7)]
+        for draft in drafts { recorder.record(.draftClosed, lifecycle: IOSKeyboardLifecycle(mountID: 4), draft: draft) }
+        let entries = recorder.entries()
+        XCTAssertEqual(entries.map(\.draft), [nil, nil] + drafts)
+        XCTAssertEqual(entries.map(\.lifecycle?.mountID), [nil, 4] + drafts.map { _ in 4 })
+        let rows = try String(contentsOf: url, encoding: .utf8).split(separator: "\n")
+        for row in rows { XCTAssertNoThrow(try JSONDecoder().decode([Int].self, from: Data(row.utf8)), "integers only: \(row)") }
+        let report = recorder.report(build: "1")
+        XCTAssertTrue(report.contains("draft=1 restoreCalled sinceInput=? sinceClose=7s"), report)
+        XCTAssertTrue(report.contains("draft=0 noDraft sinceInput=12s sinceClose=?"), report)
+    }
+
     func testMF17InputPipelineAccumulatesAndAppendsAnonymousSnapshot() throws {
         let (recorder, _) = try makeRecorder(enabled: true)
         recorder.configureInputPipeline(enabled: true)
@@ -437,6 +454,32 @@ final class IOSMemoryFlightRecorderTests: XCTestCase {
         hostApp.decodeDidFinish()
         XCTAssertEqual(hostApp.writeCount, 0)
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    /// The report still has the lost keyboard long after the 60 s of the timeline and after later interruptions of the app.
+    func testMF22_lostKeyboardStaysInTheReport() throws {
+        var wall = 1_765_545_304
+        let (recorder, url) = try makeRecorder(enabled: true, now: { wall }, uptime: { TimeInterval(wall - 1_765_545_000) })
+        recorder.configureInputPipeline(enabled: true)
+        recorder.inputMounted(vcID: 1, mountID: 1, opaque: false, hasFullAccess: true, bridgeReady: true, rustMemoryEnabled: false)
+        recorder.keyboardState(.hostInactive)
+        recorder.keyboardState(.windowLeft, vcID: 1, mountID: 1, isVisible: false)
+        recorder.keyboardState(.hostActive, keep: .hostInterrupted)
+        XCTAssertEqual(recorder.inputSnapshotForTesting.frozenKeyboardLoss?.reason, .hostInterrupted)
+        recorder.keyboardState(.rebuiltAfterDisappear, vcID: 1, mountID: 2, isVisible: true, keep: .blankAfterDisappear)
+        for _ in 0..<3 {
+            wall += 600
+            recorder.keyboardState(.hostActive, keep: .hostInterrupted)
+        }
+        recorder.flushInputPipeline()
+        recorder.drainInputWritesForTesting()
+        // The Taipo app reads the file in another process.
+        let app = IOSMemoryFlightRecorder(fileURL: url, isEnabled: { true }, sampler: { Self.fixed })
+        let report = app.report(build: "1")
+        let loss = try XCTUnwrap(report.range(of: "frozenKeyboardLoss: ")).lowerBound
+        for part in ["reason=blankAfterDisappear", "kind=hostInactive", "kind=windowLeft", "kind=hostActive", "kind=rebuiltAfterDisappear"] {
+            XCTAssertTrue(report[loss...].contains(part), part)
+        }
     }
 
     func testMF3_ringBufferCapsAt200RowsAndStaysUnder24KB() throws {
@@ -1273,6 +1316,172 @@ final class IOSMemoryFlightRecorderTests: XCTestCase {
         XCTAssertEqual(IOSMemoryFlightRecorder.shared.inputSnapshotForTesting.crossMountTimeline?.count ?? 0,
                        countBeforeDevOff,
                        "Item 2: turning Developer Mode off must stop diagnostic recording immediately without waiting 350ms")
+    }
+
+    /// Another process that holds the lock of the files.
+    private func holdLock(of url: URL) throws -> Int32 {
+        let other = open(url.appendingPathExtension("lock").path, O_RDWR)
+        XCTAssertGreaterThanOrEqual(other, 0, "MF19 control: the lock file is there")
+        XCTAssertEqual(flock(other, LOCK_EX | LOCK_NB), 0, "MF19 control: nobody else holds it")
+        return other
+    }
+
+    /// MF19: with Developer Mode on, a key does not wait for the files of the recorder, even while another process holds
+    /// their lock. The lock is let go after a second, so that a key that waits fails here and does not hang. The recorder and
+    /// the settings are those of this test: an unsigned build has no App Group folder.
+    @MainActor
+    func testMF19AKeyDoesNotWaitForTheFilesOfTheRecorder() throws {
+        KeyboardViewController.resetAttachedControllersForTesting()  // makes the shared engine, with its own settings
+        let suite = "taipo-mf19-\(UUID().uuidString)", defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let (recorder, url) = try makeRecorder(enabled: true)
+        IOSAppGroup.defaultsForTesting = defaults
+        IOSMemoryFlightRecorder.sharedForTesting = recorder
+        let settings = IOSKey2TextSettings()
+        settings.developerModeEnabled = true
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 400))
+        let vc = KeyboardViewController()
+        defer {
+            vc.beginAppearanceTransition(false, animated: false)
+            vc.endAppearanceTransition()
+            window.rootViewController = nil
+            window.isHidden = true
+            KeyboardViewController.resetAttachedControllersForTesting()
+            recorder.drainInputWritesForTesting()
+            IOSMemoryFlightRecorder.sharedForTesting = nil
+            IOSAppGroup.defaultsForTesting = nil
+            defaults.removePersistentDomain(forName: suite)
+        }
+        vc.hostProxyForTesting = FakeHostField("前文")
+        window.rootViewController = vc
+        window.isHidden = false
+        vc.loadViewIfNeeded()
+        vc.beginAppearanceTransition(true, animated: false)
+        vc.endAppearanceTransition()
+        let model = try XCTUnwrap(vc.modelForLeakTest)
+        model.appeared()
+        XCTAssertNotNil(model.inputMountID, "MF19 control: the recorder runs")
+        XCTAssertTrue(recorder.hasActiveMount, "MF19 control: it is the one of this test")
+        recorder.drainInputWritesForTesting()
+        let other = try holdLock(of: url)
+        // Longer than the 0.35 s between two looks at the settings: the next key looks at them. The timer of the keyboard
+        // does not run here.
+        Thread.sleep(forTimeInterval: 0.4)
+        let released = DispatchSemaphore(value: 0)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 1) {
+            flock(other, LOCK_UN)
+            close(other)
+            released.signal()
+        }
+        let start = ProcessInfo.processInfo.systemUptime
+        _ = model.beginKeyTouch(landed: model.fingersLand())
+        model.press(.char("s"))
+        XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - start, 0.7, "MF19-KEY-WAITED-FOR-FILES")
+        released.wait()
+        recorder.drainInputWritesForTesting()
+    }
+
+    /// MF19: another process clears the files and a key comes before the keyboard knows. The look for the clear runs on another
+    /// queue and takes away what was counted before the clear, not that key and not the mount.
+    func testMF19AClearByAnotherProcessKeepsTheKeyThatComesNext() throws {
+        let (recorder, url) = try makeRecorder(enabled: true)
+        recorder.configureInputPipeline(enabled: true)
+        let mount = try XCTUnwrap(recorder.nextMountID())
+        recorder.inputMounted(vcID: 1, mountID: mount, opaque: false, hasFullAccess: true, bridgeReady: true, rustMemoryEnabled: true)
+        recorder.countInput(.touchesBeganCount, count: 5, mountID: mount)
+        recorder.recordDelay(.touchToKeyboard, ms: 400)
+        XCTAssertTrue(IOSMemoryFlightRecorder(fileURL: url, isEnabled: { false }).clear())
+
+        let other = try holdLock(of: url)  // the look waits until the key is counted
+        recorder.refreshInputPipeline(onKey: true)
+        recorder.countInput(.touchesBeganCount, mountID: mount)
+        recorder.recordDelay(.touchToKeyboard, ms: 40)
+        recorder.refreshInputPipeline(onKey: true)  // it is still on its way
+        recorder.countInput(.commitCharCount, mountID: mount)
+        flock(other, LOCK_UN)
+        close(other)
+        recorder.drainInputWritesForTesting()
+        let key = [IOSInputPipelineEvent.touchesBeganCount.rawValue: 1, IOSInputPipelineEvent.commitCharCount.rawValue: 1]
+        func check(_ snapshot: IOSInputPipelineSnapshot, _ step: String) {
+            XCTAssertEqual(snapshot.counts, key, "MF19-CLEAR-TOOK-THE-KEY: \(step)")
+            XCTAssertEqual(snapshot.mountCounts, key, "MF19-CLEAR-TOOK-THE-KEY: \(step), mount")
+            XCTAssertEqual(snapshot.delays[IOSInputDelay.touchToKeyboard.rawValue]?.maxMs, 40, "MF19-CLEAR-TOOK-THE-KEY: \(step), delay")
+            XCTAssertEqual(snapshot.mountID, mount, "MF19-CLEAR-TOOK-THE-KEY: \(step), no mount")
+        }
+        check(recorder.inputSnapshotForTesting, "in memory")
+        XCTAssertTrue(recorder.hasActiveMount, "the next key would register it, and wait for the files")
+
+        recorder.refreshInputPipeline(onKey: true)
+        recorder.drainInputWritesForTesting()
+        check(recorder.inputSnapshotForTesting, "after one more look")
+        recorder.flushInputPipeline()
+        recorder.drainInputWritesForTesting()
+        check(try JSONDecoder().decode(IOSInputPipelineSnapshot.self, from: Data(contentsOf: url.appendingPathExtension("input.json"))), "in the file")
+
+        // The last look is over when the next clear comes. The key after it stays, whether a look finds the clear or a write.
+        for isLook in [true, false] {
+            XCTAssertTrue(IOSMemoryFlightRecorder(fileURL: url, isEnabled: { false }).clear())
+            recorder.countInput(.touchesBeganCount, mountID: mount)
+            recorder.recordDelay(.touchToKeyboard, ms: 40)
+            recorder.countInput(.commitCharCount, mountID: mount)
+            if isLook { recorder.refreshInputPipeline(onKey: true) } else { recorder.flushInputPipeline() }
+            recorder.drainInputWritesForTesting()
+            check(recorder.inputSnapshotForTesting, "between two looks, found by a look: \(isLook)")
+            XCTAssertTrue(recorder.hasActiveMount)
+            recorder.flushInputPipeline()  // after a write that found the clear, the next one is on its way already
+            recorder.drainInputWritesForTesting()
+            check(try JSONDecoder().decode(IOSInputPipelineSnapshot.self, from: Data(contentsOf: url.appendingPathExtension("input.json"))),
+                  "between two looks, in the file")
+        }
+    }
+
+    /// MF19: what went wrong before the clear stays away, also when it was counted while a look was on its way.
+    func testMF19AClearByAnotherProcessTakesWhatCameBefore() throws {
+        let (recorder, url) = try makeRecorder(enabled: true)
+        recorder.configureInputPipeline(enabled: true)
+        let mount = try XCTUnwrap(recorder.nextMountID())
+        recorder.inputMounted(vcID: 1, mountID: mount, opaque: false, hasFullAccess: true, bridgeReady: true, rustMemoryEnabled: true)
+        recorder.refreshInputPipeline(onKey: true)
+        recorder.drainInputWritesForTesting()
+        let goOn = DispatchSemaphore(value: 0)
+        recorder.beforeInputDiskWriteForTesting = { _ = goOn.wait(timeout: .now() + 5) }
+        recorder.flushInputPipeline()  // the queue stands still, without the lock of the files
+        recorder.refreshInputPipeline(onKey: true)
+        recorder.countInput(.dropFocusTimeout, mountID: mount)
+        XCTAssertNotNil(recorder.inputSnapshotForTesting.frozenHardAnomaly, "MF19 control")
+        XCTAssertTrue(IOSMemoryFlightRecorder(fileURL: url, isEnabled: { false }).clear())
+        recorder.countInput(.touchesBeganCount, mountID: mount)
+        for _ in 0 ..< 10 { goOn.signal() }
+        for _ in 0 ..< 3 { recorder.drainInputWritesForTesting() }
+        XCTAssertNil(recorder.inputSnapshotForTesting.frozenHardAnomaly, "MF19-CLEAR-BROUGHT-BACK")
+        XCTAssertFalse(recorder.inputSnapshotForTesting.crossMountTimeline?.contains { $0.kind == .dropFocusTimeout } ?? false, "MF19-CLEAR-BROUGHT-BACK")
+        XCTAssertEqual(recorder.inputSnapshotForTesting.counts, [IOSInputPipelineEvent.touchesBeganCount.rawValue: 1])
+        XCTAssertTrue(recorder.hasActiveMount)
+        recorder.beforeInputDiskWriteForTesting = nil
+    }
+
+    /// MF19: an older version wrote no time of the clear, so nobody knows what came after it. A time after now is from before the
+    /// phone started again: all of it came after it.
+    func testMF19AClearWithoutATimeOrFromBeforeTheRestart() throws {
+        for (text, stays) in [("7\n", false), ("8 \(UInt64.max)\n", true)] {
+            let (recorder, url) = try makeRecorder(enabled: true)
+            recorder.configureInputPipeline(enabled: true)
+            let mount = try XCTUnwrap(recorder.nextMountID())
+            recorder.inputMounted(vcID: 1, mountID: mount, opaque: false, hasFullAccess: true, bridgeReady: true, rustMemoryEnabled: true)
+            recorder.refreshInputPipeline(onKey: true)
+            recorder.drainInputWritesForTesting()
+            recorder.countInput(.touchesBeganCount, mountID: mount)
+            let clear = url.appendingPathExtension("clear_gen")
+            try Data(text.utf8).write(to: clear)
+            recorder.refreshInputPipeline(onKey: true)
+            recorder.drainInputWritesForTesting()
+            XCTAssertEqual(recorder.inputSnapshotForTesting.counts, stays ? [IOSInputPipelineEvent.touchesBeganCount.rawValue: 1] : [:], text)
+            XCTAssertEqual(recorder.inputSnapshotForTesting.mountID, mount, text)
+            XCTAssertTrue(IOSMemoryFlightRecorder(fileURL: url, isEnabled: { false }).clear())
+            let words = try String(contentsOf: clear, encoding: .utf8).split(whereSeparator: \.isWhitespace).map(String.init)
+            XCTAssertEqual(words.count, 2, text)
+            XCTAssertEqual(words.first, stays ? "9" : "8", "the next number")
+            try FileManager.default.removeItem(at: clear)
+        }
     }
 
     /// MF17, SB27: the host made the field a password field and told nobody. The touch layer must count nothing of the

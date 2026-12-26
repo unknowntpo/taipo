@@ -137,7 +137,6 @@ struct InlineDraftAnchorBar: View {
 
     @ViewBuilder
     private var idleRow: some View {
-        if model.developerModeEnabled { KeyboardUsageBadge(model: model, palette: railPalette) }
         if let notice = voiceNotice {
             notice
         } else if model.isTrialEnabled(.idlePunctuationBar) {

@@ -651,6 +651,9 @@ final class IOSKeyboardDraftFieldTests: XCTestCase {
             for typesOn in [true, false] {
                 let what = "told \(told), types on \(typesOn)"
                 let field = FakeHostField(), model = try open(field)
+                // As for a user, the keyboard has come into its window before the first key. In that turn it asks for the answer
+                // an open draft lacks (Spec 053 MF22), and here the model must not answer before `answer` does.
+                finishMainQueueTurn()
                 for key in "ji3q/6u.3" { model.press(.char(key)) }
                 let answer = try lateAnswer(model, "我彭友", "我朋友")
                 XCTAssertEqual(model.bridge?.session.hasGeneratedForCurrentBuffer, false, what)

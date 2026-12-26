@@ -17,8 +17,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TESTS = "test_public_test_branch.py"
-T, R, S = "public-test-branch.sh", "public_rules.py", "public_scan.py"
-FILES = (T, R, S, "public-sync.sh", "public_list.py", "public_leak_gate.py", "workflow_policy.py", TESTS)
+T, R, S, Y = "public-test-branch.sh", "public_rules.py", "public_scan.py", "public-sync.sh"
+FILES = (T, R, S, Y, "public_list.py", "public_leak_gate.py", "workflow_policy.py", TESTS)
 OPT = "TargetTests.test_G44_other_options_are_refused"
 CON, PUSH, SYNC = "ContentTests.test_G45_", "PushTests.test_G46_", "SyncTests.test_G47_a_merged_test_commit_"
 SET, RACE, VER = "SettingsTests.test_G49_", "RaceTests.test_G50_", "VersionTests.test_G58_"
@@ -99,6 +99,9 @@ MUTANTS = [
      [APP + "a_source_that_is_not_on_the_private_remote_stops"]),
     ("an unknown branch of origin is an error", T, " --ignore-missing", "",
      [APP + "a_source_that_is_not_on_the_private_remote_stops"]),
+    *((f"a failure is ignored: {old}", T, f"{old} &&", f"{{ {old} || true; }} &&", [SET + "a_command_that_fails_does_not_count_by_its_output"]) for old in (
+        'url="$(pgit ls-remote --get-url origin)"', 'now="$(remote_head "$1" "$2")"', 'fetch="$(qgit remote get-url --all origin)"',
+        'push="$(qgit remote get-url --push --all origin)"', 'ids="$(bgit rev-parse FETCH_HEAD "FETCH_HEAD^{tree}")"')),
     ("the push address is not checked", T, PUSH_ADDRESS, "true", [SET + "the_resolved_push_address_is_checked"]),
     ("tags may follow", T, '--no-follow-tags --force-with-lease="refs/heads/$TEST_BRANCH:$old"',
      '--force-with-lease="refs/heads/$TEST_BRANCH:$old"', [SET + "no_tag_is_pushed"]),
@@ -186,9 +189,33 @@ MUTANTS = [
      [SYNC + "is_a_sync_point_when_its_source_is_on_private_main"]),
     ("sync: Ported-From is ignored", R, "foreign += [commit] if commit not in history.ported else []", "foreign += [commit]",
      ["SyncTests.test_G47_a_ported_from_trailer_recovers_the_sync"]),
-    # Behavior 24, the one-time exception
-    ("main: any source commit", T, '[ "$source_sha" = "$main_sha" ] ||', "true ||",
-     [MAIN + "only_the_head_of_private_main_is_a_source"]),
+    # Behavior 24, the fallback
+    ("main: any source commit", T, 'pgit merge-base --is-ancestor "$source_sha" "$main_sha" ||', "true ||",
+     [MAIN + "only_a_commit_of_private_main_is_a_source"]),
+    ("main: a source before the last published one", R, "if base not in history.private_commits:", "if False:",
+     [MAIN + "a_source_before_the_last_published_one_is_refused"]),
+    ("main: only the lists of the source build the content", Y, 'if [ -n "$latest" ]; then scan_gate', "if false; then scan_gate",
+     [MAIN + "the_lists_of_the_newest_private_main_check_an_older_source"]),
+    ("main: only the lists of the source in the last check", T, 'for lists in "$main_sha" "$source_sha"; do', 'for lists in "$source_sha"; do',
+     [MAIN + "the_lists_of_the_newest_private_main_check_an_older_source"]),
+    ("main: private main is read by ref name", T, 'release="--release --main-ref $main_sha"', 'release="--release"',
+     [MAIN + "the_head_of_private_main_is_read_once"]),
+    ("main: an approval never expires", R, "if days is not None and is_date(day)", "if False",
+     [MAIN + "an_old_approval_has_expired"]),
+    ("main: an approval of tomorrow counts", R, "is_date(day) and not 0 <= (", "is_date(day) and not (",
+     [MAIN + "an_old_approval_has_expired"]),
+    ("main: any text is an Item number", R, 'if days is not None and not re.fullmatch(MAIN_ITEM, record["item"]):', "if False:",
+     [MAIN + "an_approval_with_a_placeholder_is_refused"]),
+    ("main: any text is an approver", R, 'not re.fullmatch(MAIN_NAME, record["approved_by"]) or ', "",
+     [MAIN + "an_approval_with_a_placeholder_is_refused"]),
+    ("main: a placeholder is an approver", R, ' or record["approved_by"].lower() in NO_NAMES', "",
+     [MAIN + "an_approval_with_a_placeholder_is_refused"]),
+    ("main: the test branch gets the rule for the Item", R, 'if days is not None and not re.fullmatch(MAIN_ITEM', "if not re.fullmatch(MAIN_ITEM",
+     ["MainTests.test_G62_the_record_of_the_test_branch_keeps_its_rule"]),
+    ("main: the test branch gets the rule for the approver", R, 'if days is not None and (not re.fullmatch(MAIN_NAME', "if (not re.fullmatch(MAIN_NAME",
+     ["MainTests.test_G62_the_record_of_the_test_branch_keeps_its_rule"]),
+    ("main: a killed run leaves its approval", R, 'if run == "unused" and mark is not None:', "if False:",
+     [MAIN + "a_run_that_was_killed_needs_a_new_approval", MAIN + "an_older_commit_of_private_main_is_pushed_without_later_changes"]),
     ("main: an approval for the test branch is enough", T, 'for_main="--for-main unused"', 'for_main=""',
      [MAIN + "only_an_approval_for_public_main_counts"]),
     ("main: the approval is not used up", T, '"$work/scripts/public_scan.py" claim', '-c ""',
@@ -201,7 +228,7 @@ MUTANTS = [
      [MAIN + "an_approved_head_of_private_main_is_pushed_once"]),
     ("main: a changed approval counts", R, "if any(source in p for p in changed_records(repo, ref, MAIN_RECORDS, MAIN_USED)):", "if False:",
      [MAIN + "a_removed_mark_does_not_renew_the_approval", MAIN + "only_an_approval_for_public_main_counts"]),
-    ("main: the approval is not read", R, 'findings = record_findings(repo, ref, source, MAIN_RECORDS + name, {"public_parent": parent, "public_tree": tree})', "findings = []",
+    ("main: the approval is not read", R, 'findings = record_findings(repo, ref, source, MAIN_RECORDS + name, {"public_parent": parent, "public_tree": tree}, MAIN_DAYS)', "findings = []",
      [MAIN + "only_an_approval_for_public_main_counts"]),
     ("main: any commit of the sync script is pushed", T, '[ "$synced" = "$source_sha" ]', "true",
      [MAIN + "a_sync_script_that_goes_wrong_stops"]),
@@ -232,7 +259,7 @@ MUTANTS = [
     ("main: the mark of any run counts", R, """if run != "unused" and f'"run": "{run}"' not in (mark or ""):""", 'if run != "unused" and not mark:',
      [MAIN + "the_approval_of_another_run_does_not_count"]),
     ("main: the approved parent and tree are not compared", R, "if value and record[field] != value]", "if False]",
-     [MAIN + "an_approval_is_for_one_public_main_and_one_tree"]),
+     [MAIN + "an_approval_is_for_one_public_main_and_one_tree", MAIN + "an_older_commit_of_private_main_is_pushed_without_later_changes"]),
     ("main: the parent and the tree are not asked for", T, ' --public-parent $public_main --public-tree $tree"', '"',
      [MAIN + "an_approval_is_for_one_public_main_and_one_tree"]),
     ("main: the checks of a release are off", T, 'release="--release"', 'release=""',
@@ -246,7 +273,7 @@ MUTANTS = [
         ('synced="$(rules reconcile --repo "$pub" --source "$source_sha" --head "$commit")"', FAILS),
         ('now="$(remote_head qgit main)"', "a_push_without_an_answer_is_looked_up"),
         ('ids="$(bgit rev-parse FETCH_HEAD "FETCH_HEAD^{tree}")"', "a_push_without_an_answer_is_looked_up"))),
-    ("main: a failure to read an address is ignored", T, ('--all origin)" && push=', '--push --all origin)" \\\n'), ('--all origin)"; push=', '--push --all origin)"; true \\\n'),
+    ("main: a failure to read an address is ignored", T, ('--all origin)" && push=', '--push --all origin)" && ['), ('--all origin)"; push=', '--push --all origin)"; true && ['),
      [MAIN + FAILS]),
 ]
 

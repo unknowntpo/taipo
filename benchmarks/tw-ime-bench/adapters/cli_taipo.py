@@ -141,7 +141,6 @@ class TaipoKey2TextAdapter(BaseTrackAAdapter):
         binary: str = "taipo-key2text",
         model_dir: str = "",
         compute_units: str = "cpuOnly",
-        space_fix: bool = True,
         user_dict: str = DEFAULT_CLEAN_USER_DICT,
         pass_user_dict_arg: bool = False,
         version: str = "taipo-key2text",
@@ -149,7 +148,6 @@ class TaipoKey2TextAdapter(BaseTrackAAdapter):
         self.binary = binary
         self.model_dir = model_dir
         self.compute_units = compute_units
-        self.space_fix = space_fix
         self.user_dict = validate_clean_user_dict(user_dict, isolation="clean_no_user_dict")
         self.pass_user_dict_arg = pass_user_dict_arg
         self.version = version
@@ -168,7 +166,6 @@ class TaipoKey2TextAdapter(BaseTrackAAdapter):
             str(beam),
             "--compute-units",
             self.compute_units,
-            "--space-fix" if self.space_fix else "--no-space-fix",
         ]
         if self.pass_user_dict_arg:
             cmd.extend(["--user-dict", self.user_dict])
@@ -450,7 +447,6 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--binary", default=None, help="Path to taipo-key2text or taipo binary")
     ap.add_argument("--model-dir", default="", help="Path to Key2Text CoreML model directory (for key2text mode)")
     ap.add_argument("--compute-units", default="cpuOnly", choices=("cpuOnly", "cpuAndNeuralEngine"))
-    ap.add_argument("--no-space-fix", action="store_true", help="Disable ASCII space restoration")
     ap.add_argument(
         "--user-dict",
         default=DEFAULT_CLEAN_USER_DICT,
@@ -475,7 +471,6 @@ def main(argv: list[str] | None = None) -> int:
             binary=args.binary or "taipo-key2text",
             model_dir=args.model_dir,
             compute_units=args.compute_units,
-            space_fix=not args.no_space_fix,
             user_dict=args.user_dict,
             pass_user_dict_arg=args.pass_user_dict_arg,
         )

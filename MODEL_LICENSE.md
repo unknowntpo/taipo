@@ -12,7 +12,7 @@ This license covers the following "Proprietary Model Assets":
 
 - Taipo-trained Key2Text model weights in any format, including `*.mlmodelc`, `*.mlpackage` and `*.safetensors` files, and their accompanying configuration and tokenizer files (for example `coreml_config.json`, `key_tokenizer.json`, and `output_tokenizer.json`).
 - Any Taipo-trained binary model artifact bundled inside official Taipo release installers or apps (for example `Taipo-<version>-arm64.dmg`, `Taipo.app`, or the iOS app), such as the files under `Contents/Resources/models/`.
-- Taipo's proprietary training datasets, training recipes, data pipelines and evaluation corpora. This excludes the public TW-IME-Bench dataset and code under `benchmarks/tw-ime-bench/`, which carry their own licenses (CC0 1.0 for data in `LICENSE-DATA`, Apache-2.0 for code in `LICENSE-CODE`).
+- Taipo's proprietary training datasets, training recipes, data pipelines and evaluation corpora. This excludes the public TW-IME-Bench dataset and code under `benchmarks/tw-ime-bench/`, which carry their own licenses (CC0 1.0 for data in `LICENSE-DATA`, Apache-2.0 for code in `LICENSE-CODE`). It also excludes the test sets, prompts, documentation and code of TW-IME-Bench 2026.12 under `benchmarks/tw-ime-bench-2026.12/`, which have their own terms. The test sets, prompts and documentation are under the terms of use in `LICENSE` of that folder: they may be used for evaluation, but not to train models, and the Apache License 2.0 does not apply to them. The code is under Apache-2.0 (`LICENSE-CODE`). The files under `benchmarks/tw-ime-bench-2026.12/answers/` are outputs of Taipo models; neither those terms of use nor Apache-2.0 applies to them. Anyone may use, quote and publish these files in order to evaluate or compare Taipo, without first obtaining an installer. They may not be used to train, fine-tune or distill another model.
 
 ### 2. Not licensed under Apache-2.0
 
@@ -62,7 +62,7 @@ For permission or licensing questions, contact hello@taipo.dev.
 
 - Taipo 自行訓練的 Key2Text 模型權重，不論格式，包括 `*.mlmodelc`、`*.mlpackage` 與 `*.safetensors` 檔案，以及隨附的設定檔與 tokenizer 檔（例如 `coreml_config.json`、`key_tokenizer.json` 與 `output_tokenizer.json`）。
 - 隨官方 Taipo 安裝檔或 App（例如 `Taipo-<版本>-arm64.dmg`、`Taipo.app` 或 iOS App）內附、由 Taipo 訓練的任何二進位模型檔，例如 `Contents/Resources/models/` 下的檔案。
-- Taipo 專有的訓練資料集、訓練配方、資料管線與評測語料。不包括 `benchmarks/tw-ime-bench/` 下公開的 TW-IME-Bench 資料集與程式碼，它們依各自的授權條款（資料為 CC0 1.0，見 `LICENSE-DATA`；程式碼為 Apache-2.0，見 `LICENSE-CODE`）。
+- Taipo 專有的訓練資料集、訓練配方、資料管線與評測語料。不包括 `benchmarks/tw-ime-bench/` 下公開的 TW-IME-Bench 資料集與程式碼，它們依各自的授權條款（資料為 CC0 1.0，見 `LICENSE-DATA`；程式碼為 Apache-2.0，見 `LICENSE-CODE`）。也不包括 `benchmarks/tw-ime-bench-2026.12/` 下 TW-IME-Bench 2026.12 的考題、出題指示、說明文件與程式碼，它們各有自己的條款。考題、出題指示與說明文件依該資料夾 `LICENSE` 的使用條款：可以用來評測，不可以用來訓練模型，也不適用 Apache License 2.0。程式碼為 Apache-2.0，見 `LICENSE-CODE`。`benchmarks/tw-ime-bench-2026.12/answers/` 下的檔案是 Taipo 模型的輸出，不適用上述使用條款或 Apache-2.0。任何人都可以為了評測或比較 Taipo 使用、引用和公開這些檔案，不必先取得安裝檔；不可以用來訓練、微調或蒸餾其他模型。
 
 ### 2. 不適用 Apache-2.0
 

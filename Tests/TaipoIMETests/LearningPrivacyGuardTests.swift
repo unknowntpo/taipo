@@ -250,10 +250,13 @@ private let privacyRepoRoot = URL(fileURLWithPath: #filePath)
         let routerStart = try #require(main.range(of: "private lazy var router = KeyRouter"))
         let routerEnd = try #require(main.range(of: "return session", range: routerStart.upperBound ..< main.endIndex))
         let body = main[routerStart.upperBound ..< routerEnd.lowerBound]
-        #expect(body.contains("CompositionSession("))
+        #expect(body.contains("CompositionSession.macOS("))
         #expect(body.contains("isSecureInput: { IsSecureEventInputEnabled() }"))
+        // The shared function hands the probe on as it is.
+        let shared = try String(contentsOf: privacyRepoRoot.appendingPathComponent("Sources/TaipoIME/CompositionSession+Mac.swift"), encoding: .utf8)
+        #expect(shared.contains("isSecureInput: isSecureInput,"))
 
-        for relPath in ["Sources/TaipoIME/CompositionSession.swift", "Sources/TaipoCore/UserDictionary.swift"] {
+        for relPath in ["Sources/TaipoIME/CompositionSession.swift", "Sources/TaipoIME/CompositionSession+Mac.swift", "Sources/TaipoCore/UserDictionary.swift"] {
             let source = try String(contentsOf: privacyRepoRoot.appendingPathComponent(relPath), encoding: .utf8)
             #expect(!source.contains("import Carbon"), "\(relPath) must stay iOS-portable (no Carbon)")
             #expect(!source.contains("import AppKit"), "\(relPath) must stay iOS-portable (no AppKit)")

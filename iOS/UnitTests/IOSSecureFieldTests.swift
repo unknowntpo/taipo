@@ -142,6 +142,8 @@ final class IOSSecureFieldTests: XCTestCase {
     private static let keyWays: [Way] = [
         Way("resolveZhuyinTouch") { m in { _ = m.resolveZhuyinTouch(x: 20, y: 20, keys: geometry, keyboardWidth: 402) } },
         Way("fingersLand") { m in { _ = m.fingersLand() } },
+        Way("controlTouchDown") { m in { _ = m.controlTouchDown() } },
+        Way("handleControlTouch") { m in { m.handleControlTouch(nil) {} } },
         Way("beginKeyTouch") { m in { _ = m.beginKeyTouch(landed: m.fingersLand()) } },
         Way("commitResolvedZhuyinTouch", keys: ["u"]) { m in { m.commitResolvedZhuyinTouch(resolution) } },
         Way("resolveEnglishTouch", .english) { m in { _ = m.resolveEnglishTouch(x: 20, y: 20, keys: geometry, keyboardWidth: 402) } },
@@ -250,7 +252,6 @@ final class IOSSecureFieldTests: XCTestCase {
         Way("toggleZhuyinEnglish") { m in { m.toggleZhuyinEnglish() } },
         Way("toggleVisualLead") { m in { m.toggleVisualLead() } },
         Way("tapShift", .english) { m in { m.tapShift() } },
-        Way("toggleUsage") { m in { m.toggleUsage(); m.toggleUsage() } },
         Way("voiceKey") { m in { m.voiceKey() } },
         Way("finishVoice") { m in { m.finishVoice() } },
         Way("cancelVoice") { m in { m.cancelVoice() } },
@@ -260,9 +261,12 @@ final class IOSSecureFieldTests: XCTestCase {
         Way("dismissBanner") { m in { m.dismissBanner() } },
         Way("appeared") { m in { m.appeared() } },
         Way("refreshStatus") { m in { m.refreshStatus() } },
+        Way("asksField") { m in { _ = m.asksField() } },
         Way("hostChanged") { m in { m.hostChanged() } },
         Way("hostSelectionChanged") { m in { m.hostSelectionChanged() } },
         Way("handleMemoryWarning") { m in { m.handleMemoryWarning() } },
+        Way("wentOffScreen") { m in { m.wentOffScreen() } },
+        Way("cameOnScreen") { m in { m.cameOnScreen() } },
         Way("disappeared", writes: true) { m in { m.disappeared(commitToHost: true) } },
         Way("disappeared", .english, writes: true) { m in { m.disappeared(commitToHost: true) } },
     ]
@@ -312,6 +316,304 @@ final class IOSSecureFieldTests: XCTestCase {
     func testDF13NoOtherEventPutsTheDraftIntoAPasswordField() throws {
         _ = try requireBundledKey2TextV4()
         try check(Self.otherWays)
+    }
+
+    // MARK: - Spec 053 MF22: the same table behind a link that iOS cut, and off screen
+
+    /// What the user sees of the draft, and all that went to the host.
+    private func state(_ model: KeyboardModel, _ field: FakeHostField) -> [String] {
+        [model.bridge?.session.buffer ?? "", model.englishComposition.keys, model.shownDrafts.first ?? "",
+         "\(model.isDraftOpen) \(model.inlineDraft.isPicking) \(model.activePage)", field.text, "\(field.writes.count) \(field.sends)"]
+    }
+
+    /// The link is cut, and the notice did not take the place of the keys yet: no key and no tap changes the draft.
+    func testMF22_behindACutLinkNoKeyAndNoTapChangesTheDraft() throws {
+        _ = try requireBundledKey2TextV4()
+        let notTheUser: Set = ["applyForcedDecode", "applyPauseConversion", "finishInlineRecompute", "previewUpdated", "resultReady",
+                               "appeared", "refreshStatus", "asksField", "hostChanged", "hostSelectionChanged", "handleMemoryWarning",
+                               "wentOffScreen", "cameOnScreen", "disappeared"]
+        for way in Self.keyWays + Self.draftWays + Self.otherWays where !notTheUser.contains(way.name) {
+            let field = FakeHostField("前文 one two")
+            let model = try open(field, way.draft)
+            let act = try way.prepare(model)
+            let before = state(model, field)
+            vc.hostLinkCutForTesting = true
+            act()
+            XCTAssertEqual(state(model, field), before, "\(way.name), \(way.draft), \(way.keys)")
+            vc.hostLinkCutForTesting = nil
+        }
+    }
+
+    /// The link is cut and the field became a password field without a word. In a password field the pages and the voice keys go on
+    /// working; behind the cut link they do not.
+    func testMF22_behindACutLinkAPasswordFieldTakesNoPageAndNoVoiceTap() throws {
+        _ = try requireBundledKey2TextV4()
+        let taps: [(name: String, act: (KeyboardModel) -> Void)] = [
+            ("page", { $0.switchPage(.symbols1) }), ("voice", { $0.voiceKey() }), ("finish", { $0.finishVoice() }),
+            ("cancel", { $0.cancelVoice() }), ("insert", { $0.insertResult() }),
+        ]
+        for tap in taps {
+            for isCut in [false, true] {
+                let files = Files(), store = VoiceStore(container: files), now = Date().timeIntervalSince1970
+                KeyboardModel.voiceStoreForTesting = store
+                try store.write(VoiceState(code: .recording, session: UUID().uuidString, heartbeat: now))
+                let field = FakeHostField("前文"), model = try open(field, .none)
+                try store.write(VoiceResult(session: UUID().uuidString, text: "語音", createdAt: now))
+                let before = files.files
+                field.isSecureTextEntry = true
+                if isCut { vc.hostLinkCutForTesting = true }
+                tap.act(model)
+                XCTAssertTrue(model.isSecureInput, "positive control: \(tap.name)")
+                if isCut {
+                    XCTAssertEqual(files.files, before, "a tap went through behind a cut link: \(tap.name)")
+                    XCTAssertEqual(model.activePage, .english, "a tap went through behind a cut link: \(tap.name)")
+                } else if tap.name == "page" {
+                    XCTAssertEqual(model.activePage, .symbols1, "positive control")
+                } else if tap.name != "insert" {  // a password field takes no voice text anyway
+                    XCTAssertNotNil(store.command, "positive control: \(tap.name)")
+                }
+                XCTAssertEqual(field.writes, [], tap.name)
+                vc.hostLinkCutForTesting = nil
+            }
+        }
+    }
+
+    /// The container leaves with a conversion on its way. Nothing is written while nobody sees the field. Back on screen the
+    /// draft is there once, and the answer it lacks is asked for again.
+    func testMF22_noConversionWritesWhileTheKeyboardIsOffScreen() throws {
+        _ = try requireBundledKey2TextV4()
+        for draft in [Draft.zhuyin, .english] {
+            let field = FakeHostField("前文")
+            let model = try open(field, draft)
+            AppearanceCalls.drop(for: vc)
+            defer { AppearanceCalls.restore() }
+            let view = try XCTUnwrap(vc.view)
+            if draft == .zhuyin {
+                // The answer was on its way when the container left.
+                let origin = try XCTUnwrap(model.currentDraftTapOrigin), keys = try XCTUnwrap(model.bridge?.session.key2TextInput)
+                let late = IOSKey2TextConversion(keys: keys, candidates: [.init(text: "我彭友", score: 0)], latencyMs: 0,
+                                                 footprintMiB: 0, beamSize: 1)
+                let before = state(model, field)
+                view.removeFromSuperview()
+                run(0.02)
+                model.applyPauseConversion(late, from: origin)
+                XCTAssertEqual(state(model, field), before, "a late answer was written off screen")
+                window.addSubview(view)
+                run(0.02)
+                XCTAssertEqual(state(model, field), before, "the draft came back changed")
+                model.applyPauseConversion(late, from: origin)
+                XCTAssertEqual(field.marked, "我彭友", "positive control: the same answer goes in on screen")
+            }
+            // The pause after the last key was not over when the container left.
+            if draft == .zhuyin { model.press(.char("u")) } else { model.typeEnglishCharacter("w") }
+            let waiting = try XCTUnwrap(model.pendingPauseForTesting), before = state(model, field)
+            XCTAssertFalse(waiting.isCancelled, "positive control: a conversion is on its way")
+            view.removeFromSuperview()
+            run(0.6)
+            XCTAssertTrue(waiting.isCancelled, "\(draft): the conversion ran off screen")
+            XCTAssertEqual(state(model, field), before, "\(draft): written off screen")
+            window.addSubview(view)
+            finishMainQueueTurn()
+            XCTAssertEqual(state(model, field), before, "\(draft): the draft came back changed")
+            let again = try XCTUnwrap(model.pendingPauseForTesting)
+            XCTAssertTrue(again !== waiting && !again.isCancelled, "\(draft): the answer is not asked for again")
+            XCTAssertEqual(field.before, "前文")
+            XCTAssertEqual(field.sends, 0)
+        }
+    }
+
+    /// A key that waits for the field to be known when the container leaves: not written off screen, and back in its field
+    /// the draft has it once.
+    func testMF22_aKeyThatWaitsIsNotWrittenOffScreenAndIsNotLost() throws {
+        _ = try requireBundledKey2TextV4()
+        let field = FakeHostField("前文"), id = field.id
+        let model = try open(field, .zhuyin)
+        AppearanceCalls.drop(for: vc)
+        defer { AppearanceCalls.restore() }
+        let view = try XCTUnwrap(vc.view), buffer = model.bridge?.session.buffer ?? ""
+        field.id = nil
+        model.press(.char("u"))
+        XCTAssertEqual(model.bridge?.session.buffer, buffer, "positive control: the key waits")
+        let writes = field.writes, text = field.text
+        view.removeFromSuperview()
+        run(0.6)
+        XCTAssertEqual(field.writes, writes)
+        XCTAssertEqual(field.text, text)
+        field.id = id
+        window.addSubview(view)
+        finishMainQueueTurn()
+        XCTAssertEqual(model.bridge?.session.buffer, buffer + "u")
+        XCTAssertEqual(field.marked, model.shownDrafts.first)
+        XCTAssertEqual(field.before, "前文")
+        XCTAssertEqual(field.sends, 0)
+    }
+
+    /// The keys that write or send at once, pressed while the field is not known for a moment.
+    private static let keysThatSend: [(name: String, draft: Draft, press: @MainActor (KeyboardModel) -> Void)] = [
+        ("a comma without a draft", .none, { $0.insertDirect("，") }),
+        ("a comma after an English draft", .english, { $0.pressPunctuation(",") }),
+        ("Return after an English draft", .english, { $0.pressDirectReturn() }),
+        ("Return after a Zhuyin draft", .zhuyin, { $0.press(.enter) }),
+        ("a symbol after a Zhuyin draft", .zhuyin, { $0.insertDirect("，") }),
+        ("⌫ in an English draft", .english, { $0.pressDirectBackspace() }),
+    ]
+
+    /// The identifier is gone, a key is pressed, the container leaves, and the identifier is back before the container.
+    /// Off screen nothing is written and the draft stays as it was. Back in its field the key does what it does on screen, once.
+    func testMF22_aKeyThatWaitsKeepsWaitingWhenItsFieldIsKnownAgainOffScreen() throws {
+        _ = try requireBundledKey2TextV4()
+        enum Back: CaseIterable { case reportedOffScreen, seenOffScreen, onlyOnScreen, neverLeft }
+        for way in Self.keysThatSend {
+            var expected: [String]?
+            for back in Back.allCases.reversed() {  // `neverLeft` first: what the key does on screen
+                let what = "\(way.name), \(back)"
+                let field = FakeHostField("前文"), id = field.id
+                let model = try open(field, way.draft)
+                run(0.3)  // the answer for the draft is in
+                AppearanceCalls.drop(for: vc)
+                defer { AppearanceCalls.restore() }
+                let view = try XCTUnwrap(vc.view), before = state(model, field)
+                field.id = nil
+                way.press(model)
+                XCTAssertEqual(state(model, field), before, "positive control: the key waits: \(what)")
+                if back != .neverLeft {
+                    view.removeFromSuperview()
+                    run(0.02)
+                    if back != .onlyOnScreen { field.id = id }
+                    if back == .reportedOffScreen { vc.textDidChange(nil) }
+                    run(0.6)
+                    XCTAssertEqual(state(model, field), before, "off screen: \(what)")
+                    window.addSubview(view)
+                    run(0.02)
+                }
+                field.id = id
+                vc.textDidChange(nil)
+                run(0.4)
+                let after = [field.before, "\(field.marked.isEmpty)", model.bridge?.session.buffer ?? "", model.englishComposition.keys, "\(field.sends)"]
+                if back == .neverLeft { expected = after }
+                XCTAssertNotEqual(state(model, field), before, "the key is lost: \(what)")
+                XCTAssertEqual(after, expected, what)
+            }
+        }
+    }
+
+    /// The same key, but another field is there when the container comes back: it goes into no other field. And with a normal
+    /// close after the container left, the key goes in with the close, as before.
+    func testMF22_aKeyThatWaitedGoesOnlyIntoItsFieldAndIsNotLostByAClose() throws {
+        _ = try requireBundledKey2TextV4()
+        for closes in [false, true] {
+            let field = FakeHostField("前文"), id = field.id
+            let model = try open(field, .none)
+            AppearanceCalls.drop(for: vc)
+            defer { AppearanceCalls.restore() }
+            let view = try XCTUnwrap(vc.view)
+            field.id = nil
+            model.insertDirect("，")
+            view.removeFromSuperview()
+            run(0.02)
+            field.id = id
+            vc.textDidChange(nil)
+            run(0.4)
+            XCTAssertEqual(field.text, "前文")
+            if closes {
+                AppearanceCalls.restore()
+                vc.viewDidDisappear(false)
+                XCTAssertEqual(field.text, "前文，")
+                XCTAssertNil(vc.modelForLeakTest)
+            } else {
+                let other = FakeHostField("別欄")
+                vc.hostProxyForTesting = other
+                window.addSubview(view)
+                run(0.4)
+                XCTAssertEqual(other.text, "別欄")
+                XCTAssertEqual(field.text, "前文")
+                model.insertDirect("。")
+                XCTAssertEqual(other.text, "別欄。", "positive control")
+            }
+        }
+    }
+
+    /// The link is cut, field A is still seen, a comma is pressed. The link comes back in another field: one that tells no
+    /// identifier for a moment, or one that does. The comma goes into neither, also after the wait.
+    func testMF22_aKeyBehindACutLinkGoesIntoNoOtherField() throws {
+        _ = try requireBundledKey2TextV4()
+        for id in [nil, UUID()] {
+            let field = FakeHostField("前文")
+            let model = try open(field, .none)
+            model.switchPage(.english)
+            vc.hostLinkCutForTesting = true
+            model.pressPunctuation(",")
+            XCTAssertEqual(field.text, "前文", "positive control")
+            let other = FakeHostField("別欄", id: id)
+            vc.hostProxyForTesting = other
+            vc.hostLinkCutForTesting = nil
+            vc.textDidChange(nil)
+            run(0.8)
+            XCTAssertEqual(other.text, "別欄", "with an identifier: \(id != nil)")
+            XCTAssertEqual(field.text, "前文")
+            other.id = id ?? UUID()
+            vc.textDidChange(nil)
+            run(0.4)
+            XCTAssertEqual(other.text, "別欄", "later, with an identifier: \(id != nil)")
+            model.pressPunctuation(".")
+            XCTAssertEqual(other.text, "別欄.", "positive control")
+        }
+    }
+
+    /// The same, and field A stops telling its identifier while the comma is put aside, after any of the answers.
+    func testMF22_aKeyBehindACutLinkKeepsTheFieldThatWasSeenFirst() throws {
+        _ = try requireBundledKey2TextV4()
+        for last in 1...4 {
+            let field = FakeHostField("前文")
+            let model = try open(field, .none)
+            model.switchPage(.english)
+            vc.hostLinkCutForTesting = true
+            var answers = 0
+            field.didTellIdentifier = {
+                answers += 1
+                if answers == last { field.id = nil }
+            }
+            model.pressPunctuation(",")
+            field.didTellIdentifier = nil
+            XCTAssertGreaterThan(answers, 0, "positive control")
+            let other = FakeHostField("別欄", id: nil)
+            vc.hostProxyForTesting = other
+            vc.hostLinkCutForTesting = nil
+            vc.textDidChange(nil)
+            run(0.8)
+            XCTAssertEqual(other.text, "別欄", "gone after answer \(last)")
+            other.id = UUID()
+            vc.textDidChange(nil)
+            run(0.1)
+            XCTAssertEqual(other.text, "別欄", "later, gone after answer \(last)")
+        }
+    }
+
+    /// A key behind a cut link, and the link is back before the notice shows: the key does what it always does, once.
+    func testMF22_aKeyBehindACutLinkIsNotLostWhenTheLinkIsBackAtOnce() throws {
+        _ = try requireBundledKey2TextV4()
+        for way in Self.keysThatSend {
+            var expected: [String]?
+            for isCut in [false, true] {
+                let field = FakeHostField("前文")
+                let model = try open(field, way.draft)
+                run(0.3)
+                let before = state(model, field)
+                if isCut { vc.hostLinkCutForTesting = true }
+                way.press(model)
+                if isCut {
+                    XCTAssertEqual(state(model, field), before, "behind the cut link: \(way.name)")
+                    vc.hostLinkCutForTesting = nil
+                    vc.textDidChange(nil)
+                }
+                run(0.4)
+                let after = [field.before, "\(field.marked.isEmpty)", model.bridge?.session.buffer ?? "", model.englishComposition.keys, "\(field.sends)"]
+                if !isCut { expected = after }
+                XCTAssertNotEqual(state(model, field), before, "the key is lost: \(way.name)")
+                XCTAssertEqual(after, expected, way.name)
+                XCTAssertNil(vc.linkNoticeForTesting)
+            }
+        }
     }
 
     // MARK: - DF18: the same table, and no field to write to

@@ -88,6 +88,15 @@ final class IOSTouchProfilingFieldTests: XCTestCase {
         XCTAssertEqual(recorded(id), [])
     }
 
+    /// Waits for `keys`, which are written a moment after the taps, later on a busy Mac. What was refused never comes, and the
+    /// touch counts in the message say so.
+    private func expectRecorded(_ keys: [String], _ id: String, line: UInt = #line) {
+        run(0.3)
+        let end = Date().addingTimeInterval(5)
+        while recorded(id).count < keys.count, Date() < end { run(0.02) }
+        XCTAssertEqual(recorded(id), keys, "touch counts \(bridge.readTouchCounts(sessionID: id) ?? [:])", line: line)
+    }
+
     // MARK: The same tap in other fields
 
     private func testField(_ session: TouchProfilingSessionModel) -> FakeHostField {
@@ -105,13 +114,11 @@ final class IOSTouchProfilingFieldTests: XCTestCase {
         try tap("j", model)
         XCTAssertEqual(recorded(id), [], "not before the field is confirmed")
         for key in "i3" { try tap(key, model) }
-        run(0.3)
-        XCTAssertEqual(recorded(id), ["j", "i", "3"])
+        expectRecorded(["j", "i", "3"], id)
 
         model.switchPage(.english)
         try tap("a", model)
-        run(0.3)
-        XCTAssertEqual(recorded(id), ["j", "i", "3", "a"])
+        expectRecorded(["j", "i", "3", "a"], id)
         session.teardown()
     }
 
@@ -194,6 +201,115 @@ final class IOSTouchProfilingFieldTests: XCTestCase {
             if hasAccess { XCTAssertGreaterThan(count.reads, 0, "positive control: the counter counts") } else { XCTAssertEqual(count.reads, 0) }
             session.teardown()
         }
+    }
+
+    // MARK: TP25 Touch counts
+
+    func testTP25TouchesOfTheTestFieldAreCounted() throws {
+        let session = try makeSession()
+        session.startRecording()
+        let id = try XCTUnwrap(session.lock?.sessionID)
+        let model = try showKeyboard(on: testField(session))
+        func counts() -> [String: Int]? { bridge.readTouchCounts(sessionID: id) }
+
+        for key in "ji" { try tap(key, model) }
+        run(0.3)
+        XCTAssertEqual(counts(), ["down": 2, "sent": 2, "cancelled": 0, "not_recorded": 0, "slid_out": 0])
+
+        try LetterFinger(on: "j", in: vc.view, page: model.activePage).cancel()
+        let out = try LetterFinger(on: "j", in: vc.view, page: model.activePage)
+        out.slideOut()
+        out.lift()
+        run(0.3)
+        XCTAssertEqual(counts(), ["down": 4, "sent": 3, "cancelled": 1, "not_recorded": 0, "slid_out": 1], "TP25-SLID-OUT")
+
+        model.switchPage(.english)
+        try tap("a", model)
+        run(0.3)
+        XCTAssertEqual(counts(), ["down": 5, "sent": 4, "cancelled": 1, "not_recorded": 0, "slid_out": 1])
+
+        // The field changes before the tap is confirmed: the letter went in, and no line is written.
+        try tap("a", model)
+        vc.hostProxyForTesting = FakeHostField()
+        run(0.4)
+        let last = ["down": 6, "sent": 5, "cancelled": 1, "not_recorded": 1, "slid_out": 1]
+        XCTAssertEqual(counts(), last)
+        XCTAssertEqual(recorded(id).count, 4, "sent, but for the one that is not recorded")
+
+        session.stopRecording()
+        let export = try session.makeExport()
+        XCTAssertEqual(export.session.touchCounts, last)
+        XCTAssertTrue(export.report.body.contains("\n觸控次數：按下 6 · 送出 5 · 系統取消 1 · 沒錄到 1 · 滑出範圍 1\n停止原因：使用者按停止 (user_stop)\n"),
+                      export.report.body)
+        XCTAssertNil(counts(), "deleted after reading")
+        session.teardown()
+    }
+
+    func testTP25NothingOfAnotherFieldIsCounted() throws {
+        let session = try makeSession()
+        session.startRecording()
+        let id = try XCTUnwrap(session.lock?.sessionID)
+        let model = try showKeyboard(on: FakeHostField())
+        for isSecure in [false, true] {
+            let field = isSecure ? testField(session) : FakeHostField()
+            field.isSecureTextEntry = isSecure
+            vc.hostProxyForTesting = field
+            model.hostChanged()
+            try tap("j", model)
+            try LetterFinger(on: "j", in: vc.view, page: model.activePage).cancel()
+            run(0.4)
+            XCTAssertEqual(try Data(contentsOf: bridge.countsURL(id)), Data(), "password field: \(isSecure)")
+        }
+        session.teardown()
+    }
+
+    /// Counts wait a moment in memory. A password field that comes before they are written stops them, also when nobody told the
+    /// keyboard, and when it is an ordinary field again by then.
+    func testTP25APasswordFieldStopsCountsThatWait() throws {
+        for isTold in [true, false] {
+            let session = try makeSession()
+            session.startRecording()
+            let id = try XCTUnwrap(session.lock?.sessionID), field = testField(session), model = try showKeyboard(on: field)
+            try tap("j", model)
+            run(0.3)
+            XCTAssertEqual(bridge.readTouchCounts(sessionID: id)?["down"], 1, "TP25 control: the same key is counted")
+            let before = try Data(contentsOf: bridge.countsURL(id))
+
+            let finger = try LetterFinger(on: "j", in: vc.view, page: model.activePage)
+            field.isSecureTextEntry = true
+            if isTold {
+                model.hostChanged()
+                field.isSecureTextEntry = false
+                model.hostChanged()
+                finger.cancel()
+            }
+            run(0.4)
+            XCTAssertEqual(try Data(contentsOf: bridge.countsURL(id)), before, "TP25-COUNTED-IN-PASSWORD-FIELD: told \(isTold)")
+            session.teardown()
+        }
+    }
+
+    /// The host gives no identifier when the counts are about to be written: nobody knows the field. They are gone, not put off.
+    func testTP25CountsAreNotWrittenWithoutAField() throws {
+        let session = try makeSession()
+        session.startRecording()
+        let id = try XCTUnwrap(session.lock?.sessionID), field = testField(session), model = try showKeyboard(on: field)
+        let document = field.id
+        try tap("j", model)
+        run(0.3)
+        XCTAssertEqual(bridge.readTouchCounts(sessionID: id)?["down"], 1, "TP25 control: the same key is counted")
+
+        let finger = try LetterFinger(on: "j", in: vc.view, page: model.activePage)
+        field.id = nil
+        run(0.4)
+        XCTAssertEqual(bridge.readTouchCounts(sessionID: id)?["down"], 1, "TP25-COUNTED-WITHOUT-A-FIELD")
+        field.id = document
+        model.hostChanged()
+        finger.cancel()
+        try tap("j", model)
+        run(0.4)
+        XCTAssertEqual(bridge.readTouchCounts(sessionID: id)?["down"], 2, "only the last key")
+        session.teardown()
     }
 
     func testTP19ALockWithoutAFieldAllowsNothing() throws {

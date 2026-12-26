@@ -1,6 +1,7 @@
 // 把 site/ 收成一個離線可開的 HTML：字型、樣式、程式、圖示和隱私權頁都放進同一個檔案，並拿掉流量統計。
-// 用法：node scripts/site/preview.mjs <輸出檔>
+// 用法：node scripts/site/preview.mjs <輸出檔> [一打開先看哪一頁，例如 policy]
 import { readFileSync, writeFileSync } from "node:fs";
+import { more } from "./more.mjs";
 const at = (p) => new URL("../../site/" + p, import.meta.url);
 const text = (p) => readFileSync(at(p), "utf8");
 const data = (p, type) => `data:${type};base64,${readFileSync(at(p)).toString("base64")}`;
@@ -10,20 +11,22 @@ const swap = (s, from, to) => {
 };
 const inline = (code) => `<script>${code.replaceAll("</script", "<\\/script")}</script>`;
 
-const css = text("styles.css").replace(/url\("(assets\/[^"]+)"\)/g, (_, p) => `url("${data(p, p.endsWith(".svg") ? "image/svg+xml" : "font/woff2")}")`);
+const extra = more ? more.single(text) : null; /* 還沒公開的那一頁，見 more.mjs */
+const css = (text("styles.css") + (extra ? extra.css : "")).replace(/url\("(assets\/[^"]+)"\)/g, (_, p) => `url("${data(p, p.endsWith(".svg") ? "image/svg+xml" : "font/woff2")}")`);
 const beacon = /\s*<script type='module' src='https:\/\/static\.cloudflareinsights\.com[^>]*><\/script>/;
 
 /* 兩頁收在同一個檔案。連結先改成頁內錨點，沒有 JavaScript 也跳得到；有 JavaScript 時一次只看一頁，深淺色和語言共用。網址後面加 #policy 會直接打開隱私權頁。 */
-const inside = (part) => part.replace(/href="\/privacy\/?(?:#([\w-]+))?"/g, (_, id) => `href="#${id || "policy"}" data-policy`);
+const inside = (part) => (extra ? extra.links(part) : part).replace(/href="\/privacy\/?(?:#([\w-]+))?"/g, (_, id) => `href="#${id || "policy"}" data-policy`);
 const article = text("privacy/index.html").match(/<article>[\s\S]*<\/article>/)[0].replace(/href="\.\.\/[^"]*"/g, 'href="#top"');
-const policy = `<div id="policy" class="paper ground-pale" tabindex="-1"><div class="wrap">${article}</div></div>
+const policy = `${extra ? extra.html : ""}<div id="policy" class="paper ground-pale" tabindex="-1"><div class="wrap">${article}</div></div>
 <style>[hidden], .js #policy:not(.is-open) { display: none !important; } #policy { background: var(--bg); min-height: 100vh; outline: 0; }</style>
 <noscript><style>#policy .lang-en { display: block !important; margin-top: 96px; }</style></noscript>`;
 const pages = `(() => {
-  const home = [...document.querySelectorAll("main, footer")], pages = [...document.querySelectorAll("#policy, #fonts")];
+  const home = [...document.querySelectorAll("main, footer")], pages = [...document.querySelectorAll("#policy, #fonts${extra ? ", #" + extra.id : ""}")];
   const show = (page) => {
     home.forEach((e) => { e.hidden = !!page; });
     pages.forEach((e) => e.classList.toggle("is-open", e === page));
+    document.querySelectorAll("[data-page]").forEach((a) => { if (page && a.dataset.page === page.id) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
     scrollTo({ top: 0, behavior: "instant" }); if (page) page.focus({ preventScroll: true });
   };
   const open = () => pages.find((p) => p.classList.contains("is-open")) || null;
@@ -44,7 +47,7 @@ const pages = `(() => {
     go(id);
   });
   addEventListener("popstate", () => { const id = location.hash.slice(1); if (owner(id) !== open()) go(id); });
-  const first = location.hash.slice(1);
+  const first = location.hash.slice(1) || "${process.argv[3] || ""}";
   if (owner(first)) { go(first); if (first === open().id) addEventListener("load", () => setTimeout(() => scrollTo({ top: 0, behavior: "instant" }))); }
 })();`;
 
@@ -52,6 +55,7 @@ const pages = `(() => {
 const film = `(() => { document.querySelectorAll(".film-video").forEach((v) => { const [, body] = v.src.split(","); v.src = URL.createObjectURL(new Blob([Uint8Array.from(atob(body), (c) => c.charCodeAt(0))], { type: "video/mp4" })); }); })();`;
 
 let html = inside(text("index.html"));
+if (extra) html = swap(html, /<body[^>]*>/, html.match(/<body[^>]*>/)[0] + extra.top);
 html = swap(html, beacon, "");
 html = swap(html, /\s*<link rel="preload"[^>]*>/, "");
 for (const icon of ["taipo-mark.svg", "taipo-mark-dark.svg"]) html = swap(html, `href="assets/${icon}"`, `href="${data("assets/" + icon, "image/svg+xml")}"`);

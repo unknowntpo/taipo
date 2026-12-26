@@ -6,7 +6,7 @@ import Foundation
 public enum SimProfile: String, Codable, Sendable, CaseIterable {
     /// `TaipoIMEApp`: whole-sentence Key2Text, punctuation kept in composition, Mac physical-keyboard priors, learning on.
     case mac
-    /// iOS keyboard: whole-sentence Key2Text, no Mac priors, learning off (OD6).
+    /// iOS keyboard: whole-sentence Key2Text, no Mac priors, learning off (OD6). Goes through `SimPhone`.
     case ios
 }
 
@@ -65,12 +65,24 @@ public struct SimCase: Codable, Equatable, Sendable {
     /// Choices of the segment that the first `Tab` focuses.
     public var expectTabContains: [String]?
     public var note: String?
+    /// iOS: the trial 「打標點先不送出」 (Spec 071) is on.
+    public var punctuationStays: Bool?
+    /// Answers of the model for this case, by keys, best first: the case then needs no model folder.
+    public var modelAnswers: [String: [String]]?
+    /// iOS, by field name (`main` is the first one): the ordinary text at the end, without the marked text.
+    public var expectFields: [String: String]?
+    /// iOS: every write the field received, in order.
+    public var expectWrites: [String: [String]]?
+    /// iOS: the writes the field received while it was a password field.
+    public var expectPasswordWrites: [String: [String]]?
 
     public init(id: String, keys: String, actions: [String]? = nil, mode: SimMode? = nil, profile: SimProfile? = nil,
                 learning: Bool? = nil, seedLearned: [SimSeed]? = nil, expectCommit: String? = nil,
                 expectCommits: [String]? = nil, expectUnavailable: [String]? = nil,
                 expectTop: String? = nil, expectCandidateContains: [String]? = nil, expectTop4Contains: [String]? = nil,
-                expectCandidateNotContains: [String]? = nil, expectFirstPageNotContains: [String]? = nil, expectTabContains: [String]? = nil, note: String? = nil) {
+                expectCandidateNotContains: [String]? = nil, expectFirstPageNotContains: [String]? = nil, expectTabContains: [String]? = nil, note: String? = nil,
+                punctuationStays: Bool? = nil, modelAnswers: [String: [String]]? = nil, expectFields: [String: String]? = nil,
+                expectWrites: [String: [String]]? = nil, expectPasswordWrites: [String: [String]]? = nil) {
         self.id = id
         self.keys = keys
         self.actions = actions
@@ -88,11 +100,17 @@ public struct SimCase: Codable, Equatable, Sendable {
         self.expectFirstPageNotContains = expectFirstPageNotContains
         self.expectTabContains = expectTabContains
         self.note = note
+        self.punctuationStays = punctuationStays
+        self.modelAnswers = modelAnswers
+        self.expectFields = expectFields
+        self.expectWrites = expectWrites
+        self.expectPasswordWrites = expectPasswordWrites
     }
 
     enum CodingKeys: String, CodingKey {
         case id, keys, actions, mode, profile, learning, seedLearned, expectCommit, expectCommits, expectUnavailable, expectTop
         case expectCandidateContains, expectTop4Contains, expectCandidateNotContains, expectFirstPageNotContains, expectTabContains, note
+        case punctuationStays, modelAnswers, expectFields, expectWrites, expectPasswordWrites
     }
 
     public init(from decoder: any Swift.Decoder) throws {
@@ -114,6 +132,11 @@ public struct SimCase: Codable, Equatable, Sendable {
         expectFirstPageNotContains = try Self.stringOrList(c, .expectFirstPageNotContains)
         expectTabContains = try Self.stringOrList(c, .expectTabContains)
         note = try c.decodeIfPresent(String.self, forKey: .note)
+        punctuationStays = try c.decodeIfPresent(Bool.self, forKey: .punctuationStays)
+        modelAnswers = try c.decodeIfPresent([String: [String]].self, forKey: .modelAnswers)
+        expectFields = try c.decodeIfPresent([String: String].self, forKey: .expectFields)
+        expectWrites = try c.decodeIfPresent([String: [String]].self, forKey: .expectWrites)
+        expectPasswordWrites = try c.decodeIfPresent([String: [String]].self, forKey: .expectPasswordWrites)
     }
 
     /// Accepts `"煒"` as shorthand for `["煒"]`.

@@ -22,7 +22,7 @@ struct TouchProfilingSandboxSheet: View {
     }
 
     /// What `TouchProfilingKeyboardTap` writes, in plain words (Spec 055 Behavior 13, TP15).
-    static let recordingNote = "按「開始錄製」後，Taipo 鍵盤會記錄按了哪個鍵、按的位置、時間、注音或英文鍵盤，鍵盤寬度，以及觸控校準方式。"
+    static let recordingNote = "按「開始錄製」後，Taipo 鍵盤會記錄按了哪個鍵、按的位置、時間、注音或英文鍵盤，鍵盤寬度，觸控校準方式，以及觸控次數。"
         + "設計是只記錄這個測試欄，不記錄密碼欄、其他欄位和其他 App。資料存在這支手機，由自己決定寄不寄。"
 
     private enum Field: Hashable {
@@ -66,7 +66,7 @@ struct TouchProfilingSandboxSheet: View {
                 }
             }
             .onChange(of: scenePhase) { _, phase in
-                session.handleScenePhase(isActive: phase == .active)
+                session.handleScenePhase(isActive: phase == .active, isBackground: phase == .background)
             }
             .onAppear { session.findLeftoverFiles() }
             .onDisappear {
@@ -421,7 +421,7 @@ struct TouchProfilingReportPreviewSheet: View {
     @State private var shareError: String?
 
     /// What `TouchProfilingSession` writes, in plain words (Spec 055 Behavior 13, TP15).
-    static let attachmentNote = "附檔有每次按了哪個鍵、按的位置和時間，也有觸控校準方式、開始時間、裝置與螢幕、版本、握法、打字習慣、注音鍵排列、原意和備註。"
+    static let attachmentNote = "附檔有每次按了哪個鍵、按的位置和時間，也有觸控校準方式、開始時間、裝置與螢幕、版本、握法、打字習慣、注音鍵排列、觸控次數、錄製停止原因、原意和備註。"
 
     var body: some View {
         NavigationStack {
@@ -681,14 +681,15 @@ struct TouchProfilingMailState: Equatable {
     }
 }
 
-/// Native `MFMailComposeViewController` pre-filled with the fixed recipient, subject, body and JSON.
+/// Native `MFMailComposeViewController` pre-filled with the fixed recipient, subject and body, and the JSON of a
+/// touch-test report. 「回報問題」 (Spec 066) has no attachment.
 /// The sheet closes through `onFinish`, which sets the parent's `isPresented` binding to false.
 /// (An `@Environment(\.dismiss)` read in `makeCoordinator()` did not close the sheet after Send.)
 struct TouchProfilingMailComposer: UIViewControllerRepresentable {
     let subject: String
     let body: String
-    let attachment: Data
-    let fileName: String
+    var attachment: Data?
+    var fileName: String?
     let onFinish: (MFMailComposeResult, Error?) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -701,7 +702,9 @@ struct TouchProfilingMailComposer: UIViewControllerRepresentable {
         controller.setToRecipients([TouchProfilingReport.recipient])
         controller.setSubject(subject)
         controller.setMessageBody(body, isHTML: false)
-        controller.addAttachmentData(attachment, mimeType: TouchProfilingReport.attachmentMimeType, fileName: fileName)
+        if let attachment, let fileName {
+            controller.addAttachmentData(attachment, mimeType: TouchProfilingReport.attachmentMimeType, fileName: fileName)
+        }
         return controller
     }
 

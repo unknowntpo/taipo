@@ -98,6 +98,112 @@ import TaipoKey2Text
         }
     }
 
+    @Test("KX64: letters stay first for an English word of the dictionary, or when the model's answer does not read as those keys",
+          arguments: [
+              ("sucl", ["你好", "妳好"], "你好"), ("dku", ["可以"], "可以"), ("vup", ["新"], "新"), ("jogkak", ["為什麼"], "為什麼"),
+              ("git", ["吉特"], "git"), ("go", ["誰"], "go"), ("up", ["因"], "up"),  // English words; 誰 and 因 do read as the keys
+              ("pdf", ["/doctor"], "pdf"), ("ppt", ["/tldr"], "ppt"), ("csv", ["好sv"], "csv"),  // no Chinese answer
+              ("cli", ["好餓喔"], "cli"), ("yml", ["自用"], "yml"), ("vue", ["系"], "vue"),  // Chinese with other readings
+              ("jpg", ["問世"], "問世"),  // a real reading of the same keys: the letters stay in the first 4
+              ("jpg", ["㐂世"], "jpg"), ("jpg", ["問㐂"], "jpg"),  // 㐂 has no reading in the lexicon: that is not a match
+              ("-g", ["兒是"], "-g"), ("-gp", ["兒身"], "-gp"),  // a symbol: an option of a command, not toneless Zhuyin
+          ])
+    func lettersOrChineseFirst(keys: String, answers: [String], first: String) throws {
+        let session = try compose(keys, keys)
+        session.usesConfirmedDraftRail = true
+        _ = session.insertGenerated(answers, ifBuffer: session.key2TextInput)
+        #expect(session.markedText == first, "KX64-FIRST[\(keys)|\(answers[0])]")
+        #expect(session.displayCandidates.prefix(4).contains(keys))
+        #expect(session.displayCandidates.contains(answers[0]))
+        #expect(session.handle(.enter).commit == first)
+    }
+
+    @Test("KX64: a character without a reading is what the test above needs")
+    func rareCharacterHasNoReading() throws {
+        let decoder = try Decoder(lexicon: sharedLexicon.get(), userDictionaryURL: FileManager.default.temporaryDirectory
+            .appendingPathComponent("taipo-rail-\(UUID())/user.json"))
+        #expect(decoder.zhuyinReadings(of: "㐂").isEmpty)
+        #expect(!decoder.zhuyinReadings(of: "兒").isEmpty)
+    }
+
+    /// The rail of the iPhone with 「分段上字」 on, the default (`KeyboardModel.refreshSegmentPrefixes`, `offeredTailRail`).
+    /// `IOSSegmentPrefixKeyboardTests` looks at the same places on the real keyboard.
+    private func defaultRail(_ session: CompositionSession, isTrialOn: Bool = true) throws -> [RailCandidate] {
+        let decoder = try Decoder(lexicon: sharedLexicon.get(), userDictionaryURL: FileManager.default.temporaryDirectory
+            .appendingPathComponent("taipo-rail-\(UUID())/user.json"))
+        var prefixes: [SegmentPrefixCandidate] = []
+        if isTrialOn {
+            let homophones = session.firstSegmentCharacter.map { grain in
+                SegmentCorrectionModel.queryHomophones(of: grain.text, keys: grain.lookupKeys, lexicon: decoder)
+                    .map(\.text).filter { $0 != grain.text }
+            } ?? []
+            prefixes = session.caretSegmentPrefixes(before: nil) + session.segmentHomophoneCandidates(Array(homophones.prefix(3)))
+        }
+        let chips = RailCandidate.list(sentences: session.currentDisplayCandidates, shown: session.displayedRailCandidate,
+                                       prefixes: prefixes, typedLetters: session.typedLettersBehindChinese, isTrialOn: isTrialOn)
+        return RailCandidate.withCurrentDraft(session.unconfirmedDraftText, before: chips)
+    }
+
+    @Test("KX64: when Chinese is first, the typed letters are in the first 4 places of the rail, and that chip sends them", arguments: [
+        ("dj", ["哭", "苦"]), ("cp", ["很"]), ("dl", ["考", "烤"]), ("jpy", ["文字"]),
+        ("gpu", ["審議"]), ("gcp", ["是很", "是恨"]), ("jpg", ["問世", "問是"]), ("sucl", ["你好", "妳好"]), ("jogkak", ["為什麼"]),
+    ])
+    func typedLettersStayInTheFirstFourPlaces(keys: String, answers: [String]) throws {
+        for isTrialOn in [true, false] {
+            let session = try compose(keys, keys)
+            session.usesConfirmedDraftRail = true
+            _ = session.insertGenerated(answers, ifBuffer: session.key2TextInput)
+            let rail = try defaultRail(session, isTrialOn: isTrialOn), texts = rail.map(\.text)
+            #expect(texts.first == answers[0])
+            #expect(Set(texts).count == texts.count)
+            let prefixes = rail.filter { chip in
+                if case .prefix = chip.action { return true }
+                return false
+            }
+            #expect(prefixes.isEmpty == !isTrialOn, "homophones are in the rail: \(texts)")
+            let place = try #require(texts.firstIndex(of: keys), "\(texts)")
+            #expect(place < 4, "KX64-PLACE[\(keys)] 分段上字 \(isTrialOn): \(texts)")
+            guard case let .sentence(index) = rail[place].action else { Issue.record("\(rail[place])"); return }
+            #expect(session.select(index) == keys)  // the tap itself sends, no Enter
+            #expect(session.buffer.isEmpty)
+        }
+    }
+
+    @Test("KX64: only letters that Chinese went ahead of get that place")
+    func otherCandidatesKeepTheirPlace() throws {
+        // English is first, a tone was typed, the Chinese has other readings, or it is one key: nothing to protect.
+        for (keys, shown) in [("git", "git"), ("g", "是"), ("su3cl3", "你好"), ("cli", "好餓喔"), ("dj", "㐂")] {
+            let session = try compose(keys, shown)
+            session.usesConfirmedDraftRail = true
+            #expect(session.typedLettersBehindChinese == nil, "\(keys)")
+        }
+        let mac = try compose("dj", "哭")
+        #expect(mac.typedLettersBehindChinese == nil, "the Mac has no such rail")
+        // The list itself: later than the 4th place goes up to it, an earlier one stays, no other order changes.
+        func row(_ sentences: [String], _ letters: String?) -> [String] {
+            RailCandidate.withCurrentDraft("哭", before: RailCandidate.list(
+                sentences: sentences, shown: "哭", prefixes: [], typedLetters: letters, isTrialOn: true)).map(\.text)
+        }
+        #expect(row(["哭", "苦", "酷", "庫", "褲", "dj", "枯"], "dj") == ["哭", "苦", "酷", "dj", "庫", "褲", "枯"])
+        #expect(row(["哭", "dj", "苦", "酷", "庫"], "dj") == ["哭", "dj", "苦", "酷", "庫"])
+        #expect(row(["哭", "苦", "酷", "庫", "褲", "dj"], nil) == ["哭", "苦", "酷", "庫", "褲", "dj"])
+        #expect(row(["哭", "苦", "酷", "庫"], "dj") == ["哭", "苦", "酷", "庫"])
+    }
+
+    @Test("KX64: an English word that the user added stays first although a Chinese answer reads as its keys")
+    func wordOfTheUserStaysFirst() throws {
+        let dictionary = FileManager.default.temporaryDirectory.appendingPathComponent("taipo-rail-\(UUID())/user.json")
+        let decoder = try Decoder(lexicon: sharedLexicon.get(), userDictionaryURL: dictionary)
+        _ = try decoder.addManualEntry(keys: "jpg", text: "jpg", language: .en)
+        let session = CompositionSession(decoder: decoder, isLearningEnabled: { false }, wholeSentenceKey2Text: { true },
+                                         keepsShownTextWhileEditing: true)
+        session.usesConfirmedDraftRail = true
+        for key in "jpg" { _ = session.handle(.char(key)) }
+        _ = session.insertGenerated(["問世", "問是"], ifBuffer: session.key2TextInput)
+        #expect(session.markedText == "jpg")
+        #expect(session.displayCandidates.contains("問世"))
+    }
+
     @Test("Forced reply updates only the part after a confirmed prefix and rejects stale keys/revisions")
     func modelKeepsConfirmedPrefixAndRejectsStale() throws {
         let session = try compose("5 fu062k72j/ vu y94s84ao6u.3g;4vu04", "之前的東西在那沒有上限")

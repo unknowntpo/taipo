@@ -212,6 +212,7 @@ struct KeyboardView: View {
                 }
             }
         }
+        .environment(\.controlKeys, ControlKeys(model: model))
         .frame(maxWidth: .infinity)
         .frame(height: GboardKeyboardMetrics.keyAreaHeight)
     }
@@ -378,7 +379,11 @@ private struct ZhuyinBoard: View {
                         backspaceFrame: backspaceFrame,
                         flusher: flusher,
                         keyLayoutCount: keyGeometries.count,
-                        onDiagnostics: { [weak model] in model?.traceInput($0) },
+                        onDiagnostics: { [weak model] in model?.traceInput($0, of: $1) },
+                        onLostTouch: { [weak model] in model?.holdInput(.touchesCancelledCount, of: $0) },
+                        onProfilingTouch: { [weak model] in model?.countProfilingTouch($0, of: $1) },
+                        timesInput: { [weak model] in model?.canTraceInput ?? false },
+                        onDelay: { [weak model] in model?.traceDelay($0, seconds: $1, of: $2) },
                         onCaptureLayout: { [weak model] width, height, count in
                             guard let model, let mountID = model.inputMountID, model.canTraceInput else { return }
                             IOSMemoryFlightRecorder.shared.inputCaptureLayout(
@@ -467,12 +472,14 @@ private struct ZhuyinBoard: View {
                         onTouchDown: { model.keyHaptics.touchDown() },
                         canGlideCursor: !model.isComposing && !model.isEnglishComposing,
                         onPress: { model.spacebarTouchDown() },
+                        onNotSent: { model.holdInput(.spaceNotSentCount) },
                         onGlideBegan: { model.beginSpacebarGlide(needsHaptic: $0) },
                         onGlide: { delta in model.glideCursor(by: delta) },
                         onGlideEnd: { model.endSpacebarGlide(cancelled: $0) },
                         speedMode: model.glideSpeedMode,
                         keyboardWidth: geo.size.width,
-                        usageMonitor: model.showsUsage ? model.usageMonitor : nil
+                        usageMonitor: model.showsUsage ? model.usageMonitor : nil,
+                        modelName: model.modelVariantTag
                     )
                     .frame(maxWidth: .infinity)
                     .accessibilityIdentifier("spaceKey")
@@ -653,7 +660,11 @@ private struct EnglishBoard: View {
                         shiftFrame: shiftFrame,
                         flusher: flusher,
                         keyLayoutCount: keyGeometries.count,
-                        onDiagnostics: { [weak model] in model?.traceInput($0) },
+                        onDiagnostics: { [weak model] in model?.traceInput($0, of: $1) },
+                        onLostTouch: { [weak model] in model?.holdInput(.touchesCancelledCount, of: $0) },
+                        onProfilingTouch: { [weak model] in model?.countProfilingTouch($0, of: $1) },
+                        timesInput: { [weak model] in model?.canTraceInput ?? false },
+                        onDelay: { [weak model] in model?.traceDelay($0, seconds: $1, of: $2) },
                         onCaptureLayout: { [weak model] width, height, count in
                             guard let model, let mountID = model.inputMountID, model.canTraceInput else { return }
                             IOSMemoryFlightRecorder.shared.inputCaptureLayout(
@@ -743,12 +754,14 @@ private struct EnglishBoard: View {
                         onTouchDown: { model.keyHaptics.touchDown() },
                         canGlideCursor: !model.isComposing && !model.isEnglishComposing,
                         onPress: { model.spacebarTouchDown() },
+                        onNotSent: { model.holdInput(.spaceNotSentCount) },
                         onGlideBegan: { model.beginSpacebarGlide(needsHaptic: $0) },
                         onGlide: { delta in model.glideCursor(by: delta) },
                         onGlideEnd: { model.endSpacebarGlide(cancelled: $0) },
                         speedMode: model.glideSpeedMode,
                         keyboardWidth: geo.size.width,
-                        usageMonitor: model.showsUsage ? model.usageMonitor : nil
+                        usageMonitor: model.showsUsage ? model.usageMonitor : nil,
+                        modelName: model.modelVariantTag
                     )
                     .frame(maxWidth: .infinity)
                     .accessibilityIdentifier("spaceKey")
@@ -924,11 +937,13 @@ private struct SymbolsBoard: View {
                     onTouchDown: { model.keyHaptics.touchDown() },
                     canGlideCursor: !model.isComposing && !model.isEnglishComposing,
                     onPress: { model.spacebarTouchDown() },
+                    onNotSent: { model.holdInput(.spaceNotSentCount) },
                     onGlideBegan: { model.beginSpacebarGlide(needsHaptic: $0) },
                     onGlide: { delta in model.glideCursor(by: delta) },
                     onGlideEnd: { model.endSpacebarGlide(cancelled: $0) },
                     speedMode: model.glideSpeedMode,
-                    usageMonitor: model.showsUsage ? model.usageMonitor : nil
+                    usageMonitor: model.showsUsage ? model.usageMonitor : nil,
+                    modelName: model.modelVariantTag
                 )
                 .frame(maxWidth: .infinity)
 
@@ -1263,6 +1278,9 @@ struct LanguageSwitchKey: View {
     /// Sends the letters that are still held down into the draft, in order.
     let flushHeldKeys: () -> Void
 
+    @Environment(\.controlKeys) private var controlKeys
+    @State private var origin: KeyTouchOrigin?
+
     /// Off in a password field (it has no Zhuyin page), and while the draft is edited character by character: a slip
     /// would send a half-edited sentence.
     @MainActor
@@ -1286,7 +1304,8 @@ struct LanguageSwitchKey: View {
         let page = model.activePage, onEnglish = page == .english
         let disabled = Self.isDisabled(model)
         Button {
-            Self.tap(model, on: page, flushHeldKeys: flushHeldKeys)
+            controlKeys.handle(origin) { Self.tap(model, on: page, flushHeldKeys: flushHeldKeys) }
+            origin = nil
         } label: {
             Text(onEnglish ? "注" : "EN")
                 .font(.system(size: onEnglish ? 15 : 13.5, weight: .semibold))
@@ -1296,6 +1315,7 @@ struct LanguageSwitchKey: View {
                 .frame(height: height)
         }
         .buttonStyle(FunctionalKeyStyle(palette: palette))
+        .modifier(KeyTouchDown { origin = controlKeys.touchDown() })
         .disabled(disabled)
         .opacity(disabled ? 0.35 : 1)
         .accessibilityLabel(onEnglish ? "切換到注音鍵盤" : "切換到英文鍵盤")
@@ -1322,7 +1342,30 @@ private struct KeyHitOutsetsKey: EnvironmentKey {
     static let defaultValue = EdgeInsets()
 }
 
+/// Spec 053 MF20: what the keys drawn by SwiftUI tell the model about their finger, for the counts. Without a model a key still acts.
+struct ControlKeys: Equatable {
+    var model: KeyboardModel?
+
+    static func == (a: ControlKeys, b: ControlKeys) -> Bool { a.model === b.model }
+
+    @MainActor
+    func touchDown() -> KeyTouchOrigin? { model?.controlTouchDown() }
+
+    @MainActor
+    func handle(_ origin: KeyTouchOrigin?, _ act: () -> Void) {
+        if let model { model.handleControlTouch(origin, act) } else { act() }
+    }
+}
+
+private struct ControlKeysKey: EnvironmentKey {
+    static let defaultValue = ControlKeys()
+}
+
 extension EnvironmentValues {
+    var controlKeys: ControlKeys {
+        get { self[ControlKeysKey.self] }
+        set { self[ControlKeysKey.self] = newValue }
+    }
     /// How far the touch area of a key reaches past its keycap; zero outside the bottom row.
     fileprivate var keyHitOutsets: EdgeInsets {
         get { self[KeyHitOutsetsKey.self] }
@@ -1384,12 +1427,14 @@ private struct PlainKeyButton: View {
     let onTouchDown: () -> Bool
     let action: (Bool) -> Void
 
+    @Environment(\.controlKeys) private var controlKeys
+    @State private var origin: KeyTouchOrigin?
     @State private var needsHaptic = true
 
     var body: some View {
         Button {
-            action(needsHaptic)
-            needsHaptic = true
+            controlKeys.handle(origin) { action(needsHaptic) }
+            (origin, needsHaptic) = (nil, true)
         } label: {
             Text(label)
                 .font(.system(size: fontSize, weight: .regular))
@@ -1400,7 +1445,10 @@ private struct PlainKeyButton: View {
                 .frame(height: height)
         }
         .buttonStyle(GboardKeyStyle(previewText: label, palette: palette, onPressChange: onPressChange))
-        .modifier(KeyTouchDown { needsHaptic = onTouchDown() })
+        .modifier(KeyTouchDown {
+            origin = controlKeys.touchDown()
+            needsHaptic = onTouchDown()
+        })
         .accessibilityAction { action(true) }
     }
 }
@@ -1427,8 +1475,14 @@ private struct FunctionalActionKey: View {
     var disabled: Bool = false
     let action: () -> Void
 
+    @Environment(\.controlKeys) private var controlKeys
+    @State private var origin: KeyTouchOrigin?
+
     var body: some View {
-        Button(action: action) {
+        Button {
+            controlKeys.handle(origin) { action() }
+            origin = nil
+        } label: {
             Text(label)
                 .font(.system(size: fontSize, weight: .medium))
                 .foregroundStyle(disabled ? .tertiary : .primary)
@@ -1436,6 +1490,7 @@ private struct FunctionalActionKey: View {
                 .frame(height: height)
         }
         .buttonStyle(FunctionalKeyStyle(palette: palette))
+        .modifier(KeyTouchDown { origin = controlKeys.touchDown() })
         .disabled(disabled)
     }
 }
@@ -1447,6 +1502,8 @@ private struct ReturnActionKey: View {
     let onTouchDown: () -> Bool
     let action: (Bool) -> Void
 
+    @Environment(\.controlKeys) private var controlKeys
+    @State private var origin: KeyTouchOrigin?
     @State private var needsHaptic = true
 
     private var appearance: (background: UInt32, foreground: UInt32) {
@@ -1455,8 +1512,8 @@ private struct ReturnActionKey: View {
 
     var body: some View {
         Button {
-            action(needsHaptic)
-            needsHaptic = true
+            controlKeys.handle(origin) { action(needsHaptic) }
+            (origin, needsHaptic) = (nil, true)
         } label: {
             Group {
                 switch presentation.content {
@@ -1477,7 +1534,10 @@ private struct ReturnActionKey: View {
             .frame(height: height)
         }
         .buttonStyle(CapsuleStyle(palette: palette, accent: presentation.usesAccent ? Color(hex: appearance.background) : nil))
-        .modifier(KeyTouchDown { needsHaptic = onTouchDown() })
+        .modifier(KeyTouchDown {
+            origin = controlKeys.touchDown()
+            needsHaptic = onTouchDown()
+        })
         .accessibilityAction { action(true) }
         .accessibilityLabel(presentation.accessibilityLabel)
         .accessibilityIdentifier("returnKey")
@@ -1579,6 +1639,8 @@ private struct SpacebarKey: View {
     var canGlideCursor = true
     /// Spec 060 SG1: touch-down, so the glide haptics are warm before the first step.
     var onPress: () -> Void = {}
+    /// Spec 053 MF20: the finger is gone, moved no cursor and sent no space.
+    var onNotSent: () -> Void = {}
     /// Spec 060 SG1: the drag crossed the glide threshold.
     var onGlideBegan: (Bool) -> Void = { _ in }
     let onGlide: (Int) -> Void
@@ -1587,10 +1649,13 @@ private struct SpacebarKey: View {
     var speedMode: SpacebarGlideSpeedMode = .defaultMode
     /// The keyboard width for the edge band (the keyboard spans the screen in portrait); 0 = off.
     var keyboardWidth: CGFloat = 0
-    /// Spec 063 US2: the usage line; `nil` while it is off.
+    /// Spec 063: the line with the model name and the usage; `nil` while it is off.
     var usageMonitor: KeyboardUsageMonitor?
+    var modelName = ""
 
+    @Environment(\.controlKeys) private var controlKeys
     @State private var isPressed = false
+    @State private var origin: KeyTouchOrigin?
     @State private var needsHaptic = true
     @State private var isGliding = false
     @State private var tracksGlide = true
@@ -1631,9 +1696,9 @@ private struct SpacebarKey: View {
                     .strokeBorder(palette.accentForeground.opacity(0.45), lineWidth: 1)
             }
         }
-        .overlay(alignment: .bottomLeading) {
+        .overlay {
             if let usageMonitor, !isGliding {
-                KeyboardUsageLine(monitor: usageMonitor, colorScheme: palette.colorScheme)
+                KeyboardUsageLine(monitor: usageMonitor, modelName: modelName, colorScheme: palette.colorScheme, isPressed: isPressed)
             }
         }
         .shadow(color: palette.keyShadow, radius: 0.5, x: 0, y: 1)
@@ -1645,6 +1710,7 @@ private struct SpacebarKey: View {
                     if !isPressed {
                         isPressed = true
                         isGliding = false
+                        origin = controlKeys.touchDown()
                         needsHaptic = onTouchDown()
                         tracksGlide = canGlideCursor
                         if tracksGlide {
@@ -1666,7 +1732,7 @@ private struct SpacebarKey: View {
                         onGlideBegan(needsHaptic)
                     }
                     if steps != 0 {
-                        onGlide(steps)
+                        controlKeys.handle(origin) { onGlide(steps) }
                     }
                     updateEdgeScroll(stepper.edgeDirection(fingerX: Double(value.location.x),
                                                            keyboardWidth: Double(keyboardWidth)))
@@ -1679,20 +1745,22 @@ private struct SpacebarKey: View {
                     if !tracksGlide {
                         composingTouch.update(dx: Double(value.translation.width),
                                               dy: Double(value.translation.height))
-                        if composingTouch.shouldTapOnRelease { onTap(needsHaptic) }
+                        let isTap = composingTouch.shouldTapOnRelease
+                        controlKeys.handle(origin) { if isTap { onTap(needsHaptic) } else { onNotSent() } }
                     } else if shouldTap {
-                        onTap(needsHaptic)
+                        controlKeys.handle(origin) { onTap(needsHaptic) }
                     }
                 }
         )
         .onChange(of: isDragActive) { _, active in
             guard !active else { return }
+            // Still pressed: the system took the touch and `onEnded` did not run.
+            if isPressed, !isGliding { controlKeys.handle(origin) { onNotSent() } }
+            // The next finger is another one, with its own field.
+            isPressed = false
+            isGliding = false
             stopEdgeScroll()
-            if tracksGlide {
-                onGlideEnd(false)
-            } else if isPressed {
-                isPressed = false
-            }
+            if tracksGlide { onGlideEnd(false) }
         }
         .onDisappear {
             stopEdgeScroll()
@@ -1713,9 +1781,9 @@ extension SpacebarKey {
         stopEdgeScroll()
         guard direction != 0 else { return }
         edgeDirection = direction
-        let glide = onGlide
+        let glide = onGlide, keys = controlKeys, origin = origin
         let timer = Timer(timeInterval: SpacebarGlideStepper.edgeRepeatInterval, repeats: true) { _ in
-            glide(direction)
+            MainActor.assumeIsolated { keys.handle(origin) { glide(direction) } }
         }
         // `.common` so the timer also fires while the touch is being tracked.
         RunLoop.main.add(timer, forMode: .common)
@@ -1742,11 +1810,14 @@ private struct PopupPunctuationKey: View {
     var onStep: () -> Void = {}
     let onSelect: (Character, Bool) -> Void
 
+    @Environment(\.controlKeys) private var controlKeys
+    @State private var origin: KeyTouchOrigin?
     @State private var isPressed = false
     @State private var needsHaptic = true
     @State private var showPopup = false
     @State private var selectedIndex = 0
     @State private var holdWork: DispatchWorkItem?
+    @GestureState private var isDragActive = false
 
     private let cellWidth: CGFloat = 34
 
@@ -1804,8 +1875,10 @@ private struct PopupPunctuationKey: View {
         .modifier(KeyHitArea())
         .gesture(
             DragGesture(minimumDistance: 0)
+                .updating($isDragActive) { _, active, _ in active = true }
                 .onChanged { value in
                     if !isPressed {
+                        origin = controlKeys.touchDown()
                         needsHaptic = onTouchDown()
                         isPressed = true
                         selectedIndex = 0
@@ -1820,17 +1893,15 @@ private struct PopupPunctuationKey: View {
                     }
                 }
                 .onEnded { _ in
-                    holdWork?.cancel()
-                    holdWork = nil
                     let chosen = showPopup ? alternatives[selectedIndex] : primary
-                    isPressed = false
-                    if showPopup {
-                        showPopup = false
-                        onPopupChange(false)
-                    }
-                    onSelect(chosen, needsHaptic)
+                    release()
+                    controlKeys.handle(origin) { onSelect(chosen, needsHaptic) }
                 }
         )
+        .onChange(of: isDragActive) { _, active in
+            // Still pressed: the system took the touch and `onEnded` did not run. The next finger is another one.
+            if !active, isPressed { release() }
+        }
         .onDisappear {
             holdWork?.cancel()
             holdWork = nil
@@ -1841,6 +1912,15 @@ private struct PopupPunctuationKey: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel(String(primary))
         .accessibilityAction { onSelect(primary, true) }
+    }
+
+    private func release() {
+        holdWork?.cancel()
+        holdWork = nil
+        isPressed = false
+        guard showPopup else { return }
+        showPopup = false
+        onPopupChange(false)
     }
 
     private func schedulePopup() {

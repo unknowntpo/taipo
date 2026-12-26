@@ -1,5 +1,6 @@
 import AVFoundation
 import Combine
+import MessageUI
 import SwiftUI
 import TaipoCore
 import TaipoIME
@@ -75,6 +76,8 @@ final class AppModel: ObservableObject {
     /// Default-off Developer / Experimental Features mode, controlled by the explicit toggle
     /// at the bottom of the home page (`開發者／實驗功能`).
     @Published var developerModeEnabled: Bool { didSet { key2TextSettings.developerModeEnabled = developerModeEnabled } }
+    /// Spec 063 US1: the keyboard shows it only while `developerModeEnabled` is on too.
+    @Published var keyboardUsageShown: Bool { didSet { key2TextSettings.keyboardUsageShown = keyboardUsageShown } }
 
     var appVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
@@ -240,6 +243,7 @@ final class AppModel: ObservableObject {
         bundledSupportsSoftKeyMix = IOSKey2TextEngine.bundledModelDeclaresSoftKeyMix(directory: IOSKey2TextEngine.bundledModelDirectory)
         key2TextTelemetry = key2TextSettings.readTelemetry()
         developerModeEnabled = key2TextSettings.developerModeEnabled
+        keyboardUsageShown = key2TextSettings.keyboardUsageShown
 
         #if TAIPO_UITEST
         isVoiceModelReady = true
@@ -512,6 +516,7 @@ struct MainView: View {
     /// Here with the text: 「試打」 is built anew each time it opens.
     @State private var cursor = VoiceResultCursor()
     @State private var trialFeatures = GboardTrialSettings().snapshot
+    @State private var feedbackOutcome: TouchProfilingMailOutcome?
     @Environment(\.scenePhase) private var phase
 
     /// A voice session is live: recording, recognizing, waiting for a manual return, or S2 standby.
@@ -539,6 +544,15 @@ struct MainView: View {
         .fullScreenCover(isPresented: $screen.showsTouchTest) {
             TouchProfilingSandboxSheet().tint(Color.settingsAccent)
         }
+        .onChange(of: screen.path) { feedbackOutcome = nil }
+        .onChange(of: model.code) { screen.voiceChanged() }
+        .sheet(item: $screen.feedback, onDismiss: announceFeedback) { kind in
+            FeedbackSheet(kind: kind, model: model, showsVoiceNotice: $screen.showsVoiceNoticeOnLetter) { outcome in
+                feedbackOutcome = outcome
+                screen.feedback = nil
+            }
+            .tint(Color.settingsAccent)
+        }
         .tint(Color.settingsAccent)
     }
 
@@ -546,7 +560,8 @@ struct MainView: View {
         NavigationStack(path: $screen.path) {
             SettingsHomePage(
                 model: model, voiceModel: model.voiceModelManager, trialCount: trialFeatures.count,
-                showsDeveloper: showsDeveloper, isVoiceSessionActive: isVoiceSessionActive, onBackToSession: backToSession)
+                showsDeveloper: showsDeveloper, isVoiceSessionActive: isVoiceSessionActive, onBackToSession: backToSession,
+                feedbackOutcome: feedbackOutcome, onFeedback: openFeedback)
                 .showsVoiceNotice(model: model, voiceLinks: screen.voiceLinks)
                 .navigationTitle("Taipo")
                 .navigationDestination(for: SettingsPage.self) { page($0) }
@@ -574,6 +589,17 @@ struct MainView: View {
     }
 
     private func backToSession() { screen.showsSettingsDuringVoice = false }
+
+    private func openFeedback() {
+        feedbackOutcome = nil
+        screen.openFeedback(canSendMail: MFMailComposeViewController.canSendMail())
+    }
+
+    /// After the sheet closed: VoiceOver drops what is announced while it closes.
+    private func announceFeedback() {
+        guard let feedbackOutcome else { return }
+        UIAccessibility.post(notification: .announcement, argument: feedbackOutcome.letterNotice)
+    }
 
     /// Spec 050 Behavior 10: the UI-test app always shows the developer page, so its tests keep
     /// reaching `writeStaleState`.

@@ -203,6 +203,195 @@ final class IOSTouchProfilingTests: XCTestCase {
         XCTAssertNil(bridge.readLock())
     }
 
+    // MARK: - TP25 Touch counts and why the recording ended
+
+    func testTP25CountsAreSummedAndTheFileIsNeverBroughtBack() throws {
+        try bridge.startSession(now: 100, sessionID: "s1", fieldID: Self.fieldID)
+        XCTAssertEqual(bridge.readTouchCounts(sessionID: "s1"), ["down": 0, "sent": 0, "cancelled": 0, "not_recorded": 0, "slid_out": 0])
+        XCTAssertTrue(bridge.appendTouchCounts(["down": 2, "sent": 1], sessionID: "s1"))
+        XCTAssertTrue(bridge.appendTouchCounts(["down": 1, "not_recorded": 1], sessionID: "s1"))
+        let url = bridge.countsURL("s1")
+        let broken = Data("{\"down\":-5,\"sent\":9223372036854775807,\"j\":3}\nnull\n{\"down\":".utf8)
+        try (Data(contentsOf: url) + broken).write(to: url)
+        XCTAssertEqual(bridge.readTouchCounts(sessionID: "s1"), ["down": 3, "sent": 1, "cancelled": 0, "not_recorded": 1, "slid_out": 0])
+
+        bridge.deleteEvents()
+        XCTAssertFalse(bridge.appendTouchCounts(["down": 1], sessionID: "s1"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        XCTAssertNil(bridge.readTouchCounts(sessionID: "s1"))
+    }
+
+    @MainActor
+    func testTP25TheReportSaysWhyTheRecordingEnded() throws {
+        func permissions(_ value: Int) throws {
+            try FileManager.default.setAttributes([.posixPermissions: value], ofItemAtPath: groupBridge.directory.path)
+        }
+        let lockURL = groupBridge.lockURL
+        let endings: [(TouchProfilingStopReason, String, (TouchProfilingSessionModel) throws -> Void)] = [
+            (.user, "使用者按停止 (user_stop)", { $0.toggleRecording() }),
+            (.appInactive, "App 離開前景 (app_inactive)", { $0.handleScenePhase(isActive: false) }),
+            (.appBackground, "App 離開前景 (app_background)", {
+                $0.handleScenePhase(isActive: false)
+                $0.handleScenePhase(isActive: false, isBackground: true)
+            }),
+            (.appInactive, "App 離開前景 (app_inactive)", { // back in front before it left for good
+                $0.handleScenePhase(isActive: false)
+                $0.handleScenePhase(isActive: true)
+                $0.handleScenePhase(isActive: false)
+                $0.handleScenePhase(isActive: false, isBackground: true)
+            }),
+            (.lockMissing, "錄製鎖檔不見或不能用 (lock_missing)", {
+                try FileManager.default.removeItem(at: lockURL)
+                $0.heartbeatTick()
+            }),
+            (.lockUnreadable, "錄製鎖檔不見或不能用 (lock_unreadable)", {
+                try Data("{".utf8).write(to: lockURL)
+                $0.heartbeatTick()
+            }),
+            (.lockReplaced, "錄製鎖檔不見或不能用 (lock_replaced)", {
+                try self.groupBridge.startSession(now: 1000, sessionID: "another", fieldID: "f2")
+                $0.heartbeatTick()
+            }),
+            (.lockWriteFailed, "錄製鎖檔不見或不能用 (lock_write_failed)", {
+                try permissions(0o500)
+                $0.heartbeatTick()
+                try permissions(0o700)
+            }),
+            (.pageClosed, "其他 (page_closed)", { $0.teardown() }),
+        ]
+        for (reason, text, end) in endings {
+            let model = try makeModel()
+            model.startRecording()
+            model.heartbeatTick()
+            XCTAssertTrue(model.isRecording, "control: a heartbeat alone does not end it")
+            XCTAssertNil(model.stopReason)
+            try end(model)
+            XCTAssertFalse(model.isRecording, text)
+            XCTAssertEqual(model.stopReason, reason, "TP25-STOP-REASON: \(reason.rawValue)")
+            let export = try model.makeExport()
+            XCTAssertEqual(try TouchProfilingSession.decode(from: export.jsonData).stopReason, reason)
+            XCTAssertTrue(export.report.body.contains("\n停止原因：\(text)\n"), export.report.body)
+            model.clearResult()
+            XCTAssertNil(model.stopReason)
+            XCTAssertNil(model.touchCounts)
+        }
+    }
+
+    /// Another page records now. This one ends, whether it has noticed or not, clears its result and closes: the lock and the
+    /// files of the other recording stay, and it goes on.
+    @MainActor
+    func testTP25AnotherRecordingKeepsItsLockAndFiles() throws {
+        let ends: [(String, (TouchProfilingSessionModel) -> Void)] = [
+            ("lock_replaced", { $0.heartbeatTick() }),
+            ("Stop", { $0.stopRecording() }),
+            ("background", { $0.handleScenePhase(isActive: false, isBackground: true) }),
+            ("closed", { $0.teardown() }),
+        ]
+        for (what, end) in ends {
+            let old = try makeModel(), new = try makeModel()
+            old.startRecording()
+            XCTAssertTrue(try keyboardTap(groupBridge, now: 1000.5), "TP25 control")
+            new.startRecording()
+            let lock = try XCTUnwrap(new.lock)
+            XCTAssertTrue(try keyboardTap(groupBridge, now: 1001), "TP25 control")
+            XCTAssertTrue(groupBridge.appendTouchCounts(["down": 1], sessionID: lock.sessionID), "TP25 control")
+            let crashed = groupBridge.eventsURL("crashed")
+            try Data().write(to: crashed)
+            func check(_ step: String) {
+                XCTAssertEqual(groupBridge.readLock(), lock, "TP25-DELETED-ANOTHER-RECORDING: lock, \(what), \(step)")
+                XCTAssertEqual(groupBridge.readTaps(sessionID: lock.sessionID).count, 1, "TP25-DELETED-ANOTHER-RECORDING: taps, \(what), \(step)")
+                XCTAssertEqual(groupBridge.readTouchCounts(sessionID: lock.sessionID)?["down"], 1, "TP25-DELETED-ANOTHER-RECORDING: counts, \(what), \(step)")
+            }
+            end(old)
+            XCTAssertFalse(old.isRecording)
+            check("ended")
+            old.clearResult()
+            XCTAssertNil(old.clearError, what)
+            XCTAssertFalse(old.canClear, "the files of the other recording are no leftovers")
+            XCTAssertFalse(exists(crashed), "what belongs to nobody goes")
+            check("cleared")
+            old.teardown()
+            check("closed")
+
+            new.heartbeatTick()
+            XCTAssertTrue(new.isRecording, what)
+            new.stopRecording()
+            XCTAssertEqual(new.stats.tapCount, 1, what)
+            new.teardown()
+            XCTAssertFalse(exists(groupBridge.directory), "TP25 control: its own files go")
+        }
+    }
+
+    /// Another page records now, but its lock cannot be read: it may be that of this page or not, so it stays.
+    @MainActor
+    func testTP25ALockThatCannotBeReadStays() throws {
+        let old = try makeModel(), new = try makeModel()
+        old.startRecording()
+        new.startRecording()
+        let lock = try XCTUnwrap(new.lock), lockURL = groupBridge.lockURL
+        func permissions(_ value: Int) { try? FileManager.default.setAttributes([.posixPermissions: value], ofItemAtPath: lockURL.path) }
+        permissions(0)
+        defer { permissions(0o600) }
+        XCTAssertNil(groupBridge.readLock(), "TP25 control")
+        let steps: [(String, () -> Void)] = [("Stop", { old.stopRecording() }), ("clear", { old.clearResult() }), ("close", { old.teardown() })]
+        for (what, act) in steps {
+            act()
+            XCTAssertTrue(exists(lockURL), "TP25-DELETED-UNREADABLE-LOCK: \(what)")
+            XCTAssertTrue(exists(groupBridge.eventsURL(lock.sessionID)), "TP25-DELETED-UNREADABLE-LOCK: taps, \(what)")
+        }
+        XCTAssertNotNil(old.clearError, "it was not cleared")
+        XCTAssertTrue(old.canClear, "the button stays")
+        permissions(0o600)
+        XCTAssertEqual(groupBridge.readLock(), lock)
+        new.heartbeatTick()
+        XCTAssertTrue(new.isRecording)
+        new.teardown()
+        XCTAssertFalse(exists(groupBridge.directory))
+    }
+
+    /// The timer of the other page is late, so its lock has expired, but the next tick extends it. This page leaves it alone.
+    /// After a minute nobody can go on with a lock: then it is a leftover.
+    @MainActor
+    func testTP25ARecordingThatCanGoOnKeepsItsFiles() throws {
+        var clock: TimeInterval = 1000
+        let old = try makeModel(now: { clock }), new = try makeModel(now: { clock })
+        new.startRecording()
+        let id = try XCTUnwrap(new.lock?.sessionID), limit = TouchProfilingAppGroupBridge.lockLifetime + TouchProfilingAppGroupBridge.renewalLimit
+        clock = 1010
+        XCTAssertNil(groupBridge.activeLock(now: clock), "TP25 control: it has expired")
+        let steps: [(String, () -> Void)] = [("clear", { old.clearResult() }), ("close", { old.teardown() })]
+        for (what, act) in steps {
+            act()
+            XCTAssertEqual(groupBridge.readLock()?.sessionID, id, "TP25-DELETED-RENEWABLE-RECORDING: \(what)")
+            XCTAssertTrue(exists(groupBridge.eventsURL(id)), "TP25-DELETED-RENEWABLE-RECORDING: taps, \(what)")
+        }
+        XCTAssertNil(old.clearError)
+        new.heartbeatTick()
+        XCTAssertTrue(new.isRecording)
+
+        clock = 1010 + limit
+        XCTAssertNoThrow(try groupBridge.deleteAllFiles(own: nil, now: clock))
+        XCTAssertTrue(exists(groupBridge.eventsURL(id)), "the last moment")
+        clock += 1
+        new.heartbeatTick()
+        XCTAssertFalse(new.isRecording, "too late to go on")
+        XCTAssertEqual(new.stopReason, .other)
+        try groupBridge.startSession(now: 1000, sessionID: "crashed", fieldID: Self.fieldID)
+        old.teardown()
+        XCTAssertFalse(exists(groupBridge.directory), "a leftover goes")
+    }
+
+    /// A file of an older version has neither; the report does not make them up.
+    func testTP25AnOldReportHasNoCounts() throws {
+        let old = TouchProfilingAnalysis(events: []).buildSession(metadata: sampleMetadata(), gripMode: .twoThumb, intendedText: nil, userNote: nil)
+        let data = try old.encodedJSONData()
+        XCTAssertTrue(Self.keys(try JSONSerialization.jsonObject(with: data)).isDisjoint(with: ["touch_counts", "stop_reason"]))
+        let session = try TouchProfilingSession.decode(from: data)
+        XCTAssertEqual(session, old)
+        let body = TouchProfilingReport(session: session, stats: .empty, attachmentFileName: "a.json").body
+        for words in ["觸控次數", "停止原因"] { XCTAssertFalse(body.contains(words), words) }
+    }
+
     // MARK: - TP3 Statistics
 
     func testTP3AnalysisStatsMatchHandComputedValues() throws {
@@ -546,13 +735,13 @@ final class IOSTouchProfilingTests: XCTestCase {
 
     /// The temporary folder exists, as on a device.
     @MainActor
-    private func makeModel() throws -> TouchProfilingSessionModel {
+    private func makeModel(now: @escaping () -> TimeInterval = { 1000 }) throws -> TouchProfilingSessionModel {
         try FileManager.default.createDirectory(at: reportFiles.temporaryDirectory, withIntermediateDirectories: true)
         return TouchProfilingSessionModel(
             bridge: groupBridge,
             reportFiles: reportFiles,
             settings: IOSKey2TextSettings(defaults: try XCTUnwrap(UserDefaults(suiteName: "tp-\(UUID().uuidString)"))),
-            now: { Date(timeIntervalSince1970: 1000) },
+            now: { Date(timeIntervalSince1970: now()) },
             makeMetadata: { _, _ in self.sampleMetadata() }
         )
     }
@@ -756,21 +945,27 @@ final class IOSTouchProfilingTests: XCTestCase {
         }
         XCTAssertEqual(try fileKeys(eventsFile(groupBridge).lastPathComponent), ["sid", "t", "mode", "key", "x", "y", "cx", "cy", "kw", "calibration_mode"])
         XCTAssertEqual(try fileKeys("lock.json"), ["session_id", "started_at", "heartbeat_at", "expires_at", "field_id"])
-        for words in ["按了哪個鍵", "按的位置", "時間", "注音或英文鍵盤", "鍵盤寬度", "觸控校準方式"] {
+        let codes: Set<String> = ["down", "sent", "cancelled", "not_recorded", "slid_out"]
+        XCTAssertEqual(Set(TouchProfilingTouchCode.allCases.map(\.rawValue)), codes)
+        XCTAssertTrue(groupBridge.appendTouchCounts(["down": 1], sessionID: "s1"))
+        XCTAssertEqual(try fileKeys("counts-s1.jsonl"), ["down"])
+        for words in ["按了哪個鍵", "按的位置", "時間", "注音或英文鍵盤", "鍵盤寬度", "觸控校準方式", "觸控次數"] {
             XCTAssertTrue(TouchProfilingSandboxSheet.recordingNote.contains(words), words)
         }
 
         let session = TouchProfilingAnalysis(taps: groupBridge.readTaps(sessionID: "s1"), startedAt: 100).buildSession(
             metadata: sampleMetadata(), gripMode: .twoThumb, typingHabit: .custom, typingHabitCustom: "看鍵",
-            layoutAlignment: .standard, intendedText: "我", userNote: "走路中")
+            layoutAlignment: .standard, touchCounts: groupBridge.readTouchCounts(sessionID: "s1"), stopReason: .user,
+            intendedText: "我", userNote: "走路中")
         XCTAssertEqual(Self.keys(try JSONSerialization.jsonObject(with: session.encodedJSONData())), [
             "schema_version", "source", "recorded_at_iso", "app_version", "build_number", "device_model", "screen_size_pt",
             "screen_scale", "orientation", "keyboard_size_pt", "active_model", "grip_mode", "typing_habit",
             "typing_habit_custom", "layout_alignment", "calibration_mode", "intended_text", "user_note", "events",
             "seq", "t_ms", "dt_ms", "event_type", "keyboard_mode", "touch_pt", "touch_norm", "primary_key", "key_center_pt",
             "offset_pt", "distance_pt", "keyboard_width_pt", "width", "height", "x", "y", "dx", "dy",
+            "touch_counts", "down", "sent", "cancelled", "not_recorded", "slid_out", "stop_reason",
         ])
-        for words in ["按了哪個鍵", "按的位置", "時間", "觸控校準方式", "開始時間", "裝置與螢幕", "版本", "握法", "打字習慣", "注音鍵排列", "原意", "備註"] {
+        for words in ["按了哪個鍵", "按的位置", "時間", "觸控校準方式", "開始時間", "裝置與螢幕", "版本", "握法", "打字習慣", "注音鍵排列", "觸控次數", "錄製停止原因", "原意", "備註"] {
             XCTAssertTrue(TouchProfilingReportPreviewSheet.attachmentNote.contains(words), words)
         }
     }

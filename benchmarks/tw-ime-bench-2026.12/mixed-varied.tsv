@@ -1,0 +1,1001 @@
+id	register	source	text_before	sentence	zhuyin	profile
+m2-general-003	work	written:claude-opus-5-5:general-work-shift-1:3		冰箱裡costco的雞胸肉只剩三包	ㄅㄧㄥ ㄒㄧㄤ ㄌㄧˇ ␣ costco ␣ ㄉㄜ˙ ㄐㄧ ㄒㄩㄥ ㄖㄡˋ ㄓˇ ㄕㄥˋ ㄙㄢ ㄅㄠ	chat
+m2-general-004	service	written:claude-opus-5-5:general-service-retail-1:20		到店會收到app通知	ㄉㄠˋ ㄉㄧㄢˋ ㄏㄨㄟˋ ㄕㄡ ㄉㄠˋ app ␣ ㄊㄨㄥ ㄓ	chat
+m2-general-005	line	written:gpt-6.2-sol:general-chat-hobby-1:28		阿嬤那台brother的縫紉機居然還能動	ㄚ ㄇㄚ ㄋㄚˋ ㄊㄞˊ brother ␣ ㄉㄜ˙ ㄈㄥˊ ㄖㄣˋ ㄐㄧ ㄐㄩ ㄖㄢˊ ㄏㄞˊ ㄋㄥˊ ㄉㄨㄥˋ	chat
+m2-general-007	service	written:gpt-6.2-sol:general-service-care-1:32		修好的照片會放在google drive讓你下載	ㄒㄧㄡ ㄏㄠˇ ㄉㄜ˙ ㄓㄠˋ ㄆㄧㄢˋ ㄏㄨㄟˋ ㄈㄤˋ ㄗㄞˋ google drive ㄖㄤˋ ㄋㄧˇ ㄒㄧㄚˋ ㄗㄞˋ	chat
+m2-general-008	service	written:gpt-6.2-sol:general-service-retail-1:2		這款nike白色剩下最後一雙喔	ㄓㄜˋ ㄎㄨㄢˇ ␣ nike ㄅㄞˊ ㄙㄜˋ ㄕㄥˋ ㄒㄧㄚˋ ㄗㄨㄟˋ ㄏㄡˋ ㄧ ㄕㄨㄤ ㄛ	chat
+m2-general-010	line	written:gpt-6.2-sol:general-chat-hobby-1:7		我的garmin最近抓不到心率帶耶	ㄨㄛˇ ㄉㄜ˙ ␣ garmin ㄗㄨㄟˋ ㄐㄧㄣˋ ㄓㄨㄚ ㄅㄨˋ ㄉㄠˋ ㄒㄧㄣ ㄌㄩˋ ㄉㄞˋ ㄧㄝ	chat
+m2-general-011	line	written:claude-opus-5-5:general-chat-friends-1:28		是sony的耳機	ㄕˋ sony ␣ ㄉㄜ˙ ㄦˇ ㄐㄧ	chat
+m2-general-016	work	written:claude-opus-5-5:general-work-shift-1:4		二號cnc又跳警報了	ㄦˋ ㄏㄠˋ cnc ㄧㄡˋ ㄊㄧㄠˋ ㄐㄧㄥˇ ㄅㄠˋ ㄌㄜ˙	chat
+m2-general-017	service	written:gpt-6.2-sol:general-service-retail-1:12		這支腳架可以裝gopro嗎	ㄓㄜˋ ㄓ ㄐㄧㄠˇ ㄐㄧㄚˋ ㄎㄜˇ ㄧˇ ㄓㄨㄤ ␣ gopro ㄇㄚ˙	chat
+m2-general-021	service	written:claude-opus-5-5:general-service-travel-1:5		到了直接傳line給我	ㄉㄠˋ ㄌㄜ˙ ㄓˊ ㄐㄧㄝ ㄔㄨㄢˊ line ␣ ㄍㄟˇ ㄨㄛˇ	chat
+m2-general-023	work	written:claude-opus-5-5:general-work-school-1:27		你的mac記得帶轉接頭	ㄋㄧˇ ㄉㄜ˙ ␣ mac ㄐㄧˋ ㄉㄜ˙ ㄉㄞˋ ㄓㄨㄢˇ ㄐㄧㄝ ㄊㄡˊ	chat
+m2-general-025	service	written:gpt-6.2-sol:general-service-travel-1:14		阿姨您這支手機只能用4g的網路喔	ㄚ ㄧˊ ㄋㄧㄣˊ ㄓㄜˋ ㄓ ㄕㄡˇ ㄐㄧ ㄓˇ ㄋㄥˊ ㄩㄥˋ 4g ␣ ㄉㄜ˙ ㄨㄤˇ ㄌㄨˋ ㄛ	chat
+m2-general-026	line	written:claude-opus-5-5:general-chat-hobby-1:7		羽球拍想換yonex的	ㄩˇ ㄑㄧㄡˊ ㄆㄞ ㄒㄧㄤˇ ㄏㄨㄢˋ ␣ yonex ㄉㄜ˙	chat
+m2-general-027	service	written:claude-opus-5-5:general-service-travel-1:25		修好之後face id可能就不能用了	ㄒㄧㄡ ㄏㄠˇ ㄓ ㄏㄡˋ ␣ face id ㄎㄜˇ ㄋㄥˊ ㄐㄧㄡˋ ㄅㄨˋ ㄋㄥˊ ㄩㄥˋ ㄌㄜ˙	chat
+m2-general-028	social	written:claude-opus-5-5:general-social-review-1:10		ikea買的桌燈便宜歸便宜	ikea ␣ ㄇㄞˇ ㄉㄜ˙ ㄓㄨㄛ ㄉㄥ ㄆㄧㄢˊ ㄧˊ ㄍㄨㄟ ㄆㄧㄢˊ ㄧˊ	chat
+m2-general-029	service	written:gpt-6.2-sol:general-service-travel-1:1		我有在agoda訂今晚的房間	ㄨㄛˇ ㄧㄡˇ ㄗㄞˋ agoda ㄉㄧㄥˋ ㄐㄧㄣ ㄨㄢˇ ㄉㄜ˙ ㄈㄤˊ ㄐㄧㄢ	chat
+m2-general-031	work	written:claude-opus-5-5:general-work-school-1:17		有人可以借我canon的鏡頭嗎	ㄧㄡˇ ㄖㄣˊ ㄎㄜˇ ㄧˇ ㄐㄧㄝˋ ㄨㄛˇ canon ␣ ㄉㄜ˙ ㄐㄧㄥˋ ㄊㄡˊ ㄇㄚ˙	chat
+m2-general-034	line	written:claude-opus-5-5:general-chat-friends-1:6		剛剛傳給你的youtube影片一定要看完	ㄍㄤ ㄍㄤ ㄔㄨㄢˊ ㄍㄟˇ ㄋㄧˇ ㄉㄜ˙ ␣ youtube ␣ ㄧㄥˇ ㄆㄧㄢˋ ㄧ ㄉㄧㄥˋ ㄧㄠˋ ㄎㄢˋ ㄨㄢˊ	chat
+m2-general-035	social	written:gpt-6.2-sol:general-social-post-1:8		戴airpods側睡真的好痛喔	ㄉㄞˋ airpods ㄘㄜˋ ㄕㄨㄟˋ ㄓㄣ ㄉㄜ˙ ㄏㄠˇ ㄊㄨㄥˋ ㄛ	chat
+m2-general-036	service	written:claude-opus-5-5:general-service-food-1:17		我的載具在iphone錢包裡	ㄨㄛˇ ㄉㄜ˙ ㄗㄞˋ ㄐㄩˋ ㄗㄞˋ ␣ iphone ㄑㄧㄢˊ ㄅㄠ ㄌㄧˇ	chat
+m2-general-043	work	written:claude-opus-5-5:general-work-shift-1:2		排班表我等等改好丟line群組	ㄆㄞˊ ㄅㄢ ㄅㄧㄠˇ ㄨㄛˇ ㄉㄥˇ ㄉㄥˇ ㄍㄞˇ ㄏㄠˇ ㄉㄧㄡ line ␣ ㄑㄩㄣˊ ㄗㄨˇ	chat
+m2-general-045	work	written:gpt-6.2-sol:general-work-office-1:27		到時叫uber過去吧	ㄉㄠˋ ㄕˊ ㄐㄧㄠˋ uber ␣ ㄍㄨㄛˋ ㄑㄩˋ ㄅㄚ˙	chat
+m2-general-047	social	written:claude-opus-5-5:general-social-post-1:27		孫子教我用line傳貼圖	ㄙㄨㄣ ㄗ˙ ㄐㄧㄠ ㄨㄛˇ ㄩㄥˋ line ␣ ㄔㄨㄢˊ ㄊㄧㄝ ㄊㄨˊ	chat
+m2-general-048	line	written:claude-opus-5-5:general-chat-home-1:24		panasonic的除濕機一直嗶嗶叫	panasonic ㄉㄜ˙ ㄔㄨˊ ㄕ ㄐㄧ ㄧ ㄓˊ ㄅㄧˋ ㄅㄧˋ ㄐㄧㄠˋ	chat
+m2-general-051	service	written:claude-opus-5-5:general-service-food-1:28		我們的鬆餅粉是在costco買的	ㄨㄛˇ ㄇㄣ˙ ㄉㄜ˙ ㄙㄨㄥ ㄅㄧㄥˇ ㄈㄣˇ ㄕˋ ㄗㄞˋ costco ␣ ㄇㄞˇ ㄉㄜ˙	chat
+m2-general-053	line	written:claude-opus-5-5:general-chat-home-1:22		我想說你好像沒加line群組	ㄨㄛˇ ㄒㄧㄤˇ ㄕㄨㄛ ㄋㄧˇ ㄏㄠˇ ㄒㄧㄤˋ ㄇㄟˊ ㄐㄧㄚ ␣ line ㄑㄩㄣˊ ㄗㄨˇ	chat
+m2-general-055	service	written:claude-opus-5-5:general-service-care-1:14		做mri之前身上的金屬都要拿掉	ㄗㄨㄛˋ ␣ mri ␣ ㄓ ㄑㄧㄢˊ ㄕㄣ ㄕㄤˋ ㄉㄜ˙ ㄐㄧㄣ ㄕㄨˇ ㄉㄡ ㄧㄠˋ ㄋㄚˊ ㄉㄧㄠˋ	chat
+m2-general-057	line	written:claude-opus-5-5:general-chat-family-1:25		爸你手機一直跳出要更新ios	ㄅㄚˋ ㄋㄧˇ ㄕㄡˇ ㄐㄧ ㄧ ㄓˊ ㄊㄧㄠˋ ㄔㄨ ㄧㄠˋ ㄍㄥ ㄒㄧㄣ ios	chat
+m2-general-058	work	written:gpt-6.2-sol:general-work-shift-1:18		外帶客人打電話來說少給了一包bbq醬	ㄨㄞˋ ㄉㄞˋ ㄎㄜˋ ㄖㄣˊ ㄉㄚˇ ㄉㄧㄢˋ ㄏㄨㄚˋ ㄌㄞˊ ㄕㄨㄛ ㄕㄠˇ ㄍㄟˇ ㄌㄜ˙ ㄧ ㄅㄠ ␣ bbq ␣ ㄐㄧㄤˋ	chat
+m2-general-063	work	written:claude-opus-5-5:general-work-office-1:1		簡報我放在google drive了	ㄐㄧㄢˇ ㄅㄠˋ ㄨㄛˇ ㄈㄤˋ ㄗㄞˋ google drive ㄌㄜ˙	chat
+m2-general-064	service	written:gpt-6.2-sol:general-service-retail-1:3		想問一下有沒有賣aesop的護手霜	ㄒㄧㄤˇ ㄨㄣˋ ㄧ ㄒㄧㄚˋ ㄧㄡˇ ㄇㄟˊ ㄧㄡˇ ㄇㄞˋ aesop ␣ ㄉㄜ˙ ㄏㄨˋ ㄕㄡˇ ㄕㄨㄤ	chat
+m2-general-068	work	written:claude-opus-5-5:general-work-school-1:10		圖書館的wi-fi要用學校帳密登入	ㄊㄨˊ ㄕㄨ ㄍㄨㄢˇ ㄉㄜ˙ ␣ wi-fi ㄧㄠˋ ㄩㄥˋ ㄒㄩㄝˊ ㄒㄧㄠˋ ㄓㄤˋ ㄇㄧˋ ㄉㄥ ㄖㄨˋ	chat
+m2-general-069	line	written:claude-opus-5-5:general-chat-friends-1:21		我iphone只剩百分之五	ㄨㄛˇ ␣ iphone ㄓˇ ㄕㄥˋ ㄅㄞˇ ㄈㄣ ㄓ ㄨˇ	chat
+m2-general-070	service	written:claude-opus-5-5:general-service-food-1:35		我的apple pay有兩筆一模一樣的紀錄	ㄨㄛˇ ㄉㄜ˙ ␣ apple pay ㄧㄡˇ ㄌㄧㄤˇ ㄅㄧˇ ㄧ ㄇㄛˊ ㄧ ㄧㄤˋ ㄉㄜ˙ ㄐㄧˋ ㄌㄨˋ	chat
+m2-general-073	service	written:claude-opus-5-5:general-service-food-1:33		uber eats客服叫我直接找店家處理	uber eats ㄎㄜˋ ㄈㄨˊ ㄐㄧㄠˋ ㄨㄛˇ ㄓˊ ㄐㄧㄝ ㄓㄠˇ ㄉㄧㄢˋ ㄐㄧㄚ ㄔㄨˇ ㄌㄧˇ	chat
+m2-general-074	work	written:claude-opus-5-5:general-work-shift-1:25		三號機的plc好像當掉	ㄙㄢ ㄏㄠˋ ㄐㄧ ㄉㄜ˙ ␣ plc ␣ ㄏㄠˇ ㄒㄧㄤˋ ㄉㄤˋ ㄉㄧㄠˋ	chat
+m2-general-079	work	written:gpt-6.2-sol:general-work-school-1:24		圖書館借的dvd是不是下禮拜就要還了	ㄊㄨˊ ㄕㄨ ㄍㄨㄢˇ ㄐㄧㄝˋ ㄉㄜ˙ ␣ dvd ␣ ㄕˋ ㄅㄨˋ ㄕˋ ㄒㄧㄚˋ ㄌㄧˇ ㄅㄞˋ ㄐㄧㄡˋ ㄧㄠˋ ㄏㄨㄢˊ ㄌㄜ˙	chat
+m2-general-081	work	written:gpt-6.2-sol:general-work-shift-1:19		母親節的dm到了	ㄇㄨˇ ㄑㄧㄣ ㄐㄧㄝˊ ㄉㄜ˙ dm ␣ ㄉㄠˋ ㄌㄜ˙	chat
+m2-general-083	work	written:claude-opus-5-5:general-work-school-1:14		日檢n2報名下週五截止	ㄖˋ ㄐㄧㄢˇ ␣ n2 ␣ ㄅㄠˋ ㄇㄧㄥˊ ㄒㄧㄚˋ ㄓㄡ ㄨˇ ㄐㄧㄝˊ ㄓˇ	chat
+m2-general-084	social	written:claude-opus-5-5:general-social-review-1:17		降噪也沒有airpods pro好	ㄐㄧㄤˋ ㄗㄠˋ ㄧㄝˇ ㄇㄟˊ ㄧㄡˇ ␣ airpods pro ␣ ㄏㄠˇ	chat
+m2-general-086	line	written:claude-opus-5-5:general-chat-family-1:14		我在iherb看到有優惠	ㄨㄛˇ ㄗㄞˋ iherb ㄎㄢˋ ㄉㄠˋ ㄧㄡˇ ㄧㄡ ㄏㄨㄟˋ	chat
+m2-general-090	line	written:gpt-6.2-sol:general-chat-hobby-1:31		anki裡面可以放自己錄的發音嗎	anki ㄌㄧˇ ㄇㄧㄢˋ ㄎㄜˇ ㄧˇ ㄈㄤˋ ㄗˋ ㄐㄧˇ ㄌㄨˋ ㄉㄜ˙ ㄈㄚ ㄧㄣ ㄇㄚ˙	chat
+m2-general-091	line	written:claude-opus-5-5:general-chat-hobby-1:6		路線我已經上傳到hikingbook了	ㄌㄨˋ ㄒㄧㄢˋ ㄨㄛˇ ㄧˇ ㄐㄧㄥ ㄕㄤˋ ㄔㄨㄢˊ ㄉㄠˋ hikingbook ㄌㄜ˙	chat
+m2-general-093	service	written:claude-opus-5-5:general-service-travel-1:22		請問這張簽帳金融卡可以綁line pay嗎	ㄑㄧㄥˇ ㄨㄣˋ ㄓㄜˋ ㄓㄤ ㄑㄧㄢ ㄓㄤˋ ㄐㄧㄣ ㄖㄨㄥˊ ㄎㄚˇ ㄎㄜˇ ㄧˇ ㄅㄤˇ ␣ line pay ␣ ㄇㄚ˙	chat
+m2-general-094	service	written:gpt-6.2-sol:general-service-retail-1:31		買macbook還能再折一點	ㄇㄞˇ ␣ macbook ㄏㄞˊ ㄋㄥˊ ㄗㄞˋ ㄓㄜˊ ㄧ ㄉㄧㄢˇ	chat
+m2-general-095	service	written:claude-opus-5-5:general-service-retail-1:23		可是airpods右耳完全沒聲音	ㄎㄜˇ ㄕˋ ␣ airpods ㄧㄡˋ ㄦˇ ㄨㄢˊ ㄑㄩㄢˊ ㄇㄟˊ ㄕㄥ ㄧㄣ	chat
+m2-general-099	work	written:claude-opus-5-5:general-work-office-1:5		我這邊zoom一直斷線	ㄨㄛˇ ㄓㄜˋ ㄅㄧㄢ ␣ zoom ␣ ㄧ ㄓˊ ㄉㄨㄢˋ ㄒㄧㄢˋ	chat
+m2-general-100	line	written:gpt-6.2-sol:general-chat-friends-1:24		老闆自己不會用excel	ㄌㄠˇ ㄅㄢˇ ㄗˋ ㄐㄧˇ ㄅㄨˋ ㄏㄨㄟˋ ㄩㄥˋ ␣ excel	chat
+m2-general-103	work	written:gpt-6.2-sol:general-work-shift-1:27		街口跟apple pay的金額都對了	ㄐㄧㄝ ㄎㄡˇ ㄍㄣ ␣ apple pay ␣ ㄉㄜ˙ ㄐㄧㄣ ㄜˊ ㄉㄡ ㄉㄨㄟˋ ㄌㄜ˙	chat
+m2-general-105	work	written:gpt-6.2-sol:general-work-school-1:12		你ielts口說是排在同一天考嗎	ㄋㄧˇ ielts ㄎㄡˇ ㄕㄨㄛ ㄕˋ ㄆㄞˊ ㄗㄞˋ ㄊㄨㄥˊ ㄧ ㄊㄧㄢ ㄎㄠˇ ㄇㄚ˙	chat
+m2-general-107	social	written:claude-opus-5-5:general-social-review-1:25		line更新後聊天紀錄備份一直失敗	line ㄍㄥ ㄒㄧㄣ ㄏㄡˋ ㄌㄧㄠˊ ㄊㄧㄢ ㄐㄧˋ ㄌㄨˋ ㄅㄟˋ ㄈㄣˋ ㄧ ㄓˊ ㄕ ㄅㄞˋ	chat
+m2-general-110	work	written:gpt-6.2-sol:general-work-shift-1:17		客人反映拿到的nike鞋盒有壓到	ㄎㄜˋ ㄖㄣˊ ㄈㄢˇ ㄧㄥˋ ㄋㄚˊ ㄉㄠˋ ㄉㄜ˙ nike ㄒㄧㄝˊ ㄏㄜˊ ㄧㄡˇ ㄧㄚ ㄉㄠˋ	chat
+m2-general-111	line	written:gpt-6.2-sol:general-chat-friends-1:31		你steam上那款種田遊戲買多少錢	ㄋㄧˇ ␣ steam ␣ ㄕㄤˋ ㄋㄚˋ ㄎㄨㄢˇ ㄓㄨㄥˋ ㄊㄧㄢˊ ㄧㄡˊ ㄒㄧˋ ㄇㄞˇ ㄉㄨㄛ ㄕㄠˇ ㄑㄧㄢˊ	chat
+m2-general-115	line	written:claude-opus-5-5:general-chat-hobby-1:13		用v60沖起來花香很明顯	ㄩㄥˋ ␣ v60 ␣ ㄔㄨㄥ ㄑㄧˇ ㄌㄞˊ ㄏㄨㄚ ㄒㄧㄤ ㄏㄣˇ ㄇㄧㄥˊ ㄒㄧㄢˇ	chat
+m2-general-117	service	written:gpt-6.2-sol:general-service-food-1:18		用line pay付的話還可以存載具喔	ㄩㄥˋ line pay ␣ ㄈㄨˋ ㄉㄜ˙ ㄏㄨㄚˋ ㄏㄞˊ ㄎㄜˇ ㄧˇ ㄘㄨㄣˊ ㄗㄞˋ ㄐㄩˋ ㄛ	chat
+m2-general-118	line	written:claude-opus-5-5:general-chat-hobby-1:33		這次costco的衛生紙要團的人加一	ㄓㄜˋ ㄘˋ ␣ costco ␣ ㄉㄜ˙ ㄨㄟˋ ㄕㄥ ㄓˇ ㄧㄠˋ ㄊㄨㄢˊ ㄉㄜ˙ ㄖㄣˊ ㄐㄧㄚ ㄧ	chat
+m2-general-119	line	written:gpt-6.2-sol:general-chat-family-1:29		你拍的影片能不能用airdrop傳給我	ㄋㄧˇ ㄆㄞ ㄉㄜ˙ ㄧㄥˇ ㄆㄧㄢˋ ㄋㄥˊ ㄅㄨˋ ㄋㄥˊ ㄩㄥˋ airdrop ㄔㄨㄢˊ ㄍㄟˇ ㄨㄛˇ	chat
+m2-general-120	social	written:claude-opus-5-5:general-social-review-1:27		inbody量起來體脂降了三趴	inbody ㄌㄧㄤˊ ㄑㄧˇ ㄌㄞˊ ㄊㄧˇ ㄓ ㄐㄧㄤˋ ㄌㄜ˙ ㄙㄢ ㄆㄚ	chat
+m2-general-130	service	written:gpt-6.2-sol:general-service-food-1:1		我有用inline訂位	ㄨㄛˇ ㄧㄡˇ ㄩㄥˋ ␣ inline ␣ ㄉㄧㄥˋ ㄨㄟˋ	chat
+m2-general-133	service	written:claude-opus-5-5:general-service-care-1:31		還是只有修好的jpg	ㄏㄞˊ ㄕˋ ㄓˇ ㄧㄡˇ ㄒㄧㄡ ㄏㄠˇ ㄉㄜ˙ jpg	chat
+m2-general-136	line	written:gpt-6.2-sol:general-chat-friends-1:22		我家樓下的ktv又唱到半夜	ㄨㄛˇ ㄐㄧㄚ ㄌㄡˊ ㄒㄧㄚˋ ㄉㄜ˙ ktv ㄧㄡˋ ㄔㄤˋ ㄉㄠˋ ㄅㄢˋ ㄧㄝˋ	chat
+m2-general-138	service	written:gpt-6.2-sol:general-service-travel-1:29		那顆usb裡面都是孫子的照片	ㄋㄚˋ ㄎㄜ usb ␣ ㄌㄧˇ ㄇㄧㄢˋ ㄉㄡ ㄕˋ ㄙㄨㄣ ㄗ˙ ㄉㄜ˙ ㄓㄠˋ ㄆㄧㄢˋ	chat
+m2-general-139	service	written:claude-opus-5-5:general-service-retail-1:34		請問ob嚴選的優惠碼要在哪裡輸入	ㄑㄧㄥˇ ㄨㄣˋ ␣ ob ㄧㄢˊ ㄒㄩㄢˇ ㄉㄜ˙ ㄧㄡ ㄏㄨㄟˋ ㄇㄚˇ ㄧㄠˋ ㄗㄞˋ ㄋㄚˇ ㄌㄧˇ ㄕㄨ ㄖㄨˋ	chat
+m2-general-140	service	written:gpt-6.2-sol:general-service-retail-1:18		這個要走dhl寄到香港	ㄓㄜˋ ㄍㄜ˙ ㄧㄠˋ ㄗㄡˇ dhl ㄐㄧˋ ㄉㄠˋ ㄒㄧㄤ ㄍㄤˇ	chat
+m2-general-141	line	written:gpt-6.2-sol:general-chat-home-1:7		貓咪的ciao肉泥剩一條了耶	ㄇㄠ ㄇㄧ ㄉㄜ˙ ciao ␣ ㄖㄡˋ ㄋㄧˊ ㄕㄥˋ ㄧ ㄊㄧㄠˊ ㄌㄜ˙ ㄧㄝ	chat
+m2-general-143	line	written:claude-opus-5-5:general-chat-home-1:29		仲介傳了那間的平面圖pdf給我	ㄓㄨㄥˋ ㄐㄧㄝˋ ㄔㄨㄢˊ ㄌㄜ˙ ㄋㄚˋ ㄐㄧㄢ ㄉㄜ˙ ㄆㄧㄥˊ ㄇㄧㄢˋ ㄊㄨˊ pdf ㄍㄟˇ ㄨㄛˇ	chat
+m2-general-144	service	written:gpt-6.2-sol:general-service-food-1:23		你們wi-fi的密碼貼在哪裡啊	ㄋㄧˇ ㄇㄣ˙ ␣ wi-fi ␣ ㄉㄜ˙ ㄇㄧˋ ㄇㄚˇ ㄊㄧㄝ ㄗㄞˋ ㄋㄚˇ ㄌㄧˇ ㄚ˙	chat
+m2-general-145	service	written:gpt-6.2-sol:general-service-care-1:10		這雙converse拿來練深蹲可以嗎	ㄓㄜˋ ㄕㄨㄤ ␣ converse ␣ ㄋㄚˊ ㄌㄞˊ ㄌㄧㄢˋ ㄕㄣ ㄉㄨㄣ ㄎㄜˇ ㄧˇ ㄇㄚ˙	chat
+m2-general-147	social	written:claude-opus-5-5:general-social-review-1:23		steam特價買的獨立遊戲才兩百多	steam ␣ ㄊㄜˋ ㄐㄧㄚˋ ㄇㄞˇ ㄉㄜ˙ ㄉㄨˊ ㄌㄧˋ ㄧㄡˊ ㄒㄧˋ ㄘㄞˊ ㄌㄧㄤˇ ㄅㄞˇ ㄉㄨㄛ	chat
+m2-general-151	work	written:gpt-6.2-sol:general-work-office-1:16		這筆line pay退款有算進去嗎	ㄓㄜˋ ㄅㄧˇ line pay ␣ ㄊㄨㄟˋ ㄎㄨㄢˇ ㄧㄡˇ ㄙㄨㄢˋ ㄐㄧㄣˋ ㄑㄩˋ ㄇㄚ˙	chat
+m2-general-152	service	written:claude-opus-5-5:general-service-retail-1:16		我剛剛用atm轉帳了	ㄨㄛˇ ㄍㄤ ㄍㄤ ㄩㄥˋ atm ␣ ㄓㄨㄢˇ ㄓㄤˋ ㄌㄜ˙	chat
+m2-general-155	service	written:gpt-6.2-sol:general-service-food-1:33		剛才多刷的那筆visa已經幫您刷退了	ㄍㄤ ㄘㄞˊ ㄉㄨㄛ ㄕㄨㄚ ㄉㄜ˙ ㄋㄚˋ ㄅㄧˇ ␣ visa ㄧˇ ㄐㄧㄥ ㄅㄤ ㄋㄧㄣˊ ㄕㄨㄚ ㄊㄨㄟˋ ㄌㄜ˙	chat
+m2-general-156	work	written:gpt-6.2-sol:general-work-shift-1:20		明天活動會用到hdmi線	ㄇㄧㄥˊ ㄊㄧㄢ ㄏㄨㄛˊ ㄉㄨㄥˋ ㄏㄨㄟˋ ㄩㄥˋ ㄉㄠˋ hdmi ㄒㄧㄢˋ	chat
+m2-general-161	work	written:claude-opus-5-5:general-work-shift-1:13		樓上那台panasonic的冷氣一直滴水	ㄌㄡˊ ㄕㄤˋ ㄋㄚˋ ㄊㄞˊ ␣ panasonic ㄉㄜ˙ ㄌㄥˇ ㄑㄧˋ ㄧ ㄓˊ ㄉㄧ ㄕㄨㄟˇ	chat
+m2-general-162	work	written:gpt-6.2-sol:general-work-office-1:15		紙箱上的qr code印反了	ㄓˇ ㄒㄧㄤ ㄕㄤˋ ㄉㄜ˙ qr code ␣ ㄧㄣˋ ㄈㄢˇ ㄌㄜ˙	chat
+m2-general-164	work	written:claude-opus-5-5:general-work-office-1:29		剛剛會議的錄影我放在onedrive	ㄍㄤ ㄍㄤ ㄏㄨㄟˋ ㄧˋ ㄉㄜ˙ ㄌㄨˋ ㄧㄥˇ ㄨㄛˇ ㄈㄤˋ ㄗㄞˋ ␣ onedrive	chat
+m2-general-167	social	written:claude-opus-5-5:general-social-post-1:29		照dcard上大家推的買了防曬	ㄓㄠˋ ␣ dcard ㄕㄤˋ ㄉㄚˋ ㄐㄧㄚ ㄊㄨㄟ ㄉㄜ˙ ㄇㄞˇ ㄌㄜ˙ ㄈㄤˊ ㄕㄞˋ	chat
+m2-general-169	line	written:gpt-6.2-sol:general-chat-hobby-1:26		第一次自己用uv膠做耳環	ㄉㄧˋ ㄧ ㄘˋ ㄗˋ ㄐㄧˇ ㄩㄥˋ ␣ uv ␣ ㄐㄧㄠ ㄗㄨㄛˋ ㄦˇ ㄏㄨㄢˊ	chat
+m2-general-171	service	written:claude-opus-5-5:general-service-care-1:18		公司要我出國前做pcr	ㄍㄨㄥ ㄙ ㄧㄠˋ ㄨㄛˇ ㄔㄨ ㄍㄨㄛˊ ㄑㄧㄢˊ ㄗㄨㄛˋ ␣ pcr	chat
+m2-general-179	line	written:claude-opus-5-5:general-chat-family-1:35		我把chromecast插在客廳電視後面了	ㄨㄛˇ ㄅㄚˇ ␣ chromecast ㄔㄚ ㄗㄞˋ ㄎㄜˋ ㄊㄧㄥ ㄉㄧㄢˋ ㄕˋ ㄏㄡˋ ㄇㄧㄢˋ ㄌㄜ˙	chat
+m2-general-181	social	written:gpt-6.2-sol:general-social-review-1:7		在蝦皮買的3m掛勾黏得很牢	ㄗㄞˋ ㄒㄧㄚ ㄆㄧˊ ㄇㄞˇ ㄉㄜ˙ ␣ 3m ␣ ㄍㄨㄚˋ ㄍㄡ ㄋㄧㄢˊ ㄉㄜ˙ ㄏㄣˇ ㄌㄠˊ	chat
+m2-general-182	service	written:gpt-6.2-sol:general-service-travel-1:3		想問一下民宿附近有沒有ubike可以借	ㄒㄧㄤˇ ㄨㄣˋ ㄧ ㄒㄧㄚˋ ㄇㄧㄣˊ ㄙㄨˋ ㄈㄨˋ ㄐㄧㄣˋ ㄧㄡˇ ㄇㄟˊ ㄧㄡˇ ␣ ubike ㄎㄜˇ ㄧˇ ㄐㄧㄝˋ	chat
+m2-general-187	work	written:claude-opus-5-5:general-work-shift-1:14		教育訓練的簡報我轉成pdf了	ㄐㄧㄠˋ ㄩˋ ㄒㄩㄣˋ ㄌㄧㄢˋ ㄉㄜ˙ ㄐㄧㄢˇ ㄅㄠˋ ㄨㄛˇ ㄓㄨㄢˇ ㄔㄥˊ ␣ pdf ␣ ㄌㄜ˙	chat
+m2-general-188	service	written:gpt-6.2-sol:general-service-care-1:8		我們這邊可以刷jcb	ㄨㄛˇ ㄇㄣ˙ ㄓㄜˋ ㄅㄧㄢ ㄎㄜˇ ㄧˇ ㄕㄨㄚ jcb	chat
+m2-general-189	service	written:gpt-6.2-sol:general-service-retail-1:35		蝦皮的免運券跟這張nike折價券能一起用嗎	ㄒㄧㄚ ㄆㄧˊ ㄉㄜ˙ ㄇㄧㄢˇ ㄩㄣˋ ㄑㄩㄢˋ ㄍㄣ ㄓㄜˋ ㄓㄤ nike ㄓㄜˊ ㄐㄧㄚˋ ㄑㄩㄢˋ ㄋㄥˊ ㄧ ㄑㄧˇ ㄩㄥˋ ㄇㄚ˙	chat
+m2-general-190	service	written:gpt-6.2-sol:general-service-travel-1:31		這兩張是dolby cinema的票	ㄓㄜˋ ㄌㄧㄤˇ ㄓㄤ ㄕˋ dolby cinema ␣ ㄉㄜ˙ ㄆㄧㄠˋ	chat
+m2-general-191	service	written:claude-opus-5-5:general-service-food-1:20		我的app點數怎麼少了五十點	ㄨㄛˇ ㄉㄜ˙ ␣ app ␣ ㄉㄧㄢˇ ㄕㄨˋ ㄗㄣˇ ㄇㄜ˙ ㄕㄠˇ ㄌㄜ˙ ㄨˇ ㄕˊ ㄉㄧㄢˇ	chat
+m2-general-192	line	written:claude-opus-5-5:general-chat-family-1:16		你電視的youtube如果跳出廣告	ㄋㄧˇ ㄉㄧㄢˋ ㄕˋ ㄉㄜ˙ youtube ㄖㄨˊ ㄍㄨㄛˇ ㄊㄧㄠˋ ㄔㄨ ㄍㄨㄤˇ ㄍㄠˋ	chat
+m2-general-193	line	written:gpt-6.2-sol:general-chat-friends-1:7		我剛看到net的外套在特價	ㄨㄛˇ ㄍㄤ ㄎㄢˋ ㄉㄠˋ net ␣ ㄉㄜ˙ ㄨㄞˋ ㄊㄠˋ ㄗㄞˋ ㄊㄜˋ ㄐㄧㄚˋ	chat
+m2-general-194	service	written:gpt-6.2-sol:general-service-food-1:32		我點的是zero可樂	ㄨㄛˇ ㄉㄧㄢˇ ㄉㄜ˙ ㄕˋ ␣ zero ␣ ㄎㄜˇ ㄌㄜˋ	chat
+m2-general-197	service	written:gpt-6.2-sol:general-service-travel-1:7		我是用klook買的機場接送	ㄨㄛˇ ㄕˋ ㄩㄥˋ klook ㄇㄞˇ ㄉㄜ˙ ㄐㄧ ㄔㄤˇ ㄐㄧㄝ ㄙㄨㄥˋ	chat
+m2-general-204	service	written:claude-opus-5-5:general-service-retail-1:9		請問這條type-c線可以拿來充macbook air嗎	ㄑㄧㄥˇ ㄨㄣˋ ㄓㄜˋ ㄊㄧㄠˊ ␣ type-c ㄒㄧㄢˋ ㄎㄜˇ ㄧˇ ㄋㄚˊ ㄌㄞˊ ㄔㄨㄥ ␣ macbook air ␣ ㄇㄚ˙	chat
+m2-general-206	work	written:claude-opus-5-5:general-work-shift-1:1		pos的零用金我點過了	pos ㄉㄜ˙ ㄌㄧㄥˊ ㄩㄥˋ ㄐㄧㄣ ㄨㄛˇ ㄉㄧㄢˇ ㄍㄨㄛˋ ㄌㄜ˙	chat
+m2-general-207	service	written:claude-opus-5-5:general-service-retail-1:30		修好了會用line通知您來拿	ㄒㄧㄡ ㄏㄠˇ ㄌㄜ˙ ㄏㄨㄟˋ ㄩㄥˋ ␣ line ␣ ㄊㄨㄥ ㄓ ㄋㄧㄣˊ ㄌㄞˊ ㄋㄚˊ	chat
+m2-general-209	work	written:gpt-6.2-sol:general-work-shift-1:9		3m的口罩剩不到一盒了	3m ␣ ㄉㄜ˙ ㄎㄡˇ ㄓㄠˋ ㄕㄥˋ ㄅㄨˋ ㄉㄠˋ ㄧ ㄏㄜˊ ㄌㄜ˙	chat
+m2-general-210	social	written:claude-opus-5-5:general-social-review-1:5		透過agoda訂的民宿跟照片差很多	ㄊㄡˋ ㄍㄨㄛˋ agoda ␣ ㄉㄧㄥˋ ㄉㄜ˙ ㄇㄧㄣˊ ㄙㄨˋ ㄍㄣ ㄓㄠˋ ㄆㄧㄢˋ ㄔㄚ ㄏㄣˇ ㄉㄨㄛ	chat
+m2-general-219	line	written:gpt-6.2-sol:general-chat-home-1:32		收到一封dhl的簡訊說明天會送到家	ㄕㄡ ㄉㄠˋ ㄧ ㄈㄥ ␣ dhl ␣ ㄉㄜ˙ ㄐㄧㄢˇ ㄒㄩㄣˋ ㄕㄨㄛ ㄇㄧㄥˊ ㄊㄧㄢ ㄏㄨㄟˋ ㄙㄨㄥˋ ㄉㄠˋ ㄐㄧㄚ	chat
+m2-general-222	service	written:claude-opus-5-5:general-service-travel-1:27		然後把你的apple id登出	ㄖㄢˊ ㄏㄡˋ ㄅㄚˇ ㄋㄧˇ ㄉㄜ˙ ␣ apple id ␣ ㄉㄥ ㄔㄨ	chat
+m2-general-223	line	written:gpt-6.2-sol:general-chat-hobby-1:8		這張是用gr拍的	ㄓㄜˋ ㄓㄤ ㄕˋ ㄩㄥˋ gr ␣ ㄆㄞ ㄉㄜ˙	chat
+m2-general-224	work	written:claude-opus-5-5:general-work-shift-1:10		盤點完發現a4影印紙只剩兩箱	ㄆㄢˊ ㄉㄧㄢˇ ㄨㄢˊ ㄈㄚ ㄒㄧㄢˋ ␣ a4 ㄧㄥˇ ㄧㄣˋ ㄓˇ ㄓˇ ㄕㄥˋ ㄌㄧㄤˇ ㄒㄧㄤ	chat
+m2-general-230	service	written:gpt-6.2-sol:general-service-retail-1:33		這款sk-ii只有週年慶才有打折	ㄓㄜˋ ㄎㄨㄢˇ sk-ii ␣ ㄓˇ ㄧㄡˇ ㄓㄡ ㄋㄧㄢˊ ㄑㄧㄥˋ ㄘㄞˊ ㄧㄡˇ ㄉㄚˇ ㄓㄜˊ	chat
+m2-general-231	service	written:gpt-6.2-sol:general-service-retail-1:9		這個可以接家裡的hdmi線嗎	ㄓㄜˋ ㄍㄜ˙ ㄎㄜˇ ㄧˇ ㄐㄧㄝ ㄐㄧㄚ ㄌㄧ˙ ㄉㄜ˙ hdmi ␣ ㄒㄧㄢˋ ㄇㄚ˙	chat
+m2-general-232	line	written:claude-opus-5-5:general-chat-friends-1:24		wi-fi又一直斷	wi-fi ␣ ㄧㄡˋ ㄧ ㄓˊ ㄉㄨㄢˋ	chat
+m2-general-235	work	written:gpt-6.2-sol:general-work-school-1:2		分組報告用canva做好了	ㄈㄣ ㄗㄨˇ ㄅㄠˋ ㄍㄠˋ ㄩㄥˋ canva ␣ ㄗㄨㄛˋ ㄏㄠˇ ㄌㄜ˙	chat
+m2-general-238	line	written:gpt-6.2-sol:general-chat-home-1:17		請問這邊可以自己裝第四台跟wifi嗎	ㄑㄧㄥˇ ㄨㄣˋ ㄓㄜˋ ㄅㄧㄢ ㄎㄜˇ ㄧˇ ㄗˋ ㄐㄧˇ ㄓㄨㄤ ㄉㄧˋ ㄙˋ ㄊㄞˊ ㄍㄣ wifi ㄇㄚ˙	chat
+m2-general-241	service	written:claude-opus-5-5:general-service-travel-1:6		房間的電視有netflix可以看嗎	ㄈㄤˊ ㄐㄧㄢ ㄉㄜ˙ ㄉㄧㄢˋ ㄕˋ ㄧㄡˇ ␣ netflix ␣ ㄎㄜˇ ㄧˇ ㄎㄢˋ ㄇㄚ˙	chat
+m2-general-246	service	written:claude-opus-5-5:general-service-care-1:16		請問自費的hpv疫苗一劑多少	ㄑㄧㄥˇ ㄨㄣˋ ㄗˋ ㄈㄟˋ ㄉㄜ˙ ␣ hpv ␣ ㄧˋ ㄇㄧㄠˊ ㄧ ㄐㄧˋ ㄉㄨㄛ ㄕㄠˇ	chat
+m2-general-247	work	written:gpt-6.2-sol:general-work-school-1:19		影印店說我的word檔跑版了	ㄧㄥˇ ㄧㄣˋ ㄉㄧㄢˋ ㄕㄨㄛ ㄨㄛˇ ㄉㄜ˙ ␣ word ㄉㄤˇ ㄆㄠˇ ㄅㄢˇ ㄌㄜ˙	chat
+m2-general-248	service	written:claude-opus-5-5:general-service-retail-1:26		聽說costco都可以退耶	ㄊㄧㄥ ㄕㄨㄛ ␣ costco ␣ ㄉㄡ ㄎㄜˇ ㄧˇ ㄊㄨㄟˋ ㄧㄝ	chat
+m2-general-249	social	written:gpt-6.2-sol:general-social-review-1:21		steam買的那款農場遊戲很耐玩	steam ㄇㄞˇ ㄉㄜ˙ ㄋㄚˋ ㄎㄨㄢˇ ㄋㄨㄥˊ ㄔㄤˇ ㄧㄡˊ ㄒㄧˋ ㄏㄣˇ ㄋㄞˋ ㄨㄢˊ	chat
+m2-general-251	line	written:gpt-6.2-sol:general-chat-home-1:6		下樓倒垃圾的時候順便把那個ikea紙箱拿去回收喔	ㄒㄧㄚˋ ㄌㄡˊ ㄉㄠˋ ㄌㄜˋ ㄙㄜˋ ㄉㄜ˙ ㄕˊ ㄏㄡˋ ㄕㄨㄣˋ ㄅㄧㄢˋ ㄅㄚˇ ㄋㄚˋ ㄍㄜ˙ ␣ ikea ␣ ㄓˇ ㄒㄧㄤ ㄋㄚˊ ㄑㄩˋ ㄏㄨㄟˊ ㄕㄡ ㄛ	chat
+m2-general-254	work	written:gpt-6.2-sol:general-work-shift-1:1		晚班記得把uber eats的平板充電	ㄨㄢˇ ㄅㄢ ㄐㄧˋ ㄉㄜ˙ ㄅㄚˇ uber eats ㄉㄜ˙ ㄆㄧㄥˊ ㄅㄢˇ ㄔㄨㄥ ㄉㄧㄢˋ	chat
+m2-general-255	line	written:claude-opus-5-5:general-chat-home-1:26		你可以先用google地圖幫我找附近還有開的動物醫院嗎	ㄋㄧˇ ㄎㄜˇ ㄧˇ ㄒㄧㄢ ㄩㄥˋ google ␣ ㄉㄧˋ ㄊㄨˊ ㄅㄤ ㄨㄛˇ ㄓㄠˇ ㄈㄨˋ ㄐㄧㄣˋ ㄏㄞˊ ㄧㄡˇ ㄎㄞ ㄉㄜ˙ ㄉㄨㄥˋ ㄨˋ ㄧ ㄩㄢˋ ㄇㄚ˙	chat
+m2-general-259	service	written:gpt-6.2-sol:general-service-food-1:4		母親節那天的vip包廂已經訂滿了耶	ㄇㄨˇ ㄑㄧㄣ ㄐㄧㄝˊ ㄋㄚˋ ㄊㄧㄢ ㄉㄜ˙ vip ㄅㄠ ㄒㄧㄤ ㄧˇ ㄐㄧㄥ ㄉㄧㄥˋ ㄇㄢˇ ㄌㄜ˙ ㄧㄝ	chat
+m2-general-260	line	written:claude-opus-5-5:general-chat-hobby-1:26		coleman的帳篷搭起來比想像中簡單	coleman ␣ ㄉㄜ˙ ㄓㄤˋ ㄆㄥˊ ㄉㄚ ㄑㄧˇ ㄌㄞˊ ㄅㄧˇ ㄒㄧㄤˇ ㄒㄧㄤˋ ㄓㄨㄥ ㄐㄧㄢˇ ㄉㄢ	chat
+m2-general-262	service	written:claude-opus-5-5:general-service-care-1:34		精修好的照片大概兩週後會用google雲端寄給您	ㄐㄧㄥ ㄒㄧㄡ ㄏㄠˇ ㄉㄜ˙ ㄓㄠˋ ㄆㄧㄢˋ ㄉㄚˋ ㄍㄞˋ ㄌㄧㄤˇ ㄓㄡ ㄏㄡˋ ㄏㄨㄟˋ ㄩㄥˋ google ㄩㄣˊ ㄉㄨㄢ ㄐㄧˋ ㄍㄟˇ ㄋㄧㄣˊ	chat
+m2-general-263	work	written:claude-opus-5-5:general-work-office-1:14		這批貨走dhl大概三到五個工作天會到	ㄓㄜˋ ㄆㄧ ㄏㄨㄛˋ ㄗㄡˇ dhl ㄉㄚˋ ㄍㄞˋ ㄙㄢ ㄉㄠˋ ㄨˇ ㄍㄜˋ ㄍㄨㄥ ㄗㄨㄛˋ ㄊㄧㄢ ㄏㄨㄟˋ ㄉㄠˋ	chat
+m2-general-265	work	written:gpt-6.2-sol:general-work-office-1:30		午餐前記得把ig抽獎的得獎名單給店長看	ㄨˇ ㄘㄢ ㄑㄧㄢˊ ㄐㄧˋ ㄉㄜ˙ ㄅㄚˇ ig ㄔㄡ ㄐㄧㄤˇ ㄉㄜ˙ ㄉㄜˊ ㄐㄧㄤˇ ㄇㄧㄥˊ ㄉㄢ ㄍㄟˇ ㄉㄧㄢˋ ㄓㄤˇ ㄎㄢˋ	chat
+m2-general-270	work	written:claude-opus-5-5:general-work-office-1:2		剛剛的ppt檔太大寄不出去	ㄍㄤ ㄍㄤ ㄉㄜ˙ ␣ ppt ␣ ㄉㄤˇ ㄊㄞˋ ㄉㄚˋ ㄐㄧˋ ㄅㄨˋ ㄔㄨ ㄑㄩˋ	chat
+m2-general-278	service	written:gpt-6.2-sol:general-service-food-1:15		今天刷jcb有打折嗎	ㄐㄧㄣ ㄊㄧㄢ ㄕㄨㄚ ␣ jcb ␣ ㄧㄡˇ ㄉㄚˇ ㄓㄜˊ ㄇㄚ˙	chat
+m2-general-282	line	written:claude-opus-5-5:general-chat-friends-1:23		主管一直在teams上敲我	ㄓㄨˇ ㄍㄨㄢˇ ㄧ ㄓˊ ㄗㄞˋ teams ␣ ㄕㄤˋ ㄑㄧㄠ ㄨㄛˇ	chat
+m2-general-285	service	written:claude-opus-5-5:general-service-travel-1:34		我們等一下要去hello kitty那一區	ㄨㄛˇ ㄇㄣ˙ ㄉㄥˇ ㄧ ㄒㄧㄚˋ ㄧㄠˋ ㄑㄩˋ hello kitty ␣ ㄋㄚˋ ㄧ ㄑㄩ	chat
+m2-general-287	service	written:claude-opus-5-5:general-service-food-1:6		拿鐵可以換oatly嗎	ㄋㄚˊ ㄊㄧㄝˇ ㄎㄜˇ ㄧˇ ㄏㄨㄢˋ ␣ oatly ㄇㄚ˙	chat
+m2-general-290	line	written:claude-opus-5-5:general-chat-hobby-1:15		有人要一起揪團買breville的磨豆機嗎	ㄧㄡˇ ㄖㄣˊ ㄧㄠˋ ㄧ ㄑㄧˇ ㄐㄧㄡ ㄊㄨㄢˊ ㄇㄞˇ breville ㄉㄜ˙ ㄇㄛˊ ㄉㄡˋ ㄐㄧ ㄇㄚ˙	chat
+m2-general-293	service	written:claude-opus-5-5:general-service-care-1:15		我是用診所的app掛號的	ㄨㄛˇ ㄕˋ ㄩㄥˋ ㄓㄣˇ ㄙㄨㄛˇ ㄉㄜ˙ ␣ app ␣ ㄍㄨㄚˋ ㄏㄠˋ ㄉㄜ˙	chat
+m2-general-295	service	written:gpt-6.2-sol:general-service-care-1:15		您的hpv疫苗第二劑要等到下個月才能打喔	ㄋㄧㄣˊ ㄉㄜ˙ hpv ␣ ㄧˋ ㄇㄧㄠˊ ㄉㄧˋ ㄦˋ ㄐㄧˋ ㄧㄠˋ ㄉㄥˇ ㄉㄠˋ ㄒㄧㄚˋ ㄍㄜˋ ㄩㄝˋ ㄘㄞˊ ㄋㄥˊ ㄉㄚˇ ㄛ	chat
+m2-general-296	work	written:claude-opus-5-5:general-work-office-1:27		出差那幾天計程車都是叫uber	ㄔㄨ ㄔㄞ ㄋㄚˋ ㄐㄧˇ ㄊㄧㄢ ㄐㄧˋ ㄔㄥˊ ㄔㄜ ㄉㄡ ㄕˋ ㄐㄧㄠˋ uber	chat
+m2-general-305	service	written:claude-opus-5-5:general-service-food-1:30		這道的醬汁有加tabasco	ㄓㄜˋ ㄉㄠˋ ㄉㄜ˙ ㄐㄧㄤˋ ㄓ ㄧㄡˇ ㄐㄧㄚ ␣ tabasco	chat
+m2-general-307	work	written:claude-opus-5-5:general-work-office-1:12		新的排班表更新在notion了	ㄒㄧㄣ ㄉㄜ˙ ㄆㄞˊ ㄅㄢ ㄅㄧㄠˇ ㄍㄥ ㄒㄧㄣ ㄗㄞˋ notion ㄌㄜ˙	chat
+m2-general-311	social	written:claude-opus-5-5:general-social-review-1:8		在momo買的收納櫃三天就到了	ㄗㄞˋ momo ㄇㄞˇ ㄉㄜ˙ ㄕㄡ ㄋㄚˋ ㄍㄨㄟˋ ㄙㄢ ㄊㄧㄢ ㄐㄧㄡˋ ㄉㄠˋ ㄌㄜ˙	chat
+m2-general-316	line	written:gpt-6.2-sol:general-chat-home-1:30		sharp的除濕機顯示滿水	sharp ㄉㄜ˙ ㄔㄨˊ ㄕ ㄐㄧ ㄒㄧㄢˇ ㄕˋ ㄇㄢˇ ㄕㄨㄟˇ	chat
+m2-general-318	work	written:claude-opus-5-5:general-work-school-1:1		作業我傳到google classroom了	ㄗㄨㄛˋ ㄧㄝˋ ㄨㄛˇ ㄔㄨㄢˊ ㄉㄠˋ ␣ google classroom ㄌㄜ˙	chat
+m2-general-322	work	written:gpt-6.2-sol:general-work-shift-1:26		今天有一張jcb簽單找不到	ㄐㄧㄣ ㄊㄧㄢ ㄧㄡˇ ㄧ ㄓㄤ ␣ jcb ␣ ㄑㄧㄢ ㄉㄢ ㄓㄠˇ ㄅㄨˋ ㄉㄠˋ	chat
+m2-general-323	line	written:gpt-6.2-sol:general-chat-hobby-1:17		最近都在spotify聽老歌	ㄗㄨㄟˋ ㄐㄧㄣˋ ㄉㄡ ㄗㄞˋ ␣ spotify ㄊㄧㄥ ㄌㄠˇ ㄍㄜ	chat
+m2-general-328	service	written:gpt-6.2-sol:general-service-food-1:9		鮮奶可以幫我換成oatly的燕麥奶嗎	ㄒㄧㄢ ㄋㄞˇ ㄎㄜˇ ㄧˇ ㄅㄤ ㄨㄛˇ ㄏㄨㄢˋ ㄔㄥˊ oatly ␣ ㄉㄜ˙ ㄧㄢˋ ㄇㄞˋ ㄋㄞˇ ㄇㄚ˙	chat
+m2-general-330	service	written:claude-opus-5-5:general-service-travel-1:10		我用t express訂的票	ㄨㄛˇ ㄩㄥˋ t express ␣ ㄉㄧㄥˋ ㄉㄜ˙ ㄆㄧㄠˋ	chat
+m2-general-331	service	written:gpt-6.2-sol:general-service-travel-1:15		你們有賣esim嗎	ㄋㄧˇ ㄇㄣ˙ ㄧㄡˇ ㄇㄞˋ ␣ esim ㄇㄚ˙	chat
+m2-general-333	service	written:gpt-6.2-sol:general-service-travel-1:35		小朋友生日有送open point點數嗎	ㄒㄧㄠˇ ㄆㄥˊ ㄧㄡˇ ㄕㄥ ㄖˋ ㄧㄡˇ ㄙㄨㄥˋ ␣ open point ㄉㄧㄢˇ ㄕㄨˋ ㄇㄚ˙	chat
+m2-general-334	service	written:gpt-6.2-sol:general-service-care-1:31		我戴的是olens	ㄨㄛˇ ㄉㄞˋ ㄉㄜ˙ ㄕˋ ␣ olens	chat
+m2-general-336	service	written:gpt-6.2-sol:general-service-travel-1:6		您的行李可以直掛到jfk	ㄋㄧㄣˊ ㄉㄜ˙ ㄒㄧㄥˊ ㄌㄧˇ ㄎㄜˇ ㄧˇ ㄓˊ ㄍㄨㄚˋ ㄉㄠˋ ␣ jfk	chat
+m2-general-337	line	written:claude-opus-5-5:general-chat-friends-1:11		我手上有一張多的vip票	ㄨㄛˇ ㄕㄡˇ ㄕㄤˋ ㄧㄡˇ ㄧ ㄓㄤ ㄉㄨㄛ ㄉㄜ˙ vip ㄆㄧㄠˋ	chat
+m2-general-338	service	written:claude-opus-5-5:general-service-care-1:20		我們可以拍照放ig嗎	ㄨㄛˇ ㄇㄣ˙ ㄎㄜˇ ㄧˇ ㄆㄞ ㄓㄠˋ ㄈㄤˋ ig ㄇㄚ˙	chat
+m2-general-345	work	written:claude-opus-5-5:general-work-office-1:6		客戶說google meet進不去	ㄎㄜˋ ㄏㄨˋ ㄕㄨㄛ google meet ㄐㄧㄣˋ ㄅㄨˋ ㄑㄩˋ	chat
+m2-general-348	social	written:gpt-6.2-sol:general-social-review-1:6		洲際的自助早餐竟然有twg的茶包	ㄓㄡ ㄐㄧˋ ㄉㄜ˙ ㄗˋ ㄓㄨˋ ㄗㄠˇ ㄘㄢ ㄐㄧㄥˋ ㄖㄢˊ ㄧㄡˇ ␣ twg ␣ ㄉㄜ˙ ㄔㄚˊ ㄅㄠ	chat
+m2-general-349	work	written:gpt-6.2-sol:general-work-shift-1:28		工地那台cat挖土機明天上午要保養	ㄍㄨㄥ ㄉㄧˋ ㄋㄚˋ ㄊㄞˊ cat ㄨㄚ ㄊㄨˇ ㄐㄧ ㄇㄧㄥˊ ㄊㄧㄢ ㄕㄤˋ ㄨˇ ㄧㄠˋ ㄅㄠˇ ㄧㄤˇ	chat
+m2-general-351	line	written:claude-opus-5-5:general-chat-hobby-1:8		新買的sony a7c二代到了	ㄒㄧㄣ ㄇㄞˇ ㄉㄜ˙ ␣ sony a7c ㄦˋ ㄉㄞˋ ㄉㄠˋ ㄌㄜ˙	chat
+m2-general-355	service	written:claude-opus-5-5:general-service-retail-1:3		上次那台dyson吹風機補貨了沒	ㄕㄤˋ ㄘˋ ㄋㄚˋ ㄊㄞˊ dyson ␣ ㄔㄨㄟ ㄈㄥ ㄐㄧ ㄅㄨˇ ㄏㄨㄛˋ ㄌㄜ˙ ㄇㄟˊ	chat
+m2-general-363	work	written:gpt-6.2-sol:general-work-office-1:9		dm改成雙面印刷的話要加多少錢	dm ␣ ㄍㄞˇ ㄔㄥˊ ㄕㄨㄤ ㄇㄧㄢˋ ㄧㄣˋ ㄕㄨㄚ ㄉㄜ˙ ㄏㄨㄚˋ ㄧㄠˋ ㄐㄧㄚ ㄉㄨㄛ ㄕㄠˇ ㄑㄧㄢˊ	chat
+m2-general-367	service	written:claude-opus-5-5:general-service-retail-1:21		我在momo下訂三天了	ㄨㄛˇ ㄗㄞˋ momo ㄒㄧㄚˋ ㄉㄧㄥˋ ㄙㄢ ㄊㄧㄢ ㄌㄜ˙	chat
+m2-general-369	line	written:claude-opus-5-5:general-chat-friends-1:32		下次乾脆用ps5玩別的	ㄒㄧㄚˋ ㄘˋ ㄍㄢ ㄘㄨㄟˋ ㄩㄥˋ ps5 ㄨㄢˊ ㄅㄧㄝˊ ㄉㄜ˙	chat
+m2-general-370	service	written:claude-opus-5-5:general-service-care-1:17		您今天照的x光片會傳到系統	ㄋㄧㄣˊ ㄐㄧㄣ ㄊㄧㄢ ㄓㄠˋ ㄉㄜ˙ ␣ x ㄍㄨㄤ ㄆㄧㄢˋ ㄏㄨㄟˋ ㄔㄨㄢˊ ㄉㄠˋ ㄒㄧˋ ㄊㄨㄥˇ	chat
+m2-general-371	work	written:gpt-6.2-sol:general-work-shift-1:12		盤點的excel我更新好了	ㄆㄢˊ ㄉㄧㄢˇ ㄉㄜ˙ ␣ excel ␣ ㄨㄛˇ ㄍㄥ ㄒㄧㄣ ㄏㄠˇ ㄌㄜ˙	chat
+m2-general-372	work	written:gpt-6.2-sol:general-work-office-1:7		報價單上的usb隨身碟少算了兩個	ㄅㄠˋ ㄐㄧㄚˋ ㄉㄢ ㄕㄤˋ ㄉㄜ˙ usb ␣ ㄙㄨㄟˊ ㄕㄣ ㄉㄧㄝˊ ㄕㄠˇ ㄙㄨㄢˋ ㄌㄜ˙ ㄌㄧㄤˇ ㄍㄜˋ	chat
+m2-general-375	service	written:gpt-6.2-sol:general-service-care-1:35		canon的相機妳就先不用帶了	canon ␣ ㄉㄜ˙ ㄒㄧㄤˋ ㄐㄧ ㄋㄧˇ ㄐㄧㄡˋ ㄒㄧㄢ ㄅㄨˋ ㄩㄥˋ ㄉㄞˋ ㄌㄜ˙	chat
+m2-general-378	service	written:claude-opus-5-5:general-service-travel-1:19		阿姨你這張sim卡太舊了	ㄚ ㄧˊ ㄋㄧˇ ㄓㄜˋ ㄓㄤ sim ㄎㄚˇ ㄊㄞˋ ㄐㄧㄡˋ ㄌㄜ˙	chat
+m2-general-381	line	written:gpt-6.2-sol:general-chat-hobby-1:33		這次iherb團還有缺一個人湊免運	ㄓㄜˋ ㄘˋ iherb ␣ ㄊㄨㄢˊ ㄏㄞˊ ㄧㄡˇ ㄑㄩㄝ ㄧ ㄍㄜˋ ㄖㄣˊ ㄘㄡˋ ㄇㄧㄢˇ ㄩㄣˋ	chat
+m2-general-382	service	written:gpt-6.2-sol:general-service-care-1:12		我今天練trx那堂可能會晚到五分鐘	ㄨㄛˇ ㄐㄧㄣ ㄊㄧㄢ ㄌㄧㄢˋ trx ㄋㄚˋ ㄊㄤˊ ㄎㄜˇ ㄋㄥˊ ㄏㄨㄟˋ ㄨㄢˇ ㄉㄠˋ ㄨˇ ㄈㄣ ㄓㄨㄥ	chat
+m2-general-386	work	written:claude-opus-5-5:general-work-school-1:7		小考用kahoot玩	ㄒㄧㄠˇ ㄎㄠˇ ㄩㄥˋ kahoot ㄨㄢˊ	chat
+m2-general-387	work	written:claude-opus-5-5:general-work-office-1:7		excel第二個分頁是含稅的版本	excel ␣ ㄉㄧˋ ㄦˋ ㄍㄜˋ ㄈㄣ ㄧㄝˋ ㄕˋ ㄏㄢˊ ㄕㄨㄟˋ ㄉㄜ˙ ㄅㄢˇ ㄅㄣˇ	chat
+m2-general-392	work	written:gpt-6.2-sol:general-work-school-1:28		備審資料裡放apcs成績有加分嗎	ㄅㄟˋ ㄕㄣˇ ㄗ ㄌㄧㄠˋ ㄌㄧˇ ㄈㄤˋ ␣ apcs ␣ ㄔㄥˊ ㄐㄧ ㄧㄡˇ ㄐㄧㄚ ㄈㄣ ㄇㄚ˙	chat
+m2-general-393	line	written:claude-opus-5-5:general-chat-home-1:35		我在youtube看到幫貓剪指甲的方法	ㄨㄛˇ ㄗㄞˋ youtube ㄎㄢˋ ㄉㄠˋ ㄅㄤ ㄇㄠ ㄐㄧㄢˇ ㄓˇ ㄐㄧㄚˇ ㄉㄜ˙ ㄈㄤ ㄈㄚˇ	chat
+m2-general-395	service	written:gpt-6.2-sol:general-service-food-1:21		dcard上看到你們會送蛋糕	dcard ㄕㄤˋ ㄎㄢˋ ㄉㄠˋ ㄋㄧˇ ㄇㄣ˙ ㄏㄨㄟˋ ㄙㄨㄥˋ ㄉㄢˋ ㄍㄠ	chat
+m2-general-399	service	written:gpt-6.2-sol:general-service-care-1:4		先不要用dyson的電棒喔	ㄒㄧㄢ ㄅㄨˋ ㄧㄠˋ ㄩㄥˋ ␣ dyson ㄉㄜ˙ ㄉㄧㄢˋ ㄅㄤˋ ㄛ	chat
+m2-general-401	service	written:claude-opus-5-5:general-service-care-1:25		請問你們有開apcs的程式課嗎	ㄑㄧㄥˇ ㄨㄣˋ ㄋㄧˇ ㄇㄣ˙ ㄧㄡˇ ㄎㄞ ␣ apcs ㄉㄜ˙ ㄔㄥˊ ㄕˋ ㄎㄜˋ ㄇㄚ˙	chat
+m2-general-405	service	written:claude-opus-5-5:general-service-retail-1:32		我有你們的vip卡	ㄨㄛˇ ㄧㄡˇ ㄋㄧˇ ㄇㄣ˙ ㄉㄜ˙ ␣ vip ␣ ㄎㄚˇ	chat
+m2-general-406	line	written:claude-opus-5-5:general-chat-hobby-1:17		演唱會門票今天中午在kktix開賣	ㄧㄢˇ ㄔㄤˋ ㄏㄨㄟˋ ㄇㄣˊ ㄆㄧㄠˋ ㄐㄧㄣ ㄊㄧㄢ ㄓㄨㄥ ㄨˇ ㄗㄞˋ ␣ kktix ㄎㄞ ㄇㄞˋ	chat
+m2-general-408	line	written:gpt-6.2-sol:general-chat-family-1:9		我想去ikea看看	ㄨㄛˇ ㄒㄧㄤˇ ㄑㄩˋ ␣ ikea ␣ ㄎㄢˋ ㄎㄢ˙	chat
+m2-general-410	line	written:claude-opus-5-5:general-chat-friends-1:35		我在switch加你好友了	ㄨㄛˇ ㄗㄞˋ switch ㄐㄧㄚ ㄋㄧˇ ㄏㄠˇ ㄧㄡˇ ㄌㄜ˙	chat
+m2-general-411	work	written:claude-opus-5-5:general-work-school-1:12		我在用quizlet背多益單字	ㄨㄛˇ ㄗㄞˋ ㄩㄥˋ ␣ quizlet ␣ ㄅㄟˋ ㄉㄨㄛ ㄧˋ ㄉㄢ ㄗˋ	chat
+m2-general-412	line	written:claude-opus-5-5:general-chat-friends-1:25		加班到十點只能叫uber eats	ㄐㄧㄚ ㄅㄢ ㄉㄠˋ ㄕˊ ㄉㄧㄢˇ ㄓˇ ㄋㄥˊ ㄐㄧㄠˋ ␣ uber eats	chat
+m2-general-413	service	written:claude-opus-5-5:general-service-travel-1:15		請問這台有carplay嗎	ㄑㄧㄥˇ ㄨㄣˋ ㄓㄜˋ ㄊㄞˊ ㄧㄡˇ ␣ carplay ␣ ㄇㄚ˙	chat
+m2-general-417	work	written:claude-opus-5-5:general-work-office-1:15		明細我用email寄給您對一下	ㄇㄧㄥˊ ㄒㄧˋ ㄨㄛˇ ㄩㄥˋ email ㄐㄧˋ ㄍㄟˇ ㄋㄧㄣˊ ㄉㄨㄟˋ ㄧ ㄒㄧㄚˋ	chat
+m2-general-419	work	written:gpt-6.2-sol:general-work-office-1:1		我把合約轉成pdf了	ㄨㄛˇ ㄅㄚˇ ㄏㄜˊ ㄩㄝ ㄓㄨㄢˇ ㄔㄥˊ ␣ pdf ㄌㄜ˙	chat
+m2-general-420	work	written:claude-opus-5-5:general-work-shift-1:29		週末試吃活動的dm印好了	ㄓㄡ ㄇㄛˋ ㄕˋ ㄔ ㄏㄨㄛˊ ㄉㄨㄥˋ ㄉㄜ˙ ␣ dm ㄧㄣˋ ㄏㄠˇ ㄌㄜ˙	chat
+m2-general-423	line	written:gpt-6.2-sol:general-chat-family-1:32		媽的手機費可以去atm轉帳繳嗎	ㄇㄚ ㄉㄜ˙ ㄕㄡˇ ㄐㄧ ㄈㄟˋ ㄎㄜˇ ㄧˇ ㄑㄩˋ atm ㄓㄨㄢˇ ㄓㄤˋ ㄐㄧㄠˇ ㄇㄚ˙	chat
+m2-general-424	line	written:claude-opus-5-5:general-chat-hobby-1:10		有人要賣50mm定焦鏡嗎	ㄧㄡˇ ㄖㄣˊ ㄧㄠˋ ㄇㄞˋ ␣ 50mm ㄉㄧㄥˋ ㄐㄧㄠ ㄐㄧㄥˋ ㄇㄚ˙	chat
+m2-general-427	line	written:gpt-6.2-sol:general-chat-home-1:23		黑貓剛送來一箱uniqlo的衣服	ㄏㄟ ㄇㄠ ㄍㄤ ㄙㄨㄥˋ ㄌㄞˊ ㄧ ㄒㄧㄤ uniqlo ␣ ㄉㄜ˙ ㄧ ㄈㄨˊ	chat
+m2-general-432	service	written:gpt-6.2-sol:general-service-retail-1:26		這支airpods左耳沒聲音	ㄓㄜˋ ㄓ airpods ㄗㄨㄛˇ ㄦˇ ㄇㄟˊ ㄕㄥ ㄧㄣ	chat
+m2-general-435	work	written:claude-opus-5-5:general-work-school-1:30		麥克風跟usb喇叭要另外去總務處拿	ㄇㄞˋ ㄎㄜˋ ㄈㄥ ㄍㄣ ␣ usb ㄌㄚˇ ㄅㄚ ㄧㄠˋ ㄌㄧㄥˋ ㄨㄞˋ ㄑㄩˋ ㄗㄨㄥˇ ㄨˋ ㄔㄨˋ ㄋㄚˊ	chat
+m2-general-439	line	written:gpt-6.2-sol:general-chat-home-1:20		幫我看一下蝦皮上那包persil有沒有比較便宜	ㄅㄤ ㄨㄛˇ ㄎㄢˋ ㄧ ㄒㄧㄚˋ ㄒㄧㄚ ㄆㄧˊ ㄕㄤˋ ㄋㄚˋ ㄅㄠ ␣ persil ㄧㄡˇ ㄇㄟˊ ㄧㄡˇ ㄅㄧˇ ㄐㄧㄠˋ ㄆㄧㄢˊ ㄧˊ	chat
+m2-general-443	service	written:claude-opus-5-5:general-service-food-1:10		我想要那個ig上很紅的草莓塔	ㄨㄛˇ ㄒㄧㄤˇ ㄧㄠˋ ㄋㄚˋ ㄍㄜ˙ ig ㄕㄤˋ ㄏㄣˇ ㄏㄨㄥˊ ㄉㄜ˙ ㄘㄠˇ ㄇㄟˊ ㄊㄚˇ	chat
+m2-general-444	line	written:gpt-6.2-sol:general-chat-friends-1:16		你家的switch這禮拜有人要玩嗎	ㄋㄧˇ ㄐㄧㄚ ㄉㄜ˙ switch ␣ ㄓㄜˋ ㄌㄧˇ ㄅㄞˋ ㄧㄡˇ ㄖㄣˊ ㄧㄠˋ ㄨㄢˊ ㄇㄚ˙	chat
+m2-general-445	service	written:claude-opus-5-5:general-service-care-1:3		吹的時候可以開dyson的低溫檔	ㄔㄨㄟ ㄉㄜ˙ ㄕˊ ㄏㄡˋ ㄎㄜˇ ㄧˇ ㄎㄞ ␣ dyson ␣ ㄉㄜ˙ ㄉㄧ ㄨㄣ ㄉㄤˇ	chat
+m2-general-446	work	written:gpt-6.2-sol:general-work-shift-1:25		剛才刷visa那筆有取消	ㄍㄤ ㄘㄞˊ ㄕㄨㄚ visa ㄋㄚˋ ㄅㄧˇ ㄧㄡˇ ㄑㄩˇ ㄒㄧㄠ	chat
+m2-general-451	service	written:claude-opus-5-5:general-service-travel-1:3		早餐是二樓的buffet	ㄗㄠˇ ㄘㄢ ㄕˋ ㄦˋ ㄌㄡˊ ㄉㄜ˙ ␣ buffet	chat
+m2-general-454	work	written:claude-opus-5-5:general-work-school-1:24		台積電暑期實習的面試用teams	ㄊㄞˊ ㄐㄧ ㄉㄧㄢˋ ㄕㄨˇ ㄑㄧˊ ㄕˊ ㄒㄧˊ ㄉㄜ˙ ㄇㄧㄢˋ ㄕˋ ㄩㄥˋ teams	chat
+m2-general-456	service	written:claude-opus-5-5:general-service-travel-1:12		把qr code對準感應區就能進去	ㄅㄚˇ qr code ␣ ㄉㄨㄟˋ ㄓㄨㄣˇ ㄍㄢˇ ㄧㄥˋ ㄑㄩ ㄐㄧㄡˋ ㄋㄥˊ ㄐㄧㄣˋ ㄑㄩˋ	chat
+m2-general-458	social	written:gpt-6.2-sol:general-social-review-1:11		穿new balance去日本玩六天	ㄔㄨㄢ ␣ new balance ㄑㄩˋ ㄖˋ ㄅㄣˇ ㄨㄢˊ ㄌㄧㄡˋ ㄊㄧㄢ	chat
+m2-general-461	service	written:claude-opus-5-5:general-service-travel-1:32		您買的這場是4dx	ㄋㄧㄣˊ ㄇㄞˇ ㄉㄜ˙ ㄓㄜˋ ㄔㄤˇ ㄕˋ 4dx	chat
+m2-general-462	work	written:gpt-6.2-sol:general-work-shift-1:3		今天有客人預訂兩盒kitkat	ㄐㄧㄣ ㄊㄧㄢ ㄧㄡˇ ㄎㄜˋ ㄖㄣˊ ㄩˋ ㄉㄧㄥˋ ㄌㄧㄤˇ ㄏㄜˊ ␣ kitkat	chat
+m2-general-463	work	written:claude-opus-5-5:general-work-office-1:4		明天早上十點的teams會議改到下午兩點	ㄇㄧㄥˊ ㄊㄧㄢ ㄗㄠˇ ㄕㄤˋ ㄕˊ ㄉㄧㄢˇ ㄉㄜ˙ teams ㄏㄨㄟˋ ㄧˋ ㄍㄞˇ ㄉㄠˋ ㄒㄧㄚˋ ㄨˇ ㄌㄧㄤˇ ㄉㄧㄢˇ	chat
+m2-general-464	service	written:gpt-6.2-sol:general-service-retail-1:24		麻煩你把收到的瑕疵拍照傳到ig給我們	ㄇㄚˊ ㄈㄢˊ ㄋㄧˇ ㄅㄚˇ ㄕㄡ ㄉㄠˋ ㄉㄜ˙ ㄒㄧㄚˊ ㄘ ㄆㄞ ㄓㄠˋ ㄔㄨㄢˊ ㄉㄠˋ ig ㄍㄟˇ ㄨㄛˇ ㄇㄣ˙	chat
+m2-general-467	service	written:claude-opus-5-5:general-service-food-1:21		那個happy go卡你們這裡還能用嗎	ㄋㄚˋ ㄍㄜ˙ happy go ␣ ㄎㄚˇ ㄋㄧˇ ㄇㄣ˙ ㄓㄜˋ ㄌㄧˇ ㄏㄞˊ ㄋㄥˊ ㄩㄥˋ ㄇㄚ˙	chat
+m2-general-468	line	written:gpt-6.2-sol:general-chat-hobby-1:19		我那台jet換完皮帶之後騎起來順很多	ㄨㄛˇ ㄋㄚˋ ㄊㄞˊ jet ␣ ㄏㄨㄢˋ ㄨㄢˊ ㄆㄧˊ ㄉㄞˋ ㄓ ㄏㄡˋ ㄑㄧˊ ㄑㄧˇ ㄌㄞˊ ㄕㄨㄣˋ ㄏㄣˇ ㄉㄨㄛ	chat
+m2-general-469	line	written:claude-opus-5-5:general-chat-friends-1:34		寶可夢go社群日在大安森林公園	ㄅㄠˇ ㄎㄜˇ ㄇㄥˋ go ␣ ㄕㄜˋ ㄑㄩㄣˊ ㄖˋ ㄗㄞˋ ㄉㄚˋ ㄢ ㄙㄣ ㄌㄧㄣˊ ㄍㄨㄥ ㄩㄢˊ	chat
+m2-general-471	work	written:gpt-6.2-sol:general-work-school-1:4		明天英文課要帶ipad去喔	ㄇㄧㄥˊ ㄊㄧㄢ ㄧㄥ ㄨㄣˊ ㄎㄜˋ ㄧㄠˋ ㄉㄞˋ ipad ㄑㄩˋ ㄛ	chat
+m2-general-472	work	written:gpt-6.2-sol:general-work-office-1:6		今天的google meet是三點開始嗎	ㄐㄧㄣ ㄊㄧㄢ ㄉㄜ˙ ␣ google meet ㄕˋ ㄙㄢ ㄉㄧㄢˇ ㄎㄞ ㄕˇ ㄇㄚ˙	chat
+m2-general-474	work	written:claude-opus-5-5:general-work-school-1:29		想跟系辦借ipad和apple pencil做活動簽到	ㄒㄧㄤˇ ㄍㄣ ㄒㄧˋ ㄅㄢˋ ㄐㄧㄝˋ ␣ ipad ㄏㄜˊ apple pencil ␣ ㄗㄨㄛˋ ㄏㄨㄛˊ ㄉㄨㄥˋ ㄑㄧㄢ ㄉㄠˋ	chat
+m2-general-475	work	written:claude-opus-5-5:general-work-shift-1:9		pvc管的部分先做	pvc ␣ ㄍㄨㄢˇ ㄉㄜ˙ ㄅㄨˋ ㄈㄣˋ ㄒㄧㄢ ㄗㄨㄛˋ	chat
+m2-general-476	social	written:gpt-6.2-sol:general-social-post-1:6		我家兩個小孩每天都在搶switch	ㄨㄛˇ ㄐㄧㄚ ㄌㄧㄤˇ ㄍㄜˋ ㄒㄧㄠˇ ㄏㄞˊ ㄇㄟˇ ㄊㄧㄢ ㄉㄡ ㄗㄞˋ ㄑㄧㄤˇ ␣ switch	chat
+m2-general-477	work	written:gpt-6.2-sol:general-work-office-1:19		影印機顯示a3沒紙了	ㄧㄥˇ ㄧㄣˋ ㄐㄧ ㄒㄧㄢˇ ㄕˋ a3 ␣ ㄇㄟˊ ㄓˇ ㄌㄜ˙	chat
+m2-general-482	service	written:claude-opus-5-5:general-service-retail-1:13		請問羅技這支滑鼠可以同時連ipad跟電腦嗎	ㄑㄧㄥˇ ㄨㄣˋ ㄌㄨㄛˊ ㄐㄧˋ ㄓㄜˋ ㄓ ㄏㄨㄚˊ ㄕㄨˇ ㄎㄜˇ ㄧˇ ㄊㄨㄥˊ ㄕˊ ㄌㄧㄢˊ ␣ ipad ␣ ㄍㄣ ㄉㄧㄢˋ ㄋㄠˇ ㄇㄚ˙	chat
+m2-general-483	service	written:claude-opus-5-5:general-service-travel-1:26		我的pixel電池健康度剩七十幾	ㄨㄛˇ ㄉㄜ˙ pixel ㄉㄧㄢˋ ㄔˊ ㄐㄧㄢˋ ㄎㄤ ㄉㄨˋ ㄕㄥˋ ㄑㄧ ㄕˊ ㄐㄧˇ	chat
+m2-general-484	line	written:gpt-6.2-sol:general-chat-hobby-1:12		想買個v60放辦公室	ㄒㄧㄤˇ ㄇㄞˇ ㄍㄜˋ v60 ␣ ㄈㄤˋ ㄅㄢˋ ㄍㄨㄥ ㄕˋ	chat
+m2-general-486	service	written:claude-opus-5-5:general-service-travel-1:9		請問我這張信用卡附的priority pass	ㄑㄧㄥˇ ㄨㄣˋ ㄨㄛˇ ㄓㄜˋ ㄓㄤ ㄒㄧㄣˋ ㄩㄥˋ ㄎㄚˇ ㄈㄨˋ ㄉㄜ˙ priority pass	chat
+m2-general-488	work	written:gpt-6.2-sol:general-work-shift-1:15		那台cnc今天有怪聲	ㄋㄚˋ ㄊㄞˊ cnc ㄐㄧㄣ ㄊㄧㄢ ㄧㄡˇ ㄍㄨㄞˋ ㄕㄥ	chat
+m2-general-490	work	written:gpt-6.2-sol:general-work-office-1:10		明天早上要陪媽媽去照mri	ㄇㄧㄥˊ ㄊㄧㄢ ㄗㄠˇ ㄕㄤˋ ㄧㄠˋ ㄆㄟˊ ㄇㄚ ㄇㄚ˙ ㄑㄩˋ ㄓㄠˋ mri	chat
+m2-general-492	work	written:gpt-6.2-sol:general-work-office-1:5		我在zoom裡面了	ㄨㄛˇ ㄗㄞˋ ␣ zoom ㄌㄧˇ ㄇㄧㄢˋ ㄌㄜ˙	chat
+m2-general-493	service	written:gpt-6.2-sol:general-service-food-1:31		我在麵包裡面吃到一塊很硬的kitkat耶	ㄨㄛˇ ㄗㄞˋ ㄇㄧㄢˋ ㄅㄠ ㄌㄧˇ ㄇㄧㄢˋ ㄔ ㄉㄠˋ ㄧ ㄎㄨㄞˋ ㄏㄣˇ ㄧㄥˋ ㄉㄜ˙ ␣ kitkat ␣ ㄧㄝˊ	chat
+m2-general-494	work	written:gpt-6.2-sol:general-work-shift-1:10		倉庫那批m號手套我數過了	ㄘㄤ ㄎㄨˋ ㄋㄚˋ ㄆㄧ ␣ m ␣ ㄏㄠˋ ㄕㄡˇ ㄊㄠˋ ㄨㄛˇ ㄕㄨˇ ㄍㄨㄛˋ ㄌㄜ˙	chat
+m2-general-495	line	written:gpt-6.2-sol:general-chat-hobby-1:35		有沒有人要跟我的lush團	ㄧㄡˇ ㄇㄟˊ ㄧㄡˇ ㄖㄣˊ ㄧㄠˋ ㄍㄣ ㄨㄛˇ ㄉㄜ˙ ␣ lush ㄊㄨㄢˊ	chat
+m2-general-498	work	written:claude-opus-5-5:general-work-office-1:30		那個app我還不太會用	ㄋㄚˋ ㄍㄜ˙ app ␣ ㄨㄛˇ ㄏㄞˊ ㄅㄨˋ ㄊㄞˋ ㄏㄨㄟˋ ㄩㄥˋ	chat
+m2-general-499	service	written:gpt-6.2-sol:general-service-retail-1:22		jo malone的香水已經拆封就沒辦法退了喔	jo malone ㄉㄜ˙ ㄒㄧㄤ ㄕㄨㄟˇ ㄧˇ ㄐㄧㄥ ㄔㄞ ㄈㄥ ㄐㄧㄡˋ ㄇㄟˊ ㄅㄢˋ ㄈㄚˇ ㄊㄨㄟˋ ㄌㄜ˙ ㄛ	chat
+m2-general-502	work	written:gpt-6.2-sol:general-work-shift-1:14		診間的wi-fi一直斷線	ㄓㄣˇ ㄐㄧㄢ ㄉㄜ˙ wi-fi ␣ ㄧ ㄓˊ ㄉㄨㄢˋ ㄒㄧㄢˋ	chat
+m2-general-503	service	written:claude-opus-5-5:general-service-travel-1:35		或是現場掃這個qr code直接付款	ㄏㄨㄛˋ ㄕˋ ㄒㄧㄢˋ ㄔㄤˇ ㄙㄠˇ ㄓㄜˋ ㄍㄜ˙ ␣ qr code ㄓˊ ㄐㄧㄝ ㄈㄨˋ ㄎㄨㄢˇ	chat
+m2-general-505	social	written:gpt-6.2-sol:general-social-review-1:4		住過幾次日本的apa	ㄓㄨˋ ㄍㄨㄛˋ ㄐㄧˇ ㄘˋ ㄖˋ ㄅㄣˇ ㄉㄜ˙ apa	chat
+m2-general-506	service	written:gpt-6.2-sol:general-service-retail-1:19		costco買的那箱可以直接寄到我家嗎	costco ␣ ㄇㄞˇ ㄉㄜ˙ ㄋㄚˋ ㄒㄧㄤ ㄎㄜˇ ㄧˇ ㄓˊ ㄐㄧㄝ ㄐㄧˋ ㄉㄠˋ ㄨㄛˇ ㄐㄧㄚ ㄇㄚ˙	chat
+m2-general-507	social	written:gpt-6.2-sol:general-social-post-1:14		好久沒吃cold stone了	ㄏㄠˇ ㄐㄧㄡˇ ㄇㄟˊ ㄔ cold stone ␣ ㄌㄜ˙	chat
+m2-general-508	service	written:gpt-6.2-sol:general-service-travel-1:22		我的iphone昨天摔到	ㄨㄛˇ ㄉㄜ˙ ␣ iphone ␣ ㄗㄨㄛˊ ㄊㄧㄢ ㄕㄨㄞ ㄉㄠˋ	chat
+m2-general-510	work	written:claude-opus-5-5:general-work-school-1:15		聽說有些國外學校收duolingo英檢成績	ㄊㄧㄥ ㄕㄨㄛ ㄧㄡˇ ㄒㄧㄝ ㄍㄨㄛˊ ㄨㄞˋ ㄒㄩㄝˊ ㄒㄧㄠˋ ㄕㄡ duolingo ␣ ㄧㄥ ㄐㄧㄢˇ ㄔㄥˊ ㄐㄧ	chat
+m2-general-511	work	written:claude-opus-5-5:general-work-school-1:11		換成chrome才終於搶到體育課	ㄏㄨㄢˋ ㄔㄥˊ ␣ chrome ㄘㄞˊ ㄓㄨㄥ ㄩˊ ㄑㄧㄤˇ ㄉㄠˋ ㄊㄧˇ ㄩˋ ㄎㄜˋ	chat
+m2-general-512	service	written:gpt-6.2-sol:general-service-care-1:22		老師今天有把作業放到google classroom嗎	ㄌㄠˇ ㄕ ㄐㄧㄣ ㄊㄧㄢ ㄧㄡˇ ㄅㄚˇ ㄗㄨㄛˋ ㄧㄝˋ ㄈㄤˋ ㄉㄠˋ google classroom ㄇㄚ˙	chat
+m2-general-514	service	written:claude-opus-5-5:general-service-care-1:10		我想先量一次inbody	ㄨㄛˇ ㄒㄧㄤˇ ㄒㄧㄢ ㄌㄧㄤˊ ㄧ ㄘˋ inbody	chat
+m2-general-516	service	written:gpt-6.2-sol:general-service-retail-1:14		刷jcb也可以分三期	ㄕㄨㄚ ␣ jcb ㄧㄝˇ ㄎㄜˇ ㄧˇ ㄈㄣ ㄙㄢ ㄑㄧˊ	chat
+m2-general-517	service	written:claude-opus-5-5:general-service-food-1:4		您在google地圖上訂的是十二點	ㄋㄧㄣˊ ㄗㄞˋ ␣ google ㄉㄧˋ ㄊㄨˊ ㄕㄤˋ ㄉㄧㄥˋ ㄉㄜ˙ ㄕˋ ㄕˊ ㄦˋ ㄉㄧㄢˇ	chat
+m2-general-518	line	written:gpt-6.2-sol:general-chat-hobby-1:22		昨天在costco看到機油特價	ㄗㄨㄛˊ ㄊㄧㄢ ㄗㄞˋ ␣ costco ␣ ㄎㄢˋ ㄉㄠˋ ㄐㄧ ㄧㄡˊ ㄊㄜˋ ㄐㄧㄚˋ	chat
+m2-general-520	service	written:gpt-6.2-sol:general-service-travel-1:28		請問重灌之後我的office還在嗎	ㄑㄧㄥˇ ㄨㄣˋ ㄔㄨㄥˊ ㄍㄨㄢˋ ㄓ ㄏㄡˋ ㄨㄛˇ ㄉㄜ˙ ␣ office ␣ ㄏㄞˊ ㄗㄞˋ ㄇㄚ˙	chat
+m2-general-521	line	written:gpt-6.2-sol:general-chat-friends-1:34		昨天玩pubg躲在廁所裡居然撐到最後	ㄗㄨㄛˊ ㄊㄧㄢ ㄨㄢˊ ␣ pubg ㄉㄨㄛˇ ㄗㄞˋ ㄘㄜˋ ㄙㄨㄛˇ ㄌㄧˇ ㄐㄩ ㄖㄢˊ ㄔㄥ ㄉㄠˋ ㄗㄨㄟˋ ㄏㄡˋ	chat
+m2-general-523	service	written:claude-opus-5-5:general-service-care-1:21		這款natural balance的低敏飼料可以先買小包試吃看看嗎	ㄓㄜˋ ㄎㄨㄢˇ ␣ natural balance ㄉㄜ˙ ㄉㄧ ㄇㄧㄣˇ ㄙˋ ㄌㄧㄠˋ ㄎㄜˇ ㄧˇ ㄒㄧㄢ ㄇㄞˇ ㄒㄧㄠˇ ㄅㄠ ㄕˋ ㄔ ㄎㄢˋ ㄎㄢ˙ ㄇㄚ˙	chat
+m2-general-525	line	written:gpt-6.2-sol:general-chat-friends-1:27		爸生日送他uniqlo的羽絨外套好不好	ㄅㄚˋ ㄕㄥ ㄖˋ ㄙㄨㄥˋ ㄊㄚ uniqlo ㄉㄜ˙ ㄩˇ ㄖㄨㄥˊ ㄨㄞˋ ㄊㄠˋ ㄏㄠˇ ㄅㄨˋ ㄏㄠˇ	chat
+m2-general-526	line	written:gpt-6.2-sol:general-chat-hobby-1:21		abs燈騎出去一小段才熄掉是正常的嗎	abs ␣ ㄉㄥ ㄑㄧˊ ㄔㄨ ㄑㄩˋ ㄧ ㄒㄧㄠˇ ㄉㄨㄢˋ ㄘㄞˊ ㄒㄧˊ ㄉㄧㄠˋ ㄕˋ ㄓㄥˋ ㄔㄤˊ ㄉㄜ˙ ㄇㄚ˙	chat
+m2-general-527	social	written:claude-opus-5-5:general-social-review-1:9		pchome下單後拖了兩個禮拜才出貨	pchome ㄒㄧㄚˋ ㄉㄢ ㄏㄡˋ ㄊㄨㄛ ㄌㄜ˙ ㄌㄧㄤˇ ㄍㄜˋ ㄌㄧˇ ㄅㄞˋ ㄘㄞˊ ㄔㄨ ㄏㄨㄛˋ	chat
+m2-general-528	service	written:claude-opus-5-5:general-service-travel-1:11		台鐵這邊目前不能用apple pay進站喔	ㄊㄞˊ ㄊㄧㄝˇ ㄓㄜˋ ㄅㄧㄢ ㄇㄨˋ ㄑㄧㄢˊ ㄅㄨˋ ㄋㄥˊ ㄩㄥˋ apple pay ㄐㄧㄣˋ ㄓㄢˋ ㄛ	chat
+m2-general-530	work	written:gpt-6.2-sol:general-work-office-1:17		昨天刷visa的那筆還沒入帳喔	ㄗㄨㄛˊ ㄊㄧㄢ ㄕㄨㄚ ␣ visa ␣ ㄉㄜ˙ ㄋㄚˋ ㄅㄧˇ ㄏㄞˊ ㄇㄟˊ ㄖㄨˋ ㄓㄤˋ ㄛ	chat
+m2-general-531	social	written:gpt-6.2-sol:general-social-review-1:27		教練教trx很有耐心	ㄐㄧㄠˋ ㄌㄧㄢˋ ㄐㄧㄠ ␣ trx ␣ ㄏㄣˇ ㄧㄡˇ ㄋㄞˋ ㄒㄧㄣ	chat
+m2-general-534	work	written:claude-opus-5-5:general-work-school-1:6		明天改成用google meet上課	ㄇㄧㄥˊ ㄊㄧㄢ ㄍㄞˇ ㄔㄥˊ ㄩㄥˋ ␣ google meet ㄕㄤˋ ㄎㄜˋ	chat
+m2-general-535	line	written:claude-opus-5-5:general-chat-family-1:10		醫生說你的ldl有點高	ㄧ ㄕㄥ ㄕㄨㄛ ㄋㄧˇ ㄉㄜ˙ ldl ␣ ㄧㄡˇ ㄉㄧㄢˇ ㄍㄠ	chat
+m2-general-537	service	written:gpt-6.2-sol:general-service-travel-1:8		我手機裡的qr code怎麼刷不過去啊	ㄨㄛˇ ㄕㄡˇ ㄐㄧ ㄌㄧˇ ㄉㄜ˙ ␣ qr code ␣ ㄗㄣˇ ㄇㄜ˙ ㄕㄨㄚ ㄅㄨˋ ㄍㄨㄛˋ ㄑㄩˋ ㄚ˙	chat
+m2-general-538	service	written:gpt-6.2-sol:general-service-travel-1:5		我搭的是ana的班機	ㄨㄛˇ ㄉㄚ ㄉㄜ˙ ㄕˋ ␣ ana ␣ ㄉㄜ˙ ㄅㄢ ㄐㄧ	chat
+m2-general-539	work	written:claude-opus-5-5:general-work-office-1:9		你打開excel就看得到	ㄋㄧˇ ㄉㄚˇ ㄎㄞ excel ㄐㄧㄡˋ ㄎㄢˋ ㄉㄜ˙ ㄉㄠˋ	chat
+m2-general-542	line	written:claude-opus-5-5:general-chat-home-1:1		今天晚餐叫uber eats好不好	ㄐㄧㄣ ㄊㄧㄢ ㄨㄢˇ ㄘㄢ ㄐㄧㄠˋ uber eats ␣ ㄏㄠˇ ㄅㄨˋ ㄏㄠˇ	chat
+m2-general-543	line	written:gpt-6.2-sol:general-chat-friends-1:18		你那條hdmi線還在嗎	ㄋㄧˇ ㄋㄚˋ ㄊㄧㄠˊ hdmi ㄒㄧㄢˋ ㄏㄞˊ ㄗㄞˋ ㄇㄚ˙	chat
+m2-general-546	service	written:claude-opus-5-5:general-service-retail-1:8		這件羽絨外套有s號嗎	ㄓㄜˋ ㄐㄧㄢˋ ㄩˇ ㄖㄨㄥˊ ㄨㄞˋ ㄊㄠˋ ㄧㄡˇ ␣ s ␣ ㄏㄠˋ ㄇㄚ˙	chat
+m2-general-547	service	written:claude-opus-5-5:general-service-care-1:1		請問你們有用olaplex嗎	ㄑㄧㄥˇ ㄨㄣˋ ㄋㄧˇ ㄇㄣ˙ ㄧㄡˇ ㄩㄥˋ ␣ olaplex ㄇㄚ˙	chat
+m2-general-548	service	written:gpt-6.2-sol:general-service-retail-1:32		我是你們的vip	ㄨㄛˇ ㄕˋ ㄋㄧˇ ㄇㄣ˙ ㄉㄜ˙ ␣ vip	chat
+m2-general-549	service	written:claude-opus-5-5:general-service-travel-1:7		請問飛東京的長榮在哪一區check in	ㄑㄧㄥˇ ㄨㄣˋ ㄈㄟ ㄉㄨㄥ ㄐㄧㄥ ㄉㄜ˙ ㄔㄤˊ ㄖㄨㄥˊ ㄗㄞˋ ㄋㄚˇ ㄧ ㄑㄩ check in	chat
+m2-general-551	service	written:claude-opus-5-5:general-service-travel-1:28		我的macbook突然開不了機	ㄨㄛˇ ㄉㄜ˙ macbook ␣ ㄊㄨˊ ㄖㄢˊ ㄎㄞ ㄅㄨˋ ㄌㄧㄠˇ ㄐㄧ	chat
+m2-general-552	social	written:claude-opus-5-5:general-social-post-1:14		在klook買的周遊卡要先換實體嗎	ㄗㄞˋ klook ㄇㄞˇ ㄉㄜ˙ ㄓㄡ ㄧㄡˊ ㄎㄚˇ ㄧㄠˋ ㄒㄧㄢ ㄏㄨㄢˋ ㄕˊ ㄊㄧˇ ㄇㄚ˙	chat
+m2-general-555	service	written:gpt-6.2-sol:general-service-retail-1:27		有留著asus的原廠保固卡嗎	ㄧㄡˇ ㄌㄧㄡˊ ㄓㄜ˙ asus ␣ ㄉㄜ˙ ㄩㄢˊ ㄔㄤˇ ㄅㄠˇ ㄍㄨˋ ㄎㄚˇ ㄇㄚ˙	chat
+m2-general-557	line	written:gpt-6.2-sol:general-chat-home-1:35		明天看房順便問一下能不能裝toto的免治馬桶	ㄇㄧㄥˊ ㄊㄧㄢ ㄎㄢˋ ㄈㄤˊ ㄕㄨㄣˋ ㄅㄧㄢˋ ㄨㄣˋ ㄧ ㄒㄧㄚˋ ㄋㄥˊ ㄅㄨˋ ㄋㄥˊ ㄓㄨㄤ toto ㄉㄜ˙ ㄇㄧㄢˇ ㄓˋ ㄇㄚˇ ㄊㄨㄥˇ	chat
+m2-general-558	service	written:claude-opus-5-5:general-service-care-1:13		從world gym轉過來的會員	ㄘㄨㄥˊ ␣ world gym ␣ ㄓㄨㄢˇ ㄍㄨㄛˋ ㄌㄞˊ ㄉㄜ˙ ㄏㄨㄟˋ ㄩㄢˊ	chat
+m2-general-560	line	written:gpt-6.2-sol:general-chat-hobby-1:29		準備考n2的朋友有人想每週約一次練口說嗎	ㄓㄨㄣˇ ㄅㄟˋ ㄎㄠˇ n2 ␣ ㄉㄜ˙ ㄆㄥˊ ㄧㄡˇ ㄧㄡˇ ㄖㄣˊ ㄒㄧㄤˇ ㄇㄟˇ ㄓㄡ ㄩㄝ ㄧ ㄘˋ ㄌㄧㄢˋ ㄎㄡˇ ㄕㄨㄛ ㄇㄚ˙	chat
+m2-general-561	line	written:claude-opus-5-5:general-chat-family-1:5		現在momo有在打折	ㄒㄧㄢˋ ㄗㄞˋ momo ㄧㄡˇ ㄗㄞˋ ㄉㄚˇ ㄓㄜˊ	chat
+m2-general-562	service	written:gpt-6.2-sol:general-service-food-1:11		我uber eats的餐點好了嗎	ㄨㄛˇ uber eats ␣ ㄉㄜ˙ ㄘㄢ ㄉㄧㄢˇ ㄏㄠˇ ㄌㄜ˙ ㄇㄚ˙	chat
+m2-general-563	social	written:gpt-6.2-sol:general-social-post-1:9		這件gu的褲子矮個子穿會不會太長啊	ㄓㄜˋ ㄐㄧㄢˋ gu ㄉㄜ˙ ㄎㄨˋ ㄗ˙ ㄞˇ ㄍㄜˋ ㄗ˙ ㄔㄨㄢ ㄏㄨㄟˋ ㄅㄨˋ ㄏㄨㄟˋ ㄊㄞˋ ㄔㄤˊ ㄚ˙	chat
+m2-general-564	service	written:claude-opus-5-5:general-service-food-1:16		apple pay暫時不能用	apple pay ㄓㄢˋ ㄕˊ ㄅㄨˋ ㄋㄥˊ ㄩㄥˋ	chat
+m2-general-566	service	written:claude-opus-5-5:general-service-travel-1:1		是用agoda訂的	ㄕˋ ㄩㄥˋ agoda ㄉㄧㄥˋ ㄉㄜ˙	chat
+m2-general-568	work	written:claude-opus-5-5:general-work-office-1:23		在家vpn連不上	ㄗㄞˋ ㄐㄧㄚ vpn ㄌㄧㄢˊ ㄅㄨˋ ㄕㄤˋ	chat
+m2-general-570	social	written:claude-opus-5-5:general-social-post-1:7		終於聽得到podcast在講什麼	ㄓㄨㄥ ㄩˊ ㄊㄧㄥ ㄉㄜ˙ ㄉㄠˋ ␣ podcast ㄗㄞˋ ㄐㄧㄤˇ ㄕㄣˊ ㄇㄜ˙	chat
+m2-general-572	line	written:claude-opus-5-5:general-chat-home-1:18		中華電信說mod明天下午兩點來裝	ㄓㄨㄥ ㄏㄨㄚˊ ㄉㄧㄢˋ ㄒㄧㄣˋ ㄕㄨㄛ mod ㄇㄧㄥˊ ㄊㄧㄢ ㄒㄧㄚˋ ㄨˇ ㄌㄧㄤˇ ㄉㄧㄢˇ ㄌㄞˊ ㄓㄨㄤ	chat
+m2-general-574	work	written:claude-opus-5-5:general-work-school-1:13		雅思口說我都是看youtube上一個英國老師的影片練的	ㄧㄚˇ ㄙ ㄎㄡˇ ㄕㄨㄛ ㄨㄛˇ ㄉㄡ ㄕˋ ㄎㄢˋ ␣ youtube ␣ ㄕㄤˋ ㄧ ㄍㄜˋ ㄧㄥ ㄍㄨㄛˊ ㄌㄠˇ ㄕ ㄉㄜ˙ ㄧㄥˇ ㄆㄧㄢˋ ㄌㄧㄢˋ ㄉㄜ˙	chat
+m2-general-575	service	written:gpt-6.2-sol:general-service-care-1:11		inbody量完的數據可以請櫃檯幫你印出來	inbody ␣ ㄌㄧㄤˊ ㄨㄢˊ ㄉㄜ˙ ㄕㄨˋ ㄐㄩˋ ㄎㄜˇ ㄧˇ ㄑㄧㄥˇ ㄍㄨㄟˋ ㄊㄞˊ ㄅㄤ ㄋㄧˇ ㄧㄣˋ ㄔㄨ ㄌㄞˊ	chat
+m2-general-576	work	written:claude-opus-5-5:general-work-shift-1:17		mri那邊說機器今天在保養	mri ㄋㄚˋ ㄅㄧㄢ ㄕㄨㄛ ㄐㄧ ㄑㄧˋ ㄐㄧㄣ ㄊㄧㄢ ㄗㄞˋ ㄅㄠˇ ㄧㄤˇ	chat
+m2-general-577	service	written:claude-opus-5-5:general-service-food-1:29		這道炒飯的xo醬裡面有蝦米嗎	ㄓㄜˋ ㄉㄠˋ ㄔㄠˇ ㄈㄢˋ ㄉㄜ˙ ␣ xo ㄐㄧㄤˋ ㄌㄧˇ ㄇㄧㄢˋ ㄧㄡˇ ㄒㄧㄚ ㄇㄧˇ ㄇㄚ˙	chat
+m2-general-578	line	written:claude-opus-5-5:general-chat-friends-1:8		這個podcast講投資講得很白話	ㄓㄜˋ ㄍㄜ˙ podcast ␣ ㄐㄧㄤˇ ㄊㄡˊ ㄗ ㄐㄧㄤˇ ㄉㄜ˙ ㄏㄣˇ ㄅㄞˊ ㄏㄨㄚˋ	chat
+m2-general-579	service	written:claude-opus-5-5:general-service-travel-1:2		房間的wi-fi一直連不上	ㄈㄤˊ ㄐㄧㄢ ㄉㄜ˙ ␣ wi-fi ␣ ㄧ ㄓˊ ㄌㄧㄢˊ ㄅㄨˋ ㄕㄤˋ	chat
+m2-general-580	social	written:gpt-6.2-sol:general-social-post-1:11		最近都下班直接去world gym洗澡跟運動	ㄗㄨㄟˋ ㄐㄧㄣˋ ㄉㄡ ㄒㄧㄚˋ ㄅㄢ ㄓˊ ㄐㄧㄝ ㄑㄩˋ world gym ㄒㄧˇ ㄗㄠˇ ㄍㄣ ㄩㄣˋ ㄉㄨㄥˋ	chat
+m2-general-581	service	written:claude-opus-5-5:general-service-care-1:30		請問你們的hip hop班幾歲可以開始上	ㄑㄧㄥˇ ㄨㄣˋ ㄋㄧˇ ㄇㄣ˙ ㄉㄜ˙ hip hop ㄅㄢ ㄐㄧˇ ㄙㄨㄟˋ ㄎㄜˇ ㄧˇ ㄎㄞ ㄕˇ ㄕㄤˋ	chat
+m2-general-582	service	written:claude-opus-5-5:general-service-retail-1:22		之前用pchome買都要等很久	ㄓ ㄑㄧㄢˊ ㄩㄥˋ ␣ pchome ␣ ㄇㄞˇ ㄉㄡ ㄧㄠˋ ㄉㄥˇ ㄏㄣˇ ㄐㄧㄡˇ	chat
+m2-general-583	line	written:gpt-6.2-sol:general-chat-friends-1:6		ig上好多人去	ig ㄕㄤˋ ㄏㄠˇ ㄉㄨㄛ ㄖㄣˊ ㄑㄩˋ	chat
+m2-general-584	service	written:gpt-6.2-sol:general-service-travel-1:20		這筆是apple pay刷的	ㄓㄜˋ ㄅㄧˇ ㄕˋ ␣ apple pay ㄕㄨㄚ ㄉㄜ˙	chat
+m2-general-585	work	written:gpt-6.2-sol:general-work-office-1:18		你有空幫我查一下pos的結帳紀錄嗎	ㄋㄧˇ ㄧㄡˇ ㄎㄨㄥˋ ㄅㄤ ㄨㄛˇ ㄔㄚˊ ㄧ ㄒㄧㄚˋ ␣ pos ␣ ㄉㄜ˙ ㄐㄧㄝˊ ㄓㄤˋ ㄐㄧˋ ㄌㄨˋ ㄇㄚ˙	chat
+m2-general-586	line	written:claude-opus-5-5:general-chat-home-1:4		wi-fi又斷了	wi-fi ㄧㄡˋ ㄉㄨㄢˋ ㄌㄜ˙	chat
+m2-general-587	line	written:gpt-6.2-sol:general-chat-family-1:14		妹妹下課叫她在康是美旁邊的ok等我	ㄇㄟˋ ㄇㄟ˙ ㄒㄧㄚˋ ㄎㄜˋ ㄐㄧㄠˋ ㄊㄚ ㄗㄞˋ ㄎㄤ ㄕˋ ㄇㄟˇ ㄆㄤˊ ㄅㄧㄢ ㄉㄜ˙ ok ㄉㄥˇ ㄨㄛˇ	chat
+m2-general-588	service	written:claude-opus-5-5:general-service-retail-1:33		生日當月出示會員qr code	ㄕㄥ ㄖˋ ㄉㄤ ㄩㄝˋ ㄔㄨ ㄕˋ ㄏㄨㄟˋ ㄩㄢˊ ␣ qr code	chat
+m2-general-589	service	written:claude-opus-5-5:general-service-retail-1:27		這台asus筆電保固兩年	ㄓㄜˋ ㄊㄞˊ asus ㄅㄧˇ ㄉㄧㄢˋ ㄅㄠˇ ㄍㄨˋ ㄌㄧㄤˇ ㄋㄧㄢˊ	chat
+m2-general-590	service	written:claude-opus-5-5:general-service-retail-1:31		這台panasonic冰箱過保了	ㄓㄜˋ ㄊㄞˊ panasonic ㄅㄧㄥ ㄒㄧㄤ ㄍㄨㄛˋ ㄅㄠˇ ㄌㄜ˙	chat
+m2-general-591	service	written:gpt-6.2-sol:general-service-food-1:13		用app點外帶也能指定取餐時間嗎	ㄩㄥˋ app ␣ ㄉㄧㄢˇ ㄨㄞˋ ㄉㄞˋ ㄧㄝˇ ㄋㄥˊ ㄓˇ ㄉㄧㄥˋ ㄑㄩˇ ㄘㄢ ㄕˊ ㄐㄧㄢ ㄇㄚ˙	chat
+m2-general-592	line	written:claude-opus-5-5:general-chat-home-1:33		我看klook買票比較便宜	ㄨㄛˇ ㄎㄢˋ ␣ klook ㄇㄞˇ ㄆㄧㄠˋ ㄅㄧˇ ㄐㄧㄠˋ ㄆㄧㄢˊ ㄧˊ	chat
+m2-general-593	line	written:claude-opus-5-5:general-chat-friends-1:26		現在連facebook的謠言都轉	ㄒㄧㄢˋ ㄗㄞˋ ㄌㄧㄢˊ facebook ␣ ㄉㄜ˙ ㄧㄠˊ ㄧㄢˊ ㄉㄡ ㄓㄨㄢˇ	chat
+m2-general-595	work	written:gpt-6.2-sol:general-work-office-1:28		新來的妹妹還不會操作ipad	ㄒㄧㄣ ㄌㄞˊ ㄉㄜ˙ ㄇㄟˋ ㄇㄟ˙ ㄏㄞˊ ㄅㄨˋ ㄏㄨㄟˋ ㄘㄠ ㄗㄨㄛˋ ␣ ipad	chat
+m2-general-596	social	written:claude-opus-5-5:general-social-post-1:23		spotify直接當機	spotify ㄓˊ ㄐㄧㄝ ㄉㄤˋ ㄐㄧ	chat
+m2-general-597	work	written:claude-opus-5-5:general-work-shift-1:27		訓練影片我放在youtube上設成不公開了	ㄒㄩㄣˋ ㄌㄧㄢˋ ㄧㄥˇ ㄆㄧㄢˋ ㄨㄛˇ ㄈㄤˋ ㄗㄞˋ ␣ youtube ㄕㄤˋ ㄕㄜˋ ㄔㄥˊ ㄅㄨˋ ㄍㄨㄥ ㄎㄞ ㄌㄜ˙	chat
+m2-general-598	line	written:claude-opus-5-5:general-chat-family-1:24		你用airdrop給我就好	ㄋㄧˇ ㄩㄥˋ ␣ airdrop ␣ ㄍㄟˇ ㄨㄛˇ ㄐㄧㄡˋ ㄏㄠˇ	chat
+m2-general-600	work	written:gpt-6.2-sol:general-work-school-1:6		老師剛才放的youtube影片叫什麼名字啊	ㄌㄠˇ ㄕ ㄍㄤ ㄘㄞˊ ㄈㄤˋ ㄉㄜ˙ ␣ youtube ㄧㄥˇ ㄆㄧㄢˋ ㄐㄧㄠˋ ㄕㄣˊ ㄇㄜ˙ ㄇㄧㄥˊ ㄗ˙ ㄚ˙	chat
+m2-general-603	line	written:claude-opus-5-5:general-chat-friends-1:13		高鐵票我用t-ex訂好了	ㄍㄠ ㄊㄧㄝˇ ㄆㄧㄠˋ ㄨㄛˇ ㄩㄥˋ t-ex ␣ ㄉㄧㄥˋ ㄏㄠˇ ㄌㄜ˙	chat
+m2-general-607	service	written:gpt-6.2-sol:general-service-care-1:17		帶狗狗去洗澡可以順便點蚤不到plus嗎	ㄉㄞˋ ㄍㄡˇ ㄍㄡˇ ㄑㄩˋ ㄒㄧˇ ㄗㄠˇ ㄎㄜˇ ㄧˇ ㄕㄨㄣˋ ㄅㄧㄢˋ ㄉㄧㄢˇ ㄗㄠˇ ㄅㄨˋ ㄉㄠˋ ␣ plus ␣ ㄇㄚ˙	chat
+m2-general-609	work	written:claude-opus-5-5:general-work-shift-1:15		visa跟master都刷不過	visa ㄍㄣ ␣ master ㄉㄡ ㄕㄨㄚ ㄅㄨˋ ㄍㄨㄛˋ	chat
+m2-general-610	work	written:gpt-6.2-sol:general-work-school-1:20		學校附近那家7-eleven可以印彩色的嗎	ㄒㄩㄝˊ ㄒㄧㄠˋ ㄈㄨˋ ㄐㄧㄣˋ ㄋㄚˋ ㄐㄧㄚ ␣ 7-eleven ␣ ㄎㄜˇ ㄧˇ ㄧㄣˋ ㄘㄞˇ ㄙㄜˋ ㄉㄜ˙ ㄇㄚ˙	chat
+m2-general-612	work	written:claude-opus-5-5:general-work-school-1:23		老師會收到一封email	ㄌㄠˇ ㄕ ㄏㄨㄟˋ ㄕㄡ ㄉㄠˋ ㄧ ㄈㄥ email	chat
+m2-general-615	work	written:gpt-6.2-sol:general-work-school-1:21		教室的投影機有hdmi接頭嗎	ㄐㄧㄠˋ ㄕˋ ㄉㄜ˙ ㄊㄡˊ ㄧㄥˇ ㄐㄧ ㄧㄡˇ hdmi ␣ ㄐㄧㄝ ㄊㄡˊ ㄇㄚ˙	chat
+m2-general-617	line	written:claude-opus-5-5:general-chat-home-1:16		冰箱那瓶costco的牛奶是誰的	ㄅㄧㄥ ㄒㄧㄤ ㄋㄚˋ ㄆㄧㄥˊ costco ㄉㄜ˙ ㄋㄧㄡˊ ㄋㄞˇ ㄕˋ ㄕㄟˊ ㄉㄜ˙	chat
+m2-general-619	work	written:claude-opus-5-5:general-work-school-1:5		期中考範圍老師有貼在teams上	ㄑㄧˊ ㄓㄨㄥ ㄎㄠˇ ㄈㄢˋ ㄨㄟˊ ㄌㄠˇ ㄕ ㄧㄡˇ ㄊㄧㄝ ㄗㄞˋ teams ␣ ㄕㄤˋ	chat
+m2-general-620	line	written:gemma-4-31b:line-hobby-d:22		感覺用nespresso比較省時齁	ㄍㄢˇ ㄐㄩㄝˊ ㄩㄥˋ nespresso ㄅㄧˇ ㄐㄧㄠˋ ㄕㄥˇ ㄕˊ ㄏㄡ	chat
+m2-general-621	line	written:gemma-4-31b:line-family-c:12		想要買那件lululemon的瑜珈褲	ㄒㄧㄤˇ ㄧㄠˋ ㄇㄞˇ ㄋㄚˋ ㄐㄧㄢˋ lululemon ㄉㄜ˙ ㄩˊ ㄐㄧㄚ ㄎㄨˋ	chat
+m2-general-623	line	written:gemma-4-31b:line-family-d:19		levis那條牛仔褲尺寸剛好	levis ㄋㄚˋ ㄊㄧㄠˊ ㄋㄧㄡˊ ㄗㄞˇ ㄎㄨˋ ㄔˇ ㄘㄨㄣˋ ㄍㄤ ㄏㄠˇ	chat
+m2-general-624	line	written:gemma-4-31b:line-hobby-d:17		bmw內裝設計很耐看	bmw ㄋㄟˋ ㄓㄨㄤ ㄕㄜˋ ㄐㄧˋ ㄏㄣˇ ㄋㄞˋ ㄎㄢˋ	chat
+m2-general-625	line	written:gemma-4-31b:line-hobby-c:6		snow peak的新帳篷太貴了qq	snow peak ␣ ㄉㄜ˙ ㄒㄧㄣ ㄓㄤˋ ㄆㄥˊ ㄊㄞˋ ㄍㄨㄟˋ ㄌㄜ˙ ␣ qq	chat
+m2-general-627	line	written:gemma-4-31b:line-hobby-d:15		誰有helinox的椅子可以借我xd	ㄕㄟˊ ㄧㄡˇ ␣ helinox ␣ ㄉㄜ˙ ㄧˇ ㄗ˙ ㄎㄜˇ ㄧˇ ㄐㄧㄝˋ ㄨㄛˇ xd	chat
+m2-general-628	line	written:gemma-4-31b:line-family-c:21		panasonic的吹風機真的比較好用	panasonic ㄉㄜ˙ ㄔㄨㄟ ㄈㄥ ㄐㄧ ㄓㄣ ㄉㄜ˙ ㄅㄧˇ ㄐㄧㄠˋ ㄏㄠˇ ㄩㄥˋ	chat
+m2-general-629	line	written:gemma-4-31b:line-friends-d:14		看到billie eilish有新歌	ㄎㄢˋ ㄉㄠˋ ␣ billie eilish ␣ ㄧㄡˇ ㄒㄧㄣ ㄍㄜ	chat
+m2-general-630	line	written:gemma-4-31b:line-family-b:12		買雙adidas運動鞋去走路	ㄇㄞˇ ㄕㄨㄤ adidas ␣ ㄩㄣˋ ㄉㄨㄥˋ ㄒㄧㄝˊ ㄑㄩˋ ㄗㄡˇ ㄌㄨˋ	chat
+m2-general-631	line	written:gemma-4-31b:line-friends-c:9		最近想買gentle monster那副眼鏡	ㄗㄨㄟˋ ㄐㄧㄣˋ ㄒㄧㄤˇ ㄇㄞˇ gentle monster ㄋㄚˋ ㄈㄨˋ ㄧㄢˇ ㄐㄧㄥˋ	chat
+m2-general-632	line	written:gemma-4-31b:line-friends-a:7		slack通知一直跳好煩	slack ␣ ㄊㄨㄥ ㄓ ㄧ ㄓˊ ㄊㄧㄠˋ ㄏㄠˇ ㄈㄢˊ	chat
+m2-general-633	line	written:gemma-4-31b:line-home-c:8		網路好像斷了wifi連不上欸	ㄨㄤˇ ㄌㄨˋ ㄏㄠˇ ㄒㄧㄤˋ ㄉㄨㄢˋ ㄌㄜ˙ ␣ wifi ㄌㄧㄢˊ ㄅㄨˋ ㄕㄤˋ ㄟˋ	chat
+m2-general-634	line	written:gemma-4-31b:line-hobby-d:29		最近在聽hbo那部劇的原聲帶xd	ㄗㄨㄟˋ ㄐㄧㄣˋ ㄗㄞˋ ㄊㄧㄥ hbo ␣ ㄋㄚˋ ㄅㄨˋ ㄐㄩˋ ㄉㄜ˙ ㄩㄢˊ ㄕㄥ ㄉㄞˋ ␣ xd	chat
+m2-general-635	line	written:gemma-4-31b:line-family-b:11		小孩一直想買roblox點數欸	ㄒㄧㄠˇ ㄏㄞˊ ㄧ ㄓˊ ㄒㄧㄤˇ ㄇㄞˇ roblox ␣ ㄉㄧㄢˇ ㄕㄨˋ ㄟˋ	chat
+m2-general-636	line	written:gemma-4-31b:line-home-a:14		想去ikea買個層架xd	ㄒㄧㄤˇ ㄑㄩˋ ikea ␣ ㄇㄞˇ ㄍㄜˋ ㄘㄥˊ ㄐㄧㄚˋ xd	chat
+m2-general-637	line	written:gemma-4-31b:line-friends-b:5		lululemon在打折要不要一起搶	lululemon ㄗㄞˋ ㄉㄚˇ ㄓㄜˊ ㄧㄠˋ ㄅㄨˋ ㄧㄠˋ ㄧ ㄑㄧˇ ㄑㄧㄤˇ	chat
+m2-general-638	line	written:gemma-4-31b:line-home-a:5		週末要訂airbnb齁	ㄓㄡ ㄇㄛˋ ㄧㄠˋ ㄉㄧㄥˋ airbnb ␣ ㄏㄡ	chat
+m2-general-639	line	written:gemma-4-31b:line-friends-c:6		明天穿lululemon去瑜伽好嗎	ㄇㄧㄥˊ ㄊㄧㄢ ㄔㄨㄢ ␣ lululemon ␣ ㄑㄩˋ ㄩˊ ㄐㄧㄚ ㄏㄠˇ ㄇㄚ˙	chat
+m2-general-640	line	written:gemma-4-31b:line-all-pilot:16		欸這間brunch要排好久	ㄟˋ ㄓㄜˋ ㄐㄧㄢ brunch ␣ ㄧㄠˋ ㄆㄞˊ ㄏㄠˇ ㄐㄧㄡˇ	chat
+m2-general-642	line	written:gemma-4-31b:line-all-pilot:17		excel表格裡面好像有錯	excel ㄅㄧㄠˇ ㄍㄜˊ ㄌㄧˇ ㄇㄧㄢˋ ㄏㄠˇ ㄒㄧㄤˋ ㄧㄡˇ ㄘㄨㄛˋ	chat
+m2-general-643	line	written:gemma-4-31b:line-friends-d:3		週末去日本用kkday訂票就好	ㄓㄡ ㄇㄛˋ ㄑㄩˋ ㄖˋ ㄅㄣˇ ㄩㄥˋ ␣ kkday ␣ ㄉㄧㄥˋ ㄆㄧㄠˋ ㄐㄧㄡˋ ㄏㄠˇ	chat
+m2-general-644	line	written:gemma-4-31b:line-family-d:10		晚餐點pizza好不好啦	ㄨㄢˇ ㄘㄢ ㄉㄧㄢˇ pizza ␣ ㄏㄠˇ ㄅㄨˋ ㄏㄠˇ ㄌㄚ˙	chat
+m2-general-645	line	written:gemma-4-31b:line-hobby-c:20		用v60手沖感覺風味比較清爽	ㄩㄥˋ v60 ␣ ㄕㄡˇ ㄔㄨㄥ ㄍㄢˇ ㄐㄩㄝˊ ㄈㄥ ㄨㄟˋ ㄅㄧˇ ㄐㄧㄠˋ ㄑㄧㄥ ㄕㄨㄤˇ	chat
+m2-general-646	line	written:gemma-4-31b:line-friends-d:30		用airdrop傳照片給我好嗎	ㄩㄥˋ airdrop ␣ ㄔㄨㄢˊ ㄓㄠˋ ㄆㄧㄢˋ ㄍㄟˇ ㄨㄛˇ ㄏㄠˇ ㄇㄚ˙	chat
+m2-general-647	line	written:gemma-4-31b:line-friends-c:23		昨天的live真的唱得太好了	ㄗㄨㄛˊ ㄊㄧㄢ ㄉㄜ˙ live ㄓㄣ ㄉㄜ˙ ㄔㄤˋ ㄉㄜ˙ ㄊㄞˋ ㄏㄠˇ ㄌㄜ˙	chat
+m2-general-648	line	written:gemma-4-31b:line-hobby-b:15		穿salomon走山路真的很穩	ㄔㄨㄢ salomon ㄗㄡˇ ㄕㄢ ㄌㄨˋ ㄓㄣ ㄉㄜ˙ ㄏㄣˇ ㄨㄣˇ	chat
+m2-general-649	line	written:gemma-4-31b:line-home-d:24		gap外套不錯嘛	gap ␣ ㄨㄞˋ ㄊㄠˋ ㄅㄨˋ ㄘㄨㄛˋ ㄇㄚ˙	chat
+m2-general-650	line	written:gemma-4-31b:line-hobby-b:2		iso開太高雜訊好嚴重xd	iso ㄎㄞ ㄊㄞˋ ㄍㄠ ㄗㄚˊ ㄒㄩㄣˋ ㄏㄠˇ ㄧㄢˊ ㄓㄨㄥˋ xd	chat
+m2-general-652	line	written:gemma-4-31b:line-friends-a:10		這家brunch超有名要不要去	ㄓㄜˋ ㄐㄧㄚ brunch ␣ ㄔㄠ ㄧㄡˇ ㄇㄧㄥˊ ㄧㄠˋ ㄅㄨˋ ㄧㄠˋ ㄑㄩˋ	chat
+m2-general-653	line	written:gemma-4-31b:line-friends-a:3		剛剛忘了看google sheet欸	ㄍㄤ ㄍㄤ ㄨㄤˋ ㄌㄜ˙ ㄎㄢˋ google sheet ␣ ㄟˋ	chat
+m2-general-654	line	written:gemma-4-31b:line-home-d:26		beats耳機沒電了	beats ㄦˇ ㄐㄧ ㄇㄟˊ ㄉㄧㄢˋ ㄌㄜ˙	chat
+m2-general-655	line	written:gemma-4-31b:line-family-b:19		yahoo拍賣那件衣服還在嗎	yahoo ㄆㄞ ㄇㄞˋ ㄋㄚˋ ㄐㄧㄢˋ ㄧ ㄈㄨˊ ㄏㄞˊ ㄗㄞˋ ㄇㄚ˙	chat
+m2-general-656	line	written:gemma-4-31b:line-friends-b:14		teams視訊會議又要開一小時哈哈	teams ㄕˋ ㄒㄩㄣˋ ㄏㄨㄟˋ ㄧˋ ㄧㄡˋ ㄧㄠˋ ㄎㄞ ㄧ ㄒㄧㄠˇ ㄕˊ ㄏㄚ ㄏㄚ	chat
+m2-general-657	line	written:gemma-4-31b:line-hobby-c:7		duolingo快要把我逼瘋了哈哈	duolingo ␣ ㄎㄨㄞˋ ㄧㄠˋ ㄅㄚˇ ㄨㄛˇ ㄅㄧ ㄈㄥ ㄌㄜ˙ ㄏㄚ ㄏㄚ	chat
+m2-general-658	line	written:gemma-4-31b:line-family-b:14		gogoro沒電了要找換電站	gogoro ㄇㄟˊ ㄉㄧㄢˋ ㄌㄜ˙ ㄧㄠˋ ㄓㄠˇ ㄏㄨㄢˋ ㄉㄧㄢˋ ㄓㄢˋ	chat
+m2-general-659	line	written:gemma-4-31b:line-family-d:22		type-c接頭好像接不上去喔	type-c ␣ ㄐㄧㄝ ㄊㄡˊ ㄏㄠˇ ㄒㄧㄤˋ ㄐㄧㄝ ㄅㄨˋ ㄕㄤˋ ㄑㄩˋ ㄛ	chat
+m2-general-660	line	written:gemma-4-31b:line-family-a:4		剛在momo看到這台除濕機在特價耶	ㄍㄤ ㄗㄞˋ momo ㄎㄢˋ ㄉㄠˋ ㄓㄜˋ ㄊㄞˊ ㄔㄨˊ ㄕ ㄐㄧ ㄗㄞˋ ㄊㄜˋ ㄐㄧㄚˋ ㄧㄝ	chat
+m2-general-661	line	written:gemma-4-31b:line-home-d:30		把資料上傳到dropbox了喔	ㄅㄚˇ ㄗ ㄌㄧㄠˋ ㄕㄤˋ ㄔㄨㄢˊ ㄉㄠˋ dropbox ㄌㄜ˙ ㄛ	chat
+m2-general-662	line	written:gemma-4-31b:line-hobby-a:1		這區的airbnb有人推薦嗎	ㄓㄜˋ ㄑㄩ ㄉㄜ˙ airbnb ␣ ㄧㄡˇ ㄖㄣˊ ㄊㄨㄟ ㄐㄧㄢˋ ㄇㄚ˙	chat
+m2-general-663	line	written:gemma-4-31b:line-all-pilot:3		等下zoom會議要準時進	ㄉㄥˇ ㄒㄧㄚˋ ␣ zoom ␣ ㄏㄨㄟˋ ㄧˋ ㄧㄠˋ ㄓㄨㄣˇ ㄕˊ ㄐㄧㄣˋ	chat
+m2-general-664	line	written:gemma-4-31b:line-family-b:18		順路去atm領錢喔	ㄕㄨㄣˋ ㄌㄨˋ ㄑㄩˋ atm ␣ ㄌㄧㄥˇ ㄑㄧㄢˊ ㄛ	chat
+m2-general-665	line	written:gemma-4-31b:line-hobby-b:8		ielts寫作真的寫到想哭qq	ielts ␣ ㄒㄧㄝˇ ㄗㄨㄛˋ ㄓㄣ ㄉㄜ˙ ㄒㄧㄝˇ ㄉㄠˋ ㄒㄧㄤˇ ㄎㄨ ␣ qq	chat
+m2-general-666	line	written:gemma-4-31b:line-hobby-d:25		honda空間很大	honda ␣ ㄎㄨㄥ ㄐㄧㄢ ㄏㄣˇ ㄉㄚˋ	chat
+m2-general-667	line	written:gemma-4-31b:line-friends-d:12		這首coldplay的歌超好聽	ㄓㄜˋ ㄕㄡˇ coldplay ␣ ㄉㄜ˙ ㄍㄜ ㄔㄠ ㄏㄠˇ ㄊㄧㄥ	chat
+m2-general-668	line	written:gemma-4-31b:line-friends-d:1		想吃ikea的肉丸子啦	ㄒㄧㄤˇ ㄔ ikea ㄉㄜ˙ ㄖㄡˋ ㄨㄢˊ ㄗ˙ ㄌㄚ˙	chat
+m2-general-669	line	written:gemma-4-31b:line-home-d:12		ipad沒電了充電線在哪	ipad ␣ ㄇㄟˊ ㄉㄧㄢˋ ㄌㄜ˙ ㄔㄨㄥ ㄉㄧㄢˋ ㄒㄧㄢˋ ㄗㄞˋ ㄋㄚˇ	chat
+m2-general-670	line	written:gemma-4-31b:line-family-c:23		記得檢查gmail有沒有收到通知	ㄐㄧˋ ㄉㄜ˙ ㄐㄧㄢˇ ㄔㄚˊ ␣ gmail ㄧㄡˇ ㄇㄟˊ ㄧㄡˇ ㄕㄡ ㄉㄠˋ ㄊㄨㄥ ㄓ	chat
+m2-general-671	line	written:gemma-4-31b:line-family-d:2		那台shark吸塵器濾網要換了	ㄋㄚˋ ㄊㄞˊ shark ㄒㄧ ㄔㄣˊ ㄑㄧˋ ㄌㄩˋ ㄨㄤˇ ㄧㄠˋ ㄏㄨㄢˋ ㄌㄜ˙	chat
+m2-general-672	line	written:gemma-4-31b:line-friends-c:16		電腦突然一直跳windows更新	ㄉㄧㄢˋ ㄋㄠˇ ㄊㄨˊ ㄖㄢˊ ㄧ ㄓˊ ㄊㄧㄠˋ windows ㄍㄥ ㄒㄧㄣ	chat
+m2-general-673	line	written:gemma-4-31b:line-home-d:11		mac口紅顏色很奇怪齁	mac ␣ ㄎㄡˇ ㄏㄨㄥˊ ㄧㄢˊ ㄙㄜˋ ㄏㄣˇ ㄑㄧˊ ㄍㄨㄞˋ ㄏㄡ	chat
+m2-general-674	line	written:gemma-4-31b:line-hobby-c:19		canon那顆鏡頭好像又降價了	canon ㄋㄚˋ ㄎㄜ ㄐㄧㄥˋ ㄊㄡˊ ㄏㄠˇ ㄒㄧㄤˋ ㄧㄡˋ ㄐㄧㄤˋ ㄐㄧㄚˋ ㄌㄜ˙	chat
+m2-general-676	line	written:gemma-4-31b:line-hobby-b:17		agoda訂房是不是比較便宜	agoda ␣ ㄉㄧㄥˋ ㄈㄤˊ ㄕˋ ㄅㄨˋ ㄕˋ ㄅㄧˇ ㄐㄧㄠˋ ㄆㄧㄢˊ ㄧˊ	chat
+m2-general-677	line	written:gemma-4-31b:line-family-b:13		午餐點poke bowl比較健康嘛	ㄨˇ ㄘㄢ ㄉㄧㄢˇ ␣ poke bowl ␣ ㄅㄧˇ ㄐㄧㄠˋ ㄐㄧㄢˋ ㄎㄤ ㄇㄚ˙	chat
+m2-general-678	line	written:gemma-4-31b:line-all-pilot:10		dyson吸塵器好像沒電了	dyson ␣ ㄒㄧ ㄔㄣˊ ㄑㄧˋ ㄏㄠˇ ㄒㄧㄤˋ ㄇㄟˊ ㄉㄧㄢˋ ㄌㄜ˙	chat
+m2-general-680	line	written:gemma-4-31b:line-home-a:1		垃圾車快到了快看app	ㄌㄜˋ ㄙㄜˋ ㄔㄜ ㄎㄨㄞˋ ㄉㄠˋ ㄌㄜ˙ ㄎㄨㄞˋ ㄎㄢˋ ␣ app	chat
+m2-general-681	line	written:gemma-4-31b:line-hobby-c:11		strava今天誰跑最快	strava ␣ ㄐㄧㄣ ㄊㄧㄢ ㄕㄟˊ ㄆㄠˇ ㄗㄨㄟˋ ㄎㄨㄞˋ	chat
+m2-general-682	line	written:gemma-4-31b:line-home-d:20		imax電影票買到了耶	imax ㄉㄧㄢˋ ㄧㄥˇ ㄆㄧㄠˋ ㄇㄞˇ ㄉㄠˋ ㄌㄜ˙ ㄧㄝ	chat
+m2-general-683	line	written:gemma-4-31b:line-hobby-b:14		coldplay演唱會票搶到了嗎	coldplay ␣ ㄧㄢˇ ㄔㄤˋ ㄏㄨㄟˋ ㄆㄧㄠˋ ㄑㄧㄤˇ ㄉㄠˋ ㄌㄜ˙ ㄇㄚ˙	chat
+m2-general-684	line	written:gemma-4-31b:line-all-pilot:5		steam這次特賣好多遊戲好想買xd	steam ㄓㄜˋ ㄘˋ ㄊㄜˋ ㄇㄞˋ ㄏㄠˇ ㄉㄨㄛ ㄧㄡˊ ㄒㄧˋ ㄏㄠˇ ㄒㄧㄤˇ ㄇㄞˇ ␣ xd	chat
+m2-general-685	line	written:gemma-4-31b:line-hobby-c:10		agoda刷到好便宜的房間欸	agoda ␣ ㄕㄨㄚ ㄉㄠˋ ㄏㄠˇ ㄆㄧㄢˊ ㄧˊ ㄉㄜ˙ ㄈㄤˊ ㄐㄧㄢ ㄟˋ	chat
+m2-general-687	line	written:gemma-4-31b:line-family-d:4		asics那雙跑鞋好像打折	asics ㄋㄚˋ ㄕㄨㄤ ㄆㄠˇ ㄒㄧㄝˊ ㄏㄠˇ ㄒㄧㄤˋ ㄉㄚˇ ㄓㄜˊ	chat
+m2-general-688	line	written:gemma-4-31b:line-hobby-b:3		買gore-tex的鞋子真的比較防水喔	ㄇㄞˇ ␣ gore-tex ␣ ㄉㄜ˙ ㄒㄧㄝˊ ㄗ˙ ㄓㄣ ㄉㄜ˙ ㄅㄧˇ ㄐㄧㄠˋ ㄈㄤˊ ㄕㄨㄟˇ ㄛ	chat
+m2-general-689	line	written:gemma-4-31b:line-friends-d:21		熬夜看hbo的劇到三點qq	ㄠˊ ㄧㄝˋ ㄎㄢˋ ␣ hbo ㄉㄜ˙ ㄐㄩˋ ㄉㄠˋ ㄙㄢ ㄉㄧㄢˇ qq	chat
+m2-general-690	line	written:gemma-4-31b:line-family-a:10		照片全部傳到google drive裡面了	ㄓㄠˋ ㄆㄧㄢˋ ㄑㄩㄢˊ ㄅㄨˋ ㄔㄨㄢˊ ㄉㄠˋ ␣ google drive ␣ ㄌㄧˇ ㄇㄧㄢˋ ㄌㄜ˙	chat
+m2-general-691	line	written:gemma-4-31b:line-family-c:2		wifi密碼在路由器後面那個貼紙喔	wifi ㄇㄧˋ ㄇㄚˇ ㄗㄞˋ ㄌㄨˋ ㄧㄡˊ ㄑㄧˋ ㄏㄡˋ ㄇㄧㄢˋ ㄋㄚˋ ㄍㄜ˙ ㄊㄧㄝ ㄓˇ ㄛ	chat
+m2-general-692	line	written:gemma-4-31b:line-hobby-d:9		每天用duolingo刷完目標就好啦	ㄇㄟˇ ㄊㄧㄢ ㄩㄥˋ duolingo ␣ ㄕㄨㄚ ㄨㄢˊ ㄇㄨˋ ㄅㄧㄠ ㄐㄧㄡˋ ㄏㄠˇ ㄌㄚ˙	chat
+m2-general-693	line	written:gemma-4-31b:line-all-pilot:7		ig這個濾鏡拍起來超自然耶	ig ␣ ㄓㄜˋ ㄍㄜ˙ ㄌㄩˋ ㄐㄧㄥˋ ㄆㄞ ㄑㄧˇ ㄌㄞˊ ㄔㄠ ㄗˋ ㄖㄢˊ ㄧㄝ	chat
+m2-general-694	line	written:gemma-4-31b:line-family-a:2		wifi密碼是什麼啦	wifi ␣ ㄇㄧˋ ㄇㄚˇ ㄕˋ ㄕㄣˊ ㄇㄜ˙ ㄌㄚ˙	chat
+m2-general-695	service	written:gemma-4-31b:service-travel-c:24		掃qr code就能進場了	ㄙㄠˇ qr code ␣ ㄐㄧㄡˋ ㄋㄥˊ ㄐㄧㄣˋ ㄔㄤˇ ㄌㄜ˙	chat
+m2-general-696	service	written:gemma-4-31b:service-travel-d:12		想要late check-out可以嗎	ㄒㄧㄤˇ ㄧㄠˋ ␣ late check-out ␣ ㄎㄜˇ ㄧˇ ㄇㄚ˙	chat
+m2-general-697	service	written:gemma-4-31b:service-retail-c:23		用atm轉帳行不行	ㄩㄥˋ ␣ atm ␣ ㄓㄨㄢˇ ㄓㄤˋ ㄒㄧㄥˊ ㄅㄨˋ ㄒㄧㄥˊ	chat
+m2-general-698	service	written:gemma-4-31b:service-all-pilot:8		dyson那台沒貨了齁	dyson ㄋㄚˋ ㄊㄞˊ ㄇㄟˊ ㄏㄨㄛˋ ㄌㄜ˙ ㄏㄡ	chat
+m2-general-699	service	written:gemma-4-31b:service-food-c:1		可以用inline訂位嗎	ㄎㄜˇ ㄧˇ ㄩㄥˋ ␣ inline ␣ ㄉㄧㄥˋ ㄨㄟˋ ㄇㄚ˙	chat
+m2-general-700	service	written:gemma-4-31b:service-care-a:6		那份pdf檔案我沒收到耶	ㄋㄚˋ ㄈㄣˋ pdf ㄉㄤˇ ㄢˋ ㄨㄛˇ ㄇㄟˊ ㄕㄡ ㄉㄠˋ ㄧㄝ	chat
+m2-general-701	service	written:gemma-4-31b:service-care-b:9		想要剪像那種wolf cut的感覺	ㄒㄧㄤˇ ㄧㄠˋ ㄐㄧㄢˇ ㄒㄧㄤˋ ㄋㄚˋ ㄓㄨㄥˇ ␣ wolf cut ㄉㄜ˙ ㄍㄢˇ ㄐㄩㄝˊ	chat
+m2-general-702	service	written:gemma-4-31b:service-travel-c:2		房間已經ready了喔	ㄈㄤˊ ㄐㄧㄢ ㄧˇ ㄐㄧㄥ ready ␣ ㄌㄜ˙ ㄛ	chat
+m2-general-703	service	written:gemma-4-31b:service-all-pilot:1		asics那款還有貨嗎	asics ㄋㄚˋ ㄎㄨㄢˇ ㄏㄞˊ ㄧㄡˇ ㄏㄨㄛˋ ㄇㄚ˙	chat
+m2-general-704	service	written:gemma-4-31b:service-food-b:12		只收visa嗎	ㄓˇ ㄕㄡ ␣ visa ␣ ㄇㄚ˙	chat
+m2-general-705	service	written:gemma-4-31b:service-retail-b:16		剪裁是oversized的嗎	ㄐㄧㄢˇ ㄘㄞˊ ㄕˋ oversized ␣ ㄉㄜ˙ ㄇㄚ˙	chat
+m2-general-706	service	written:gemma-4-31b:service-care-a:14		等下用zoom上課連結在群組裡啦	ㄉㄥˇ ㄒㄧㄚˋ ㄩㄥˋ zoom ㄕㄤˋ ㄎㄜˋ ㄌㄧㄢˊ ㄐㄧㄝˊ ㄗㄞˋ ㄑㄩㄣˊ ㄗㄨˇ ㄌㄧˇ ㄌㄚ˙	chat
+m2-general-707	service	written:gemma-4-31b:service-care-d:5		raw檔處理好了喔	raw ␣ ㄉㄤˇ ㄔㄨˇ ㄌㄧˇ ㄏㄠˇ ㄌㄜ˙ ㄛ	chat
+m2-general-708	service	written:gemma-4-31b:service-care-b:14		ielts目前的確沒名額了	ielts ㄇㄨˋ ㄑㄧㄢˊ ㄉㄧˊ ㄑㄩㄝˋ ㄇㄟˊ ㄇㄧㄥˊ ㄜˊ ㄌㄜ˙	chat
+m2-general-709	service	written:gemma-4-31b:service-retail-c:4		用visa刷卡要付手續費嗎	ㄩㄥˋ ␣ visa ㄕㄨㄚ ㄎㄚˇ ㄧㄠˋ ㄈㄨˋ ㄕㄡˇ ㄒㄩˋ ㄈㄟˋ ㄇㄚ˙	chat
+m2-general-710	service	written:gemma-4-31b:service-travel-d:14		選4k的畫質比較好	ㄒㄩㄢˇ ␣ 4k ␣ ㄉㄜ˙ ㄏㄨㄚˋ ㄓˊ ㄅㄧˇ ㄐㄧㄠˋ ㄏㄠˇ	chat
+m2-general-711	service	written:gemma-4-31b:service-retail-a:17		airpods pro有什麼顏色	airpods pro ␣ ㄧㄡˇ ㄕㄣˊ ㄇㄜ˙ ㄧㄢˊ ㄙㄜˋ	chat
+m2-general-712	service	written:gemma-4-31b:service-all-pilot:10		這款有ios版嗎	ㄓㄜˋ ㄎㄨㄢˇ ㄧㄡˇ ios ㄅㄢˇ ㄇㄚ˙	chat
+m2-general-713	service	written:gemma-4-31b:service-travel-a:10		還有imax的票	ㄏㄞˊ ㄧㄡˇ imax ␣ ㄉㄜ˙ ㄆㄧㄠˋ	chat
+m2-general-714	service	written:gemma-4-31b:service-food-c:20		可以用icash嗎	ㄎㄜˇ ㄧˇ ㄩㄥˋ icash ␣ ㄇㄚ˙	chat
+m2-general-715	service	written:gemma-4-31b:service-travel-b:7		gps導航可以調整語言嗎	gps ㄉㄠˇ ㄏㄤˊ ㄎㄜˇ ㄧˇ ㄊㄧㄠˊ ㄓㄥˇ ㄩˇ ㄧㄢˊ ㄇㄚ˙	chat
+m2-general-716	service	written:gemma-4-31b:service-retail-d:13		可以升級ram到32g嗎	ㄎㄜˇ ㄧˇ ㄕㄥ ㄐㄧˊ ram ㄉㄠˋ 32g ㄇㄚ˙	chat
+m2-general-717	service	written:gemma-4-31b:service-care-c:19		要改成上pilates可以嗎	ㄧㄠˋ ㄍㄞˇ ㄔㄥˊ ㄕㄤˋ pilates ␣ ㄎㄜˇ ㄧˇ ㄇㄚ˙	chat
+m2-general-718	service	written:gemma-4-31b:service-travel-d:1		5g方案可以這樣改嗎	5g ␣ ㄈㄤ ㄢˋ ㄎㄜˇ ㄧˇ ㄓㄜˋ ㄧㄤˋ ㄍㄞˇ ㄇㄚ˙	chat
+m2-general-719	service	written:gemma-4-31b:service-retail-c:16		ram有升級過xd	ram ␣ ㄧㄡˇ ㄕㄥ ㄐㄧˊ ㄍㄨㄛˋ ␣ xd	chat
+m2-general-720	service	written:gemma-4-31b:service-retail-d:21		打算退掉那雙asics	ㄉㄚˇ ㄙㄨㄢˋ ㄊㄨㄟˋ ㄉㄧㄠˋ ㄋㄚˋ ㄕㄨㄤ asics	chat
+m2-general-721	service	written:gemma-4-31b:service-care-d:17		tiff檔太大要用雲端傳喔	tiff ㄉㄤˇ ㄊㄞˋ ㄉㄚˋ ㄧㄠˋ ㄩㄥˋ ㄩㄣˊ ㄉㄨㄢ ㄔㄨㄢˊ ㄛ	chat
+m2-general-722	service	written:gemma-4-31b:service-care-c:16		照片我直接傳raw檔給你吧	ㄓㄠˋ ㄆㄧㄢˋ ㄨㄛˇ ㄓˊ ㄐㄧㄝ ㄔㄨㄢˊ ␣ raw ㄉㄤˇ ㄍㄟˇ ㄋㄧˇ ㄅㄚ˙	chat
+m2-general-724	service	written:gemma-4-31b:service-retail-b:7		解析度是4k的吧xd	ㄐㄧㄝˇ ㄒㄧ ㄉㄨˋ ㄕˋ ␣ 4k ␣ ㄉㄜ˙ ㄅㄚ˙ xd	chat
+m2-general-725	social	written:gemma-4-31b:social-all-pilot:4		這次的setlist感覺很強欸	ㄓㄜˋ ㄘˋ ㄉㄜ˙ setlist ␣ ㄍㄢˇ ㄐㄩㄝˊ ㄏㄣˇ ㄑㄧㄤˊ ㄟˋ	chat
+m2-general-726	social	written:gemma-4-31b:social-post-b:20		當intern在公司好像沒什麼事做	ㄉㄤ ␣ intern ␣ ㄗㄞˋ ㄍㄨㄥ ㄙ ㄏㄠˇ ㄒㄧㄤˋ ㄇㄟˊ ㄕㄣˊ ㄇㄜ˙ ㄕˋ ㄗㄨㄛˋ	chat
+m2-general-727	social	written:gemma-4-31b:social-review-b:20		lol又更新了	lol ㄧㄡˋ ㄍㄥ ㄒㄧㄣ ㄌㄜ˙	chat
+m2-general-728	social	written:gemma-4-31b:social-post-a:12		hbo新出的劇評價好像普通	hbo ㄒㄧㄣ ㄔㄨ ㄉㄜ˙ ㄐㄩˋ ㄆㄧㄥˊ ㄐㄧㄚˋ ㄏㄠˇ ㄒㄧㄤˋ ㄆㄨˇ ㄊㄨㄥ	chat
+m2-general-730	social	written:gemma-4-31b:social-post-a:4		用klook買門票好像比較便宜	ㄩㄥˋ ␣ klook ㄇㄞˇ ㄇㄣˊ ㄆㄧㄠˋ ㄏㄠˇ ㄒㄧㄤˋ ㄅㄧˇ ㄐㄧㄠˋ ㄆㄧㄢˊ ㄧˊ	chat
+m2-general-731	social	written:gemma-4-31b:social-all-pilot:1		晚餐叫foodpanda那個漢堡超大耶	ㄨㄢˇ ㄘㄢ ㄐㄧㄠˋ foodpanda ㄋㄚˋ ㄍㄜ˙ ㄏㄢˋ ㄅㄠˇ ㄔㄠ ㄉㄚˋ ㄧㄝ	chat
+m2-general-732	social	written:gemma-4-31b:social-review-b:8		hbo這齣劇節奏太慢了	hbo ␣ ㄓㄜˋ ㄔㄨ ㄐㄩˋ ㄐㄧㄝˊ ㄗㄡˋ ㄊㄞˋ ㄇㄢˋ ㄌㄜ˙	chat
+m2-general-733	social	written:gemma-4-31b:social-all-pilot:5		最近threads上面的人都好瘋xd	ㄗㄨㄟˋ ㄐㄧㄣˋ ␣ threads ␣ ㄕㄤˋ ㄇㄧㄢˋ ㄉㄜ˙ ㄖㄣˊ ㄉㄡ ㄏㄠˇ ㄈㄥ ␣ xd	chat
+m2-general-734	social	written:gemma-4-31b:social-review-a:6		這條usb線太短了很難用qq	ㄓㄜˋ ㄊㄧㄠˊ usb ㄒㄧㄢˋ ㄊㄞˋ ㄉㄨㄢˇ ㄌㄜ˙ ㄏㄣˇ ㄋㄢˊ ㄩㄥˋ ␣ qq	chat
+m2-general-735	social	written:gemma-4-31b:social-review-d:11		asus筆電風扇吵死了	asus ㄅㄧˇ ㄉㄧㄢˋ ㄈㄥ ㄕㄢˋ ㄔㄠˇ ㄙˇ ㄌㄜ˙	chat
+m2-general-736	social	written:gemma-4-31b:social-review-d:6		airpods單耳沒聲音怎麼辦	airpods ␣ ㄉㄢ ㄦˇ ㄇㄟˊ ㄕㄥ ㄧㄣ ㄗㄣˇ ㄇㄜ˙ ㄅㄢˋ	chat
+m2-general-737	social	written:gemma-4-31b:social-post-b:17		搶adidas那雙鞋子太難了	ㄑㄧㄤˇ ␣ adidas ␣ ㄋㄚˋ ㄕㄨㄤ ㄒㄧㄝˊ ㄗ˙ ㄊㄞˋ ㄋㄢˊ ㄌㄜ˙	chat
+m2-general-738	social	written:gemma-4-31b:social-review-d:14		vans穿久了後跟會磨破	vans ㄔㄨㄢ ㄐㄧㄡˇ ㄌㄜ˙ ㄏㄡˋ ㄍㄣ ㄏㄨㄟˋ ㄇㄛˊ ㄆㄛˋ	chat
+m2-general-739	social	written:gemma-4-31b:social-review-b:5		用gan充電器真的快很多	ㄩㄥˋ ␣ gan ␣ ㄔㄨㄥ ㄉㄧㄢˋ ㄑㄧˋ ㄓㄣ ㄉㄜ˙ ㄎㄨㄞˋ ㄏㄣˇ ㄉㄨㄛ	chat
+m2-general-740	social	written:gemma-4-31b:social-review-b:14		tiktok刷到停不下來	tiktok ␣ ㄕㄨㄚ ㄉㄠˋ ㄊㄧㄥˊ ㄅㄨˋ ㄒㄧㄚˋ ㄌㄞˊ	chat
+m2-general-741	social	written:gemma-4-31b:social-review-d:13		puma配色真的太醜欸	puma ␣ ㄆㄟˋ ㄙㄜˋ ㄓㄣ ㄉㄜ˙ ㄊㄞˋ ㄔㄡˇ ㄟˋ	chat
+m2-general-743	social	written:gemma-4-31b:social-post-d:14		lol排隊排太久不想打了	lol ㄆㄞˊ ㄉㄨㄟˋ ㄆㄞˊ ㄊㄞˋ ㄐㄧㄡˇ ㄅㄨˋ ㄒㄧㄤˇ ㄉㄚˇ ㄌㄜ˙	chat
+m2-general-745	social	written:gemma-4-31b:social-post-a:13		switch螢幕摔到了好崩潰qq	switch ␣ ㄧㄥˊ ㄇㄨˋ ㄕㄨㄞ ㄉㄠˋ ㄌㄜ˙ ㄏㄠˇ ㄅㄥ ㄎㄨㄟˋ ␣ qq	chat
+m2-general-746	social	written:gemma-4-31b:social-review-a:16		photoshop更新後好慢	photoshop ㄍㄥ ㄒㄧㄣ ㄏㄡˋ ㄏㄠˇ ㄇㄢˋ	chat
+m2-general-747	social	written:gemma-4-31b:social-review-b:10		casetify也太貴了吧xd	casetify ㄧㄝˇ ㄊㄞˋ ㄍㄨㄟˋ ㄌㄜ˙ ㄅㄚ˙ ␣ xd	chat
+m2-general-748	social	written:gemma-4-31b:social-post-d:6		carhartt外套在打折喔	carhartt ␣ ㄨㄞˋ ㄊㄠˋ ㄗㄞˋ ㄉㄚˇ ㄓㄜˊ ㄛ	chat
+m2-general-749	social	written:gemma-4-31b:social-post-a:20		nba昨晚那場太精彩了	nba ␣ ㄗㄨㄛˊ ㄨㄢˇ ㄋㄚˋ ㄔㄤˇ ㄊㄞˋ ㄐㄧㄥ ㄘㄞˇ ㄌㄜ˙	chat
+m2-general-750	work	written:gemma-4-31b:work-shift-b:9		週五要用keynote簡報嗎	ㄓㄡ ㄨˇ ㄧㄠˋ ㄩㄥˋ keynote ㄐㄧㄢˇ ㄅㄠˋ ㄇㄚ˙	chat
+m2-general-751	work	written:gemma-4-31b:work-all-pilot:6		google calendar的時間好像對不上	google calendar ㄉㄜ˙ ㄕˊ ㄐㄧㄢ ㄏㄠˇ ㄒㄧㄤˋ ㄉㄨㄟˋ ㄅㄨˋ ㄕㄤˋ	chat
+m2-general-752	work	written:gemma-4-31b:work-shift-b:5		機台plc燈在閃是不是壞了	ㄐㄧ ㄊㄞˊ plc ㄉㄥ ㄗㄞˋ ㄕㄢˇ ㄕˋ ㄅㄨˋ ㄕˋ ㄏㄨㄞˋ ㄌㄜ˙	chat
+m2-general-753	work	written:gemma-4-31b:work-shift-b:18		櫃檯qr code貼錯位置了	ㄍㄨㄟˋ ㄊㄞˊ qr code ␣ ㄊㄧㄝ ㄘㄨㄛˋ ㄨㄟˋ ㄓˋ ㄌㄜ˙	chat
+m2-general-754	work	written:gemma-4-31b:work-shift-a:10		健檢的pdf還沒寄過來耶	ㄐㄧㄢˋ ㄐㄧㄢˇ ㄉㄜ˙ pdf ㄏㄞˊ ㄇㄟˊ ㄐㄧˋ ㄍㄨㄛˋ ㄌㄞˊ ㄧㄝ	chat
+m2-general-755	work	written:gemma-4-31b:work-office-b:11		進度都更新在trello裡面了啦	ㄐㄧㄣˋ ㄉㄨˋ ㄉㄡ ㄍㄥ ㄒㄧㄣ ㄗㄞˋ ␣ trello ␣ ㄌㄧˇ ㄇㄧㄢˋ ㄌㄜ˙ ㄌㄚ˙	chat
+m2-general-756	work	written:gemma-4-31b:work-office-a:15		對帳單的csv對不起來qq	ㄉㄨㄟˋ ㄓㄤˋ ㄉㄢ ㄉㄜ˙ ␣ csv ␣ ㄉㄨㄟˋ ㄅㄨˋ ㄑㄧˇ ㄌㄞˊ qq	chat
+m2-general-757	work	written:gemma-4-31b:work-shift-a:11		新進員工的sop誰要負責講	ㄒㄧㄣ ㄐㄧㄣˋ ㄩㄢˊ ㄍㄨㄥ ㄉㄜ˙ sop ㄕㄟˊ ㄧㄠˋ ㄈㄨˋ ㄗㄜˊ ㄐㄧㄤˇ	chat
+m2-general-758	work	written:gemma-4-31b:work-office-b:3		記得把invoice寄給我	ㄐㄧˋ ㄉㄜ˙ ㄅㄚˇ ␣ invoice ␣ ㄐㄧˋ ㄍㄟˇ ㄨㄛˇ	chat
+m2-general-759	work	written:gemma-4-31b:work-office-b:12		這份keynote要不要再修一下	ㄓㄜˋ ㄈㄣˋ ␣ keynote ㄧㄠˋ ㄅㄨˋ ㄧㄠˋ ㄗㄞˋ ㄒㄧㄡ ㄧ ㄒㄧㄚˋ	chat
+m2-general-760	work	written:gemma-4-31b:work-school-a:20		我今天沒帶macbook可以借你的	ㄨㄛˇ ㄐㄧㄣ ㄊㄧㄢ ㄇㄟˊ ㄉㄞˋ macbook ㄎㄜˇ ㄧˇ ㄐㄧㄝˋ ㄋㄧˇ ㄉㄜ˙	chat
+m2-general-761	work	written:gemma-4-31b:work-shift-a:13		現場的cad圖面好像有誤qq	ㄒㄧㄢˋ ㄔㄤˇ ㄉㄜ˙ ␣ cad ㄊㄨˊ ㄇㄧㄢˋ ㄏㄠˇ ㄒㄧㄤˋ ㄧㄡˇ ㄨˋ qq	chat
+m2-general-762	work	written:gemma-4-31b:work-office-a:6		幫我印這份word	ㄅㄤ ㄨㄛˇ ㄧㄣˋ ㄓㄜˋ ㄈㄣˋ ␣ word	chat
+m2-general-763	work	written:gemma-4-31b:work-school-a:6		老師我email附件沒傳上去	ㄌㄠˇ ㄕ ㄨㄛˇ ␣ email ␣ ㄈㄨˋ ㄐㄧㄢˋ ㄇㄟˊ ㄔㄨㄢˊ ㄕㄤˋ ㄑㄩˋ	chat
+m2-general-764	work	written:gemma-4-31b:work-shift-b:8		那批dhl寄過來的貨到了沒	ㄋㄚˋ ㄆㄧ ␣ dhl ㄐㄧˋ ㄍㄨㄛˋ ㄌㄞˊ ㄉㄜ˙ ㄏㄨㄛˋ ㄉㄠˋ ㄌㄜ˙ ㄇㄟˊ	chat
+m2-general-765	line	written:gemma-4-31b:line-hobby-b:20		覺得adidas這雙配色好醜喔	ㄐㄩㄝˊ ㄉㄜ˙ ␣ adidas ␣ ㄓㄜˋ ㄕㄨㄤ ㄆㄟˋ ㄙㄜˋ ㄏㄠˇ ㄔㄡˇ ㄛ	chat
+m2-general-766	line	written:gemma-4-31b:line-friends-c:25		想要試試看dior那支唇釉耶	ㄒㄧㄤˇ ㄧㄠˋ ㄕˋ ㄕˋ ㄎㄢˋ dior ㄋㄚˋ ㄓ ㄔㄨㄣˊ ㄧㄡˋ ㄧㄝ	chat
+m2-general-767	line	written:gemma-4-31b:line-home-a:12		dyson剛充完電你可以用了	dyson ㄍㄤ ㄔㄨㄥ ㄨㄢˊ ㄉㄧㄢˋ ㄋㄧˇ ㄎㄜˇ ㄧˇ ㄩㄥˋ ㄌㄜ˙	chat
+m2-general-768	line	written:gemma-4-31b:line-friends-d:17		臉上長痘痘要擦the ordinary嗎	ㄌㄧㄢˇ ㄕㄤˋ ㄓㄤˇ ㄉㄡˋ ㄉㄡˋ ㄧㄠˋ ㄘㄚ ␣ the ordinary ␣ ㄇㄚ˙	chat
+m2-general-769	line	written:gemma-4-31b:line-friends-c:7		會議記錄我用google doc寫好了	ㄏㄨㄟˋ ㄧˋ ㄐㄧˋ ㄌㄨˋ ㄨㄛˇ ㄩㄥˋ google doc ㄒㄧㄝˇ ㄏㄠˇ ㄌㄜ˙	chat
+m2-general-770	line	written:gemma-4-31b:line-family-c:9		記憶體滿了快把照片傳到icloud	ㄐㄧˋ ㄧˋ ㄊㄧˇ ㄇㄢˇ ㄌㄜ˙ ㄎㄨㄞˋ ㄅㄚˇ ㄓㄠˋ ㄆㄧㄢˋ ㄔㄨㄢˊ ㄉㄠˋ ␣ icloud	chat
+m2-general-771	line	written:gemma-4-31b:line-home-a:16		atm一直不能轉帳	atm ㄧ ㄓˊ ㄅㄨˋ ㄋㄥˊ ㄓㄨㄢˇ ㄓㄤˋ	chat
+m2-general-772	line	written:gemma-4-31b:line-hobby-b:18		le creuset那個鍋子超重xd	le creuset ␣ ㄋㄚˋ ㄍㄜ˙ ㄍㄨㄛ ㄗ˙ ㄔㄠ ㄓㄨㄥˋ ␣ xd	chat
+m2-general-773	line	written:gemma-4-31b:line-home-d:15		keynote的檔案傳給你了	keynote ㄉㄜ˙ ㄉㄤˇ ㄢˋ ㄔㄨㄢˊ ㄍㄟˇ ㄋㄧˇ ㄌㄜ˙	chat
+m2-general-774	service	written:gemma-4-31b:service-food-c:2		您好請掃這個qr code候位喔	ㄋㄧㄣˊ ㄏㄠˇ ㄑㄧㄥˇ ㄙㄠˇ ㄓㄜˋ ㄍㄜ˙ ␣ qr code ␣ ㄏㄡˋ ㄨㄟˋ ㄛ	chat
+m2-general-775	service	written:gemma-4-31b:service-retail-a:15		能用messenger傳實拍照給我嗎	ㄋㄥˊ ㄩㄥˋ ␣ messenger ␣ ㄔㄨㄢˊ ㄕˊ ㄆㄞ ㄓㄠˋ ㄍㄟˇ ㄨㄛˇ ㄇㄚ˙	chat
+m2-general-776	service	written:gemma-4-31b:service-care-a:8		剛把raw檔全部上傳到雲端了	ㄍㄤ ㄅㄚˇ raw ␣ ㄉㄤˇ ㄑㄩㄢˊ ㄅㄨˋ ㄕㄤˋ ㄔㄨㄢˊ ㄉㄠˋ ㄩㄣˊ ㄉㄨㄢ ㄌㄜ˙	chat
+m2-general-777	service	written:gemma-4-31b:service-retail-c:6		adidas這件想退貨怎麼弄	adidas ␣ ㄓㄜˋ ㄐㄧㄢˋ ㄒㄧㄤˇ ㄊㄨㄟˋ ㄏㄨㄛˋ ㄗㄣˇ ㄇㄜ˙ ㄋㄨㄥˋ	chat
+m2-general-778	service	written:gemma-4-31b:service-all-pilot:3		macbook螢幕一直閃欸	macbook ␣ ㄧㄥˊ ㄇㄨˋ ㄧ ㄓˊ ㄕㄢˇ ㄟˋ	chat
+m2-general-779	service	written:gemma-4-31b:service-retail-a:3		macbook新款什麼時候到	macbook ␣ ㄒㄧㄣ ㄎㄨㄢˇ ㄕㄣˊ ㄇㄜ˙ ㄕˊ ㄏㄡˋ ㄉㄠˋ	chat
+m2-general-780	social	written:gemma-4-31b:social-all-pilot:3		剛在steam看到特價想衝一波	ㄍㄤ ㄗㄞˋ ␣ steam ␣ ㄎㄢˋ ㄉㄠˋ ㄊㄜˋ ㄐㄧㄚˋ ㄒㄧㄤˇ ㄔㄨㄥ ㄧ ㄅㄛ	chat
+m2-general-781	social	written:gemma-4-31b:social-review-b:7		crossfit真的好累喔	crossfit ␣ ㄓㄣ ㄉㄜ˙ ㄏㄠˇ ㄌㄟˋ ㄛ	chat
+m2-general-782	social	written:gemma-4-31b:social-post-a:19		想換lg的螢幕有人推薦	ㄒㄧㄤˇ ㄏㄨㄢˋ lg ␣ ㄉㄜ˙ ㄧㄥˊ ㄇㄨˋ ㄧㄡˇ ㄖㄣˊ ㄊㄨㄟ ㄐㄧㄢˋ	chat
+m2-general-783	social	written:gemma-4-31b:social-review-d:30		figma又當機了	figma ㄧㄡˋ ㄉㄤˋ ㄐㄧ ㄌㄜ˙	chat
+m2-general-784	work	written:gemma-4-31b:work-office-b:18		teams一直跳通知好煩qq	teams ㄧ ㄓˊ ㄊㄧㄠˋ ㄊㄨㄥ ㄓ ㄏㄠˇ ㄈㄢˊ qq	chat
+m2-general-785	work	written:gemma-4-31b:work-school-b:17		申請學校要準備transcript	ㄕㄣ ㄑㄧㄥˇ ㄒㄩㄝˊ ㄒㄧㄠˋ ㄧㄠˋ ㄓㄨㄣˇ ㄅㄟˋ ␣ transcript	chat
+m2-general-786	work	written:gemma-4-31b:work-shift-a:6		盤點的excel我傳到群組了	ㄆㄢˊ ㄉㄧㄢˇ ㄉㄜ˙ ␣ excel ㄨㄛˇ ㄔㄨㄢˊ ㄉㄠˋ ㄑㄩㄣˊ ㄗㄨˇ ㄌㄜ˙	chat
+m2-general-787	work	written:gemma-4-31b:work-office-b:2		你進meet了嗎我進不去	ㄋㄧˇ ㄐㄧㄣˋ ␣ meet ㄌㄜ˙ ㄇㄚ˙ ㄨㄛˇ ㄐㄧㄣˋ ㄅㄨˋ ㄑㄩˋ	chat
+m2-engineer-001	engineer	written:gpt-6.2-sol:engineer-prompt-all-1:39		jtag接上去之後有時候會抓不到晶片	jtag ㄐㄧㄝ ㄕㄤˋ ㄑㄩˋ ㄓ ㄏㄡˋ ㄧㄡˇ ㄕˊ ㄏㄡ˙ ㄏㄨㄟˋ ㄓㄨㄚ ㄅㄨˋ ㄉㄠˋ ㄐㄧㄥ ㄆㄧㄢˋ	chat
+m2-engineer-002	engineer	written:claude-opus-5-5:engineer-work-all-1:30		客戶要求下禮拜交fw的release note	ㄎㄜˋ ㄏㄨˋ ㄧㄠ ㄑㄧㄡˊ ㄒㄧㄚˋ ㄌㄧˇ ㄅㄞˋ ㄐㄧㄠ fw ㄉㄜ˙ ␣ release note	chat
+m2-engineer-003	engineer	written:gpt-6.2-sol:engineer-prompt-all-1:38		請把這些量測結果整理成doe報告	ㄑㄧㄥˇ ㄅㄚˇ ㄓㄜˋ ㄒㄧㄝ ㄌㄧㄤˊ ㄘㄜˋ ㄐㄧㄝˊ ㄍㄨㄛˇ ㄓㄥˇ ㄌㄧˇ ㄔㄥˊ ␣ doe ␣ ㄅㄠˋ ㄍㄠˋ	chat
+m2-engineer-004	engineer	written:gpt-6.2-sol:engineer-prompt-all-1:8		想用pytest測試日期跨年的情況	ㄒㄧㄤˇ ㄩㄥˋ ␣ pytest ␣ ㄘㄜˋ ㄕˋ ㄖˋ ㄑㄧˊ ㄎㄨㄚˋ ㄋㄧㄢˊ ㄉㄜ˙ ㄑㄧㄥˊ ㄎㄨㄤˋ	chat
+m2-engineer-007	engineer	written:gpt-6.2-sol:engineer-issue-all-1:9		目前只有正式站的api會回傳空陣列	ㄇㄨˋ ㄑㄧㄢˊ ㄓˇ ㄧㄡˇ ㄓㄥˋ ㄕˋ ㄓㄢˋ ㄉㄜ˙ api ␣ ㄏㄨㄟˋ ㄏㄨㄟˊ ㄔㄨㄢˊ ㄎㄨㄥ ㄓㄣˋ ㄌㄧㄝˋ	formal
+m2-engineer-008	engineer	written:gpt-6.2-sol:engineer-issue-all-1:1		只要在safari開兩個分頁就會重現	ㄓˇ ㄧㄠˋ ㄗㄞˋ safari ㄎㄞ ㄌㄧㄤˇ ㄍㄜˋ ㄈㄣ ㄧㄝˋ ㄐㄧㄡˋ ㄏㄨㄟˋ ㄔㄨㄥˊ ㄒㄧㄢˋ	formal
+m2-engineer-011	engineer	written:gpt-6.2-sol:engineer-notes-all-1:35		redis裡面有暫存的工作進度	redis ␣ ㄌㄧˇ ㄇㄧㄢˋ ㄧㄡˇ ㄓㄢˋ ㄘㄨㄣˊ ㄉㄜ˙ ㄍㄨㄥ ㄗㄨㄛˋ ㄐㄧㄣˋ ㄉㄨˋ	formal
+m2-engineer-012	engineer	written:claude-opus-5-5:engineer-issue-all-1:26		firefox跟edge都沒有	firefox ␣ ㄍㄣ edge ␣ ㄉㄡ ㄇㄟˊ ㄧㄡˇ	formal
+m2-engineer-013	engineer	written:gpt-6.2-sol:engineer-issue-all-1:15		docker重啟過還是一樣	docker ␣ ㄔㄨㄥˊ ㄑㄧˇ ㄍㄨㄛˋ ㄏㄞˊ ㄕˋ ㄧ ㄧㄤˋ	formal
+m2-engineer-014	engineer	written:claude-opus-5-5:engineer-prompt-all-1:8		外部的api要mock掉	ㄨㄞˋ ㄅㄨˋ ㄉㄜ˙ api ␣ ㄧㄠˋ ␣ mock ␣ ㄉㄧㄠˋ	chat
+m2-engineer-017	engineer	written:claude-opus-5-5:engineer-issue-all-1:18		二十台裡面有一台開機會卡在bootloader	ㄦˋ ㄕˊ ㄊㄞˊ ㄌㄧˇ ㄇㄧㄢˋ ㄧㄡˇ ㄧ ㄊㄞˊ ㄎㄞ ㄐㄧ ㄏㄨㄟˋ ㄎㄚˇ ㄗㄞˋ bootloader	formal
+m2-engineer-021	engineer	written:claude-opus-5-5:engineer-notes-all-1:28		回傳格式統一用json	ㄏㄨㄟˊ ㄔㄨㄢˊ ㄍㄜˊ ㄕˋ ㄊㄨㄥˇ ㄧ ㄩㄥˋ ␣ json	formal
+m2-engineer-022	engineer	written:claude-opus-5-5:engineer-work-all-1:9		上次那份fmea你看完了沒	ㄕㄤˋ ㄘˋ ㄋㄚˋ ㄈㄣˋ fmea ␣ ㄋㄧˇ ㄎㄢˋ ㄨㄢˊ ㄌㄜ˙ ㄇㄟˊ	chat
+m2-engineer-024	engineer	written:gpt-6.2-sol:engineer-issue-all-1:8		gpio從頭到尾都是低電位	gpio ␣ ㄘㄨㄥˊ ㄊㄡˊ ㄉㄠˋ ㄨㄟˇ ㄉㄡ ㄕˋ ㄉㄧ ㄉㄧㄢˋ ㄨㄟˋ	formal
+m2-engineer-025	engineer	written:gpt-6.2-sol:engineer-prompt-all-1:25		這個vlan的設定是不是少了什麼	ㄓㄜˋ ㄍㄜ˙ ␣ vlan ␣ ㄉㄜ˙ ㄕㄜˋ ㄉㄧㄥˋ ㄕˋ ㄅㄨˋ ㄕˋ ㄕㄠˇ ㄌㄜ˙ ㄕㄣˊ ㄇㄜ˙	chat
+m2-engineer-030	engineer	written:claude-opus-5-5:engineer-prompt-all-1:26		ddr4的走線要繞到差多少以內才算等長	ddr4 ␣ ㄉㄜ˙ ㄗㄡˇ ㄒㄧㄢˋ ㄧㄠˋ ㄖㄠˋ ㄉㄠˋ ㄔㄚ ㄉㄨㄛ ㄕㄠˇ ㄧˇ ㄋㄟˋ ㄘㄞˊ ㄙㄨㄢˋ ㄉㄥˇ ㄔㄤˊ	chat
+m2-engineer-033	engineer	written:gpt-6.2-sol:engineer-issue-all-1:33		是不是nginx那邊有設連線逾時	ㄕˋ ㄅㄨˋ ㄕˋ ␣ nginx ㄋㄚˋ ㄅㄧㄢ ㄧㄡˇ ㄕㄜˋ ㄌㄧㄢˊ ㄒㄧㄢˋ ㄩˊ ㄕˊ	formal
+m2-engineer-034	engineer	written:claude-opus-5-5:engineer-issue-all-1:17		我們的lambda延遲突然變很高	ㄨㄛˇ ㄇㄣ˙ ㄉㄜ˙ ␣ lambda ␣ ㄧㄢˊ ㄔˊ ㄊㄨˊ ㄖㄢˊ ㄅㄧㄢˋ ㄏㄣˇ ㄍㄠ	formal
+m2-engineer-038	engineer	written:gpt-6.2-sol:engineer-notes-all-1:25		量產機的rssi平均比手焊的那片低一點	ㄌㄧㄤˋ ㄔㄢˇ ㄐㄧ ㄉㄜ˙ ␣ rssi ␣ ㄆㄧㄥˊ ㄐㄩㄣ ㄅㄧˇ ㄕㄡˇ ㄏㄢˋ ㄉㄜ˙ ㄋㄚˋ ㄆㄧㄢˋ ㄉㄧ ㄧ ㄉㄧㄢˇ	formal
+m2-engineer-039	engineer	written:claude-opus-5-5:engineer-prompt-all-1:27		幫我看一下這個regex為什麼抓不到有小數點的數字	ㄅㄤ ㄨㄛˇ ㄎㄢˋ ㄧ ㄒㄧㄚˋ ㄓㄜˋ ㄍㄜ˙ regex ㄨㄟˋ ㄕㄣˊ ㄇㄜ˙ ㄓㄨㄚ ㄅㄨˋ ㄉㄠˋ ㄧㄡˇ ㄒㄧㄠˇ ㄕㄨˋ ㄉㄧㄢˇ ㄉㄜ˙ ㄕㄨˋ ㄗˋ	chat
+m2-engineer-041	engineer	written:claude-opus-5-5:engineer-work-all-1:13		主管說這季kpi要加上系統可用率	ㄓㄨˇ ㄍㄨㄢˇ ㄕㄨㄛ ㄓㄜˋ ㄐㄧˋ kpi ㄧㄠˋ ㄐㄧㄚ ㄕㄤˋ ㄒㄧˋ ㄊㄨㄥˇ ㄎㄜˇ ㄩㄥˋ ㄌㄩˋ	chat
+m2-engineer-044	engineer	written:gpt-6.2-sol:engineer-notes-all-1:31		機房的ups每半年要檢查一次電池	ㄐㄧ ㄈㄤˊ ㄉㄜ˙ ups ␣ ㄇㄟˇ ㄅㄢˋ ㄋㄧㄢˊ ㄧㄠˋ ㄐㄧㄢˇ ㄔㄚˊ ㄧ ㄘˋ ㄉㄧㄢˋ ㄔˊ	formal
+m2-engineer-045	engineer	written:gpt-6.2-sol:engineer-prompt-all-1:5		flutter有辦法只更新畫面上的某一塊嗎	flutter ㄧㄡˇ ㄅㄢˋ ㄈㄚˇ ㄓˇ ㄍㄥ ㄒㄧㄣ ㄏㄨㄚˋ ㄇㄧㄢˋ ㄕㄤˋ ㄉㄜ˙ ㄇㄡˇ ㄧ ㄎㄨㄞˋ ㄇㄚ˙	chat
+m2-engineer-048	engineer	written:gpt-6.2-sol:engineer-work-all-1:25		明早十點方便一起看wireshark嗎	ㄇㄧㄥˊ ㄗㄠˇ ㄕˊ ㄉㄧㄢˇ ㄈㄤ ㄅㄧㄢˋ ㄧ ㄑㄧˇ ㄎㄢˋ ␣ wireshark ㄇㄚ˙	chat
+m2-engineer-050	engineer	written:gpt-6.2-sol:engineer-work-all-1:20		客戶還在等gerber	ㄎㄜˋ ㄏㄨˋ ㄏㄞˊ ㄗㄞˋ ㄉㄥˇ ␣ gerber	chat
+m2-engineer-054	engineer	written:claude-opus-5-5:engineer-issue-all-1:27		grafana上看到磁碟使用率從半夜兩點開始一直往上爬	grafana ㄕㄤˋ ㄎㄢˋ ㄉㄠˋ ㄘˊ ㄉㄧㄝˊ ㄕˇ ㄩㄥˋ ㄌㄩˋ ㄘㄨㄥˊ ㄅㄢˋ ㄧㄝˋ ㄌㄧㄤˇ ㄉㄧㄢˇ ㄎㄞ ㄕˇ ㄧ ㄓˊ ㄨㄤˇ ㄕㄤˋ ㄆㄚˊ	formal
+m2-engineer-055	engineer	written:claude-opus-5-5:engineer-work-all-1:8		jira上的單都轉給小陳了	jira ␣ ㄕㄤˋ ㄉㄜ˙ ㄉㄢ ㄉㄡ ㄓㄨㄢˇ ㄍㄟˇ ㄒㄧㄠˇ ㄔㄣˊ ㄌㄜ˙	chat
+m2-engineer-056	engineer	written:gpt-6.2-sol:engineer-issue-all-1:22		從gitlab重新跑一次就過了	ㄘㄨㄥˊ gitlab ㄔㄨㄥˊ ㄒㄧㄣ ㄆㄠˇ ㄧ ㄘˋ ㄐㄧㄡˋ ㄍㄨㄛˋ ㄌㄜ˙	formal
+m2-engineer-057	engineer	written:claude-opus-5-5:engineer-prompt-all-1:20		i2c量到scl有拉低	i2c ␣ ㄌㄧㄤˊ ㄉㄠˋ scl ␣ ㄧㄡˇ ㄌㄚ ㄉㄧ	chat
+m2-engineer-058	engineer	written:gpt-6.2-sol:engineer-work-all-1:8		上禮拜寄的bom有確認過了嗎	ㄕㄤˋ ㄌㄧˇ ㄅㄞˋ ㄐㄧˋ ㄉㄜ˙ bom ㄧㄡˇ ㄑㄩㄝˋ ㄖㄣˋ ㄍㄨㄛˋ ㄌㄜ˙ ㄇㄚ˙	chat
+m2-engineer-060	engineer	written:claude-opus-5-5:engineer-work-all-1:25		早上的daily我會晚到	ㄗㄠˇ ㄕㄤˋ ㄉㄜ˙ ␣ daily ㄨㄛˇ ㄏㄨㄟˋ ㄨㄢˇ ㄉㄠˋ	chat
+m2-engineer-062	engineer	written:gpt-6.2-sol:engineer-notes-all-1:27		長按三秒才會清掉eeprom裡的設定	ㄔㄤˊ ㄢˋ ㄙㄢ ㄇㄧㄠˇ ㄘㄞˊ ㄏㄨㄟˋ ㄑㄧㄥ ㄉㄧㄠˋ ␣ eeprom ㄌㄧˇ ㄉㄜ˙ ㄕㄜˋ ㄉㄧㄥˋ	formal
+m2-engineer-063	engineer	written:claude-opus-5-5:engineer-prompt-all-1:6		react的useeffect為什麼會跑兩次	react ㄉㄜ˙ ␣ useeffect ␣ ㄨㄟˋ ㄕㄣˊ ㄇㄜ˙ ㄏㄨㄟˋ ㄆㄠˇ ㄌㄧㄤˇ ㄘˋ	chat
+m2-engineer-065	engineer	written:claude-opus-5-5:engineer-notes-all-1:21		用explain看過之後補了索引	ㄩㄥˋ explain ㄎㄢˋ ㄍㄨㄛˋ ㄓ ㄏㄡˋ ㄅㄨˇ ㄌㄜ˙ ㄙㄨㄛˇ ㄧㄣˇ	formal
+m2-engineer-067	engineer	written:claude-opus-5-5:engineer-prompt-all-1:40		幫我把這段excel的vba改寫成python	ㄅㄤ ㄨㄛˇ ㄅㄚˇ ㄓㄜˋ ㄉㄨㄢˋ excel ㄉㄜ˙ vba ␣ ㄍㄞˇ ㄒㄧㄝˇ ㄔㄥˊ python	chat
+m2-engineer-068	engineer	written:gpt-6.2-sol:engineer-issue-all-1:4		redis裡面還有昨天的資料	redis ␣ ㄌㄧˇ ㄇㄧㄢˋ ㄏㄞˊ ㄧㄡˇ ㄗㄨㄛˊ ㄊㄧㄢ ㄉㄜ˙ ㄗ ㄌㄧㄠˋ	formal
+m2-engineer-070	engineer	written:claude-opus-5-5:engineer-issue-all-1:39		看到tcp一直在重送	ㄎㄢˋ ㄉㄠˋ tcp ␣ ㄧ ㄓˊ ㄗㄞˋ ㄔㄨㄥˊ ㄙㄨㄥˋ	formal
+m2-engineer-071	engineer	written:gpt-6.2-sol:engineer-prompt-all-1:2		這段linq可以改得好讀一點嗎	ㄓㄜˋ ㄉㄨㄢˋ ␣ linq ㄎㄜˇ ㄧˇ ㄍㄞˇ ㄉㄜ˙ ㄏㄠˇ ㄉㄨˊ ㄧ ㄉㄧㄢˇ ㄇㄚ˙	chat
+m2-engineer-072	engineer	written:claude-opus-5-5:engineer-notes-all-1:20		廠內說這批良率掉下來是cmp那站的問題	ㄔㄤˇ ㄋㄟˋ ㄕㄨㄛ ㄓㄜˋ ㄆㄧ ㄌㄧㄤˊ ㄌㄩˋ ㄉㄧㄠˋ ㄒㄧㄚˋ ㄌㄞˊ ㄕˋ cmp ␣ ㄋㄚˋ ㄓㄢˋ ㄉㄜ˙ ㄨㄣˋ ㄊㄧˊ	formal
+m2-engineer-073	engineer	written:gpt-6.2-sol:engineer-notes-all-1:16		早上有提到bom裡面兩顆料已經停產	ㄗㄠˇ ㄕㄤˋ ㄧㄡˇ ㄊㄧˊ ㄉㄠˋ ␣ bom ㄌㄧˇ ㄇㄧㄢˋ ㄌㄧㄤˇ ㄎㄜ ㄌㄧㄠˋ ㄧˇ ㄐㄧㄥ ㄊㄧㄥˊ ㄔㄢˇ	formal
+m2-engineer-078	engineer	written:gpt-6.2-sol:engineer-prompt-all-1:16		這段kotlin幫我改成可以同時跑六個工作	ㄓㄜˋ ㄉㄨㄢˋ ␣ kotlin ␣ ㄅㄤ ㄨㄛˇ ㄍㄞˇ ㄔㄥˊ ㄎㄜˇ ㄧˇ ㄊㄨㄥˊ ㄕˊ ㄆㄠˇ ㄌㄧㄡˋ ㄍㄜˋ ㄍㄨㄥ ㄗㄨㄛˋ	chat
+m2-engineer-079	engineer	written:claude-opus-5-5:engineer-notes-all-1:3		新電腦記得先裝homebrew再裝nvm	ㄒㄧㄣ ㄉㄧㄢˋ ㄋㄠˇ ㄐㄧˋ ㄉㄜ˙ ㄒㄧㄢ ㄓㄨㄤ ␣ homebrew ㄗㄞˋ ㄓㄨㄤ nvm	formal
+m2-engineer-080	engineer	written:claude-opus-5-5:engineer-work-all-1:31		aws這個月帳單爆了	aws ㄓㄜˋ ㄍㄜ˙ ㄩㄝˋ ㄓㄤˋ ㄉㄢ ㄅㄠˋ ㄌㄜ˙	chat
+m2-engineer-082	engineer	written:gpt-6.2-sol:engineer-work-all-1:1		昨天那支api已經串好了	ㄗㄨㄛˊ ㄊㄧㄢ ㄋㄚˋ ㄓ api ␣ ㄧˇ ㄐㄧㄥ ㄔㄨㄢˋ ㄏㄠˇ ㄌㄜ˙	chat
+m2-engineer-083	engineer	written:claude-opus-5-5:engineer-work-all-1:20		acl改完了嗎	acl ␣ ㄍㄞˇ ㄨㄢˊ ㄌㄜ˙ ㄇㄚ˙	chat
+m2-engineer-084	engineer	written:gpt-6.2-sol:engineer-notes-all-1:13		昨天卡半天是因為git沒有忽略大小寫	ㄗㄨㄛˊ ㄊㄧㄢ ㄎㄚˇ ㄅㄢˋ ㄊㄧㄢ ㄕˋ ㄧㄣ ㄨㄟˋ ␣ git ␣ ㄇㄟˊ ㄧㄡˇ ㄏㄨ ㄌㄩㄝˋ ㄉㄚˋ ㄒㄧㄠˇ ㄒㄧㄝˇ	formal
+m2-engineer-086	engineer	written:gpt-6.2-sol:engineer-work-all-1:3		這個pr再麻煩你看一下	ㄓㄜˋ ㄍㄜ˙ ␣ pr ㄗㄞˋ ㄇㄚˊ ㄈㄢˊ ㄋㄧˇ ㄎㄢˋ ㄧ ㄒㄧㄚˋ	chat
+m2-engineer-087	engineer	written:gpt-6.2-sol:engineer-issue-all-1:39		請問那台ups換電池之後還有在叫嗎	ㄑㄧㄥˇ ㄨㄣˋ ㄋㄚˋ ㄊㄞˊ ␣ ups ㄏㄨㄢˋ ㄉㄧㄢˋ ㄔˊ ㄓ ㄏㄡˋ ㄏㄞˊ ㄧㄡˇ ㄗㄞˋ ㄐㄧㄠˋ ㄇㄚ˙	formal
+m2-engineer-089	engineer	written:claude-opus-5-5:engineer-prompt-all-1:21		也順便給我testbench	ㄧㄝˇ ㄕㄨㄣˋ ㄅㄧㄢˋ ㄍㄟˇ ㄨㄛˇ testbench	chat
+m2-engineer-091	engineer	written:claude-opus-5-5:engineer-prompt-all-1:2		這段sql跑超慢	ㄓㄜˋ ㄉㄨㄢˋ ␣ sql ㄆㄠˇ ㄔㄠ ㄇㄢˋ	chat
+m2-engineer-096	engineer	written:claude-opus-5-5:engineer-issue-all-1:3		用chrome登入後切到設定頁	ㄩㄥˋ ␣ chrome ㄉㄥ ㄖㄨˋ ㄏㄡˋ ㄑㄧㄝ ㄉㄠˋ ㄕㄜˋ ㄉㄧㄥˋ ㄧㄝˋ	formal
+m2-engineer-098	engineer	written:claude-opus-5-5:engineer-notes-all-1:23		開發機換成nvme之後編譯時間少了快一半	ㄎㄞ ㄈㄚ ㄐㄧ ㄏㄨㄢˋ ㄔㄥˊ nvme ㄓ ㄏㄡˋ ㄅㄧㄢ ㄧˋ ㄕˊ ㄐㄧㄢ ㄕㄠˇ ㄌㄜ˙ ㄎㄨㄞˋ ㄧ ㄅㄢˋ	formal
+m2-engineer-100	engineer	written:gpt-6.2-sol:engineer-notes-all-1:22		cpu使用率就沒再降過	cpu ㄕˇ ㄩㄥˋ ㄌㄩˋ ㄐㄧㄡˋ ㄇㄟˊ ㄗㄞˋ ㄐㄧㄤˋ ㄍㄨㄛˋ	formal
+m2-engineer-101	engineer	written:claude-opus-5-5:engineer-notes-all-1:6		訊息佇列最後選kafka沒選rabbitmq	ㄒㄩㄣˋ ㄒㄧˊ ㄓㄨˋ ㄌㄧㄝˋ ㄗㄨㄟˋ ㄏㄡˋ ㄒㄩㄢˇ kafka ␣ ㄇㄟˊ ㄒㄩㄢˇ ␣ rabbitmq	formal
+m2-engineer-102	engineer	written:gpt-6.2-sol:engineer-work-all-1:6		我進不去jira	ㄨㄛˇ ㄐㄧㄣˋ ㄅㄨˋ ㄑㄩˋ ␣ jira	chat
+m2-engineer-103	engineer	written:claude-opus-5-5:engineer-notes-all-1:13		這個python的坑我居然又踩了一次	ㄓㄜˋ ㄍㄜ˙ ␣ python ␣ ㄉㄜ˙ ㄎㄥ ㄨㄛˇ ㄐㄩ ㄖㄢˊ ㄧㄡˋ ㄘㄞˇ ㄌㄜ˙ ㄧ ㄘˋ	formal
+m2-engineer-108	engineer	written:claude-opus-5-5:engineer-work-all-1:11		機台又跳alarm了	ㄐㄧ ㄊㄞˊ ㄧㄡˋ ㄊㄧㄠˋ ␣ alarm ㄌㄜ˙	chat
+m2-engineer-111	engineer	written:gpt-6.2-sol:engineer-prompt-all-1:7		這個sql跑了快十分鐘	ㄓㄜˋ ㄍㄜ˙ sql ␣ ㄆㄠˇ ㄌㄜ˙ ㄎㄨㄞˋ ㄕˊ ㄈㄣ ㄓㄨㄥ	chat
+m2-engineer-112	engineer	written:gpt-6.2-sol:engineer-work-all-1:12		新板子的uart昨天有試過	ㄒㄧㄣ ㄅㄢˇ ㄗ˙ ㄉㄜ˙ uart ␣ ㄗㄨㄛˊ ㄊㄧㄢ ㄧㄡˇ ㄕˋ ㄍㄨㄛˋ	chat
+m2-engineer-114	engineer	written:gpt-6.2-sol:engineer-notes-all-1:5		vs code的字型我用jetbrains mono	vs code ␣ ㄉㄜ˙ ㄗˋ ㄒㄧㄥˊ ㄨㄛˇ ㄩㄥˋ ␣ jetbrains mono	formal
+m2-engineer-115	engineer	written:claude-opus-5-5:engineer-prompt-all-1:23		幫我把這份spec的重點整理一下	ㄅㄤ ㄨㄛˇ ㄅㄚˇ ㄓㄜˋ ㄈㄣˋ spec ␣ ㄉㄜ˙ ㄓㄨㄥˋ ㄉㄧㄢˇ ㄓㄥˇ ㄌㄧˇ ㄧ ㄒㄧㄚˋ	chat
+m2-engineer-118	engineer	written:claude-opus-5-5:engineer-work-all-1:29		我要量i2c的訊號	ㄨㄛˇ ㄧㄠˋ ㄌㄧㄤˊ i2c ␣ ㄉㄜ˙ ㄒㄩㄣˋ ㄏㄠˋ	chat
+m2-engineer-119	engineer	written:claude-opus-5-5:engineer-work-all-1:16		剛剛在grafana看到cpu衝到九成	ㄍㄤ ㄍㄤ ㄗㄞˋ grafana ␣ ㄎㄢˋ ㄉㄠˋ cpu ␣ ㄔㄨㄥ ㄉㄠˋ ㄐㄧㄡˇ ㄔㄥˊ	chat
+m2-engineer-120	engineer	written:gpt-6.2-sol:engineer-work-all-1:5		先退回上一版docker image好了	ㄒㄧㄢ ㄊㄨㄟˋ ㄏㄨㄟˊ ㄕㄤˋ ㄧ ㄅㄢˇ docker image ␣ ㄏㄠˇ ㄌㄜ˙	chat
+m2-engineer-123	engineer	written:gpt-6.2-sol:engineer-prompt-all-1:31		兩個kubernetes節點的負載差很多正常嗎	ㄌㄧㄤˇ ㄍㄜˋ kubernetes ㄐㄧㄝˊ ㄉㄧㄢˇ ㄉㄜ˙ ㄈㄨˋ ㄗㄞˋ ㄔㄚ ㄏㄣˇ ㄉㄨㄛ ㄓㄥˋ ㄔㄤˊ ㄇㄚ˙	chat
+m2-engineer-127	engineer	written:gpt-6.2-sol:engineer-prompt-all-1:19		比較一下uart跟spi各自適合的場合	ㄅㄧˇ ㄐㄧㄠˋ ㄧ ㄒㄧㄚˋ uart ␣ ㄍㄣ spi ㄍㄜˋ ㄗˋ ㄕˋ ㄏㄜˊ ㄉㄜ˙ ㄔㄤˇ ㄏㄜˊ	chat
+m2-engineer-128	engineer	written:claude-opus-5-5:engineer-prompt-all-1:22		wireshark抓到很多tcp retransmission	wireshark ␣ ㄓㄨㄚ ㄉㄠˋ ㄏㄣˇ ㄉㄨㄛ ␣ tcp retransmission	chat
+m2-engineer-130	engineer	written:gpt-6.2-sol:engineer-issue-all-1:2		cpu溫度就直接飆到九十幾度	cpu ␣ ㄨㄣ ㄉㄨˋ ㄐㄧㄡˋ ㄓˊ ㄐㄧㄝ ㄅㄧㄠ ㄉㄠˋ ㄐㄧㄡˇ ㄕˊ ㄐㄧˇ ㄉㄨˋ	formal
+m2-engineer-131	engineer	written:gpt-6.2-sol:engineer-issue-all-1:26		這批pcb有七片在同一個位置短路	ㄓㄜˋ ㄆㄧ pcb ㄧㄡˇ ㄑㄧ ㄆㄧㄢˋ ㄗㄞˋ ㄊㄨㄥˊ ㄧ ㄍㄜˋ ㄨㄟˋ ㄓˋ ㄉㄨㄢˇ ㄌㄨˋ	formal
+m2-engineer-133	engineer	written:claude-opus-5-5:engineer-work-all-1:27		能不能幫我看要怎麼加index	ㄋㄥˊ ㄅㄨˋ ㄋㄥˊ ㄅㄤ ㄨㄛˇ ㄎㄢˋ ㄧㄠˋ ㄗㄣˇ ㄇㄜ˙ ㄐㄧㄚ ␣ index	chat
+m2-engineer-134	engineer	written:claude-opus-5-5:engineer-work-all-1:34		code review的意見我都改了	code review ㄉㄜ˙ ㄧˋ ㄐㄧㄢˋ ㄨㄛˇ ㄉㄡ ㄍㄞˇ ㄌㄜ˙	chat
+m2-engineer-135	engineer	written:gpt-6.2-sol:engineer-work-all-1:11		我今天光是裝visual studio就裝了一個早上	ㄨㄛˇ ㄐㄧㄣ ㄊㄧㄢ ㄍㄨㄤ ㄕˋ ㄓㄨㄤ visual studio ㄐㄧㄡˋ ㄓㄨㄤ ㄌㄜ˙ ㄧ ㄍㄜˋ ㄗㄠˇ ㄕㄤˋ	chat
+m2-engineer-136	engineer	written:gpt-6.2-sol:engineer-work-all-1:37		ubuntu的測試環境我先幫你裝好了	ubuntu ㄉㄜ˙ ㄘㄜˋ ㄕˋ ㄏㄨㄢˊ ㄐㄧㄥˋ ㄨㄛˇ ㄒㄧㄢ ㄅㄤ ㄋㄧˇ ㄓㄨㄤ ㄏㄠˇ ㄌㄜ˙	chat
+m2-engineer-138	engineer	written:gpt-6.2-sol:engineer-notes-all-1:3		內網的dns要另外設	ㄋㄟˋ ㄨㄤˇ ㄉㄜ˙ dns ␣ ㄧㄠˋ ㄌㄧㄥˋ ㄨㄞˋ ㄕㄜˋ	formal
+m2-engineer-139	engineer	written:gpt-6.2-sol:engineer-notes-all-1:23		ssd寫到剩一成空間時速度掉超多	ssd ␣ ㄒㄧㄝˇ ㄉㄠˋ ㄕㄥˋ ㄧ ㄔㄥˊ ㄎㄨㄥ ㄐㄧㄢ ㄕˊ ㄙㄨˋ ㄉㄨˋ ㄉㄧㄠˋ ㄔㄠ ㄉㄨㄛ	formal
+m2-engineer-140	engineer	written:claude-opus-5-5:engineer-issue-all-1:12		機房那邊說ups昨晚跳了一次	ㄐㄧ ㄈㄤˊ ㄋㄚˋ ㄅㄧㄢ ㄕㄨㄛ ␣ ups ␣ ㄗㄨㄛˊ ㄨㄢˇ ㄊㄧㄠˋ ㄌㄜ˙ ㄧ ㄘˋ	formal
+m2-engineer-144	engineer	written:gpt-6.2-sol:engineer-prompt-all-1:32		幫我整理一份grafana的操作說明給值班的人用	ㄅㄤ ㄨㄛˇ ㄓㄥˇ ㄌㄧˇ ㄧ ㄈㄣˋ grafana ㄉㄜ˙ ㄘㄠ ㄗㄨㄛˋ ㄕㄨㄛ ㄇㄧㄥˊ ㄍㄟˇ ㄓˊ ㄅㄢ ㄉㄜ˙ ㄖㄣˊ ㄩㄥˋ	chat
+m2-engineer-145	engineer	written:gpt-6.2-sol:engineer-work-all-1:21		量產那邊的aoi誤判率好像有點高	ㄌㄧㄤˋ ㄔㄢˇ ㄋㄚˋ ㄅㄧㄢ ㄉㄜ˙ ␣ aoi ␣ ㄨˋ ㄆㄢˋ ㄌㄩˋ ㄏㄠˇ ㄒㄧㄤˋ ㄧㄡˇ ㄉㄧㄢˇ ㄍㄠ	chat
+m2-engineer-146	engineer	written:claude-opus-5-5:engineer-work-all-1:17		請問bom表最新版放在哪	ㄑㄧㄥˇ ㄨㄣˋ ␣ bom ㄅㄧㄠˇ ㄗㄨㄟˋ ㄒㄧㄣ ㄅㄢˇ ㄈㄤˋ ㄗㄞˋ ㄋㄚˇ	chat
+m2-engineer-148	engineer	written:gpt-6.2-sol:engineer-issue-all-1:14		剛才忘了接hdmi	ㄍㄤ ㄘㄞˊ ㄨㄤˋ ㄌㄜ˙ ㄐㄧㄝ ␣ hdmi	formal
+m2-engineer-149	engineer	written:claude-opus-5-5:engineer-issue-all-1:35		今天早上slack訊息一直送不出去	ㄐㄧㄣ ㄊㄧㄢ ㄗㄠˇ ㄕㄤˋ slack ␣ ㄒㄩㄣˋ ㄒㄧˊ ㄧ ㄓˊ ㄙㄨㄥˋ ㄅㄨˋ ㄔㄨ ㄑㄩˋ	formal
+m2-engineer-150	engineer	written:claude-opus-5-5:engineer-prompt-all-1:36		jenkins的pipeline要搬到github actions	jenkins ㄉㄜ˙ pipeline ㄧㄠˋ ㄅㄢ ㄉㄠˋ github actions	chat
+m2-engineer-151	engineer	written:claude-opus-5-5:engineer-work-all-1:7		可以幫我開gitlab的權限嗎	ㄎㄜˇ ㄧˇ ㄅㄤ ㄨㄛˇ ㄎㄞ gitlab ␣ ㄉㄜ˙ ㄑㄩㄢˊ ㄒㄧㄢˋ ㄇㄚ˙	chat
+m2-engineer-152	engineer	written:claude-opus-5-5:engineer-notes-all-1:7		整包做成monolith比較好除錯	ㄓㄥˇ ㄅㄠ ㄗㄨㄛˋ ㄔㄥˊ monolith ㄅㄧˇ ㄐㄧㄠˋ ㄏㄠˇ ㄔㄨˊ ㄘㄨㄛˋ	formal
+m2-engineer-153	engineer	written:gpt-6.2-sol:engineer-prompt-all-1:26		光阻厚度跟rpm的關係可以畫成曲線嗎	ㄍㄨㄤ ㄗㄨˇ ㄏㄡˋ ㄉㄨˋ ㄍㄣ ␣ rpm ㄉㄜ˙ ㄍㄨㄢ ㄒㄧˋ ㄎㄜˇ ㄧˇ ㄏㄨㄚˋ ㄔㄥˊ ㄑㄩ ㄒㄧㄢˋ ㄇㄚ˙	chat
+m2-engineer-155	engineer	written:claude-opus-5-5:engineer-work-all-1:26		資料倉儲那邊的etl昨晚失敗	ㄗ ㄌㄧㄠˋ ㄘㄤ ㄔㄨˊ ㄋㄚˋ ㄅㄧㄢ ㄉㄜ˙ ␣ etl ␣ ㄗㄨㄛˊ ㄨㄢˇ ㄕ ㄅㄞˋ	chat
+m2-engineer-156	engineer	written:claude-opus-5-5:engineer-notes-all-1:9		快取放redis雖然多一台要顧	ㄎㄨㄞˋ ㄑㄩˇ ㄈㄤˋ ␣ redis ␣ ㄙㄨㄟ ㄖㄢˊ ㄉㄨㄛ ㄧ ㄊㄞˊ ㄧㄠˋ ㄍㄨˋ	formal
+m2-engineer-158	engineer	written:claude-opus-5-5:engineer-work-all-1:39		esd手環記得戴	esd ␣ ㄕㄡˇ ㄏㄨㄢˊ ㄐㄧˋ ㄉㄜ˙ ㄉㄞˋ	chat
+m2-engineer-159	engineer	written:gpt-6.2-sol:engineer-notes-all-1:36		看了一下rust的生命週期	ㄎㄢˋ ㄌㄜ˙ ㄧ ㄒㄧㄚˋ rust ㄉㄜ˙ ㄕㄥ ㄇㄧㄥˋ ㄓㄡ ㄑㄧˊ	formal
+m2-engineer-160	engineer	written:claude-opus-5-5:engineer-issue-all-1:38		我查了一下是etl那邊重跑兩次造成的	ㄨㄛˇ ㄔㄚˊ ㄌㄜ˙ ㄧ ㄒㄧㄚˋ ㄕˋ etl ㄋㄚˋ ㄅㄧㄢ ㄔㄨㄥˊ ㄆㄠˇ ㄌㄧㄤˇ ㄘˋ ㄗㄠˋ ㄔㄥˊ ㄉㄜ˙	formal
+m2-engineer-161	engineer	written:claude-opus-5-5:engineer-issue-all-1:29		量產線上的aoi誤判率最近變高	ㄌㄧㄤˋ ㄔㄢˇ ㄒㄧㄢˋ ㄕㄤˋ ㄉㄜ˙ aoi ␣ ㄨˋ ㄆㄢˋ ㄌㄩˋ ㄗㄨㄟˋ ㄐㄧㄣˋ ㄅㄧㄢˋ ㄍㄠ	formal
+m2-engineer-162	engineer	written:gpt-6.2-sol:engineer-work-all-1:10		這批pcb先留五片給我們量測	ㄓㄜˋ ㄆㄧ ␣ pcb ㄒㄧㄢ ㄌㄧㄡˊ ㄨˇ ㄆㄧㄢˋ ㄍㄟˇ ㄨㄛˇ ㄇㄣ˙ ㄌㄧㄤˊ ㄘㄜˋ	chat
+m2-engineer-163	engineer	written:gpt-6.2-sol:engineer-work-all-1:16		今晚會更新redis	ㄐㄧㄣ ㄨㄢˇ ㄏㄨㄟˋ ㄍㄥ ㄒㄧㄣ ␣ redis	chat
+m2-engineer-164	engineer	written:claude-opus-5-5:engineer-notes-all-1:14		只好送去照x-ray	ㄓˇ ㄏㄠˇ ㄙㄨㄥˋ ㄑㄩˋ ㄓㄠˋ x-ray	formal
+m2-engineer-166	engineer	written:gpt-6.2-sol:engineer-notes-all-1:39		這篇在講怎麼用doe減少製程實驗的次數	ㄓㄜˋ ㄆㄧㄢ ㄗㄞˋ ㄐㄧㄤˇ ㄗㄣˇ ㄇㄜ˙ ㄩㄥˋ doe ␣ ㄐㄧㄢˇ ㄕㄠˇ ㄓˋ ㄔㄥˊ ㄕˊ ㄧㄢˋ ㄉㄜ˙ ㄘˋ ㄕㄨˋ	formal
+m2-engineer-167	engineer	written:gpt-6.2-sol:engineer-work-all-1:23		公司終於肯買chatgpt了喔	ㄍㄨㄥ ㄙ ㄓㄨㄥ ㄩˊ ㄎㄣˇ ㄇㄞˇ ␣ chatgpt ␣ ㄌㄜ˙ ㄛ	chat
+m2-engineer-168	engineer	written:gpt-6.2-sol:engineer-work-all-1:14		下班前能不能找個時間對一下spec	ㄒㄧㄚˋ ㄅㄢ ㄑㄧㄢˊ ㄋㄥˊ ㄅㄨˋ ㄋㄥˊ ㄓㄠˇ ㄍㄜˋ ㄕˊ ㄐㄧㄢ ㄉㄨㄟˋ ㄧ ㄒㄧㄚˋ ␣ spec	chat
+m2-engineer-169	engineer	written:gpt-6.2-sol:engineer-issue-all-1:28		我有把mqtt的紀錄拉下來	ㄨㄛˇ ㄧㄡˇ ㄅㄚˇ ␣ mqtt ㄉㄜ˙ ㄐㄧˋ ㄌㄨˋ ㄌㄚ ㄒㄧㄚˋ ㄌㄞˊ	formal
+m2-engineer-171	engineer	written:claude-opus-5-5:engineer-issue-all-1:6		log裡一直噴nullpointerexception	log ㄌㄧˇ ㄧ ㄓˊ ㄆㄣ ␣ nullpointerexception	formal
+m2-engineer-172	engineer	written:claude-opus-5-5:engineer-work-all-1:1		我這邊api串接大概完成七成	ㄨㄛˇ ㄓㄜˋ ㄅㄧㄢ ␣ api ㄔㄨㄢˋ ㄐㄧㄝ ㄉㄚˋ ㄍㄞˋ ㄨㄢˊ ㄔㄥˊ ㄑㄧ ㄔㄥˊ	chat
+m2-engineer-173	engineer	written:gpt-6.2-sol:engineer-work-all-1:31		昨天請你幫忙量的snr有結果了嗎	ㄗㄨㄛˊ ㄊㄧㄢ ㄑㄧㄥˇ ㄋㄧˇ ㄅㄤ ㄇㄤˊ ㄌㄧㄤˊ ㄉㄜ˙ ␣ snr ㄧㄡˇ ㄐㄧㄝˊ ㄍㄨㄛˇ ㄌㄜ˙ ㄇㄚ˙	chat
+m2-engineer-174	engineer	written:gpt-6.2-sol:engineer-issue-all-1:27		firefox上面的字會被右邊那顆按鈕蓋住	firefox ␣ ㄕㄤˋ ㄇㄧㄢˋ ㄉㄜ˙ ㄗˋ ㄏㄨㄟˋ ㄅㄟˋ ㄧㄡˋ ㄅㄧㄢ ㄋㄚˋ ㄎㄜ ㄢˋ ㄋㄧㄡˇ ㄍㄞˋ ㄓㄨˋ	formal
+m2-engineer-175	engineer	written:claude-opus-5-5:engineer-prompt-all-1:11		資料庫是postgresql	ㄗ ㄌㄧㄠˋ ㄎㄨˋ ㄕˋ postgresql	chat
+m2-engineer-176	engineer	written:gpt-6.2-sol:engineer-work-all-1:32		機台今天做完pm	ㄐㄧ ㄊㄞˊ ㄐㄧㄣ ㄊㄧㄢ ㄗㄨㄛˋ ㄨㄢˊ ␣ pm	chat
+m2-engineer-177	engineer	written:gpt-6.2-sol:engineer-work-all-1:33		送去做sem的樣品記得先拍照	ㄙㄨㄥˋ ㄑㄩˋ ㄗㄨㄛˋ ␣ sem ㄉㄜ˙ ㄧㄤˋ ㄆㄧㄣˇ ㄐㄧˋ ㄉㄜ˙ ㄒㄧㄢ ㄆㄞ ㄓㄠˋ	chat
+m2-engineer-178	engineer	written:claude-opus-5-5:engineer-work-all-1:22		交接文件寫在confluence	ㄐㄧㄠ ㄐㄧㄝ ㄨㄣˊ ㄐㄧㄢˋ ㄒㄧㄝˇ ㄗㄞˋ ␣ confluence	chat
+m2-engineer-179	engineer	written:claude-opus-5-5:engineer-prompt-all-1:33		收到json之後存進redis	ㄕㄡ ㄉㄠˋ ␣ json ㄓ ㄏㄡˋ ㄘㄨㄣˊ ㄐㄧㄣˋ redis	chat
+m2-engineer-182	engineer	written:claude-opus-5-5:engineer-issue-all-1:20		ping閘道器會掉包	ping ㄓㄚˊ ㄉㄠˋ ㄑㄧˋ ㄏㄨㄟˋ ㄉㄧㄠˋ ㄅㄠ	formal
+m2-engineer-183	engineer	written:gpt-6.2-sol:engineer-work-all-1:28		舊版的apk有留嗎	ㄐㄧㄡˋ ㄅㄢˇ ㄉㄜ˙ apk ␣ ㄧㄡˇ ㄌㄧㄡˊ ㄇㄚ˙	chat
+m2-engineer-184	engineer	written:claude-opus-5-5:engineer-notes-all-1:22		iperf實測內網只跑到600mbps	iperf ㄕˊ ㄘㄜˋ ㄋㄟˋ ㄨㄤˇ ㄓˇ ㄆㄠˇ ㄉㄠˋ 600mbps	formal
+m2-engineer-186	engineer	written:claude-opus-5-5:engineer-notes-all-1:2		apt更新快了不少	apt ␣ ㄍㄥ ㄒㄧㄣ ㄎㄨㄞˋ ㄌㄜ˙ ㄅㄨˋ ㄕㄠˇ	formal
+m2-engineer-187	engineer	written:gpt-6.2-sol:engineer-prompt-all-1:22		pcb這邊留多少空間給散熱片比較夠	pcb ␣ ㄓㄜˋ ㄅㄧㄢ ㄌㄧㄡˊ ㄉㄨㄛ ㄕㄠˇ ㄎㄨㄥ ㄐㄧㄢ ㄍㄟˇ ㄙㄢˋ ㄖㄜˋ ㄆㄧㄢˋ ㄅㄧˇ ㄐㄧㄠˋ ㄍㄡˋ	chat
+m2-engineer-188	engineer	written:gpt-6.2-sol:engineer-prompt-all-1:10		想查linux上是哪個程式占著這個檔案	ㄒㄧㄤˇ ㄔㄚˊ linux ␣ ㄕㄤˋ ㄕˋ ㄋㄚˇ ㄍㄜ˙ ㄔㄥˊ ㄕˋ ㄓㄢˋ ㄓㄜ˙ ㄓㄜˋ ㄍㄜ˙ ㄉㄤˇ ㄢˋ	chat
+m2-engineer-189	engineer	written:gpt-6.2-sol:engineer-issue-all-1:5		這個問題只有走vpn的人會遇到	ㄓㄜˋ ㄍㄜ˙ ㄨㄣˋ ㄊㄧˊ ㄓˇ ㄧㄡˇ ㄗㄡˇ vpn ␣ ㄉㄜ˙ ㄖㄣˊ ㄏㄨㄟˋ ㄩˋ ㄉㄠˋ	formal
+m2-engineer-190	engineer	written:gpt-6.2-sol:engineer-issue-all-1:6		重開之後usb就抓得到了	ㄔㄨㄥˊ ㄎㄞ ㄓ ㄏㄡˋ ␣ usb ␣ ㄐㄧㄡˋ ㄓㄨㄚ ㄉㄜ˙ ㄉㄠˋ ㄌㄜ˙	formal
+m2-engineer-191	engineer	written:claude-opus-5-5:engineer-work-all-1:14		測試機的ssh key換了	ㄘㄜˋ ㄕˋ ㄐㄧ ㄉㄜ˙ ␣ ssh key ␣ ㄏㄨㄢˋ ㄌㄜ˙	chat
+m2-engineer-192	engineer	written:gpt-6.2-sol:engineer-issue-all-1:21		目前只知道ios的使用者有這個問題	ㄇㄨˋ ㄑㄧㄢˊ ㄓˇ ㄓ ㄉㄠˋ ios ␣ ㄉㄜ˙ ㄕˇ ㄩㄥˋ ㄓㄜˇ ㄧㄡˇ ㄓㄜˋ ㄍㄜ˙ ㄨㄣˋ ㄊㄧˊ	formal
+m2-engineer-193	engineer	written:claude-opus-5-5:engineer-prompt-all-1:3		是網路的問題還是cache沒設好	ㄕˋ ㄨㄤˇ ㄌㄨˋ ㄉㄜ˙ ㄨㄣˋ ㄊㄧˊ ㄏㄞˊ ㄕˋ cache ␣ ㄇㄟˊ ㄕㄜˋ ㄏㄠˇ	chat
+m2-engineer-194	engineer	written:gpt-6.2-sol:engineer-work-all-1:35		etl已經補跑完了	etl ㄧˇ ㄐㄧㄥ ㄅㄨˇ ㄆㄠˇ ㄨㄢˊ ㄌㄜ˙	chat
+m2-engineer-195	engineer	written:gpt-6.2-sol:engineer-notes-all-1:8		這次決定沿用原本的can bus架構	ㄓㄜˋ ㄘˋ ㄐㄩㄝˊ ㄉㄧㄥˋ ㄧㄢˊ ㄩㄥˋ ㄩㄢˊ ㄅㄣˇ ㄉㄜ˙ can bus ㄐㄧㄚˋ ㄍㄡˋ	formal
+m2-engineer-197	engineer	written:claude-opus-5-5:engineer-notes-all-1:39		裡面寫的devops困境根本就是我們部門的日常	ㄌㄧˇ ㄇㄧㄢˋ ㄒㄧㄝˇ ㄉㄜ˙ devops ␣ ㄎㄨㄣˋ ㄐㄧㄥˋ ㄍㄣ ㄅㄣˇ ㄐㄧㄡˋ ㄕˋ ㄨㄛˇ ㄇㄣ˙ ㄅㄨˋ ㄇㄣˊ ㄉㄜ˙ ㄖˋ ㄔㄤˊ	formal
+m2-engineer-198	engineer	written:gpt-6.2-sol:engineer-notes-all-1:11		excel會把料號前面的零吃掉	excel ␣ ㄏㄨㄟˋ ㄅㄚˇ ㄌㄧㄠˋ ㄏㄠˋ ㄑㄧㄢˊ ㄇㄧㄢˋ ㄉㄜ˙ ㄌㄧㄥˊ ㄔ ㄉㄧㄠˋ	formal
+m2-engineer-199	engineer	written:gpt-6.2-sol:engineer-work-all-1:7		交接的東西我都放在confluence上面了	ㄐㄧㄠ ㄐㄧㄝ ㄉㄜ˙ ㄉㄨㄥ ㄒㄧ˙ ㄨㄛˇ ㄉㄡ ㄈㄤˋ ㄗㄞˋ confluence ㄕㄤˋ ㄇㄧㄢˋ ㄌㄜ˙	chat
+m2-engineer-200	engineer	written:gpt-6.2-sol:engineer-prompt-all-1:18		在excel裡面怎麼找出重複的料號	ㄗㄞˋ excel ㄌㄧˇ ㄇㄧㄢˋ ㄗㄣˇ ㄇㄜ˙ ㄓㄠˇ ㄔㄨ ㄔㄨㄥˊ ㄈㄨˋ ㄉㄜ˙ ㄌㄧㄠˋ ㄏㄠˋ	chat
+m2-engineer-201	engineer	written:claude-opus-5-5:engineer-prompt-all-1:30		可以幫我寫一份readme嗎	ㄎㄜˇ ㄧˇ ㄅㄤ ㄨㄛˇ ㄒㄧㄝˇ ㄧ ㄈㄣˋ ␣ readme ㄇㄚ˙	chat
+m2-engineer-202	engineer	written:gpt-6.2-sol:engineer-prompt-all-1:20		我在jenkins上跑測試才會出現這個錯誤	ㄨㄛˇ ㄗㄞˋ jenkins ␣ ㄕㄤˋ ㄆㄠˇ ㄘㄜˋ ㄕˋ ㄘㄞˊ ㄏㄨㄟˋ ㄔㄨ ㄒㄧㄢˋ ㄓㄜˋ ㄍㄜ˙ ㄘㄨㄛˋ ㄨˋ	chat
+m2-engineer-203	engineer	written:claude-opus-5-5:engineer-notes-all-1:24		cpu才用五成	cpu ㄘㄞˊ ㄩㄥˋ ㄨˇ ㄔㄥˊ	formal
+m2-engineer-204	engineer	written:claude-opus-5-5:engineer-work-all-1:5		先rollback回上一版再說	ㄒㄧㄢ rollback ㄏㄨㄟˊ ㄕㄤˋ ㄧ ㄅㄢˇ ㄗㄞˋ ㄕㄨㄛ	chat
+m2-engineer-205	engineer	written:gpt-6.2-sol:engineer-prompt-all-1:13		i2c的上拉電阻選太大會怎樣	i2c ㄉㄜ˙ ㄕㄤˋ ㄌㄚ ㄉㄧㄢˋ ㄗㄨˇ ㄒㄩㄢˇ ㄊㄞˋ ㄉㄚˋ ㄏㄨㄟˋ ㄗㄣˇ ㄧㄤˋ	chat
+m2-engineer-206	engineer	written:gpt-6.2-sol:engineer-issue-all-1:18		昨天換的那顆mosfet摸起來有點燙	ㄗㄨㄛˊ ㄊㄧㄢ ㄏㄨㄢˋ ㄉㄜ˙ ㄋㄚˋ ㄎㄜ ␣ mosfet ㄇㄛ ㄑㄧˇ ㄌㄞˊ ㄧㄡˇ ㄉㄧㄢˇ ㄊㄤˋ	formal
+m2-engineer-207	engineer	written:gemma-4-31b:engineer-all-pilot:2		測試環境又crash了qq	ㄘㄜˋ ㄕˋ ㄏㄨㄢˊ ㄐㄧㄥˋ ㄧㄡˋ crash ㄌㄜ˙ ␣ qq	chat
+m2-engineer-208	engineer	written:gemma-4-31b:engineer-all-pilot:1		欸我的pr有人看嗎	ㄟˋ ㄨㄛˇ ㄉㄜ˙ ␣ pr ㄧㄡˇ ㄖㄣˊ ㄎㄢˋ ㄇㄚ˙	chat
+m2-engineer-209	engineer	written:gemma-4-31b:engineer-daily-a:20		test case跑完了沒	test case ㄆㄠˇ ㄨㄢˊ ㄌㄜ˙ ㄇㄟˊ	chat
+m2-engineer-211	engineer	written:gemma-4-31b:engineer-all-pilot:7		螢幕還是沒hdmi訊號	ㄧㄥˊ ㄇㄨˋ ㄏㄞˊ ㄕˋ ㄇㄟˊ hdmi ␣ ㄒㄩㄣˋ ㄏㄠˋ	chat
+m2-engineer-212	engineer	written:gemma-4-31b:engineer-trouble-a:17		redis快滿了快幫我清一下	redis ㄎㄨㄞˋ ㄇㄢˇ ㄌㄜ˙ ㄎㄨㄞˋ ㄅㄤ ㄨㄛˇ ㄑㄧㄥ ㄧ ㄒㄧㄚˋ	chat
+m2-engineer-213	engineer	written:gemma-4-31b:engineer-daily-a:13		等下要跟對方sync一下喔	ㄉㄥˇ ㄒㄧㄚˋ ㄧㄠˋ ㄍㄣ ㄉㄨㄟˋ ㄈㄤ sync ␣ ㄧ ㄒㄧㄚˋ ㄛ	chat
+m2-engineer-214	engineer	written:gemma-4-31b:engineer-trouble-b:13		sudo密碼一直錯	sudo ㄇㄧˋ ㄇㄚˇ ㄧ ㄓˊ ㄘㄨㄛˋ	chat
+m2-engineer-215	engineer	written:gemma-4-31b:engineer-trouble-b:15		azure vm重啟就好xd	azure vm ␣ ㄔㄨㄥˊ ㄑㄧˇ ㄐㄧㄡˋ ㄏㄠˇ xd	chat
+m2-engineer-216	engineer	written:gemma-4-31b:engineer-trouble-b:3		git conflict弄到快瘋了qq	git conflict ␣ ㄋㄨㄥˋ ㄉㄠˋ ㄎㄨㄞˋ ㄈㄥ ㄌㄜ˙ ␣ qq	chat
+m2-engineer-217	engineer	written:gemma-4-31b:engineer-daily-b:1		那個git commit怎麼沒推上去	ㄋㄚˋ ㄍㄜ˙ git commit ㄗㄣˇ ㄇㄜ˙ ㄇㄟˊ ㄊㄨㄟ ㄕㄤˋ ㄑㄩˋ	chat
+m2-engineer-218	engineer	written:gemma-4-31b:engineer-trouble-a:19		k8s那個pod一直restart	k8s ㄋㄚˋ ㄍㄜ˙ ␣ pod ㄧ ㄓˊ ␣ restart	chat
+m2-engineer-219	engineer	written:gemma-4-31b:engineer-all-pilot:5		檔案是在google drive哪個資料夾啦	ㄉㄤˇ ㄢˋ ㄕˋ ㄗㄞˋ google drive ␣ ㄋㄚˇ ㄍㄜ˙ ㄗ ㄌㄧㄠˋ ㄐㄧㄚˊ ㄌㄚ˙	chat
+m2-engineer-220	engineer	written:gemma-4-31b:engineer-daily-a:6		server又掛了qq	server ㄧㄡˋ ㄍㄨㄚˋ ㄌㄜ˙ ␣ qq	chat
+m2-engineer-221	engineer	written:gemma-4-31b:engineer-daily-b:11		相關設定都寫在wiki裡面了	ㄒㄧㄤ ㄍㄨㄢ ㄕㄜˋ ㄉㄧㄥˋ ㄉㄡ ㄒㄧㄝˇ ㄗㄞˋ wiki ㄌㄧˇ ㄇㄧㄢˋ ㄌㄜ˙	chat
+m2-engineer-222	engineer	written:gemma-4-31b:engineer-trouble-a:1		欸vpn又連不上了啦	ㄟˋ vpn ␣ ㄧㄡˋ ㄌㄧㄢˊ ㄅㄨˋ ㄕㄤˋ ㄌㄜ˙ ㄌㄚ˙	chat
+m2-engineer-223	engineer	written:gemma-4-31b:engineer-trouble-b:10		figma沒權限看	figma ㄇㄟˊ ㄑㄩㄢˊ ㄒㄧㄢˋ ㄎㄢˋ	chat
+m2-engineer-224	engineer	written:gemma-4-31b:engineer-daily-b:14		貨物太多直接叫lalamove送	ㄏㄨㄛˋ ㄨˋ ㄊㄞˋ ㄉㄨㄛ ㄓˊ ㄐㄧㄝ ㄐㄧㄠˋ ␣ lalamove ␣ ㄙㄨㄥˋ	chat
+m2-engineer-225	engineer	written:gemma-4-31b:engineer-trouble-b:7		jenkins build又失敗了	jenkins build ␣ ㄧㄡˋ ㄕ ㄅㄞˋ ㄌㄜ˙	chat
+m2-engineer-226	engineer	written:gemma-4-31b:engineer-trouble-a:2		git push失敗了怎麼辦xd	git push ㄕ ㄅㄞˋ ㄌㄜ˙ ㄗㄣˇ ㄇㄜ˙ ㄅㄢˋ xd	chat
+m2-engineer-227	engineer	written:gemma-4-31b:engineer-all-pilot:3		等下在slack跟我說	ㄉㄥˇ ㄒㄧㄚˋ ㄗㄞˋ slack ␣ ㄍㄣ ㄨㄛˇ ㄕㄨㄛ	chat
+m2-domain-001	travel	written:claude-opus-5-5:domain-travel-move-1:28		最後用yoxi加價才叫到	ㄗㄨㄟˋ ㄏㄡˋ ㄩㄥˋ ␣ yoxi ㄐㄧㄚ ㄐㄧㄚˋ ㄘㄞˊ ㄐㄧㄠˋ ㄉㄠˋ	chat
+m2-domain-002	ask	written:claude-opus-5-5:domain-ask-life-1:30		excel要怎麼把兩欄的名字合在一起	excel ㄧㄠˋ ㄗㄣˇ ㄇㄜ˙ ㄅㄚˇ ㄌㄧㄤˇ ㄌㄢˊ ㄉㄜ˙ ㄇㄧㄥˊ ㄗ˙ ㄏㄜˊ ㄗㄞˋ ㄧ ㄑㄧˇ	chat
+m2-domain-004	media	written:gpt-6.2-sol:domain-media-game-1:24		換了wifi之後打遊戲還是一直飄	ㄏㄨㄢˋ ㄌㄜ˙ wifi ㄓ ㄏㄡˋ ㄉㄚˇ ㄧㄡˊ ㄒㄧˋ ㄏㄞˊ ㄕˋ ㄧ ㄓˊ ㄆㄧㄠ	chat
+m2-domain-005	travel	written:claude-opus-5-5:domain-travel-trip-1:37		我拿去7-eleven買飯糰	ㄨㄛˇ ㄋㄚˊ ㄑㄩˋ ␣ 7-eleven ␣ ㄇㄞˇ ㄈㄢˋ ㄊㄨㄢˊ	chat
+m2-domain-006	media	written:claude-opus-5-5:domain-media-watch-1:28		這週的snl笑點有點冷	ㄓㄜˋ ㄓㄡ ㄉㄜ˙ snl ␣ ㄒㄧㄠˋ ㄉㄧㄢˇ ㄧㄡˇ ㄉㄧㄢˇ ㄌㄥˇ	chat
+m2-domain-007	shopping	written:gpt-6.2-sol:domain-shopping-buy-1:21		我們辦公室下禮拜要團購costco的堅果	ㄨㄛˇ ㄇㄣ˙ ㄅㄢˋ ㄍㄨㄥ ㄕˋ ㄒㄧㄚˋ ㄌㄧˇ ㄅㄞˋ ㄧㄠˋ ㄊㄨㄢˊ ㄍㄡˋ costco ␣ ㄉㄜ˙ ㄐㄧㄢ ㄍㄨㄛˇ	chat
+m2-domain-012	shopping	written:gpt-6.2-sol:domain-shopping-buy-1:31		我用apple pay一直刷不過	ㄨㄛˇ ㄩㄥˋ ␣ apple pay ␣ ㄧ ㄓˊ ㄕㄨㄚ ㄅㄨˋ ㄍㄨㄛˋ	chat
+m2-domain-013	travel	written:gpt-6.2-sol:domain-travel-move-1:26		goshare的安全帽怎麼每次都濕濕的啦	goshare ㄉㄜ˙ ㄢ ㄑㄩㄢˊ ㄇㄠˋ ㄗㄣˇ ㄇㄜ˙ ㄇㄟˇ ㄘˋ ㄉㄡ ㄕ ㄕ ㄉㄜ˙ ㄌㄚ˙	chat
+m2-domain-014	shopping	written:gpt-6.2-sol:domain-shopping-ship-1:37		我的gopro終於到了	ㄨㄛˇ ㄉㄜ˙ ␣ gopro ㄓㄨㄥ ㄩˊ ㄉㄠˋ ㄌㄜ˙	chat
+m2-domain-016	shopping	written:gpt-6.2-sol:domain-shopping-ship-1:4		上禮拜買的new balance到底寄了沒啊	ㄕㄤˋ ㄌㄧˇ ㄅㄞˋ ㄇㄞˇ ㄉㄜ˙ ␣ new balance ␣ ㄉㄠˋ ㄉㄧˇ ㄐㄧˋ ㄌㄜ˙ ㄇㄟˊ ㄚ˙	chat
+m2-domain-017	ask	written:claude-opus-5-5:domain-ask-life-1:27		firstrade跟嘉信哪個申請比較簡單	firstrade ㄍㄣ ㄐㄧㄚ ㄒㄧㄣˋ ㄋㄚˇ ㄍㄜ˙ ㄕㄣ ㄑㄧㄥˇ ㄅㄧˇ ㄐㄧㄠˋ ㄐㄧㄢˇ ㄉㄢ	chat
+m2-domain-018	ask	written:gpt-6.2-sol:domain-ask-life-1:33		這張照片洗成a4大小會不會很模糊	ㄓㄜˋ ㄓㄤ ㄓㄠˋ ㄆㄧㄢˋ ㄒㄧˇ ㄔㄥˊ ␣ a4 ㄉㄚˋ ㄒㄧㄠˇ ㄏㄨㄟˋ ㄅㄨˋ ㄏㄨㄟˋ ㄏㄣˇ ㄇㄛˊ ㄏㄨˊ	chat
+m2-domain-021	shopping	written:claude-opus-5-5:domain-shopping-ship-1:2		你的包裹是dhl送的	ㄋㄧˇ ㄉㄜ˙ ㄅㄠ ㄍㄨㄛˇ ㄕˋ dhl ␣ ㄙㄨㄥˋ ㄉㄜ˙	chat
+m2-domain-023	shopping	written:gpt-6.2-sol:domain-shopping-buy-1:37		妳那個longchamp包包賣掉了沒	ㄋㄧˇ ㄋㄚˋ ㄍㄜ˙ longchamp ㄅㄠ ㄅㄠ ㄇㄞˋ ㄉㄧㄠˋ ㄌㄜ˙ ㄇㄟˊ	chat
+m2-domain-029	shopping	written:gpt-6.2-sol:domain-shopping-ship-1:38		誰有空幫我弄netflix	ㄕㄟˊ ㄧㄡˇ ㄎㄨㄥˋ ㄅㄤ ㄨㄛˇ ㄋㄨㄥˋ netflix	chat
+m2-domain-030	travel	written:gpt-6.2-sol:domain-travel-move-1:36		換完輪胎怎麼tpms還是一直亮	ㄏㄨㄢˋ ㄨㄢˊ ㄌㄨㄣˊ ㄊㄞ ㄗㄣˇ ㄇㄜ˙ tpms ␣ ㄏㄞˊ ㄕˋ ㄧ ㄓˊ ㄌㄧㄤˋ	chat
+m2-domain-032	ask	written:gpt-6.2-sol:domain-ask-life-1:34		想買gap的包屁衣要挑多大	ㄒㄧㄤˇ ㄇㄞˇ ␣ gap ㄉㄜ˙ ㄅㄠ ㄆㄧˋ ㄧ ㄧㄠˋ ㄊㄧㄠ ㄉㄨㄛ ㄉㄚˋ	chat
+m2-domain-034	ask	written:claude-opus-5-5:domain-ask-tool-1:19		設定裡面有個vpn的開關	ㄕㄜˋ ㄉㄧㄥˋ ㄌㄧˇ ㄇㄧㄢˋ ㄧㄡˇ ㄍㄜˋ vpn ㄉㄜ˙ ㄎㄞ ㄍㄨㄢ	chat
+m2-domain-038	media	written:claude-opus-5-5:domain-media-game-1:6		連綁定的gmail密碼都被改掉	ㄌㄧㄢˊ ㄅㄤˇ ㄉㄧㄥˋ ㄉㄜ˙ gmail ␣ ㄇㄧˋ ㄇㄚˇ ㄉㄡ ㄅㄟˋ ㄍㄞˇ ㄉㄧㄠˋ	chat
+m2-domain-039	shopping	written:gpt-6.2-sol:domain-shopping-ship-1:19		買韓國專輯忘了填集運倉的會員id	ㄇㄞˇ ㄏㄢˊ ㄍㄨㄛˊ ㄓㄨㄢ ㄐㄧˊ ㄨㄤˋ ㄌㄜ˙ ㄊㄧㄢˊ ㄐㄧˊ ㄩㄣˋ ㄘㄤ ㄉㄜ˙ ㄏㄨㄟˋ ㄩㄢˊ ␣ id	chat
+m2-domain-040	shopping	written:claude-opus-5-5:domain-shopping-ship-1:22		你的ipad充電器忘在我家了	ㄋㄧˇ ㄉㄜ˙ ␣ ipad ㄔㄨㄥ ㄉㄧㄢˋ ㄑㄧˋ ㄨㄤˋ ㄗㄞˋ ㄨㄛˇ ㄐㄧㄚ ㄌㄜ˙	chat
+m2-domain-043	travel	written:gpt-6.2-sol:domain-travel-move-1:10		第一次用line go叫車	ㄉㄧˋ ㄧ ㄘˋ ㄩㄥˋ ␣ line go ␣ ㄐㄧㄠˋ ㄔㄜ	chat
+m2-domain-044	media	written:gpt-6.2-sol:domain-media-game-1:35		有人玩過root的河岸擴充了嗎	ㄧㄡˇ ㄖㄣˊ ㄨㄢˊ ㄍㄨㄛˋ ␣ root ␣ ㄉㄜ˙ ㄏㄜˊ ㄢˋ ㄎㄨㄛˋ ㄔㄨㄥ ㄌㄜ˙ ㄇㄚ˙	chat
+m2-domain-045	media	written:gpt-6.2-sol:domain-media-game-1:10		終於抽到想要的ssr了	ㄓㄨㄥ ㄩˊ ㄔㄡ ㄉㄠˋ ㄒㄧㄤˇ ㄧㄠˋ ㄉㄜ˙ ssr ㄌㄜ˙	chat
+m2-domain-046	ask	written:gpt-6.2-sol:domain-ask-tool-1:19		用手機拍的heic檔要怎麼改成jpg	ㄩㄥˋ ㄕㄡˇ ㄐㄧ ㄆㄞ ㄉㄜ˙ heic ㄉㄤˇ ㄧㄠˋ ㄗㄣˇ ㄇㄜ˙ ㄍㄞˇ ㄔㄥˊ ␣ jpg	chat
+m2-domain-047	ask	written:claude-opus-5-5:domain-ask-life-1:20		下禮拜zoom面試的時候要用	ㄒㄧㄚˋ ㄌㄧˇ ㄅㄞˋ ␣ zoom ␣ ㄇㄧㄢˋ ㄕˋ ㄉㄜ˙ ㄕˊ ㄏㄡˋ ㄧㄠˋ ㄩㄥˋ	chat
+m2-domain-048	media	written:claude-opus-5-5:domain-media-watch-1:6		鬼滅劇場版我在line群組約了五個人	ㄍㄨㄟˇ ㄇㄧㄝˋ ㄐㄩˋ ㄔㄤˇ ㄅㄢˇ ㄨㄛˇ ㄗㄞˋ ␣ line ㄑㄩㄣˊ ㄗㄨˇ ㄩㄝ ㄌㄜ˙ ㄨˇ ㄍㄜˋ ㄖㄣˊ	chat
+m2-domain-049	shopping	written:gpt-6.2-sol:domain-shopping-ship-1:22		你那顆switch充電器還在我家	ㄋㄧˇ ㄋㄚˋ ㄎㄜ ␣ switch ␣ ㄔㄨㄥ ㄉㄧㄢˋ ㄑㄧˋ ㄏㄞˊ ㄗㄞˋ ㄨㄛˇ ㄐㄧㄚ	chat
+m2-domain-050	travel	written:claude-opus-5-5:domain-travel-move-1:39		補習完在公車上把switch忘在座位	ㄅㄨˇ ㄒㄧˊ ㄨㄢˊ ㄗㄞˋ ㄍㄨㄥ ㄔㄜ ㄕㄤˋ ㄅㄚˇ ␣ switch ␣ ㄨㄤˋ ㄗㄞˋ ㄗㄨㄛˋ ㄨㄟˋ	chat
+m2-domain-051	travel	written:gpt-6.2-sol:domain-travel-trip-1:10		去紐約之前記得先申請esta喔	ㄑㄩˋ ㄋㄧㄡˇ ㄩㄝ ㄓ ㄑㄧㄢˊ ㄐㄧˋ ㄉㄜ˙ ㄒㄧㄢ ㄕㄣ ㄑㄧㄥˇ esta ㄛ	chat
+m2-domain-052	shopping	written:gpt-6.2-sol:domain-shopping-buy-1:23		這次揪團買crocs還差三雙才有折扣	ㄓㄜˋ ㄘˋ ㄐㄧㄡ ㄊㄨㄢˊ ㄇㄞˇ crocs ␣ ㄏㄞˊ ㄔㄚ ㄙㄢ ㄕㄨㄤ ㄘㄞˊ ㄧㄡˇ ㄓㄜˊ ㄎㄡˋ	chat
+m2-domain-054	ask	written:gpt-6.2-sol:domain-ask-life-1:8		面試被問到自己的kpi都怎麼訂	ㄇㄧㄢˋ ㄕˋ ㄅㄟˋ ㄨㄣˋ ㄉㄠˋ ㄗˋ ㄐㄧˇ ㄉㄜ˙ kpi ␣ ㄉㄡ ㄗㄣˇ ㄇㄜ˙ ㄉㄧㄥˋ	chat
+m2-domain-058	shopping	written:claude-opus-5-5:domain-shopping-buy-1:1		蝦皮跟momo同一台吹風機差了三百塊	ㄒㄧㄚ ㄆㄧˊ ㄍㄣ ␣ momo ㄊㄨㄥˊ ㄧ ㄊㄞˊ ㄔㄨㄟ ㄈㄥ ㄐㄧ ㄔㄚ ㄌㄜ˙ ㄙㄢ ㄅㄞˇ ㄎㄨㄞˋ	chat
+m2-domain-060	ask	written:gpt-6.2-sol:domain-ask-life-1:23		有三十萬閒錢想慢慢買etf	ㄧㄡˇ ㄙㄢ ㄕˊ ㄨㄢˋ ㄒㄧㄢˊ ㄑㄧㄢˊ ㄒㄧㄤˇ ㄇㄢˋ ㄇㄢˋ ㄇㄞˇ etf	chat
+m2-domain-065	travel	written:gpt-6.2-sol:domain-travel-move-1:16		車先停在net後面那個收費停車場	ㄔㄜ ㄒㄧㄢ ㄊㄧㄥˊ ㄗㄞˋ ␣ net ␣ ㄏㄡˋ ㄇㄧㄢˋ ㄋㄚˋ ㄍㄜ˙ ㄕㄡ ㄈㄟˋ ㄊㄧㄥˊ ㄔㄜ ㄔㄤˇ	chat
+m2-domain-072	media	written:claude-opus-5-5:domain-media-game-1:31		照著wiki的配點去點	ㄓㄠˋ ㄓㄜ˙ ␣ wiki ␣ ㄉㄜ˙ ㄆㄟˋ ㄉㄧㄢˇ ㄑㄩˋ ㄉㄧㄢˇ	chat
+m2-domain-073	ask	written:claude-opus-5-5:domain-ask-tool-1:28		隨身碟插到mac都沒反應	ㄙㄨㄟˊ ㄕㄣ ㄉㄧㄝˊ ㄔㄚ ㄉㄠˋ mac ㄉㄡ ㄇㄟˊ ㄈㄢˇ ㄧㄥˋ	chat
+m2-domain-075	media	written:gpt-6.2-sol:domain-media-game-1:40		nso家庭會員下個月到期	nso ␣ ㄐㄧㄚ ㄊㄧㄥˊ ㄏㄨㄟˋ ㄩㄢˊ ㄒㄧㄚˋ ㄍㄜˋ ㄩㄝˋ ㄉㄠˋ ㄑㄧˊ	chat
+m2-domain-076	travel	written:claude-opus-5-5:domain-travel-trip-1:8		用jr pass來回應該蠻划算的	ㄩㄥˋ ␣ jr pass ␣ ㄌㄞˊ ㄏㄨㄟˊ ㄧㄥ ㄍㄞ ㄇㄢˊ ㄏㄨㄚˊ ㄙㄨㄢˋ ㄉㄜ˙	chat
+m2-domain-077	media	written:claude-opus-5-5:domain-media-game-1:21		steam冬季特價開始了	steam ㄉㄨㄥ ㄐㄧˋ ㄊㄜˋ ㄐㄧㄚˋ ㄎㄞ ㄕˇ ㄌㄜ˙	chat
+m2-domain-078	ask	written:gpt-6.2-sol:domain-ask-life-1:4		這句日文放在ig自介會不會很奇怪	ㄓㄜˋ ㄐㄩˋ ㄖˋ ㄨㄣˊ ㄈㄤˋ ㄗㄞˋ ␣ ig ␣ ㄗˋ ㄐㄧㄝˋ ㄏㄨㄟˋ ㄅㄨˋ ㄏㄨㄟˋ ㄏㄣˇ ㄑㄧˊ ㄍㄨㄞˋ	chat
+m2-domain-080	media	written:claude-opus-5-5:domain-media-watch-1:8		kkbox的歌單被我整理到快三百首	kkbox ㄉㄜ˙ ㄍㄜ ㄉㄢ ㄅㄟˋ ㄨㄛˇ ㄓㄥˇ ㄌㄧˇ ㄉㄠˋ ㄎㄨㄞˋ ㄙㄢ ㄅㄞˇ ㄕㄡˇ	chat
+m2-domain-082	media	written:claude-opus-5-5:domain-media-game-1:14		中華電信晚上lag到不行	ㄓㄨㄥ ㄏㄨㄚˊ ㄉㄧㄢˋ ㄒㄧㄣˋ ㄨㄢˇ ㄕㄤˋ ␣ lag ␣ ㄉㄠˋ ㄅㄨˋ ㄒㄧㄥˊ	chat
+m2-domain-083	media	written:claude-opus-5-5:domain-media-game-1:16		我追的實況主今天開台抽steam點數	ㄨㄛˇ ㄓㄨㄟ ㄉㄜ˙ ㄕˊ ㄎㄨㄤˋ ㄓㄨˇ ㄐㄧㄣ ㄊㄧㄢ ㄎㄞ ㄊㄞˊ ㄔㄡ ␣ steam ㄉㄧㄢˇ ㄕㄨˋ	chat
+m2-domain-085	ask	written:claude-opus-5-5:domain-ask-tool-1:40		word文件存成pdf之後表格就歪掉了	word ㄨㄣˊ ㄐㄧㄢˋ ㄘㄨㄣˊ ㄔㄥˊ ␣ pdf ㄓ ㄏㄡˋ ㄅㄧㄠˇ ㄍㄜˊ ㄐㄧㄡˋ ㄨㄞ ㄉㄧㄠˋ ㄌㄜ˙	chat
+m2-domain-086	shopping	written:gpt-6.2-sol:domain-shopping-buy-1:36		想收一台二手的ps5	ㄒㄧㄤˇ ㄕㄡ ㄧ ㄊㄞˊ ㄦˋ ㄕㄡˇ ㄉㄜ˙ ␣ ps5	chat
+m2-domain-090	media	written:gpt-6.2-sol:domain-media-game-1:14		joy-con的蘑菇頭被我兒子摳掉了	joy-con ␣ ㄉㄜ˙ ㄇㄛˊ ㄍㄨ˙ ㄊㄡˊ ㄅㄟˋ ㄨㄛˇ ㄦˊ ㄗ˙ ㄎㄡ ㄉㄧㄠˋ ㄌㄜ˙	chat
+m2-domain-092	shopping	written:gpt-6.2-sol:domain-shopping-ship-1:27		這件gap明明訂的是m	ㄓㄜˋ ㄐㄧㄢˋ ␣ gap ㄇㄧㄥˊ ㄇㄧㄥˊ ㄉㄧㄥˋ ㄉㄜ˙ ㄕˋ ␣ m	chat
+m2-domain-097	media	written:gpt-6.2-sol:domain-media-watch-1:29		我哥那副sony耳機戴久了耳朵會痛	ㄨㄛˇ ㄍㄜ ㄋㄚˋ ㄈㄨˋ sony ␣ ㄦˇ ㄐㄧ ㄉㄞˋ ㄐㄧㄡˇ ㄌㄜ˙ ㄦˇ ㄉㄨㄛˇ ㄏㄨㄟˋ ㄊㄨㄥˋ	chat
+m2-domain-099	media	written:claude-opus-5-5:domain-media-game-1:26		拆了一盒ptcg新擴充	ㄔㄞ ㄌㄜ˙ ㄧ ㄏㄜˊ ptcg ㄒㄧㄣ ㄎㄨㄛˋ ㄔㄨㄥ	chat
+m2-domain-101	travel	written:gpt-6.2-sol:domain-travel-trip-1:4		我比較想住東橫inn	ㄨㄛˇ ㄅㄧˇ ㄐㄧㄠˋ ㄒㄧㄤˇ ㄓㄨˋ ㄉㄨㄥ ㄏㄥˊ inn	chat
+m2-domain-104	shopping	written:gpt-6.2-sol:domain-shopping-buy-1:19		想找代購買迪士尼的duffy包包	ㄒㄧㄤˇ ㄓㄠˇ ㄉㄞˋ ㄍㄡˋ ㄇㄞˇ ㄉㄧˊ ㄕˋ ㄋㄧˊ ㄉㄜ˙ duffy ㄅㄠ ㄅㄠ	chat
+m2-domain-113	shopping	written:claude-opus-5-5:domain-shopping-ship-1:38		可是他說wi-fi密碼一直輸入錯誤	ㄎㄜˇ ㄕˋ ㄊㄚ ㄕㄨㄛ ␣ wi-fi ␣ ㄇㄧˋ ㄇㄚˇ ㄧ ㄓˊ ㄕㄨ ㄖㄨˋ ㄘㄨㄛˋ ㄨˋ	chat
+m2-domain-114	travel	written:claude-opus-5-5:domain-travel-move-1:9		那家百貨的停車場要先在app綁車牌才能折抵	ㄋㄚˋ ㄐㄧㄚ ㄅㄞˇ ㄏㄨㄛˋ ㄉㄜ˙ ㄊㄧㄥˊ ㄔㄜ ㄔㄤˇ ㄧㄠˋ ㄒㄧㄢ ㄗㄞˋ app ␣ ㄅㄤˇ ㄔㄜ ㄆㄞˊ ㄘㄞˊ ㄋㄥˊ ㄓㄜˊ ㄉㄧˇ	chat
+m2-domain-115	travel	written:gpt-6.2-sol:domain-travel-move-1:35		我的altis冷氣最近都要吹很久才會涼	ㄨㄛˇ ㄉㄜ˙ ␣ altis ㄌㄥˇ ㄑㄧˋ ㄗㄨㄟˋ ㄐㄧㄣˋ ㄉㄡ ㄧㄠˋ ㄔㄨㄟ ㄏㄣˇ ㄐㄧㄡˇ ㄘㄞˊ ㄏㄨㄟˋ ㄌㄧㄤˊ	chat
+m2-domain-117	shopping	written:claude-opus-5-5:domain-shopping-ship-1:12		新地址我等一下傳line給你	ㄒㄧㄣ ㄉㄧˋ ㄓˇ ㄨㄛˇ ㄉㄥˇ ㄧ ㄒㄧㄚˋ ㄔㄨㄢˊ ␣ line ␣ ㄍㄟˇ ㄋㄧˇ	chat
+m2-domain-118	travel	written:claude-opus-5-5:domain-travel-trip-1:27		終於吃到in-n-out了	ㄓㄨㄥ ㄩˊ ㄔ ㄉㄠˋ in-n-out ㄌㄜ˙	chat
+m2-domain-123	shopping	written:gpt-6.2-sol:domain-shopping-buy-1:1		同一台dyson在好市多買還便宜一千耶	ㄊㄨㄥˊ ㄧ ㄊㄞˊ ␣ dyson ㄗㄞˋ ㄏㄠˇ ㄕˋ ㄉㄨㄛ ㄇㄞˇ ㄏㄞˊ ㄆㄧㄢˊ ㄧˊ ㄧ ㄑㄧㄢ ㄧㄝ	chat
+m2-domain-124	media	written:gpt-6.2-sol:domain-media-watch-1:24		阿嬤說第四台的hd台看起來比較清楚	ㄚ ㄇㄚ ㄕㄨㄛ ㄉㄧˋ ㄙˋ ㄊㄞˊ ㄉㄜ˙ ␣ hd ㄊㄞˊ ㄎㄢˋ ㄑㄧˇ ㄌㄞˊ ㄅㄧˇ ㄐㄧㄠˋ ㄑㄧㄥ ㄔㄨˇ	chat
+m2-domain-126	ask	written:claude-opus-5-5:domain-ask-life-1:11		買的保健食品標示寫含dha跟epa	ㄇㄞˇ ㄉㄜ˙ ㄅㄠˇ ㄐㄧㄢˋ ㄕˊ ㄆㄧㄣˇ ㄅㄧㄠ ㄕˋ ㄒㄧㄝˇ ㄏㄢˊ dha ␣ ㄍㄣ ␣ epa	chat
+m2-domain-127	shopping	written:claude-opus-5-5:domain-shopping-buy-1:13		這款sony耳機評價都說降噪很強	ㄓㄜˋ ㄎㄨㄢˇ ␣ sony ␣ ㄦˇ ㄐㄧ ㄆㄧㄥˊ ㄐㄧㄚˋ ㄉㄡ ㄕㄨㄛ ㄐㄧㄤˋ ㄗㄠˋ ㄏㄣˇ ㄑㄧㄤˊ	chat
+m2-domain-128	shopping	written:claude-opus-5-5:domain-shopping-buy-1:23		我們家長群在團costco的牛排	ㄨㄛˇ ㄇㄣ˙ ㄐㄧㄚ ㄓㄤˇ ㄑㄩㄣˊ ㄗㄞˋ ㄊㄨㄢˊ ␣ costco ㄉㄜ˙ ㄋㄧㄡˊ ㄆㄞˊ	chat
+m2-domain-129	travel	written:claude-opus-5-5:domain-travel-move-1:29		用tgo點數換到一張免費高鐵票	ㄩㄥˋ ␣ tgo ㄉㄧㄢˇ ㄕㄨˋ ㄏㄨㄢˋ ㄉㄠˋ ㄧ ㄓㄤ ㄇㄧㄢˇ ㄈㄟˋ ㄍㄠ ㄊㄧㄝˇ ㄆㄧㄠˋ	chat
+m2-domain-133	ask	written:claude-opus-5-5:domain-ask-tool-1:36		公司電腦裝了teams	ㄍㄨㄥ ㄙ ㄉㄧㄢˋ ㄋㄠˇ ㄓㄨㄤ ㄌㄜ˙ ␣ teams	chat
+m2-domain-134	travel	written:claude-opus-5-5:domain-travel-move-1:10		costco加油站排到馬路上	costco ␣ ㄐㄧㄚ ㄧㄡˊ ㄓㄢˋ ㄆㄞˊ ㄉㄠˋ ㄇㄚˇ ㄌㄨˋ ㄕㄤˋ	chat
+m2-domain-137	shopping	written:gpt-6.2-sol:domain-shopping-buy-1:6		蝦皮這張免運券買asus的螢幕也能用嗎	ㄒㄧㄚ ㄆㄧˊ ㄓㄜˋ ㄓㄤ ㄇㄧㄢˇ ㄩㄣˋ ㄑㄩㄢˋ ㄇㄞˇ ␣ asus ␣ ㄉㄜ˙ ㄧㄥˊ ㄇㄨˋ ㄧㄝˇ ㄋㄥˊ ㄩㄥˋ ㄇㄚ˙	chat
+m2-domain-140	ask	written:gpt-6.2-sol:domain-ask-life-1:37		老師叫我們用apa格式寫參考文獻	ㄌㄠˇ ㄕ ㄐㄧㄠˋ ㄨㄛˇ ㄇㄣ˙ ㄩㄥˋ apa ␣ ㄍㄜˊ ㄕˋ ㄒㄧㄝˇ ㄘㄢ ㄎㄠˇ ㄨㄣˊ ㄒㄧㄢˋ	chat
+m2-domain-141	media	written:claude-opus-5-5:domain-media-watch-1:30		那個頻道最近都只發shorts	ㄋㄚˋ ㄍㄜ˙ ㄆㄧㄣˊ ㄉㄠˋ ㄗㄨㄟˋ ㄐㄧㄣˋ ㄉㄡ ㄓˇ ㄈㄚ ␣ shorts	chat
+m2-domain-145	travel	written:gpt-6.2-sol:domain-travel-move-1:33		買二手bmw是不是保養起來很傷啊	ㄇㄞˇ ㄦˋ ㄕㄡˇ ␣ bmw ␣ ㄕˋ ㄅㄨˋ ㄕˋ ㄅㄠˇ ㄧㄤˇ ㄑㄧˇ ㄌㄞˊ ㄏㄣˇ ㄕㄤ ㄚ˙	chat
+m2-domain-148	shopping	written:claude-opus-5-5:domain-shopping-buy-1:30		你看tiktok直播買的那組保養品	ㄋㄧˇ ㄎㄢˋ ␣ tiktok ␣ ㄓˊ ㄅㄛˋ ㄇㄞˇ ㄉㄜ˙ ㄋㄚˋ ㄗㄨˇ ㄅㄠˇ ㄧㄤˇ ㄆㄧㄣˇ	chat
+m2-domain-149	ask	written:claude-opus-5-5:domain-ask-life-1:35		減脂期間晚餐想吃subway	ㄐㄧㄢˇ ㄓ ㄑㄧˊ ㄐㄧㄢ ㄨㄢˇ ㄘㄢ ㄒㄧㄤˇ ㄔ subway	chat
+m2-domain-151	media	written:gpt-6.2-sol:domain-media-watch-1:5		這片有出dvd的話幫我買一片	ㄓㄜˋ ㄆㄧㄢˋ ㄧㄡˇ ㄔㄨ dvd ㄉㄜ˙ ㄏㄨㄚˋ ㄅㄤ ㄨㄛˇ ㄇㄞˇ ㄧ ㄆㄧㄢˋ	chat
+m2-domain-157	media	written:claude-opus-5-5:domain-media-game-1:17		這款德式桌遊在bgg評分很高	ㄓㄜˋ ㄎㄨㄢˇ ㄉㄜˊ ㄕˋ ㄓㄨㄛ ㄧㄡˊ ㄗㄞˋ bgg ␣ ㄆㄧㄥˊ ㄈㄣ ㄏㄣˇ ㄍㄠ	chat
+m2-domain-160	media	written:claude-opus-5-5:domain-media-game-1:23		用iphone的人有遇到嗎	ㄩㄥˋ iphone ㄉㄜ˙ ㄖㄣˊ ㄧㄡˇ ㄩˋ ㄉㄠˋ ㄇㄚ˙	chat
+m2-domain-163	media	written:gpt-6.2-sol:domain-media-watch-1:28		airpods掉了一邊	airpods ␣ ㄉㄧㄠˋ ㄌㄜ˙ ㄧ ㄅㄧㄢ	chat
+m2-domain-168	travel	written:gpt-6.2-sol:domain-travel-move-1:3		下捷運記得找有uniqlo的那個出口	ㄒㄧㄚˋ ㄐㄧㄝˊ ㄩㄣˋ ㄐㄧˋ ㄉㄜ˙ ㄓㄠˇ ㄧㄡˇ uniqlo ␣ ㄉㄜ˙ ㄋㄚˋ ㄍㄜ˙ ㄔㄨ ㄎㄡˇ	chat
+m2-domain-169	media	written:claude-opus-5-5:domain-media-watch-1:31		mcu最近幾部真的有點疲乏	mcu ␣ ㄗㄨㄟˋ ㄐㄧㄣˋ ㄐㄧˇ ㄅㄨˋ ㄓㄣ ㄉㄜ˙ ㄧㄡˇ ㄉㄧㄢˇ ㄆㄧˊ ㄈㄚˊ	chat
+m2-domain-173	ask	written:claude-opus-5-5:domain-ask-tool-1:18		macbook air用了三年越來越慢	macbook air ㄩㄥˋ ㄌㄜ˙ ㄙㄢ ㄋㄧㄢˊ ㄩㄝˋ ㄌㄞˊ ㄩㄝˋ ㄇㄢˋ	chat
+m2-domain-174	ask	written:gpt-6.2-sol:domain-ask-life-1:15		游泳的時候戴garmin要選哪個模式	ㄧㄡˊ ㄩㄥˇ ㄉㄜ˙ ㄕˊ ㄏㄡˋ ㄉㄞˋ ␣ garmin ㄧㄠˋ ㄒㄩㄢˇ ㄋㄚˇ ㄍㄜ˙ ㄇㄛˊ ㄕˋ	chat
+m2-domain-178	ask	written:claude-opus-5-5:domain-ask-life-1:7		住的地方已經訂在新宿的apa	ㄓㄨˋ ㄉㄜ˙ ㄉㄧˋ ㄈㄤ ㄧˇ ㄐㄧㄥ ㄉㄧㄥˋ ㄗㄞˋ ㄒㄧㄣ ㄙㄨˋ ㄉㄜ˙ ␣ apa	chat
+m2-domain-180	travel	written:claude-opus-5-5:domain-travel-move-1:37		光陽ionex的換電站比較少	ㄍㄨㄤ ㄧㄤˊ ionex ␣ ㄉㄜ˙ ㄏㄨㄢˋ ㄉㄧㄢˋ ㄓㄢˋ ㄅㄧˇ ㄐㄧㄠˋ ㄕㄠˇ	chat
+m2-domain-182	media	written:gpt-6.2-sol:domain-media-watch-1:34		教室那台epson投影機投出來都黃黃的	ㄐㄧㄠˋ ㄕˋ ㄋㄚˋ ㄊㄞˊ ␣ epson ㄊㄡˊ ㄧㄥˇ ㄐㄧ ㄊㄡˊ ㄔㄨ ㄌㄞˊ ㄉㄡ ㄏㄨㄤˊ ㄏㄨㄤˊ ㄉㄜ˙	chat
+m2-domain-191	shopping	written:gpt-6.2-sol:domain-shopping-buy-1:38		這台gopro買來只帶出去玩過一次	ㄓㄜˋ ㄊㄞˊ ␣ gopro ㄇㄞˇ ㄌㄞˊ ㄓˇ ㄉㄞˋ ㄔㄨ ㄑㄩˋ ㄨㄢˊ ㄍㄨㄛˋ ㄧ ㄘˋ	chat
+m2-domain-195	ask	written:claude-opus-5-5:domain-ask-tool-1:33		小米手環跟apple watch比起來	ㄒㄧㄠˇ ㄇㄧˇ ㄕㄡˇ ㄏㄨㄢˊ ㄍㄣ ␣ apple watch ␣ ㄅㄧˇ ㄑㄧˇ ㄌㄞˊ	chat
+m2-domain-199	shopping	written:claude-opus-5-5:domain-shopping-buy-1:39		在facebook社團賣嬰兒推車	ㄗㄞˋ ␣ facebook ␣ ㄕㄜˋ ㄊㄨㄢˊ ㄇㄞˋ ㄧㄥ ㄦˊ ㄊㄨㄟ ㄔㄜ	chat
+m2-domain-208	shopping	written:claude-opus-5-5:domain-shopping-ship-1:10		我去全家用famiport印寄件單	ㄨㄛˇ ㄑㄩˋ ㄑㄩㄢˊ ㄐㄧㄚ ㄩㄥˋ ␣ famiport ␣ ㄧㄣˋ ㄐㄧˋ ㄐㄧㄢˋ ㄉㄢ	chat
+m2-domain-212	ask	written:claude-opus-5-5:domain-ask-tool-1:29		二手的ipad第九代大概多少錢算合理	ㄦˋ ㄕㄡˇ ㄉㄜ˙ ipad ␣ ㄉㄧˋ ㄐㄧㄡˇ ㄉㄞˋ ㄉㄚˋ ㄍㄞˋ ㄉㄨㄛ ㄕㄠˇ ㄑㄧㄢˊ ㄙㄨㄢˋ ㄏㄜˊ ㄌㄧˇ	chat
+m2-domain-215	ask	written:gpt-6.2-sol:domain-ask-tool-1:7		幫我想一下期末報告的ppt要怎麼排比較好看	ㄅㄤ ㄨㄛˇ ㄒㄧㄤˇ ㄧ ㄒㄧㄚˋ ㄑㄧˊ ㄇㄛˋ ㄅㄠˋ ㄍㄠˋ ㄉㄜ˙ ␣ ppt ㄧㄠˋ ㄗㄣˇ ㄇㄜ˙ ㄆㄞˊ ㄅㄧˇ ㄐㄧㄠˋ ㄏㄠˇ ㄎㄢˋ	chat
+m2-domain-219	ask	written:claude-opus-5-5:domain-ask-life-1:37		卡片上除了happy birthday還能寫什麼比較有誠意	ㄎㄚˇ ㄆㄧㄢˋ ㄕㄤˋ ㄔㄨˊ ㄌㄜ˙ happy birthday ␣ ㄏㄞˊ ㄋㄥˊ ㄒㄧㄝˇ ㄕㄣˊ ㄇㄜ˙ ㄅㄧˇ ㄐㄧㄠˋ ㄧㄡˇ ㄔㄥˊ ㄧˋ	chat
+m2-domain-221	ask	written:gpt-6.2-sol:domain-ask-life-1:32		我用excel記每天賣出去幾杯飲料	ㄨㄛˇ ㄩㄥˋ ␣ excel ␣ ㄐㄧˋ ㄇㄟˇ ㄊㄧㄢ ㄇㄞˋ ㄔㄨ ㄑㄩˋ ㄐㄧˇ ㄅㄟ ㄧㄣˇ ㄌㄧㄠˋ	chat
+m2-domain-225	media	written:claude-opus-5-5:domain-media-watch-1:26		只有dior那套有記憶點	ㄓˇ ㄧㄡˇ ␣ dior ␣ ㄋㄚˋ ㄊㄠˋ ㄧㄡˇ ㄐㄧˋ ㄧˋ ㄉㄧㄢˇ	chat
+m2-domain-227	media	written:gpt-6.2-sol:domain-media-watch-1:37		iu的手燈借我一下啦	iu ㄉㄜ˙ ㄕㄡˇ ㄉㄥ ㄐㄧㄝˋ ㄨㄛˇ ㄧ ㄒㄧㄚˋ ㄌㄚ˙	chat
+m2-domain-233	travel	written:claude-opus-5-5:domain-travel-trip-1:18		要打給家裡就用line	ㄧㄠˋ ㄉㄚˇ ㄍㄟˇ ㄐㄧㄚ ㄌㄧ˙ ㄐㄧㄡˋ ㄩㄥˋ ␣ line	chat
+m2-domain-234	travel	written:claude-opus-5-5:domain-travel-move-1:18		那apple pay也可以嗎	ㄋㄚˋ apple pay ㄧㄝˇ ㄎㄜˇ ㄧˇ ㄇㄚ˙	chat
+m2-domain-235	shopping	written:claude-opus-5-5:domain-shopping-ship-1:23		請問寄switch主機要用什麼箱子比較好	ㄑㄧㄥˇ ㄨㄣˋ ㄐㄧˋ ␣ switch ㄓㄨˇ ㄐㄧ ㄧㄠˋ ㄩㄥˋ ㄕㄣˊ ㄇㄜ˙ ㄒㄧㄤ ㄗ˙ ㄅㄧˇ ㄐㄧㄠˋ ㄏㄠˇ	chat
+m2-domain-236	travel	written:gpt-6.2-sol:domain-travel-move-1:6		等一下搭公車經過ikea	ㄉㄥˇ ㄧ ㄒㄧㄚˋ ㄉㄚ ㄍㄨㄥ ㄔㄜ ㄐㄧㄥ ㄍㄨㄛˋ ikea	chat
+m2-domain-239	travel	written:claude-opus-5-5:domain-travel-trip-1:16		wi-fi分享器要租嗎	wi-fi ㄈㄣ ㄒㄧㄤˇ ㄑㄧˋ ㄧㄠˋ ㄗㄨ ㄇㄚ˙	chat
+m2-domain-247	shopping	written:claude-opus-5-5:domain-shopping-ship-1:29		新買的asus螢幕右下角有一個亮點	ㄒㄧㄣ ㄇㄞˇ ㄉㄜ˙ ␣ asus ␣ ㄧㄥˊ ㄇㄨˋ ㄧㄡˋ ㄒㄧㄚˋ ㄐㄧㄠˇ ㄧㄡˇ ㄧ ㄍㄜˋ ㄌㄧㄤˋ ㄉㄧㄢˇ	chat
+m2-domain-249	shopping	written:gpt-6.2-sol:domain-shopping-ship-1:29		我買的是type-c的線	ㄨㄛˇ ㄇㄞˇ ㄉㄜ˙ ㄕˋ type-c ␣ ㄉㄜ˙ ㄒㄧㄢˋ	chat
+m2-domain-251	travel	written:claude-opus-5-5:domain-travel-trip-1:34		長榮可以提前在網路上check in	ㄔㄤˊ ㄖㄨㄥˊ ㄎㄜˇ ㄧˇ ㄊㄧˊ ㄑㄧㄢˊ ㄗㄞˋ ㄨㄤˇ ㄌㄨˋ ㄕㄤˋ ␣ check in	chat
+m2-domain-254	ask	written:claude-opus-5-5:domain-ask-life-1:26		信用卡帳單有一筆paypal扣款我完全沒印象	ㄒㄧㄣˋ ㄩㄥˋ ㄎㄚˇ ㄓㄤˋ ㄉㄢ ㄧㄡˇ ㄧ ㄅㄧˇ ␣ paypal ␣ ㄎㄡˋ ㄎㄨㄢˇ ㄨㄛˇ ㄨㄢˊ ㄑㄩㄢˊ ㄇㄟˊ ㄧㄣˋ ㄒㄧㄤˋ	chat
+m2-domain-260	ask	written:gpt-6.2-sol:domain-ask-tool-1:23		阿公的android手機要去哪裡調大字體	ㄚ ㄍㄨㄥ ㄉㄜ˙ android ␣ ㄕㄡˇ ㄐㄧ ㄧㄠˋ ㄑㄩˋ ㄋㄚˇ ㄌㄧˇ ㄊㄧㄠˊ ㄉㄚˋ ㄗˋ ㄊㄧˇ	chat
+m2-domain-261	ask	written:gpt-6.2-sol:domain-ask-tool-1:9		換iphone的話以前的簡訊會一起過去嗎	ㄏㄨㄢˋ iphone ␣ ㄉㄜ˙ ㄏㄨㄚˋ ㄧˇ ㄑㄧㄢˊ ㄉㄜ˙ ㄐㄧㄢˇ ㄒㄩㄣˋ ㄏㄨㄟˋ ㄧ ㄑㄧˇ ㄍㄨㄛˋ ㄑㄩˋ ㄇㄚ˙	chat
+m2-domain-263	travel	written:gpt-6.2-sol:domain-travel-trip-1:23		今天帶孫子去看teamlab	ㄐㄧㄣ ㄊㄧㄢ ㄉㄞˋ ㄙㄨㄣ ㄗ˙ ㄑㄩˋ ㄎㄢˋ teamlab	chat
+m2-domain-264	ask	written:gpt-6.2-sol:domain-ask-life-1:40		有推薦的youtube頻道嗎	ㄧㄡˇ ㄊㄨㄟ ㄐㄧㄢˋ ㄉㄜ˙ ␣ youtube ㄆㄧㄣˊ ㄉㄠˋ ㄇㄚ˙	chat
+m2-domain-267	travel	written:claude-opus-5-5:domain-travel-trip-1:17		出國前記得把iphone的數據漫遊關掉	ㄔㄨ ㄍㄨㄛˊ ㄑㄧㄢˊ ㄐㄧˋ ㄉㄜ˙ ㄅㄚˇ ␣ iphone ␣ ㄉㄜ˙ ㄕㄨˋ ㄐㄩˋ ㄇㄢˋ ㄧㄡˊ ㄍㄨㄢ ㄉㄧㄠˋ	chat
+m2-domain-272	media	written:claude-opus-5-5:domain-media-watch-1:40		在中山站附近的唱片行挖到一張日本city pop二手片	ㄗㄞˋ ㄓㄨㄥ ㄕㄢ ㄓㄢˋ ㄈㄨˋ ㄐㄧㄣˋ ㄉㄜ˙ ㄔㄤˋ ㄆㄧㄢˋ ㄏㄤˊ ㄨㄚ ㄉㄠˋ ㄧ ㄓㄤ ㄖˋ ㄅㄣˇ city pop ␣ ㄦˋ ㄕㄡˇ ㄆㄧㄢˋ	chat
+m2-domain-280	ask	written:gpt-6.2-sol:domain-ask-tool-1:14		去日本用esim是不是就不用換卡了	ㄑㄩˋ ㄖˋ ㄅㄣˇ ㄩㄥˋ ␣ esim ㄕˋ ㄅㄨˋ ㄕˋ ㄐㄧㄡˋ ㄅㄨˋ ㄩㄥˋ ㄏㄨㄢˋ ㄎㄚˇ ㄌㄜ˙	chat
+m2-domain-287	ask	written:gpt-6.2-sol:domain-ask-tool-1:5		pdf可以只印中間那兩頁嗎	pdf ␣ ㄎㄜˇ ㄧˇ ㄓˇ ㄧㄣˋ ㄓㄨㄥ ㄐㄧㄢ ㄋㄚˋ ㄌㄧㄤˇ ㄧㄝˋ ㄇㄚ˙	chat
+m2-domain-289	travel	written:claude-opus-5-5:domain-travel-move-1:4		我叫uber就好	ㄨㄛˇ ㄐㄧㄠˋ uber ␣ ㄐㄧㄡˋ ㄏㄠˇ	chat
+m2-domain-291	ask	written:gpt-6.2-sol:domain-ask-tool-1:18		我的fb怎麼一直跳出以前同事的貼文	ㄨㄛˇ ㄉㄜ˙ ␣ fb ␣ ㄗㄣˇ ㄇㄜ˙ ㄧ ㄓˊ ㄊㄧㄠˋ ㄔㄨ ㄧˇ ㄑㄧㄢˊ ㄊㄨㄥˊ ㄕˋ ㄉㄜ˙ ㄊㄧㄝ ㄨㄣˊ	chat
+m2-domain-293	shopping	written:claude-opus-5-5:domain-shopping-buy-1:28		請問可以用atm轉帳嗎	ㄑㄧㄥˇ ㄨㄣˋ ㄎㄜˇ ㄧˇ ㄩㄥˋ ␣ atm ㄓㄨㄢˇ ㄓㄤˋ ㄇㄚ˙	chat
+m2-domain-294	ask	written:claude-opus-5-5:domain-ask-tool-1:22		我媽想用facetime跟在美國的姊姊視訊	ㄨㄛˇ ㄇㄚ ㄒㄧㄤˇ ㄩㄥˋ facetime ␣ ㄍㄣ ㄗㄞˋ ㄇㄟˇ ㄍㄨㄛˊ ㄉㄜ˙ ㄐㄧㄝˇ ㄐㄧㄝ˙ ㄕˋ ㄒㄩㄣˋ	chat
+m2-domain-296	shopping	written:claude-opus-5-5:domain-shopping-buy-1:6		再用line pay付還有回饋	ㄗㄞˋ ㄩㄥˋ line pay ␣ ㄈㄨˋ ㄏㄞˊ ㄧㄡˇ ㄏㄨㄟˊ ㄎㄨㄟˋ	chat
+m2-domain-301	ask	written:claude-opus-5-5:domain-ask-tool-1:17		學校報告要用google簡報	ㄒㄩㄝˊ ㄒㄧㄠˋ ㄅㄠˋ ㄍㄠˋ ㄧㄠˋ ㄩㄥˋ google ␣ ㄐㄧㄢˇ ㄅㄠˋ	chat
+m2-domain-302	ask	written:gpt-6.2-sol:domain-ask-life-1:12		去首爾住airbnb選弘大附近方便嗎	ㄑㄩˋ ㄕㄡˇ ㄦˇ ㄓㄨˋ airbnb ㄒㄩㄢˇ ㄏㄨㄥˊ ㄉㄚˋ ㄈㄨˋ ㄐㄧㄣˋ ㄈㄤ ㄅㄧㄢˋ ㄇㄚ˙	chat
+m2-domain-303	media	written:claude-opus-5-5:domain-media-game-1:12		要送修還是乾脆買一支pro手把	ㄧㄠˋ ㄙㄨㄥˋ ㄒㄧㄡ ㄏㄞˊ ㄕˋ ㄍㄢ ㄘㄨㄟˋ ㄇㄞˇ ㄧ ㄓ ␣ pro ␣ ㄕㄡˇ ㄅㄚˋ	chat
+m2-domain-305	media	written:claude-opus-5-5:domain-media-game-1:34		大專盃電競決賽明天下午在youtube直播	ㄉㄚˋ ㄓㄨㄢ ㄅㄟ ㄉㄧㄢˋ ㄐㄧㄥˋ ㄐㄩㄝˊ ㄙㄞˋ ㄇㄧㄥˊ ㄊㄧㄢ ㄒㄧㄚˋ ㄨˇ ㄗㄞˋ youtube ㄓˊ ㄅㄛˋ	chat
+m2-domain-310	ask	written:claude-opus-5-5:domain-ask-tool-1:23		路由器背面寫的ssid是什麼	ㄌㄨˋ ㄧㄡˊ ㄑㄧˋ ㄅㄟˋ ㄇㄧㄢˋ ㄒㄧㄝˇ ㄉㄜ˙ ␣ ssid ㄕˋ ㄕㄣˊ ㄇㄜ˙	chat
+m2-domain-315	ask	written:claude-opus-5-5:domain-ask-life-1:34		我現在穿nike的入門款	ㄨㄛˇ ㄒㄧㄢˋ ㄗㄞˋ ㄔㄨㄢ nike ㄉㄜ˙ ㄖㄨˋ ㄇㄣˊ ㄎㄨㄢˇ	chat
+m2-domain-317	travel	written:gpt-6.2-sol:domain-travel-move-1:32		昨天試開了ux	ㄗㄨㄛˊ ㄊㄧㄢ ㄕˋ ㄎㄞ ㄌㄜ˙ ux	chat
+m2-domain-319	shopping	written:claude-opus-5-5:domain-shopping-ship-1:17		我在zozotown買的外套走集運	ㄨㄛˇ ㄗㄞˋ ␣ zozotown ㄇㄞˇ ㄉㄜ˙ ㄨㄞˋ ㄊㄠˋ ㄗㄡˇ ㄐㄧˊ ㄩㄣˋ	chat
+m2-domain-323	shopping	written:claude-opus-5-5:domain-shopping-buy-1:7		請問app裡領的折價券不能跟全家取貨免運一起用嗎	ㄑㄧㄥˇ ㄨㄣˋ ␣ app ㄌㄧˇ ㄌㄧㄥˇ ㄉㄜ˙ ㄓㄜˊ ㄐㄧㄚˋ ㄑㄩㄢˋ ㄅㄨˋ ㄋㄥˊ ㄍㄣ ㄑㄩㄢˊ ㄐㄧㄚ ㄑㄩˇ ㄏㄨㄛˋ ㄇㄧㄢˇ ㄩㄣˋ ㄧ ㄑㄧˇ ㄩㄥˋ ㄇㄚ˙	chat
+m2-domain-327	travel	written:gpt-6.2-sol:domain-travel-move-1:14		spotify都聽到不知道要聽啥了	spotify ㄉㄡ ㄊㄧㄥ ㄉㄠˋ ㄅㄨˋ ㄓ ㄉㄠˋ ㄧㄠˋ ㄊㄧㄥ ㄕㄚˊ ㄌㄜ˙	chat
+m2-domain-330	ask	written:claude-opus-5-5:domain-ask-life-1:29		公司要我寫明年的kpi	ㄍㄨㄥ ㄙ ㄧㄠˋ ㄨㄛˇ ㄒㄧㄝˇ ㄇㄧㄥˊ ㄋㄧㄢˊ ㄉㄜ˙ ␣ kpi	chat
+m2-domain-332	media	written:claude-opus-5-5:domain-media-watch-1:16		這台投影機標榜有hdr	ㄓㄜˋ ㄊㄞˊ ㄊㄡˊ ㄧㄥˇ ㄐㄧ ㄅㄧㄠ ㄅㄤˇ ㄧㄡˇ ␣ hdr	chat
+m2-domain-337	travel	written:claude-opus-5-5:domain-travel-trip-1:39		剛收到email說回程那班提早了兩個小時	ㄍㄤ ㄕㄡ ㄉㄠˋ email ㄕㄨㄛ ㄏㄨㄟˊ ㄔㄥˊ ㄋㄚˋ ㄅㄢ ㄊㄧˊ ㄗㄠˇ ㄌㄜ˙ ㄌㄧㄤˇ ㄍㄜˋ ㄒㄧㄠˇ ㄕˊ	chat
+m2-domain-338	media	written:claude-opus-5-5:domain-media-game-1:40		google authenticator是要裝在手機上嗎	google authenticator ␣ ㄕˋ ㄧㄠˋ ㄓㄨㄤ ㄗㄞˋ ㄕㄡˇ ㄐㄧ ㄕㄤˋ ㄇㄚ˙	chat
+m2-domain-342	ask	written:gpt-6.2-sol:domain-ask-tool-1:38		用chromebook適合嗎	ㄩㄥˋ chromebook ㄕˋ ㄏㄜˊ ㄇㄚ˙	chat
+m2-domain-343	media	written:gpt-6.2-sol:domain-media-watch-1:40		在weverse看到偶像親自回留言也太羨慕	ㄗㄞˋ weverse ㄎㄢˋ ㄉㄠˋ ㄡˇ ㄒㄧㄤˋ ㄑㄧㄣ ㄗˋ ㄏㄨㄟˊ ㄌㄧㄡˊ ㄧㄢˊ ㄧㄝˇ ㄊㄞˋ ㄒㄧㄢˋ ㄇㄨˋ	chat
+m2-domain-345	ask	written:gpt-6.2-sol:domain-ask-tool-1:12		開機一直出現no bootable device是什麼意思	ㄎㄞ ㄐㄧ ㄧ ㄓˊ ㄔㄨ ㄒㄧㄢˋ no bootable device ㄕˋ ㄕㄣˊ ㄇㄜ˙ ㄧˋ ㄙ˙	chat
+m2-domain-347	travel	written:claude-opus-5-5:domain-travel-trip-1:32		上面還要看得到mah才行	ㄕㄤˋ ㄇㄧㄢˋ ㄏㄞˊ ㄧㄠˋ ㄎㄢˋ ㄉㄜ˙ ㄉㄠˋ mah ␣ ㄘㄞˊ ㄒㄧㄥˊ	chat
+m2-domain-348	shopping	written:claude-opus-5-5:domain-shopping-buy-1:33		我用atm轉帳超過期限了	ㄨㄛˇ ㄩㄥˋ atm ㄓㄨㄢˇ ㄓㄤˋ ㄔㄠ ㄍㄨㄛˋ ㄑㄧˊ ㄒㄧㄢˋ ㄌㄜ˙	chat
+m2-domain-352	media	written:gpt-6.2-sol:domain-media-watch-1:8		柯南的ed一響我就知道要結束了	ㄎㄜ ㄋㄢˊ ㄉㄜ˙ ed ㄧ ㄒㄧㄤˇ ㄨㄛˇ ㄐㄧㄡˋ ㄓ ㄉㄠˋ ㄧㄠˋ ㄐㄧㄝˊ ㄕㄨˋ ㄌㄜ˙	chat
+m2-domain-355	shopping	written:claude-opus-5-5:domain-shopping-ship-1:11		我剛下單的dyson吸塵器地址填成舊家了	ㄨㄛˇ ㄍㄤ ㄒㄧㄚˋ ㄉㄢ ㄉㄜ˙ ␣ dyson ␣ ㄒㄧ ㄔㄣˊ ㄑㄧˋ ㄉㄧˋ ㄓˇ ㄊㄧㄢˊ ㄔㄥˊ ㄐㄧㄡˋ ㄐㄧㄚ ㄌㄜ˙	chat
+m2-domain-356	travel	written:gpt-6.2-sol:domain-travel-trip-1:39		booking那邊也要跟著改	booking ㄋㄚˋ ㄅㄧㄢ ㄧㄝˇ ㄧㄠˋ ㄍㄣ ㄓㄜ˙ ㄍㄞˇ	chat
+m2-domain-357	shopping	written:gpt-6.2-sol:domain-shopping-buy-1:11		請問這件gore-tex外套有附收納袋嗎	ㄑㄧㄥˇ ㄨㄣˋ ㄓㄜˋ ㄐㄧㄢˋ ␣ gore-tex ␣ ㄨㄞˋ ㄊㄠˋ ㄧㄡˇ ㄈㄨˋ ㄕㄡ ㄋㄚˋ ㄉㄞˋ ㄇㄚ˙	chat
+m2-domain-359	media	written:gpt-6.2-sol:domain-media-game-1:2		我們在discord等你喔	ㄨㄛˇ ㄇㄣ˙ ㄗㄞˋ ␣ discord ㄉㄥˇ ㄋㄧˇ ㄛ	chat
+m2-domain-360	shopping	written:gpt-6.2-sol:domain-shopping-ship-1:1		我的uniqlo包裹怎麼在桃園卡了兩天	ㄨㄛˇ ㄉㄜ˙ ␣ uniqlo ␣ ㄅㄠ ㄍㄨㄛˇ ㄗㄣˇ ㄇㄜ˙ ㄗㄞˋ ㄊㄠˊ ㄩㄢˊ ㄎㄚˇ ㄌㄜ˙ ㄌㄧㄤˇ ㄊㄧㄢ	chat
+m2-domain-362	ask	written:claude-opus-5-5:domain-ask-tool-1:38		是不是chrome的快取太多	ㄕˋ ㄅㄨˋ ㄕˋ ␣ chrome ␣ ㄉㄜ˙ ㄎㄨㄞˋ ㄑㄩˇ ㄊㄞˋ ㄉㄨㄛ	chat
+m2-domain-364	media	written:gpt-6.2-sol:domain-media-watch-1:19		twitch那個實況主今天是不是請假啊	twitch ␣ ㄋㄚˋ ㄍㄜ˙ ㄕˊ ㄎㄨㄤˋ ㄓㄨˇ ㄐㄧㄣ ㄊㄧㄢ ㄕˋ ㄅㄨˋ ㄕˋ ㄑㄧㄥˇ ㄐㄧㄚˋ ㄚ˙	chat
+m2-domain-368	travel	written:gpt-6.2-sol:domain-travel-trip-1:34		這次搭酷航從樟宜機場t1出發	ㄓㄜˋ ㄘˋ ㄉㄚ ㄎㄨˋ ㄏㄤˊ ㄘㄨㄥˊ ㄓㄤ ㄧˊ ㄐㄧ ㄔㄤˇ t1 ␣ ㄔㄨ ㄈㄚ	chat
+m2-domain-369	ask	written:claude-opus-5-5:domain-ask-life-1:6		我的履歷要投linkedin上的職缺	ㄨㄛˇ ㄉㄜ˙ ㄌㄩˇ ㄌㄧˋ ㄧㄠˋ ㄊㄡˊ ␣ linkedin ㄕㄤˋ ㄉㄜ˙ ㄓˊ ㄑㄩㄝ	chat
+m2-domain-374	media	written:gpt-6.2-sol:domain-media-game-1:29		今年pcs的比賽你有在看嗎	ㄐㄧㄣ ㄋㄧㄢˊ pcs ␣ ㄉㄜ˙ ㄅㄧˇ ㄙㄞˋ ㄋㄧˇ ㄧㄡˇ ㄗㄞˋ ㄎㄢˋ ㄇㄚ˙	chat
+m2-domain-377	ask	written:gpt-6.2-sol:domain-ask-tool-1:26		把電腦裡的照片移到外接ssd會比較安全嗎	ㄅㄚˇ ㄉㄧㄢˋ ㄋㄠˇ ㄌㄧˇ ㄉㄜ˙ ㄓㄠˋ ㄆㄧㄢˋ ㄧˊ ㄉㄠˋ ㄨㄞˋ ㄐㄧㄝ ␣ ssd ␣ ㄏㄨㄟˋ ㄅㄧˇ ㄐㄧㄠˋ ㄢ ㄑㄩㄢˊ ㄇㄚ˙	chat
+m2-domain-379	travel	written:gpt-6.2-sol:domain-travel-trip-1:15		民宿的wifi到二樓就幾乎收不到	ㄇㄧㄣˊ ㄙㄨˋ ㄉㄜ˙ wifi ␣ ㄉㄠˋ ㄦˋ ㄌㄡˊ ㄐㄧㄡˋ ㄐㄧ ㄏㄨ ㄕㄡ ㄅㄨˋ ㄉㄠˋ	chat
+m2-domain-380	ask	written:gpt-6.2-sol:domain-ask-life-1:18		想控制bmi	ㄒㄧㄤˇ ㄎㄨㄥˋ ㄓˋ ␣ bmi	chat
+m2-domain-381	travel	written:gpt-6.2-sol:domain-travel-trip-1:20		國外刷jcb有時候真的比較方便	ㄍㄨㄛˊ ㄨㄞˋ ㄕㄨㄚ jcb ␣ ㄧㄡˇ ㄕˊ ㄏㄡ˙ ㄓㄣ ㄉㄜ˙ ㄅㄧˇ ㄐㄧㄠˋ ㄈㄤ ㄅㄧㄢˋ	chat
+m2-domain-385	shopping	written:gpt-6.2-sol:domain-shopping-ship-1:17		從iherb買維他命還要另外繳稅喔	ㄘㄨㄥˊ iherb ␣ ㄇㄞˇ ㄨㄟˊ ㄊㄚ ㄇㄧㄥˋ ㄏㄞˊ ㄧㄠˋ ㄌㄧㄥˋ ㄨㄞˋ ㄐㄧㄠˇ ㄕㄨㄟˋ ㄛ	chat
+m2-domain-386	shopping	written:claude-opus-5-5:domain-shopping-ship-1:3		在pchome上點物流單號卻查不到資料	ㄗㄞˋ ␣ pchome ␣ ㄕㄤˋ ㄉㄧㄢˇ ㄨˋ ㄌㄧㄡˊ ㄉㄢ ㄏㄠˋ ㄑㄩㄝˋ ㄔㄚˊ ㄅㄨˋ ㄉㄠˋ ㄗ ㄌㄧㄠˋ	chat
+m2-domain-388	media	written:claude-opus-5-5:domain-media-game-1:5		官方fb也沒公告	ㄍㄨㄢ ㄈㄤ ␣ fb ㄧㄝˇ ㄇㄟˊ ㄍㄨㄥ ㄍㄠˋ	chat
+m2-domain-392	shopping	written:gpt-6.2-sol:domain-shopping-buy-1:18		有人要一起買韓國的olive young嗎	ㄧㄡˇ ㄖㄣˊ ㄧㄠˋ ㄧ ㄑㄧˇ ㄇㄞˇ ㄏㄢˊ ㄍㄨㄛˊ ㄉㄜ˙ ␣ olive young ㄇㄚ˙	chat
+m2-domain-393	shopping	written:claude-opus-5-5:domain-shopping-ship-1:26		costco線上買的玻璃杯打開來碎了兩個	costco ㄒㄧㄢˋ ㄕㄤˋ ㄇㄞˇ ㄉㄜ˙ ㄅㄛ ㄌㄧˊ ㄅㄟ ㄉㄚˇ ㄎㄞ ㄌㄞˊ ㄙㄨㄟˋ ㄌㄜ˙ ㄌㄧㄤˇ ㄍㄜˋ	chat
+m2-domain-397	travel	written:gpt-6.2-sol:domain-travel-trip-1:6		我們六個人住airbnb應該比較划算	ㄨㄛˇ ㄇㄣ˙ ㄌㄧㄡˋ ㄍㄜˋ ㄖㄣˊ ㄓㄨˋ ␣ airbnb ␣ ㄧㄥ ㄍㄞ ㄅㄧˇ ㄐㄧㄠˋ ㄏㄨㄚˊ ㄙㄨㄢˋ	chat
+m2-domain-398	media	written:gpt-6.2-sol:domain-media-watch-1:39		blackpink那場我有拍到她們走延伸舞台	blackpink ㄋㄚˋ ㄔㄤˇ ㄨㄛˇ ㄧㄡˇ ㄆㄞ ㄉㄠˋ ㄊㄚ ㄇㄣ˙ ㄗㄡˇ ㄧㄢˊ ㄕㄣ ㄨˇ ㄊㄞˊ	chat
+m2-domain-401	shopping	written:gpt-6.2-sol:domain-shopping-ship-1:13		我在nike填到以前租屋處的地址了	ㄨㄛˇ ㄗㄞˋ ␣ nike ␣ ㄊㄧㄢˊ ㄉㄠˋ ㄧˇ ㄑㄧㄢˊ ㄗㄨ ㄨ ㄔㄨˋ ㄉㄜ˙ ㄉㄧˋ ㄓˇ ㄌㄜ˙	chat
+m2-domain-402	shopping	written:gpt-6.2-sol:domain-shopping-buy-1:9		買兩包ucc就湊到免運門檻了	ㄇㄞˇ ㄌㄧㄤˇ ㄅㄠ ␣ ucc ␣ ㄐㄧㄡˋ ㄘㄡˋ ㄉㄠˋ ㄇㄧㄢˇ ㄩㄣˋ ㄇㄣˊ ㄎㄢˇ ㄌㄜ˙	chat
+m2-domain-403	shopping	written:claude-opus-5-5:domain-shopping-buy-1:37		請問這台ps5還在嗎	ㄑㄧㄥˇ ㄨㄣˋ ㄓㄜˋ ㄊㄞˊ ␣ ps5 ␣ ㄏㄞˊ ㄗㄞˋ ㄇㄚ˙	chat
+m2-domain-404	media	written:gpt-6.2-sol:domain-media-game-1:32		evo那個快打決賽我看到手心都在冒汗	evo ␣ ㄋㄚˋ ㄍㄜ˙ ㄎㄨㄞˋ ㄉㄚˇ ㄐㄩㄝˊ ㄙㄞˋ ㄨㄛˇ ㄎㄢˋ ㄉㄠˋ ㄕㄡˇ ㄒㄧㄣ ㄉㄡ ㄗㄞˋ ㄇㄠˋ ㄏㄢˋ	chat
+m2-domain-406	travel	written:claude-opus-5-5:domain-travel-trip-1:7		第三天想排usj	ㄉㄧˋ ㄙㄢ ㄊㄧㄢ ㄒㄧㄤˇ ㄆㄞˊ ␣ usj	chat
+m2-domain-408	travel	written:claude-opus-5-5:domain-travel-move-1:11		中油的app可以綁line pay嗎	ㄓㄨㄥ ㄧㄡˊ ㄉㄜ˙ ␣ app ␣ ㄎㄜˇ ㄧˇ ㄅㄤˇ line pay ␣ ㄇㄚ˙	chat
+m2-domain-409	ask	written:gpt-6.2-sol:domain-ask-tool-1:22		有沒有辦法把excel裡重複的電話號碼找出來	ㄧㄡˇ ㄇㄟˊ ㄧㄡˇ ㄅㄢˋ ㄈㄚˇ ㄅㄚˇ ␣ excel ㄌㄧˇ ㄔㄨㄥˊ ㄈㄨˋ ㄉㄜ˙ ㄉㄧㄢˋ ㄏㄨㄚˋ ㄏㄠˋ ㄇㄚˇ ㄓㄠˇ ㄔㄨ ㄌㄞˊ	chat
+m2-domain-410	ask	written:gpt-6.2-sol:domain-ask-tool-1:37		teams開會的錄影要去哪邊找	teams ␣ ㄎㄞ ㄏㄨㄟˋ ㄉㄜ˙ ㄌㄨˋ ㄧㄥˇ ㄧㄠˋ ㄑㄩˋ ㄋㄚˇ ㄅㄧㄢ ㄓㄠˇ	chat
+m2-domain-415	travel	written:gpt-6.2-sol:domain-travel-move-1:9		到台中高鐵站再叫uber吧	ㄉㄠˋ ㄊㄞˊ ㄓㄨㄥ ㄍㄠ ㄊㄧㄝˇ ㄓㄢˋ ㄗㄞˋ ㄐㄧㄠˋ uber ㄅㄚ˙	chat
+m2-domain-416	shopping	written:gpt-6.2-sol:domain-shopping-buy-1:14		這台的usb孔是在側邊還是後面	ㄓㄜˋ ㄊㄞˊ ㄉㄜ˙ ␣ usb ␣ ㄎㄨㄥˇ ㄕˋ ㄗㄞˋ ㄘㄜˋ ㄅㄧㄢ ㄏㄞˊ ㄕˋ ㄏㄡˋ ㄇㄧㄢˋ	chat
+m2-domain-417	shopping	written:claude-opus-5-5:domain-shopping-ship-1:34		明天一早拿去ok寄	ㄇㄧㄥˊ ㄊㄧㄢ ㄧ ㄗㄠˇ ㄋㄚˊ ㄑㄩˋ ok ㄐㄧˋ	chat
+m2-domain-418	travel	written:gpt-6.2-sol:domain-travel-trip-1:26		晚餐訂了bills	ㄨㄢˇ ㄘㄢ ㄉㄧㄥˋ ㄌㄜ˙ ␣ bills	chat
+m2-domain-420	ask	written:claude-opus-5-5:domain-ask-life-1:13		我要加到spotify	ㄨㄛˇ ㄧㄠˋ ㄐㄧㄚ ㄉㄠˋ spotify	chat
+m2-domain-421	media	written:claude-opus-5-5:domain-media-game-1:10		我有兩支joy-con	ㄨㄛˇ ㄧㄡˇ ㄌㄧㄤˇ ㄓ ␣ joy-con	chat
+m2-domain-425	shopping	written:claude-opus-5-5:domain-shopping-ship-1:20		我訂的iherb保健食品被海關抽驗	ㄨㄛˇ ㄉㄧㄥˋ ㄉㄜ˙ ␣ iherb ␣ ㄅㄠˇ ㄐㄧㄢˋ ㄕˊ ㄆㄧㄣˇ ㄅㄟˋ ㄏㄞˇ ㄍㄨㄢ ㄔㄡ ㄧㄢˋ	chat
+m2-domain-427	travel	written:gpt-6.2-sol:domain-travel-trip-1:11		加拿大的eta辦好了沒啊	ㄐㄧㄚ ㄋㄚˊ ㄉㄚˋ ㄉㄜ˙ ␣ eta ㄅㄢˋ ㄏㄠˇ ㄌㄜ˙ ㄇㄟˊ ㄚ˙	chat
+m2-domain-430	ask	written:claude-opus-5-5:domain-ask-life-1:4		duolingo連續打卡一百天了	duolingo ㄌㄧㄢˊ ㄒㄩˋ ㄉㄚˇ ㄎㄚˇ ㄧ ㄅㄞˇ ㄊㄧㄢ ㄌㄜ˙	chat
+m2-domain-431	travel	written:gpt-6.2-sol:domain-travel-trip-1:31		出國前買個airtag塞在行李箱裡	ㄔㄨ ㄍㄨㄛˊ ㄑㄧㄢˊ ㄇㄞˇ ㄍㄜˋ airtag ␣ ㄙㄞ ㄗㄞˋ ㄒㄧㄥˊ ㄌㄧˇ ㄒㄧㄤ ㄌㄧˇ	chat
+m2-domain-433	media	written:gpt-6.2-sol:domain-media-game-1:27		我兒子用我的ipad買了好多寶石	ㄨㄛˇ ㄦˊ ㄗ˙ ㄩㄥˋ ㄨㄛˇ ㄉㄜ˙ ␣ ipad ␣ ㄇㄞˇ ㄌㄜ˙ ㄏㄠˇ ㄉㄨㄛ ㄅㄠˇ ㄕˊ	chat
+m2-domain-437	ask	written:gpt-6.2-sol:domain-ask-tool-1:27		zoom開會的時候怎麼只有我聽不到大家講話	zoom ␣ ㄎㄞ ㄏㄨㄟˋ ㄉㄜ˙ ㄕˊ ㄏㄡˋ ㄗㄣˇ ㄇㄜ˙ ㄓˇ ㄧㄡˇ ㄨㄛˇ ㄊㄧㄥ ㄅㄨˋ ㄉㄠˋ ㄉㄚˋ ㄐㄧㄚ ㄐㄧㄤˇ ㄏㄨㄚˋ	chat
+m2-domain-438	shopping	written:claude-opus-5-5:domain-shopping-buy-1:2		pchome的24h比較快到	pchome ㄉㄜ˙ ␣ 24h ㄅㄧˇ ㄐㄧㄠˋ ㄎㄨㄞˋ ㄉㄠˋ	chat
+m2-domain-440	media	written:claude-opus-5-5:domain-media-watch-1:7		spotify年度回顧出來了	spotify ␣ ㄋㄧㄢˊ ㄉㄨˋ ㄏㄨㄟˊ ㄍㄨˋ ㄔㄨ ㄌㄞˊ ㄌㄜ˙	chat
+m2-domain-441	ask	written:claude-opus-5-5:domain-ask-tool-1:4		我女兒說google相簿可以自動把同一個人的照片分在一起	ㄨㄛˇ ㄋㄩˇ ㄦˊ ㄕㄨㄛ google ␣ ㄒㄧㄤˋ ㄅㄨˋ ㄎㄜˇ ㄧˇ ㄗˋ ㄉㄨㄥˋ ㄅㄚˇ ㄊㄨㄥˊ ㄧ ㄍㄜˋ ㄖㄣˊ ㄉㄜ˙ ㄓㄠˋ ㄆㄧㄢˋ ㄈㄣ ㄗㄞˋ ㄧ ㄑㄧˇ	chat
+m2-domain-443	travel	written:gpt-6.2-sol:domain-travel-trip-1:8		我把每天要去的地方都存到google maps了	ㄨㄛˇ ㄅㄚˇ ㄇㄟˇ ㄊㄧㄢ ㄧㄠˋ ㄑㄩˋ ㄉㄜ˙ ㄉㄧˋ ㄈㄤ ㄉㄡ ㄘㄨㄣˊ ㄉㄠˋ ␣ google maps ␣ ㄌㄜ˙	chat
+m2-domain-444	media	written:claude-opus-5-5:domain-media-game-1:2		一百抽才出一張ssr	ㄧ ㄅㄞˇ ㄔㄡ ㄘㄞˊ ㄔㄨ ㄧ ㄓㄤ ssr	chat
+m2-domain-445	ask	written:claude-opus-5-5:domain-ask-tool-1:31		用usb線接起來就可以了嗎	ㄩㄥˋ usb ㄒㄧㄢˋ ㄐㄧㄝ ㄑㄧˇ ㄌㄞˊ ㄐㄧㄡˋ ㄎㄜˇ ㄧˇ ㄌㄜ˙ ㄇㄚ˙	chat
+m2-domain-446	media	written:claude-opus-5-5:domain-media-game-1:35		新手也ok	ㄒㄧㄣ ㄕㄡˇ ㄧㄝˇ ␣ ok	chat
+m2-domain-448	media	written:gpt-6.2-sol:domain-media-watch-1:32		家裡那台lg電視開機要等好久	ㄐㄧㄚ ㄌㄧ˙ ㄋㄚˋ ㄊㄞˊ ␣ lg ␣ ㄉㄧㄢˋ ㄕˋ ㄎㄞ ㄐㄧ ㄧㄠˋ ㄉㄥˇ ㄏㄠˇ ㄐㄧㄡˇ	chat
+m2-domain-449	ask	written:gpt-6.2-sol:domain-ask-tool-1:21		在蝦皮買的usb隨身碟為什麼沒辦法存大檔案	ㄗㄞˋ ㄒㄧㄚ ㄆㄧˊ ㄇㄞˇ ㄉㄜ˙ ␣ usb ␣ ㄙㄨㄟˊ ㄕㄣ ㄉㄧㄝˊ ㄨㄟˋ ㄕㄣˊ ㄇㄜ˙ ㄇㄟˊ ㄅㄢˋ ㄈㄚˇ ㄘㄨㄣˊ ㄉㄚˋ ㄉㄤˇ ㄢˋ	chat
+m2-domain-450	ask	written:claude-opus-5-5:domain-ask-life-1:8		每天騎youbike上班大概二十分鐘	ㄇㄟˇ ㄊㄧㄢ ㄑㄧˊ ␣ youbike ㄕㄤˋ ㄅㄢ ㄉㄚˋ ㄍㄞˋ ㄦˋ ㄕˊ ㄈㄣ ㄓㄨㄥ	chat
+m2-domain-451	shopping	written:claude-opus-5-5:domain-shopping-buy-1:32		我用apple pay結帳顯示交易失敗	ㄨㄛˇ ㄩㄥˋ ␣ apple pay ␣ ㄐㄧㄝˊ ㄓㄤˋ ㄒㄧㄢˇ ㄕˋ ㄐㄧㄠ ㄧˋ ㄕ ㄅㄞˋ	chat
+m2-domain-453	media	written:claude-opus-5-5:domain-media-game-1:28		大招cd縮短一半	ㄉㄚˋ ㄓㄠ cd ㄙㄨㄛ ㄉㄨㄢˇ ㄧ ㄅㄢˋ	chat
+m2-domain-454	media	written:gpt-6.2-sol:domain-media-game-1:39		我妹做的minecraft房子比我蓋的好看多了	ㄨㄛˇ ㄇㄟˋ ㄗㄨㄛˋ ㄉㄜ˙ ␣ minecraft ㄈㄤˊ ㄗ˙ ㄅㄧˇ ㄨㄛˇ ㄍㄞˋ ㄉㄜ˙ ㄏㄠˇ ㄎㄢˋ ㄉㄨㄛ ㄌㄜ˙	chat
+m2-domain-455	shopping	written:gpt-6.2-sol:domain-shopping-buy-1:12		看評價說這瓶aesop收到的時候有漏出來	ㄎㄢˋ ㄆㄧㄥˊ ㄐㄧㄚˋ ㄕㄨㄛ ㄓㄜˋ ㄆㄧㄥˊ ␣ aesop ␣ ㄕㄡ ㄉㄠˋ ㄉㄜ˙ ㄕˊ ㄏㄡˋ ㄧㄡˇ ㄌㄡˋ ㄔㄨ ㄌㄞˊ	chat
+m2-domain-459	media	written:gpt-6.2-sol:domain-media-game-1:19		這款有中文wiki可以查合成配方嗎	ㄓㄜˋ ㄎㄨㄢˇ ㄧㄡˇ ㄓㄨㄥ ㄨㄣˊ wiki ㄎㄜˇ ㄧˇ ㄔㄚˊ ㄏㄜˊ ㄔㄥˊ ㄆㄟˋ ㄈㄤ ㄇㄚ˙	chat
+m2-domain-461	media	written:gpt-6.2-sol:domain-media-game-1:33		我可以帶uno去	ㄨㄛˇ ㄎㄜˇ ㄧˇ ㄉㄞˋ uno ␣ ㄑㄩˋ	chat
+m2-domain-463	travel	written:claude-opus-5-5:domain-travel-trip-1:5		booking那邊可以免費取消	booking ␣ ㄋㄚˋ ㄅㄧㄢ ㄎㄜˇ ㄧˇ ㄇㄧㄢˇ ㄈㄟˋ ㄑㄩˇ ㄒㄧㄠ	chat
+m2-domain-464	media	written:gpt-6.2-sol:domain-media-watch-1:36		今天終於等到twice的回歸預告了	ㄐㄧㄣ ㄊㄧㄢ ㄓㄨㄥ ㄩˊ ㄉㄥˇ ㄉㄠˋ ␣ twice ␣ ㄉㄜ˙ ㄏㄨㄟˊ ㄍㄨㄟ ㄩˋ ㄍㄠˋ ㄌㄜ˙	chat
+m2-domain-465	travel	written:gpt-6.2-sol:domain-travel-trip-1:21		在韓國好多地方都可以用apple pay耶	ㄗㄞˋ ㄏㄢˊ ㄍㄨㄛˊ ㄏㄠˇ ㄉㄨㄛ ㄉㄧˋ ㄈㄤ ㄉㄡ ㄎㄜˇ ㄧˇ ㄩㄥˋ ␣ apple pay ㄧㄝˊ	chat
+m2-domain-468	media	written:gpt-6.2-sol:domain-media-watch-1:7		巴哈動畫瘋這季的op都好好聽	ㄅㄚ ㄏㄚ ㄉㄨㄥˋ ㄏㄨㄚˋ ㄈㄥ ㄓㄜˋ ㄐㄧˋ ㄉㄜ˙ ␣ op ㄉㄡ ㄏㄠˇ ㄏㄠˇ ㄊㄧㄥ	chat
+m2-domain-469	ask	written:gpt-6.2-sol:domain-ask-tool-1:10		這台筆電只有8gb ram	ㄓㄜˋ ㄊㄞˊ ㄅㄧˇ ㄉㄧㄢˋ ㄓˇ ㄧㄡˇ 8gb ram	chat
+m2-domain-471	ask	written:gpt-6.2-sol:domain-ask-tool-1:8		不小心把google相簿裡的照片刪了還救得回來嗎	ㄅㄨˋ ㄒㄧㄠˇ ㄒㄧㄣ ㄅㄚˇ ␣ google ㄒㄧㄤˋ ㄅㄨˋ ㄌㄧˇ ㄉㄜ˙ ㄓㄠˋ ㄆㄧㄢˋ ㄕㄢ ㄌㄜ˙ ㄏㄞˊ ㄐㄧㄡˋ ㄉㄜ˙ ㄏㄨㄟˊ ㄌㄞˊ ㄇㄚ˙	chat
+m2-domain-472	shopping	written:gpt-6.2-sol:domain-shopping-ship-1:12		寄fedex的地址少打了樓層	ㄐㄧˋ ␣ fedex ␣ ㄉㄜ˙ ㄉㄧˋ ㄓˇ ㄕㄠˇ ㄉㄚˇ ㄌㄜ˙ ㄌㄡˊ ㄘㄥˊ	chat
+m2-domain-474	shopping	written:claude-opus-5-5:domain-shopping-ship-1:39		那台kindle拆開來沒有附充電頭	ㄋㄚˋ ㄊㄞˊ ␣ kindle ␣ ㄔㄞ ㄎㄞ ㄌㄞˊ ㄇㄟˊ ㄧㄡˇ ㄈㄨˋ ㄔㄨㄥ ㄉㄧㄢˋ ㄊㄡˊ	chat
+m2-domain-475	ask	written:claude-opus-5-5:domain-ask-life-1:40		順便說明google meet怎麼進去	ㄕㄨㄣˋ ㄅㄧㄢˋ ㄕㄨㄛ ㄇㄧㄥˊ ␣ google meet ␣ ㄗㄣˇ ㄇㄜ˙ ㄐㄧㄣˋ ㄑㄩˋ	chat
+m2-domain-476	travel	written:claude-opus-5-5:domain-travel-trip-1:14		我這次不買實體sim卡了	ㄨㄛˇ ㄓㄜˋ ㄘˋ ㄅㄨˋ ㄇㄞˇ ㄕˊ ㄊㄧˇ ␣ sim ␣ ㄎㄚˇ ㄌㄜ˙	chat
+m2-domain-478	media	written:gpt-6.2-sol:domain-media-game-1:30		他昨天在twitch播到凌晨四點多	ㄊㄚ ㄗㄨㄛˊ ㄊㄧㄢ ㄗㄞˋ ␣ twitch ㄅㄛˋ ㄉㄠˋ ㄌㄧㄥˊ ㄔㄣˊ ㄙˋ ㄉㄧㄢˇ ㄉㄨㄛ	chat
+m2-domain-480	ask	written:claude-opus-5-5:domain-ask-tool-1:3		excel裡面要把兩欄的名字合併成一欄	excel ㄌㄧˇ ㄇㄧㄢˋ ㄧㄠˋ ㄅㄚˇ ㄌㄧㄤˇ ㄌㄢˊ ㄉㄜ˙ ㄇㄧㄥˊ ㄗ˙ ㄏㄜˊ ㄅㄧㄥˋ ㄔㄥˊ ㄧ ㄌㄢˊ	chat
+m2-domain-481	travel	written:claude-opus-5-5:domain-travel-trip-1:19		我先在app上換五萬	ㄨㄛˇ ㄒㄧㄢ ㄗㄞˋ ␣ app ␣ ㄕㄤˋ ㄏㄨㄢˋ ㄨˇ ㄨㄢˋ	chat
+m2-domain-482	travel	written:gpt-6.2-sol:domain-travel-trip-1:1		skyscanner查到的票價也差太多了吧	skyscanner ㄔㄚˊ ㄉㄠˋ ㄉㄜ˙ ㄆㄧㄠˋ ㄐㄧㄚˋ ㄧㄝˇ ㄔㄚ ㄊㄞˋ ㄉㄨㄛ ㄌㄜ˙ ㄅㄚ˙	chat
+m2-domain-483	shopping	written:claude-opus-5-5:domain-shopping-buy-1:15		筆電寫16gb記憶體跟512gb ssd	ㄅㄧˇ ㄉㄧㄢˋ ㄒㄧㄝˇ 16gb ㄐㄧˋ ㄧˋ ㄊㄧˇ ㄍㄣ ␣ 512gb ssd	chat
+m2-domain-484	media	written:gpt-6.2-sol:domain-media-watch-1:27		他傳來的mv只有480p	ㄊㄚ ㄔㄨㄢˊ ㄌㄞˊ ㄉㄜ˙ mv ㄓˇ ㄧㄡˇ 480p	chat
+m2-domain-486	ask	written:gpt-6.2-sol:domain-ask-tool-1:6		excel裡面要怎麼算每個月剩下多少錢	excel ㄌㄧˇ ㄇㄧㄢˋ ㄧㄠˋ ㄗㄣˇ ㄇㄜ˙ ㄙㄨㄢˋ ㄇㄟˇ ㄍㄜˋ ㄩㄝˋ ㄕㄥˋ ㄒㄧㄚˋ ㄉㄨㄛ ㄕㄠˇ ㄑㄧㄢˊ	chat
+m2-domain-487	shopping	written:claude-opus-5-5:domain-shopping-ship-1:19		同學說在美國買的airpods寄回台灣要過ncc審驗	ㄊㄨㄥˊ ㄒㄩㄝˊ ㄕㄨㄛ ㄗㄞˋ ㄇㄟˇ ㄍㄨㄛˊ ㄇㄞˇ ㄉㄜ˙ airpods ␣ ㄐㄧˋ ㄏㄨㄟˊ ㄊㄞˊ ㄨㄢ ㄧㄠˋ ㄍㄨㄛˋ ␣ ncc ㄕㄣˇ ㄧㄢˋ	chat
+m2-domain-488	travel	written:gpt-6.2-sol:domain-travel-trip-1:16		去泰國再買ais的網卡就好啦	ㄑㄩˋ ㄊㄞˋ ㄍㄨㄛˊ ㄗㄞˋ ㄇㄞˇ ais ␣ ㄉㄜ˙ ㄨㄤˇ ㄎㄚˇ ㄐㄧㄡˋ ㄏㄠˇ ㄌㄚ˙	chat
+m2-domain-489	media	written:claude-opus-5-5:domain-media-game-1:1		今晚十點有人要打apex嗎	ㄐㄧㄣ ㄨㄢˇ ㄕˊ ㄉㄧㄢˇ ㄧㄡˇ ㄖㄣˊ ㄧㄠˋ ㄉㄚˇ apex ㄇㄚ˙	chat
+m2-domain-490	travel	written:gpt-6.2-sol:domain-travel-trip-1:36		拿priority pass進貴賓室要另外付錢嗎	ㄋㄚˊ ␣ priority pass ㄐㄧㄣˋ ㄍㄨㄟˋ ㄅㄧㄣ ㄕˋ ㄧㄠˋ ㄌㄧㄥˋ ㄨㄞˋ ㄈㄨˋ ㄑㄧㄢˊ ㄇㄚ˙	chat
+m2-domain-493	travel	written:gpt-6.2-sol:domain-travel-move-1:20		騎gogoro最怕半夜找不到電池有電的站	ㄑㄧˊ ␣ gogoro ㄗㄨㄟˋ ㄆㄚˋ ㄅㄢˋ ㄧㄝˋ ㄓㄠˇ ㄅㄨˋ ㄉㄠˋ ㄉㄧㄢˋ ㄔˊ ㄧㄡˇ ㄉㄧㄢˋ ㄉㄜ˙ ㄓㄢˋ	chat
+m2-domain-496	media	written:gpt-6.2-sol:domain-media-watch-1:21		那個講歷史的podcast很適合睡前聽	ㄋㄚˋ ㄍㄜ˙ ㄐㄧㄤˇ ㄌㄧˋ ㄕˇ ㄉㄜ˙ podcast ㄏㄣˇ ㄕˋ ㄏㄜˊ ㄕㄨㄟˋ ㄑㄧㄢˊ ㄊㄧㄥ	chat
+m2-domain-497	travel	written:claude-opus-5-5:domain-travel-trip-1:25		tabelog上三點五分以上的燒肉店我都存起來了	tabelog ␣ ㄕㄤˋ ㄙㄢ ㄉㄧㄢˇ ㄨˇ ㄈㄣ ㄧˇ ㄕㄤˋ ㄉㄜ˙ ㄕㄠ ㄖㄡˋ ㄉㄧㄢˋ ㄨㄛˇ ㄉㄡ ㄘㄨㄣˊ ㄑㄧˇ ㄌㄞˊ ㄌㄜ˙	chat
+m2-domain-498	travel	written:claude-opus-5-5:domain-travel-trip-1:1		我剛在skyscanner看到桃園飛大阪來回八千多	ㄨㄛˇ ㄍㄤ ㄗㄞˋ ␣ skyscanner ㄎㄢˋ ㄉㄠˋ ㄊㄠˊ ㄩㄢˊ ㄈㄟ ㄉㄚˋ ㄅㄢˇ ㄌㄞˊ ㄏㄨㄟˊ ㄅㄚ ㄑㄧㄢ ㄉㄨㄛ	chat
+m2-domain-499	travel	written:claude-opus-5-5:domain-travel-move-1:16		goshare騎到一半沒電	goshare ㄑㄧˊ ㄉㄠˋ ㄧ ㄅㄢˋ ㄇㄟˊ ㄉㄧㄢˋ	chat
+m2-domain-500	media	written:claude-opus-5-5:domain-media-watch-1:39		好久沒買cd了	ㄏㄠˇ ㄐㄧㄡˇ ㄇㄟˊ ㄇㄞˇ cd ␣ ㄌㄜ˙	chat
+m2-domain-501	travel	written:gpt-6.2-sol:domain-travel-move-1:39		計程車後座那件灰色gap外套是我的	ㄐㄧˋ ㄔㄥˊ ㄔㄜ ㄏㄡˋ ㄗㄨㄛˋ ㄋㄚˋ ㄐㄧㄢˋ ㄏㄨㄟ ㄙㄜˋ gap ㄨㄞˋ ㄊㄠˋ ㄕˋ ㄨㄛˇ ㄉㄜ˙	chat
+m2-domain-502	ask	written:gpt-6.2-sol:domain-ask-life-1:3		房東傳來的pdf是英文的	ㄈㄤˊ ㄉㄨㄥ ㄔㄨㄢˊ ㄌㄞˊ ㄉㄜ˙ ␣ pdf ␣ ㄕˋ ㄧㄥ ㄨㄣˊ ㄉㄜ˙	chat
+m2-domain-503	shopping	written:claude-opus-5-5:domain-shopping-buy-1:31		刷卡一直跳otp驗證失敗	ㄕㄨㄚ ㄎㄚˇ ㄧ ㄓˊ ㄊㄧㄠˋ otp ␣ ㄧㄢˋ ㄓㄥˋ ㄕ ㄅㄞˋ	chat
+m2-domain-504	media	written:gpt-6.2-sol:domain-media-game-1:1		晚點有人要打lol嗎	ㄨㄢˇ ㄉㄧㄢˇ ㄧㄡˇ ㄖㄣˊ ㄧㄠˋ ㄉㄚˇ ␣ lol ␣ ㄇㄚ˙	chat
+m2-domain-505	ask	written:gpt-6.2-sol:domain-ask-life-1:38		costco買的冷凍藍莓退冰後可以直接吃嗎	costco ␣ ㄇㄞˇ ㄉㄜ˙ ㄌㄥˇ ㄉㄨㄥˋ ㄌㄢˊ ㄇㄟˊ ㄊㄨㄟˋ ㄅㄧㄥ ㄏㄡˋ ㄎㄜˇ ㄧˇ ㄓˊ ㄐㄧㄝ ㄔ ㄇㄚ˙	chat
+m2-domain-506	travel	written:claude-opus-5-5:domain-travel-trip-1:11		去韓國到底要不要申請k-eta我搞不太清楚	ㄑㄩˋ ㄏㄢˊ ㄍㄨㄛˊ ㄉㄠˋ ㄉㄧˇ ㄧㄠˋ ㄅㄨˋ ㄧㄠˋ ㄕㄣ ㄑㄧㄥˇ ␣ k-eta ␣ ㄨㄛˇ ㄍㄠˇ ㄅㄨˋ ㄊㄞˋ ㄑㄧㄥ ㄔㄨˇ	chat
+m2-domain-508	ask	written:gpt-6.2-sol:domain-ask-tool-1:17		最近想買ipad來看電子書	ㄗㄨㄟˋ ㄐㄧㄣˋ ㄒㄧㄤˇ ㄇㄞˇ ipad ㄌㄞˊ ㄎㄢˋ ㄉㄧㄢˋ ㄗˇ ㄕㄨ	chat
+m2-domain-509	media	written:gpt-6.2-sol:domain-media-game-1:23		gta今天怎麼一直連不上線	gta ␣ ㄐㄧㄣ ㄊㄧㄢ ㄗㄣˇ ㄇㄜ˙ ㄧ ㄓˊ ㄌㄧㄢˊ ㄅㄨˋ ㄕㄤˋ ㄒㄧㄢˋ	chat
+m2-domain-510	shopping	written:claude-opus-5-5:domain-shopping-buy-1:29		那個賣海鮮的直播主說今晚抽ipad	ㄋㄚˋ ㄍㄜ˙ ㄇㄞˋ ㄏㄞˇ ㄒㄧㄢ ㄉㄜ˙ ㄓˊ ㄅㄛˋ ㄓㄨˇ ㄕㄨㄛ ㄐㄧㄣ ㄨㄢˇ ㄔㄡ ipad	chat
+m2-domain-511	ask	written:claude-opus-5-5:domain-ask-tool-1:24		excel是不是有地方可以鎖住	excel ㄕˋ ㄅㄨˋ ㄕˋ ㄧㄡˇ ㄉㄧˋ ㄈㄤ ㄎㄜˇ ㄧˇ ㄙㄨㄛˇ ㄓㄨˋ	chat
+m2-domain-514	ask	written:gpt-6.2-sol:domain-ask-tool-1:32		忘記apple id的密碼還能下載新的程式嗎	ㄨㄤˋ ㄐㄧˋ apple id ㄉㄜ˙ ㄇㄧˋ ㄇㄚˇ ㄏㄞˊ ㄋㄥˊ ㄒㄧㄚˋ ㄗㄞˋ ㄒㄧㄣ ㄉㄜ˙ ㄔㄥˊ ㄕˋ ㄇㄚ˙	chat
+m2-domain-516	ask	written:claude-opus-5-5:domain-ask-tool-1:32		youtube影片的字幕是英文的	youtube ㄧㄥˇ ㄆㄧㄢˋ ㄉㄜ˙ ㄗˋ ㄇㄨˋ ㄕˋ ㄧㄥ ㄨㄣˊ ㄉㄜ˙	chat
+m2-domain-518	media	written:gpt-6.2-sol:domain-media-watch-1:11		spotify怎麼一直推薦我失戀的歌啦	spotify ㄗㄣˇ ㄇㄜ˙ ㄧ ㄓˊ ㄊㄨㄟ ㄐㄧㄢˋ ㄨㄛˇ ㄕ ㄌㄧㄢˋ ㄉㄜ˙ ㄍㄜ ㄌㄚ˙	chat
+m2-domain-519	travel	written:gpt-6.2-sol:domain-travel-trip-1:33		登機證可以直接加到apple wallet裡面	ㄉㄥ ㄐㄧ ㄓㄥˋ ㄎㄜˇ ㄧˇ ㄓˊ ㄐㄧㄝ ㄐㄧㄚ ㄉㄠˋ apple wallet ␣ ㄌㄧˇ ㄇㄧㄢˋ	chat
+m2-domain-520	shopping	written:gpt-6.2-sol:domain-shopping-ship-1:23		我把婚禮照片燒成dvd寄給阿姨好了	ㄨㄛˇ ㄅㄚˇ ㄏㄨㄣ ㄌㄧˇ ㄓㄠˋ ㄆㄧㄢˋ ㄕㄠ ㄔㄥˊ ␣ dvd ␣ ㄐㄧˋ ㄍㄟˇ ㄚ ㄧˊ ㄏㄠˇ ㄌㄜ˙	chat
+m2-domain-524	travel	written:claude-opus-5-5:domain-travel-trip-1:12		入境的時候直接掃qr code比較快	ㄖㄨˋ ㄐㄧㄥˋ ㄉㄜ˙ ㄕˊ ㄏㄡˋ ㄓˊ ㄐㄧㄝ ㄙㄠˇ qr code ␣ ㄅㄧˇ ㄐㄧㄠˋ ㄎㄨㄞˋ	chat
+m2-domain-525	travel	written:gpt-6.2-sol:domain-travel-trip-1:2		媽說這次要搭ana	ㄇㄚ ㄕㄨㄛ ㄓㄜˋ ㄘˋ ㄧㄠˋ ㄉㄚ ␣ ana	chat
+m2-domain-527	shopping	written:gpt-6.2-sol:domain-shopping-ship-1:11		pchome那筆訂單可以改寄到公司嗎	pchome ㄋㄚˋ ㄅㄧˇ ㄉㄧㄥˋ ㄉㄢ ㄎㄜˇ ㄧˇ ㄍㄞˇ ㄐㄧˋ ㄉㄠˋ ㄍㄨㄥ ㄙ ㄇㄚ˙	chat
+m2-domain-528	ask	written:claude-opus-5-5:domain-ask-life-1:24		我的apple watch顯示心跳一直一百多	ㄨㄛˇ ㄉㄜ˙ apple watch ㄒㄧㄢˇ ㄕˋ ㄒㄧㄣ ㄊㄧㄠˋ ㄧ ㄓˊ ㄧ ㄅㄞˇ ㄉㄨㄛ	chat
+m2-domain-530	shopping	written:claude-opus-5-5:domain-shopping-buy-1:18		請問代購韓國olive young的東西	ㄑㄧㄥˇ ㄨㄣˋ ㄉㄞˋ ㄍㄡˋ ㄏㄢˊ ㄍㄨㄛˊ olive young ␣ ㄉㄜ˙ ㄉㄨㄥ ㄒㄧ˙	chat
+m2-domain-531	travel	written:gpt-6.2-sol:domain-travel-move-1:27		現在youbike可以直接用手機借了喔	ㄒㄧㄢˋ ㄗㄞˋ youbike ㄎㄜˇ ㄧˇ ㄓˊ ㄐㄧㄝ ㄩㄥˋ ㄕㄡˇ ㄐㄧ ㄐㄧㄝˋ ㄌㄜ˙ ㄛ	chat
+m2-domain-532	ask	written:claude-opus-5-5:domain-ask-life-1:12		想每個月定期定額買etf	ㄒㄧㄤˇ ㄇㄟˇ ㄍㄜˋ ㄩㄝˋ ㄉㄧㄥˋ ㄑㄧˊ ㄉㄧㄥˋ ㄜˊ ㄇㄞˇ ␣ etf	chat
+m2-domain-536	shopping	written:gpt-6.2-sol:domain-shopping-buy-1:3		買ipad去燦坤還是直接上官網訂比較划算	ㄇㄞˇ ipad ␣ ㄑㄩˋ ㄘㄢˋ ㄎㄨㄣ ㄏㄞˊ ㄕˋ ㄓˊ ㄐㄧㄝ ㄕㄤˋ ㄍㄨㄢ ㄨㄤˇ ㄉㄧㄥˋ ㄅㄧˇ ㄐㄧㄠˋ ㄏㄨㄚˊ ㄙㄨㄢˋ	chat
+m2-domain-537	media	written:claude-opus-5-5:domain-media-game-1:27		明天晚上有空的來lol積分	ㄇㄧㄥˊ ㄊㄧㄢ ㄨㄢˇ ㄕㄤˋ ㄧㄡˇ ㄎㄨㄥˋ ㄉㄜ˙ ㄌㄞˊ ␣ lol ␣ ㄐㄧ ㄈㄣ	chat
+m2-domain-538	shopping	written:gpt-6.2-sol:domain-shopping-ship-1:39		這個tp-link剛收到	ㄓㄜˋ ㄍㄜ˙ tp-link ㄍㄤ ㄕㄡ ㄉㄠˋ	chat
+m2-domain-539	travel	written:claude-opus-5-5:domain-travel-move-1:33		路邊停車費用line pay繳就好	ㄌㄨˋ ㄅㄧㄢ ㄊㄧㄥˊ ㄔㄜ ㄈㄟˋ ㄩㄥˋ ␣ line pay ␣ ㄐㄧㄠˇ ㄐㄧㄡˋ ㄏㄠˇ	chat
+m2-domain-540	shopping	written:claude-opus-5-5:domain-shopping-ship-1:31		zara說錢會退回原本刷的那張信用卡	zara ㄕㄨㄛ ㄑㄧㄢˊ ㄏㄨㄟˋ ㄊㄨㄟˋ ㄏㄨㄟˊ ㄩㄢˊ ㄅㄣˇ ㄕㄨㄚ ㄉㄜ˙ ㄋㄚˋ ㄓㄤ ㄒㄧㄣˋ ㄩㄥˋ ㄎㄚˇ	chat
+m2-domain-541	ask	written:gpt-6.2-sol:domain-ask-tool-1:15		netflix的字幕怎麼突然變得好大	netflix ㄉㄜ˙ ㄗˋ ㄇㄨˋ ㄗㄣˇ ㄇㄜ˙ ㄊㄨˊ ㄖㄢˊ ㄅㄧㄢˋ ㄉㄜ˙ ㄏㄠˇ ㄉㄚˋ	chat
+m2-domain-542	shopping	written:claude-opus-5-5:domain-shopping-ship-1:4		老公你那台ps5的包裹好像卡在桃園的物流中心	ㄌㄠˇ ㄍㄨㄥ ㄋㄧˇ ㄋㄚˋ ㄊㄞˊ ps5 ␣ ㄉㄜ˙ ㄅㄠ ㄍㄨㄛˇ ㄏㄠˇ ㄒㄧㄤˋ ㄎㄚˇ ㄗㄞˋ ㄊㄠˊ ㄩㄢˊ ㄉㄜ˙ ㄨˋ ㄌㄧㄡˊ ㄓㄨㄥ ㄒㄧㄣ	chat
+m2-domain-543	shopping	written:claude-opus-5-5:domain-shopping-buy-1:14		想問一下這件外套的m號	ㄒㄧㄤˇ ㄨㄣˋ ㄧ ㄒㄧㄚˋ ㄓㄜˋ ㄐㄧㄢˋ ㄨㄞˋ ㄊㄠˋ ㄉㄜ˙ ␣ m ㄏㄠˋ	chat
+m2-domain-545	shopping	written:claude-opus-5-5:domain-shopping-ship-1:14		黑貓的app上面只能改配送時間	ㄏㄟ ㄇㄠ ㄉㄜ˙ ␣ app ␣ ㄕㄤˋ ㄇㄧㄢˋ ㄓˇ ㄋㄥˊ ㄍㄞˇ ㄆㄟˋ ㄙㄨㄥˋ ㄕˊ ㄐㄧㄢ	chat
+m2-domain-546	ask	written:claude-opus-5-5:domain-ask-life-1:5		下週要面試外商的pm職缺	ㄒㄧㄚˋ ㄓㄡ ㄧㄠˋ ㄇㄧㄢˋ ㄕˋ ㄨㄞˋ ㄕㄤ ㄉㄜ˙ pm ㄓˊ ㄑㄩㄝ	chat
+m2-domain-547	shopping	written:gpt-6.2-sol:domain-shopping-ship-1:21		那片ps5遊戲我明天寄給你	ㄋㄚˋ ㄆㄧㄢˋ ps5 ␣ ㄧㄡˊ ㄒㄧˋ ㄨㄛˇ ㄇㄧㄥˊ ㄊㄧㄢ ㄐㄧˋ ㄍㄟˇ ㄋㄧˇ	chat
+m2-domain-549	shopping	written:claude-opus-5-5:domain-shopping-ship-1:13		請問ikea的配送日期跟地址可以自己在網路上改嗎	ㄑㄧㄥˇ ㄨㄣˋ ikea ␣ ㄉㄜ˙ ㄆㄟˋ ㄙㄨㄥˋ ㄖˋ ㄑㄧˊ ㄍㄣ ㄉㄧˋ ㄓˇ ㄎㄜˇ ㄧˇ ㄗˋ ㄐㄧˇ ㄗㄞˋ ㄨㄤˇ ㄌㄨˋ ㄕㄤˋ ㄍㄞˇ ㄇㄚ˙	chat
+m2-domain-551	shopping	written:claude-opus-5-5:domain-shopping-buy-1:24		團購的iherb魚油到了	ㄊㄨㄢˊ ㄍㄡˋ ㄉㄜ˙ iherb ㄩˊ ㄧㄡˊ ㄉㄠˋ ㄌㄜ˙	chat
+m2-domain-552	shopping	written:claude-opus-5-5:domain-shopping-buy-1:26		昨天看fb直播買了一箱芒果	ㄗㄨㄛˊ ㄊㄧㄢ ㄎㄢˋ ␣ fb ㄓˊ ㄅㄛˋ ㄇㄞˇ ㄌㄜ˙ ㄧ ㄒㄧㄤ ㄇㄤˊ ㄍㄨㄛˇ	chat
+m2-domain-553	ask	written:gpt-6.2-sol:domain-ask-tool-1:25		我的gmail快沒空間了	ㄨㄛˇ ㄉㄜ˙ ␣ gmail ␣ ㄎㄨㄞˋ ㄇㄟˊ ㄎㄨㄥ ㄐㄧㄢ ㄌㄜ˙	chat
+m2-domain-554	ask	written:gpt-6.2-sol:domain-ask-life-1:29		youtube影片的cc字幕可以改成繁體中文嗎	youtube ␣ ㄧㄥˇ ㄆㄧㄢˋ ㄉㄜ˙ cc ␣ ㄗˋ ㄇㄨˋ ㄎㄜˇ ㄧˇ ㄍㄞˇ ㄔㄥˊ ㄈㄢˊ ㄊㄧˇ ㄓㄨㄥ ㄨㄣˊ ㄇㄚ˙	chat
+m2-domain-558	ask	written:claude-opus-5-5:domain-ask-life-1:28		幫我回airbnb房東的訊息	ㄅㄤ ㄨㄛˇ ㄏㄨㄟˊ ␣ airbnb ㄈㄤˊ ㄉㄨㄥ ㄉㄜ˙ ㄒㄩㄣˋ ㄒㄧˊ	chat
+m2-domain-559	media	written:gemma-4-31b:media-watch-b:12		電影有dolby atmos超震撼	ㄉㄧㄢˋ ㄧㄥˇ ㄧㄡˇ dolby atmos ㄔㄠ ㄓㄣˋ ㄏㄢˋ	chat
+m2-domain-560	media	written:gemma-4-31b:media-watch-c:5		disneyplus的畫質感覺還行	disneyplus ␣ ㄉㄜ˙ ㄏㄨㄚˋ ㄓˊ ㄍㄢˇ ㄐㄩㄝˊ ㄏㄞˊ ㄒㄧㄥˊ	chat
+m2-domain-561	media	written:gemma-4-31b:media-watch-b:15		epson投影機可以借我用	epson ㄊㄡˊ ㄧㄥˇ ㄐㄧ ㄎㄜˇ ㄧˇ ㄐㄧㄝˋ ㄨㄛˇ ㄩㄥˋ	chat
+m2-domain-562	media	written:gemma-4-31b:media-watch-d:11		這台lg電視顏色好鮮豔喔	ㄓㄜˋ ㄊㄞˊ ␣ lg ␣ ㄉㄧㄢˋ ㄕˋ ㄧㄢˊ ㄙㄜˋ ㄏㄠˇ ㄒㄧㄢ ㄧㄢˋ ㄛ	chat
+m2-domain-563	media	written:gemma-4-31b:media-game-b:15		用這個build打起來超快	ㄩㄥˋ ㄓㄜˋ ㄍㄜ˙ ␣ build ␣ ㄉㄚˇ ㄑㄧˇ ㄌㄞˊ ㄔㄠ ㄎㄨㄞˋ	chat
+m2-domain-564	media	written:gemma-4-31b:media-game-d:27		買了skin真的好看	ㄇㄞˇ ㄌㄜ˙ skin ㄓㄣ ㄉㄜ˙ ㄏㄠˇ ㄎㄢˋ	chat
+m2-domain-565	media	written:gemma-4-31b:media-game-b:20		帳號被鎖了要寄email給官方	ㄓㄤˋ ㄏㄠˋ ㄅㄟˋ ㄙㄨㄛˇ ㄌㄜ˙ ㄧㄠˋ ㄐㄧˋ email ㄍㄟˇ ㄍㄨㄢ ㄈㄤ	chat
+m2-domain-566	media	written:gemma-4-31b:media-watch-c:11		明天那個twitch直播記得準時看	ㄇㄧㄥˊ ㄊㄧㄢ ㄋㄚˋ ㄍㄜ˙ twitch ␣ ㄓˊ ㄅㄛˋ ㄐㄧˋ ㄉㄜ˙ ㄓㄨㄣˇ ㄕˊ ㄎㄢˋ	chat
+m2-domain-567	media	written:gemma-4-31b:media-game-d:4		那個boss怎麼打啦看wiki沒寫	ㄋㄚˋ ㄍㄜ˙ boss ␣ ㄗㄣˇ ㄇㄜ˙ ㄉㄚˇ ㄌㄚ˙ ㄎㄢˋ wiki ㄇㄟˊ ㄒㄧㄝˇ	chat
+m2-domain-568	media	written:gemma-4-31b:media-game-b:3		目前的meta好像變了喔	ㄇㄨˋ ㄑㄧㄢˊ ㄉㄜ˙ meta ␣ ㄏㄠˇ ㄒㄧㄤˋ ㄅㄧㄢˋ ㄌㄜ˙ ㄛ	chat
+m2-domain-569	media	written:gemma-4-31b:media-game-d:18		那招buff後變超強耶	ㄋㄚˋ ㄓㄠ buff ㄏㄡˋ ㄅㄧㄢˋ ㄔㄠ ㄑㄧㄤˊ ㄧㄝ	chat
+m2-domain-570	media	written:gemma-4-31b:media-game-a:5		這套build傷害居然這麼高耶	ㄓㄜˋ ㄊㄠˋ build ␣ ㄕㄤ ㄏㄞˋ ㄐㄩ ㄖㄢˊ ㄓㄜˋ ㄇㄜ˙ ㄍㄠ ㄧㄝ	chat
+m2-domain-571	media	written:gemma-4-31b:media-watch-d:16		想要把畫質調成4k	ㄒㄧㄤˇ ㄧㄠˋ ㄅㄚˇ ㄏㄨㄚˋ ㄓˊ ㄊㄧㄠˊ ㄔㄥˊ ␣ 4k	chat
+m2-domain-572	media	written:gemma-4-31b:media-game-d:10		更新完直接crash欸	ㄍㄥ ㄒㄧㄣ ㄨㄢˊ ㄓˊ ㄐㄧㄝ crash ␣ ㄟˋ	chat
+m2-domain-573	media	written:gemma-4-31b:media-game-c:22		誰有xbox的遊戲片可以借	ㄕㄟˊ ㄧㄡˇ xbox ㄉㄜ˙ ㄧㄡˊ ㄒㄧˋ ㄆㄧㄢˋ ㄎㄜˇ ㄧˇ ㄐㄧㄝˋ	chat
+m2-domain-575	media	written:gemma-4-31b:media-watch-a:13		beats這款耳機戴起來很痛	beats ␣ ㄓㄜˋ ㄎㄨㄢˇ ㄦˇ ㄐㄧ ㄉㄞˋ ㄑㄧˇ ㄌㄞˊ ㄏㄣˇ ㄊㄨㄥˋ	chat
+m2-domain-576	media	written:gemma-4-31b:media-game-c:5		抽卡全靠rng真的會氣死人	ㄔㄡ ㄎㄚˇ ㄑㄩㄢˊ ㄎㄠˋ rng ␣ ㄓㄣ ㄉㄜ˙ ㄏㄨㄟˋ ㄑㄧˋ ㄙˇ ㄖㄣˊ	chat
+m2-domain-577	media	written:gemma-4-31b:media-watch-a:11		hdmi線好像壞了沒畫面	hdmi ㄒㄧㄢˋ ㄏㄠˇ ㄒㄧㄤˋ ㄏㄨㄞˋ ㄌㄜ˙ ㄇㄟˊ ㄏㄨㄚˋ ㄇㄧㄢˋ	chat
+m2-domain-578	media	written:gemma-4-31b:media-watch-d:6		bilibili的翻譯真的太意識流了	bilibili ␣ ㄉㄜ˙ ㄈㄢ ㄧˋ ㄓㄣ ㄉㄜ˙ ㄊㄞˋ ㄧˋ ㄕˋ ㄌㄧㄡˊ ㄌㄜ˙	chat
+m2-domain-579	media	written:gemma-4-31b:media-game-a:1		快進discord啦	ㄎㄨㄞˋ ㄐㄧㄣˋ ␣ discord ㄌㄚ˙	chat
+m2-domain-580	media	written:gemma-4-31b:media-watch-b:8		marshall那個低音太重	marshall ㄋㄚˋ ㄍㄜ˙ ㄉㄧ ㄧㄣ ㄊㄞˋ ㄓㄨㄥˋ	chat
+m2-domain-581	media	written:gemma-4-31b:media-game-d:3		網路lag到不行qq	ㄨㄤˇ ㄌㄨˋ lag ㄉㄠˋ ㄅㄨˋ ㄒㄧㄥˊ ␣ qq	chat
+m2-domain-582	media	written:gemma-4-31b:media-watch-b:3		換成oled後顏色整個不一樣哈哈	ㄏㄨㄢˋ ㄔㄥˊ ␣ oled ㄏㄡˋ ㄧㄢˊ ㄙㄜˋ ㄓㄥˇ ㄍㄜ˙ ㄅㄨˋ ㄧ ㄧㄤˋ ㄏㄚ ㄏㄚ	chat
+m2-domain-583	media	written:gemma-4-31b:media-watch-c:21		混音用那個plugin效果不錯喔	ㄏㄨㄣˋ ㄧㄣ ㄩㄥˋ ㄋㄚˋ ㄍㄜ˙ ␣ plugin ␣ ㄒㄧㄠˋ ㄍㄨㄛˇ ㄅㄨˋ ㄘㄨㄛˋ ㄛ	chat
+m2-domain-584	media	written:gemma-4-31b:media-game-d:20		買了razer耳機好重qq	ㄇㄞˇ ㄌㄜ˙ razer ㄦˇ ㄐㄧ ㄏㄠˇ ㄓㄨㄥˋ ␣ qq	chat
+m2-domain-585	media	written:gemma-4-31b:media-watch-c:24		畫質調成1080p還是會lag耶	ㄏㄨㄚˋ ㄓˊ ㄊㄧㄠˊ ㄔㄥˊ ␣ 1080p ㄏㄞˊ ㄕˋ ㄏㄨㄟˋ lag ㄧㄝ	chat
+m2-domain-586	media	written:gemma-4-31b:media-watch-b:17		sennheiser耳機戴起來很舒服	sennheiser ␣ ㄦˇ ㄐㄧ ㄉㄞˋ ㄑㄧˇ ㄌㄞˊ ㄏㄣˇ ㄕㄨ ㄈㄨˊ	chat
+m2-domain-587	media	written:gemma-4-31b:media-all-pilot:10		twitch剛才那段超扯哈哈	twitch ␣ ㄍㄤ ㄘㄞˊ ㄋㄚˋ ㄉㄨㄢˋ ㄔㄠ ㄔㄜˇ ㄏㄚ ㄏㄚ	chat
+m2-domain-588	media	written:gemma-4-31b:media-game-a:17		缺一個tank不然進不去	ㄑㄩㄝ ㄧ ㄍㄜˋ ␣ tank ␣ ㄅㄨˋ ㄖㄢˊ ㄐㄧㄣˋ ㄅㄨˋ ㄑㄩˋ	chat
+m2-domain-589	media	written:gemma-4-31b:media-watch-c:16		apple music的推薦清單還不錯	apple music ㄉㄜ˙ ㄊㄨㄟ ㄐㄧㄢˋ ㄑㄧㄥ ㄉㄢ ㄏㄞˊ ㄅㄨˋ ㄘㄨㄛˋ	chat
+m2-domain-591	media	written:gemma-4-31b:media-game-c:6		更新完就進pvp刷分吧	ㄍㄥ ㄒㄧㄣ ㄨㄢˊ ㄐㄧㄡˋ ㄐㄧㄣˋ pvp ㄕㄨㄚ ㄈㄣ ㄅㄚ˙	chat
+m2-domain-592	media	written:gemma-4-31b:media-watch-c:19		找個好聽的podcast頻道給我	ㄓㄠˇ ㄍㄜˋ ㄏㄠˇ ㄊㄧㄥ ㄉㄜ˙ ␣ podcast ␣ ㄆㄧㄣˊ ㄉㄠˋ ㄍㄟˇ ㄨㄛˇ	chat
+m2-domain-593	media	written:gemma-4-31b:media-game-a:20		設定調低一點fps比較穩	ㄕㄜˋ ㄉㄧㄥˋ ㄊㄧㄠˊ ㄉㄧ ㄧ ㄉㄧㄢˇ fps ␣ ㄅㄧˇ ㄐㄧㄠˋ ㄨㄣˇ	chat
+m2-domain-594	media	written:gemma-4-31b:media-game-d:28		螢幕換成144hz真的有差喔	ㄧㄥˊ ㄇㄨˋ ㄏㄨㄢˋ ㄔㄥˊ 144hz ␣ ㄓㄣ ㄉㄜ˙ ㄧㄡˇ ㄔㄚ ㄛ	chat
+m2-domain-595	media	written:gemma-4-31b:media-game-a:11		steam特價快去搶	steam ㄊㄜˋ ㄐㄧㄚˋ ㄎㄨㄞˋ ㄑㄩˋ ㄑㄧㄤˇ	chat
+m2-domain-596	media	written:gemma-4-31b:media-game-d:26		那場apex超刺激哈哈	ㄋㄚˋ ㄔㄤˇ apex ␣ ㄔㄠ ㄘˋ ㄐㄧ ㄏㄚ ㄏㄚ	chat
+m2-domain-597	media	written:gemma-4-31b:media-all-pilot:8		tiktok那個挑戰你也想試試看齁	tiktok ㄋㄚˋ ㄍㄜ˙ ㄊㄧㄠˇ ㄓㄢˋ ㄋㄧˇ ㄧㄝˇ ㄒㄧㄤˇ ㄕˋ ㄕˋ ㄎㄢˋ ㄏㄡ	chat
+m2-domain-598	media	written:gemma-4-31b:media-game-c:4		我的ps5搖桿好像壞了qq	ㄨㄛˇ ㄉㄜ˙ ps5 ㄧㄠˊ ㄍㄢˇ ㄏㄠˇ ㄒㄧㄤˋ ㄏㄨㄞˋ ㄌㄜ˙ ␣ qq	chat
+m2-domain-600	travel	written:gemma-4-31b:travel-trip-b:17		進lounge休息一下再登機	ㄐㄧㄣˋ lounge ㄒㄧㄡ ㄒㄧˊ ㄧ ㄒㄧㄚˋ ㄗㄞˋ ㄉㄥ ㄐㄧ	chat
+m2-domain-601	travel	written:gemma-4-31b:travel-trip-a:12		記得帶the north face那件外套	ㄐㄧˋ ㄉㄜ˙ ㄉㄞˋ the north face ␣ ㄋㄚˋ ㄐㄧㄢˋ ㄨㄞˋ ㄊㄠˋ	chat
+m2-domain-602	travel	written:gemma-4-31b:travel-trip-a:17		保單pdf傳給我一下	ㄅㄠˇ ㄉㄢ pdf ㄔㄨㄢˊ ㄍㄟˇ ㄨㄛˇ ㄧ ㄒㄧㄚˋ	chat
+m2-domain-603	travel	written:gemma-4-31b:travel-trip-c:3		飛機delay快一小時氣死我了qq	ㄈㄟ ㄐㄧ ␣ delay ㄎㄨㄞˋ ㄧ ㄒㄧㄠˇ ㄕˊ ㄑㄧˋ ㄙˇ ㄨㄛˇ ㄌㄜ˙ ␣ qq	chat
+m2-domain-604	travel	written:gemma-4-31b:travel-all-pilot:1		sim卡買好了沒啦	sim ㄎㄚˇ ㄇㄞˇ ㄏㄠˇ ㄌㄜ˙ ㄇㄟˊ ㄌㄚ˙	chat
+m2-domain-605	travel	written:gemma-4-31b:travel-move-b:19		gps導航一直叫我掉頭很煩	gps ㄉㄠˇ ㄏㄤˊ ㄧ ㄓˊ ㄐㄧㄠˋ ㄨㄛˇ ㄉㄧㄠˋ ㄊㄡˊ ㄏㄣˇ ㄈㄢˊ	chat
+m2-domain-606	travel	written:gemma-4-31b:travel-trip-d:2		expedia好像比較便宜	expedia ␣ ㄏㄠˇ ㄒㄧㄤˋ ㄅㄧˇ ㄐㄧㄠˋ ㄆㄧㄢˊ ㄧˊ	chat
+m2-domain-607	travel	written:gemma-4-31b:travel-trip-d:26		附近有atm可以領錢	ㄈㄨˋ ㄐㄧㄣˋ ㄧㄡˇ ␣ atm ㄎㄜˇ ㄧˇ ㄌㄧㄥˇ ㄑㄧㄢˊ	chat
+m2-domain-608	travel	written:gemma-4-31b:travel-trip-a:1		skyscanner上面看到票價漲爆了	skyscanner ␣ ㄕㄤˋ ㄇㄧㄢˋ ㄎㄢˋ ㄉㄠˋ ㄆㄧㄠˋ ㄐㄧㄚˋ ㄓㄤˇ ㄅㄠˋ ㄌㄜ˙	chat
+m2-domain-609	travel	written:gemma-4-31b:travel-trip-d:23		想拍vlog嗎哈哈	ㄒㄧㄤˇ ㄆㄞ vlog ␣ ㄇㄚ˙ ㄏㄚ ㄏㄚ	chat
+m2-domain-610	travel	written:gemma-4-31b:travel-move-a:4		goshare車子沒電了哈哈	goshare ␣ ㄔㄜ ㄗ˙ ㄇㄟˊ ㄉㄧㄢˋ ㄌㄜ˙ ㄏㄚ ㄏㄚ	chat
+m2-domain-611	travel	written:gemma-4-31b:travel-move-a:1		google maps導航一直繞路	google maps ㄉㄠˇ ㄏㄤˊ ㄧ ㄓˊ ㄖㄠˋ ㄌㄨˋ	chat
+m2-domain-612	travel	written:gemma-4-31b:travel-trip-d:6		申請eta是不是要三天	ㄕㄣ ㄑㄧㄥˇ eta ␣ ㄕˋ ㄅㄨˋ ㄕˋ ㄧㄠˋ ㄙㄢ ㄊㄧㄢ	chat
+m2-domain-613	travel	written:gemma-4-31b:travel-trip-c:9		lounge在二樓登機門附近	lounge ␣ ㄗㄞˋ ㄦˋ ㄌㄡˊ ㄉㄥ ㄐㄧ ㄇㄣˊ ㄈㄨˋ ㄐㄧㄣˋ	chat
+m2-domain-614	travel	written:gemma-4-31b:travel-trip-c:4		agoda那間評價好爛	agoda ㄋㄚˋ ㄐㄧㄢ ㄆㄧㄥˊ ㄐㄧㄚˋ ㄏㄠˇ ㄌㄢˋ	chat
+m2-domain-615	travel	written:gemma-4-31b:travel-trip-a:10		線上checkin好了可以直接去登機	ㄒㄧㄢˋ ㄕㄤˋ checkin ㄏㄠˇ ㄌㄜ˙ ㄎㄜˇ ㄧˇ ㄓˊ ㄐㄧㄝ ㄑㄩˋ ㄉㄥ ㄐㄧ	chat
+m2-domain-616	travel	written:gemma-4-31b:travel-trip-a:2		agoda的確認信還沒收到喔	agoda ㄉㄜ˙ ㄑㄩㄝˋ ㄖㄣˋ ㄒㄧㄣˋ ㄏㄞˊ ㄇㄟˊ ㄕㄡ ㄉㄠˋ ㄛ	chat
+m2-domain-617	travel	written:gemma-4-31b:travel-trip-a:13		晚餐去吃taco bell就好啦	ㄨㄢˇ ㄘㄢ ㄑㄩˋ ㄔ taco bell ␣ ㄐㄧㄡˋ ㄏㄠˇ ㄌㄚ˙	chat
+m2-domain-618	travel	written:gemma-4-31b:travel-trip-c:18		行李箱要買rimowa還是普通就好	ㄒㄧㄥˊ ㄌㄧˇ ㄒㄧㄤ ㄧㄠˋ ㄇㄞˇ ␣ rimowa ␣ ㄏㄞˊ ㄕˋ ㄆㄨˇ ㄊㄨㄥ ㄐㄧㄡˋ ㄏㄠˇ	chat
+m2-domain-619	travel	written:gemma-4-31b:travel-trip-d:4		用jcb刷卡會打折	ㄩㄥˋ ␣ jcb ㄕㄨㄚ ㄎㄚˇ ㄏㄨㄟˋ ㄉㄚˇ ㄓㄜˊ	chat
+m2-domain-620	travel	written:gemma-4-31b:travel-trip-a:18		airbnb上面這間看起來不錯	airbnb ㄕㄤˋ ㄇㄧㄢˋ ㄓㄜˋ ㄐㄧㄢ ㄎㄢˋ ㄑㄧˇ ㄌㄞˊ ㄅㄨˋ ㄘㄨㄛˋ	chat
+m2-domain-621	travel	written:gemma-4-31b:travel-trip-a:14		叫台uber直接去車站就好	ㄐㄧㄠˋ ㄊㄞˊ uber ␣ ㄓˊ ㄐㄧㄝ ㄑㄩˋ ㄔㄜ ㄓㄢˋ ㄐㄧㄡˋ ㄏㄠˇ	chat
+m2-domain-622	travel	written:gemma-4-31b:travel-trip-b:18		飛機又delay了快崩潰	ㄈㄟ ㄐㄧ ㄧㄡˋ delay ␣ ㄌㄜ˙ ㄎㄨㄞˋ ㄅㄥ ㄎㄨㄟˋ	chat
+m2-domain-624	travel	written:gemma-4-31b:travel-move-a:19		trip.com買票快很多	trip.com ㄇㄞˇ ㄆㄧㄠˋ ㄎㄨㄞˋ ㄏㄣˇ ㄉㄨㄛ	chat
+m2-domain-625	travel	written:gemma-4-31b:travel-all-pilot:10		剛才check-in完直接去吃飯	ㄍㄤ ㄘㄞˊ check-in ␣ ㄨㄢˊ ㄓˊ ㄐㄧㄝ ㄑㄩˋ ㄔ ㄈㄢˋ	chat
+m2-domain-626	travel	written:gemma-4-31b:travel-all-pilot:8		airbnb房東還沒回訊息欸	airbnb ㄈㄤˊ ㄉㄨㄥ ㄏㄞˊ ㄇㄟˊ ㄏㄨㄟˊ ㄒㄩㄣˋ ㄒㄧˊ ㄟˋ	chat
+m2-domain-627	travel	written:gemma-4-31b:travel-trip-c:14		那間cafe的甜點看起來很厲害耶	ㄋㄚˋ ㄐㄧㄢ cafe ㄉㄜ˙ ㄊㄧㄢˊ ㄉㄧㄢˇ ㄎㄢˋ ㄑㄧˇ ㄌㄞˊ ㄏㄣˇ ㄌㄧˋ ㄏㄞˋ ㄧㄝ	chat
+m2-domain-628	travel	written:gemma-4-31b:travel-move-a:18		garmin導航一直跳	garmin ㄉㄠˇ ㄏㄤˊ ㄧ ㄓˊ ㄊㄧㄠˋ	chat
+m2-domain-629	travel	written:gemma-4-31b:travel-trip-d:29		照著checklist檢查一遍	ㄓㄠˋ ㄓㄜ˙ checklist ㄐㄧㄢˇ ㄔㄚˊ ㄧ ㄅㄧㄢˋ	chat
+m2-domain-630	travel	written:gemma-4-31b:travel-trip-b:4		tripadvisor上面說這間要排隊	tripadvisor ␣ ㄕㄤˋ ㄇㄧㄢˋ ㄕㄨㄛ ㄓㄜˋ ㄐㄧㄢ ㄧㄠˋ ㄆㄞˊ ㄉㄨㄟˋ	chat
+m2-domain-631	travel	written:gemma-4-31b:travel-trip-c:15		check-in時間好像是三點	check-in ␣ ㄕˊ ㄐㄧㄢ ㄏㄠˇ ㄒㄧㄤˋ ㄕˋ ㄙㄢ ㄉㄧㄢˇ	chat
+m2-domain-632	travel	written:gemma-4-31b:travel-all-pilot:4		趕快用klook訂門票不然沒票了	ㄍㄢˇ ㄎㄨㄞˋ ㄩㄥˋ klook ㄉㄧㄥˋ ㄇㄣˊ ㄆㄧㄠˋ ㄅㄨˋ ㄖㄢˊ ㄇㄟˊ ㄆㄧㄠˋ ㄌㄜ˙	chat
+m2-domain-633	travel	written:gemma-4-31b:travel-trip-d:1		住宿還在看booking.com啦	ㄓㄨˋ ㄙㄨˋ ㄏㄞˊ ㄗㄞˋ ㄎㄢˋ booking.com ␣ ㄌㄚ˙	chat
+m2-domain-634	shopping	written:gemma-4-31b:shopping-ship-b:17		lalamove司機快到了	lalamove ㄙ ㄐㄧ ㄎㄨㄞˋ ㄉㄠˋ ㄌㄜ˙	chat
+m2-domain-635	shopping	written:gemma-4-31b:shopping-buy-a:14		這裡可以用apple pay付款嗎	ㄓㄜˋ ㄌㄧˇ ㄎㄜˇ ㄧˇ ㄩㄥˋ apple pay ㄈㄨˋ ㄎㄨㄢˇ ㄇㄚ˙	chat
+m2-domain-636	shopping	written:gemma-4-31b:shopping-ship-b:18		新買的iphone顏色很正	ㄒㄧㄣ ㄇㄞˇ ㄉㄜ˙ ␣ iphone ㄧㄢˊ ㄙㄜˋ ㄏㄣˇ ㄓㄥˋ	chat
+m2-domain-638	shopping	written:gemma-4-31b:shopping-buy-a:3		這款的spec好像不太對	ㄓㄜˋ ㄎㄨㄢˇ ㄉㄜ˙ spec ㄏㄠˇ ㄒㄧㄤˋ ㄅㄨˋ ㄊㄞˋ ㄉㄨㄟˋ	chat
+m2-domain-639	shopping	written:gemma-4-31b:shopping-buy-b:2		趕快用掉那個coupon	ㄍㄢˇ ㄎㄨㄞˋ ㄩㄥˋ ㄉㄧㄠˋ ㄋㄚˋ ㄍㄜ˙ ␣ coupon	chat
+m2-domain-640	shopping	written:gemma-4-31b:shopping-ship-d:4		ikea這組組裝超煩的	ikea ㄓㄜˋ ㄗㄨˇ ㄗㄨˇ ㄓㄨㄤ ㄔㄠ ㄈㄢˊ ㄉㄜ˙	chat
+m2-domain-641	shopping	written:gemma-4-31b:shopping-buy-b:6		買了一件oversize的t-shirt哈哈	ㄇㄞˇ ㄌㄜ˙ ㄧ ㄐㄧㄢˋ oversize ␣ ㄉㄜ˙ ␣ t-shirt ␣ ㄏㄚ ㄏㄚ	chat
+m2-domain-642	shopping	written:gemma-4-31b:shopping-ship-c:20		用dhl寄過去比較快吧	ㄩㄥˋ dhl ␣ ㄐㄧˋ ㄍㄨㄛˋ ㄑㄩˋ ㄅㄧˇ ㄐㄧㄠˋ ㄎㄨㄞˋ ㄅㄚ˙	chat
+m2-domain-643	shopping	written:gemma-4-31b:shopping-ship-d:11		stussy那件寄到哪了	stussy ␣ ㄋㄚˋ ㄐㄧㄢˋ ㄐㄧˋ ㄉㄠˋ ㄋㄚˇ ㄌㄜ˙	chat
+m2-domain-644	shopping	written:gemma-4-31b:shopping-buy-b:13		要湊nespresso膠囊嗎	ㄧㄠˋ ㄘㄡˋ nespresso ␣ ㄐㄧㄠ ㄋㄤˊ ㄇㄚ˙	chat
+m2-domain-646	shopping	written:gemma-4-31b:shopping-ship-c:4		ikea那個櫃子組裝好難耶	ikea ㄋㄚˋ ㄍㄜ˙ ㄍㄨㄟˋ ㄗ˙ ㄗㄨˇ ㄓㄨㄤ ㄏㄠˇ ㄋㄢˊ ㄧㄝ	chat
+m2-domain-647	shopping	written:gemma-4-31b:shopping-ship-b:2		全家那件用qrcode領	ㄑㄩㄢˊ ㄐㄧㄚ ㄋㄚˋ ㄐㄧㄢˋ ㄩㄥˋ qrcode ㄌㄧㄥˇ	chat
+m2-domain-648	shopping	written:gemma-4-31b:shopping-buy-c:18		dcard上面很多人推這家	dcard ㄕㄤˋ ㄇㄧㄢˋ ㄏㄣˇ ㄉㄨㄛ ㄖㄣˊ ㄊㄨㄟ ㄓㄜˋ ㄐㄧㄚ	chat
+m2-domain-649	shopping	written:gemma-4-31b:shopping-buy-d:11		iherb運費太貴了啦	iherb ㄩㄣˋ ㄈㄟˋ ㄊㄞˋ ㄍㄨㄟˋ ㄌㄜ˙ ㄌㄚ˙	chat
+m2-domain-650	shopping	written:gemma-4-31b:shopping-buy-a:7		用visa刷不過怎麼辦啦	ㄩㄥˋ ␣ visa ㄕㄨㄚ ㄅㄨˋ ㄍㄨㄛˋ ㄗㄣˇ ㄇㄜ˙ ㄅㄢˋ ㄌㄚ˙	chat
+m2-domain-651	shopping	written:gemma-4-31b:shopping-buy-b:3		這台螢幕是oled的嗎	ㄓㄜˋ ㄊㄞˊ ㄧㄥˊ ㄇㄨˋ ㄕˋ ␣ oled ␣ ㄉㄜ˙ ㄇㄚ˙	chat
+m2-domain-652	shopping	written:gemma-4-31b:shopping-buy-d:3		ram要選16g的才夠用xd	ram ␣ ㄧㄠˋ ㄒㄩㄢˇ 16g ␣ ㄉㄜ˙ ㄘㄞˊ ㄍㄡˋ ㄩㄥˋ ␣ xd	chat
+m2-domain-653	shopping	written:gemma-4-31b:shopping-buy-d:4		pinkoi那個設計很可愛齁	pinkoi ␣ ㄋㄚˋ ㄍㄜ˙ ㄕㄜˋ ㄐㄧˋ ㄏㄣˇ ㄎㄜˇ ㄞˋ ㄏㄡ	chat
+m2-domain-654	shopping	written:gemma-4-31b:shopping-buy-d:29		ebay運費貴得誇張	ebay ␣ ㄩㄣˋ ㄈㄟˋ ㄍㄨㄟˋ ㄉㄜ˙ ㄎㄨㄚ ㄓㄤ	chat
+m2-domain-655	shopping	written:gemma-4-31b:shopping-buy-c:19		aliexpress買的東西要等多久	aliexpress ␣ ㄇㄞˇ ㄉㄜ˙ ㄉㄨㄥ ㄒㄧ˙ ㄧㄠˋ ㄉㄥˇ ㄉㄨㄛ ㄐㄧㄡˇ	chat
+m2-domain-656	shopping	written:gemma-4-31b:shopping-buy-b:9		還是asus比較好用	ㄏㄞˊ ㄕˋ asus ␣ ㄅㄧˇ ㄐㄧㄠˋ ㄏㄠˇ ㄩㄥˋ	chat
+m2-domain-657	shopping	written:gemma-4-31b:shopping-buy-c:13		寄ems快很多但超貴qq	ㄐㄧˋ ems ␣ ㄎㄨㄞˋ ㄏㄣˇ ㄉㄨㄛ ㄉㄢˋ ㄔㄠ ㄍㄨㄟˋ ␣ qq	chat
+m2-domain-658	shopping	written:gemma-4-31b:shopping-buy-c:1		pchome比起來好像貴一點喔	pchome ␣ ㄅㄧˇ ㄑㄧˇ ㄌㄞˊ ㄏㄠˇ ㄒㄧㄤˋ ㄍㄨㄟˋ ㄧ ㄉㄧㄢˇ ㄛ	chat
+m2-domain-659	shopping	written:gemma-4-31b:shopping-buy-c:12		size選m會太大嗎	size ㄒㄩㄢˇ m ␣ ㄏㄨㄟˋ ㄊㄞˋ ㄉㄚˋ ㄇㄚ˙	chat
+m2-domain-660	shopping	written:gemma-4-31b:shopping-all-pilot:5		momo比這邊便宜耶	momo ㄅㄧˇ ㄓㄜˋ ㄅㄧㄢ ㄆㄧㄢˊ ㄧˊ ㄧㄝ	chat
+m2-domain-661	shopping	written:gemma-4-31b:shopping-buy-c:7		螢幕選oled的顏色比較正	ㄧㄥˊ ㄇㄨˋ ㄒㄩㄢˇ oled ␣ ㄉㄜ˙ ㄧㄢˊ ㄙㄜˋ ㄅㄧˇ ㄐㄧㄠˋ ㄓㄥˋ	chat
+m2-domain-662	shopping	written:gemma-4-31b:shopping-buy-b:5		誰要一起湊sk-ii	ㄕㄟˊ ㄧㄠˋ ㄧ ㄑㄧˇ ㄘㄡˋ ␣ sk-ii	chat
+m2-domain-663	shopping	written:gemma-4-31b:shopping-buy-b:16		想把gopro出掉有人要	ㄒㄧㄤˇ ㄅㄚˇ gopro ␣ ㄔㄨ ㄉㄧㄠˋ ㄧㄡˇ ㄖㄣˊ ㄧㄠˋ	chat
+m2-domain-664	ask	written:gemma-4-31b:ask-tool-c:14		換ssd之後要重灌嗎	ㄏㄨㄢˋ ␣ ssd ㄓ ㄏㄡˋ ㄧㄠˋ ㄔㄨㄥˊ ㄍㄨㄢˋ ㄇㄚ˙	chat
+m2-domain-665	ask	written:gemma-4-31b:ask-tool-d:3		ios更新完變超慢	ios ㄍㄥ ㄒㄧㄣ ㄨㄢˊ ㄅㄧㄢˋ ㄔㄠ ㄇㄢˋ	chat
+m2-domain-666	ask	written:gemma-4-31b:ask-tool-b:20		檔案上傳到gmail要點哪裡	ㄉㄤˇ ㄢˋ ㄕㄤˋ ㄔㄨㄢˊ ㄉㄠˋ gmail ㄧㄠˋ ㄉㄧㄢˇ ㄋㄚˇ ㄌㄧˇ	chat
+m2-domain-667	ask	written:gemma-4-31b:ask-life-b:15		想買一件lulu的瑜伽褲建議哪款	ㄒㄧㄤˇ ㄇㄞˇ ㄧ ㄐㄧㄢˋ lulu ␣ ㄉㄜ˙ ㄩˊ ㄐㄧㄚ ㄎㄨˋ ㄐㄧㄢˋ ㄧˋ ㄋㄚˇ ㄎㄨㄢˇ	chat
+m2-domain-668	ask	written:gemma-4-31b:ask-life-c:21		用shazam搜不到這首歌啦	ㄩㄥˋ ␣ shazam ㄙㄡ ㄅㄨˋ ㄉㄠˋ ㄓㄜˋ ㄕㄡˇ ㄍㄜ ㄌㄚ˙	chat
+m2-domain-669	ask	written:gemma-4-31b:ask-tool-d:23		edge瀏覽器太吃記憶體了	edge ␣ ㄌㄧㄡˊ ㄌㄢˇ ㄑㄧˋ ㄊㄞˋ ㄔ ㄐㄧˋ ㄧˋ ㄊㄧˇ ㄌㄜ˙	chat
+m2-domain-670	ask	written:gemma-4-31b:ask-tool-a:4		google drive檔案太亂幫我整理一下	google drive ㄉㄤˇ ㄢˋ ㄊㄞˋ ㄌㄨㄢˋ ㄅㄤ ㄨㄛˇ ㄓㄥˇ ㄌㄧˇ ㄧ ㄒㄧㄚˋ	chat
+m2-domain-671	ask	written:gemma-4-31b:ask-tool-b:14		螢幕出現bios設定畫面怎麼出不去	ㄧㄥˊ ㄇㄨˋ ㄔㄨ ㄒㄧㄢˋ bios ㄕㄜˋ ㄉㄧㄥˋ ㄏㄨㄚˋ ㄇㄧㄢˋ ㄗㄣˇ ㄇㄜ˙ ㄔㄨ ㄅㄨˋ ㄑㄩˋ	chat
+m2-domain-672	ask	written:gemma-4-31b:ask-tool-d:25		threads發文怎麼沒人看啦	threads ㄈㄚ ㄨㄣˊ ㄗㄣˇ ㄇㄜ˙ ㄇㄟˊ ㄖㄣˊ ㄎㄢˋ ㄌㄚ˙	chat
+m2-domain-673	ask	written:gemma-4-31b:ask-all-pilot:1		幫我把這個pdf轉檔喔	ㄅㄤ ㄨㄛˇ ㄅㄚˇ ㄓㄜˋ ㄍㄜ˙ ␣ pdf ␣ ㄓㄨㄢˇ ㄉㄤˇ ㄛ	chat
+m2-domain-674	ask	written:gemma-4-31b:ask-life-d:30		ldl是什麼意思	ldl ㄕˋ ㄕㄣˊ ㄇㄜ˙ ㄧˋ ㄙ˙	chat
+m2-domain-675	ask	written:gemma-4-31b:ask-tool-c:8		那個figma元件怎麼設定	ㄋㄚˋ ㄍㄜ˙ ␣ figma ㄩㄢˊ ㄐㄧㄢˋ ㄗㄣˇ ㄇㄜ˙ ㄕㄜˋ ㄉㄧㄥˋ	chat
+m2-domain-676	ask	written:gemma-4-31b:ask-life-b:19		每天吃omega-3真的有用嗎	ㄇㄟˇ ㄊㄧㄢ ㄔ ␣ omega-3 ␣ ㄓㄣ ㄉㄜ˙ ㄧㄡˇ ㄩㄥˋ ㄇㄚ˙	chat
+m2-domain-677	ask	written:gemma-4-31b:ask-tool-a:1		excel樞紐分析怎麼弄啦	excel ␣ ㄕㄨ ㄋㄧㄡˇ ㄈㄣ ㄒㄧ ㄗㄣˇ ㄇㄜ˙ ㄋㄨㄥˋ ㄌㄚ˙	chat
+m2-domain-678	ask	written:gemma-4-31b:ask-life-c:16		paypal手續費是不是很貴	paypal ㄕㄡˇ ㄒㄩˋ ㄈㄟˋ ㄕˋ ㄅㄨˋ ㄕˋ ㄏㄣˇ ㄍㄨㄟˋ	chat
+m2-domain-679	ask	written:gemma-4-31b:ask-tool-d:22		firefox外掛在哪裡裝	firefox ㄨㄞˋ ㄍㄨㄚˋ ㄗㄞˋ ㄋㄚˇ ㄌㄧˇ ㄓㄨㄤ	chat
+m2-domain-680	ask	written:gemma-4-31b:ask-life-b:9		來幾首適合睡前聽的lofi	ㄌㄞˊ ㄐㄧˇ ㄕㄡˇ ㄕˋ ㄏㄜˊ ㄕㄨㄟˋ ㄑㄧㄢˊ ㄊㄧㄥ ㄉㄜ˙ lofi	chat
+m2-domain-681	ask	written:gemma-4-31b:ask-tool-d:15		airtable分頁功能在哪	airtable ␣ ㄈㄣ ㄧㄝˋ ㄍㄨㄥ ㄋㄥˊ ㄗㄞˋ ㄋㄚˇ	chat
+m2-domain-682	ask	written:gemma-4-31b:ask-tool-c:25		自動刪除telegram訊息怎麼設	ㄗˋ ㄉㄨㄥˋ ㄕㄢ ㄔㄨˊ telegram ␣ ㄒㄩㄣˋ ㄒㄧˊ ㄗㄣˇ ㄇㄜ˙ ㄕㄜˋ	chat
+m2-domain-683	ask	written:gemma-4-31b:ask-life-a:17		幫我整理這部youtube重點	ㄅㄤ ㄨㄛˇ ㄓㄥˇ ㄌㄧˇ ㄓㄜˋ ㄅㄨˋ ␣ youtube ㄓㄨㄥˋ ㄉㄧㄢˇ	chat
+m2-domain-684	ask	written:gemma-4-31b:ask-tool-a:20		canva這個排版幫我弄一下	canva ␣ ㄓㄜˋ ㄍㄜ˙ ㄆㄞˊ ㄅㄢˇ ㄅㄤ ㄨㄛˇ ㄋㄨㄥˋ ㄧ ㄒㄧㄚˋ	chat
+m2-domain-685	ask	written:gemma-4-31b:ask-tool-c:1		trello那個標籤怎麼設定啦	trello ㄋㄚˋ ㄍㄜ˙ ㄅㄧㄠ ㄑㄧㄢ ㄗㄣˇ ㄇㄜ˙ ㄕㄜˋ ㄉㄧㄥˋ ㄌㄚ˙	chat
+m2-domain-686	ask	written:gemma-4-31b:ask-tool-b:5		資料備份到onedrive怎麼弄	ㄗ ㄌㄧㄠˋ ㄅㄟˋ ㄈㄣˋ ㄉㄠˋ onedrive ␣ ㄗㄣˇ ㄇㄜ˙ ㄋㄨㄥˋ	chat
+m2-domain-688	ask	written:gemma-4-31b:ask-life-d:6		jlptn1要讀哪些書啦	jlptn1 ㄧㄠˋ ㄉㄨˊ ㄋㄚˇ ㄒㄧㄝ ㄕㄨ ㄌㄚ˙	chat
+m2-domain-689	ask	written:gemma-4-31b:ask-life-c:25		在泰國用grab叫車方便嗎	ㄗㄞˋ ㄊㄞˋ ㄍㄨㄛˊ ㄩㄥˋ grab ␣ ㄐㄧㄠˋ ㄔㄜ ㄈㄤ ㄅㄧㄢˋ ㄇㄚ˙	chat
+m2-domain-690	ask	written:gemma-4-31b:ask-tool-c:11		想知道ios新版設定在哪	ㄒㄧㄤˇ ㄓ ㄉㄠˋ ios ㄒㄧㄣ ㄅㄢˇ ㄕㄜˋ ㄉㄧㄥˋ ㄗㄞˋ ㄋㄚˇ	chat
+m2-domain-691	ask	written:gemma-4-31b:ask-tool-d:13		onedrive帳號登入不了	onedrive ㄓㄤˋ ㄏㄠˋ ㄉㄥ ㄖㄨˋ ㄅㄨˋ ㄌㄧㄠˇ	chat
+m2-domain-692	ask	written:gemma-4-31b:ask-tool-d:2		airdrop傳不出去是怎樣xd	airdrop ␣ ㄔㄨㄢˊ ㄅㄨˋ ㄔㄨ ㄑㄩˋ ㄕˋ ㄗㄣˇ ㄧㄤˋ ␣ xd	chat
+m2-domain-693	ask	written:gemma-4-31b:ask-tool-d:18		apple watch充電沒反應	apple watch ␣ ㄔㄨㄥ ㄉㄧㄢˋ ㄇㄟˊ ㄈㄢˇ ㄧㄥˋ	chat
+m2-domain-694	media	written:gemma-4-31b:media-game-a:12		攻略看wiki就知道了	ㄍㄨㄥ ㄌㄩㄝˋ ㄎㄢˋ wiki ␣ ㄐㄧㄡˋ ㄓ ㄉㄠˋ ㄌㄜ˙	chat
+m2-domain-695	media	written:gemma-4-31b:media-game-d:21		官方把那招nerf掉太誇張	ㄍㄨㄢ ㄈㄤ ㄅㄚˇ ㄋㄚˋ ㄓㄠ nerf ㄉㄧㄠˋ ㄊㄞˋ ㄎㄨㄚ ㄓㄤ	chat
+m2-domain-696	media	written:gemma-4-31b:media-watch-c:13		無損音質的flac檔真的有差	ㄨˊ ㄙㄨㄣˇ ㄧㄣ ㄓˊ ㄉㄜ˙ flac ㄉㄤˇ ㄓㄣ ㄉㄜ˙ ㄧㄡˇ ㄔㄚ	chat
+m2-domain-697	travel	written:gemma-4-31b:travel-trip-d:24		用esim是不是不用換卡	ㄩㄥˋ esim ␣ ㄕˋ ㄅㄨˋ ㄕˋ ㄅㄨˋ ㄩㄥˋ ㄏㄨㄢˋ ㄎㄚˇ	chat
+m2-domain-698	travel	written:gemma-4-31b:travel-trip-d:22		找間漂亮的cafe坐坐	ㄓㄠˇ ㄐㄧㄢ ㄆㄧㄠˋ ㄌㄧㄤˋ ㄉㄜ˙ ␣ cafe ␣ ㄗㄨㄛˋ ㄗㄨㄛˋ	chat
+m2-domain-699	travel	written:gemma-4-31b:travel-all-pilot:6		叫uber快一點不然趕不上飛機	ㄐㄧㄠˋ uber ㄎㄨㄞˋ ㄧ ㄉㄧㄢˇ ㄅㄨˋ ㄖㄢˊ ㄍㄢˇ ㄅㄨˋ ㄕㄤˋ ㄈㄟ ㄐㄧ	chat
+m2-domain-700	travel	written:gemma-4-31b:travel-move-c:10		goshare沒車可用欸好煩	goshare ␣ ㄇㄟˊ ㄔㄜ ㄎㄜˇ ㄩㄥˋ ㄟˋ ㄏㄠˇ ㄈㄢˊ	chat
+m2-domain-701	travel	written:gemma-4-31b:travel-trip-e:18		那邊可以用paypay刷嗎	ㄋㄚˋ ㄅㄧㄢ ㄎㄜˇ ㄧˇ ㄩㄥˋ paypay ␣ ㄕㄨㄚ ㄇㄚ˙	chat
+m2-domain-702	travel	written:gemma-4-31b:travel-trip-e:17		帶件patagonia外套應該夠用	ㄉㄞˋ ㄐㄧㄢˋ patagonia ␣ ㄨㄞˋ ㄊㄠˋ ㄧㄥ ㄍㄞ ㄍㄡˋ ㄩㄥˋ	chat
+m2-domain-703	travel	written:gemma-4-31b:travel-move-e:17		換led燈之後亮很多耶	ㄏㄨㄢˋ led ␣ ㄉㄥ ㄓ ㄏㄡˋ ㄌㄧㄤˋ ㄏㄣˇ ㄉㄨㄛ ㄧㄝ	chat
+m2-domain-704	shopping	written:gemma-4-31b:shopping-buy-a:15		app一直閃退怎麼弄	app ㄧ ㄓˊ ㄕㄢˇ ㄊㄨㄟˋ ㄗㄣˇ ㄇㄜ˙ ㄋㄨㄥˋ	chat
+m2-domain-705	shopping	written:gemma-4-31b:shopping-buy-d:28		shark吸塵器評價不錯	shark ␣ ㄒㄧ ㄔㄣˊ ㄑㄧˋ ㄆㄧㄥˊ ㄐㄧㄚˋ ㄅㄨˋ ㄘㄨㄛˋ	chat
+m2-domain-706	shopping	written:gemma-4-31b:shopping-buy-d:14		買個usb hub就方便多了	ㄇㄞˇ ㄍㄜˋ ␣ usb hub ㄐㄧㄡˋ ㄈㄤ ㄅㄧㄢˋ ㄉㄨㄛ ㄌㄜ˙	chat
+m2-domain-707	shopping	written:gemma-4-31b:shopping-buy-d:16		dior唇膏顏色太深了xd	dior ㄔㄨㄣˊ ㄍㄠ ㄧㄢˊ ㄙㄜˋ ㄊㄞˋ ㄕㄣ ㄌㄜ˙ ␣ xd	chat
+m2-domain-708	ask	written:gemma-4-31b:ask-tool-d:16		siri完全聽不懂我在說什麼哈哈	siri ㄨㄢˊ ㄑㄩㄢˊ ㄊㄧㄥ ㄅㄨˋ ㄉㄨㄥˇ ㄨㄛˇ ㄗㄞˋ ㄕㄨㄛ ㄕㄣˊ ㄇㄜ˙ ㄏㄚ ㄏㄚ	chat

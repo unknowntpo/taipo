@@ -4,11 +4,17 @@
 //! - `text`: key units, grain splitting, key alignment, letter case.
 //! - `core`: the state machine.
 //! - `memory`: personal memory store and appliers.
+//! - `numbers`: long numbers inside a draft, which stay as typed.
 //! - `driver`: runs effects synchronously.
+//! - `k2t_backend`: `InferenceBackend` over the pure Rust `k2t` engine.
+//! - `runtime`: timers and the decode thread for an adapter that must not wait for the model.
 
 pub mod core;
 pub mod driver;
+pub mod k2t_backend;
 pub mod memory;
+mod numbers;
+pub mod runtime;
 pub mod text;
 pub mod types;
 
@@ -23,9 +29,13 @@ pub use self::core::{
     MAX_TOUCH_KEY_PROBS,
 };
 pub use driver::{Driver, LogLine};
+pub use k2t_backend::K2tInferenceBackend;
 pub use memory::{
     HintBeforeDecode, LearnOutcome, MemoryApplier, MemoryStore, NoMemory, ReplaceAfterDecode,
     ReplaceAfterDecodeWithPolicy, SharedStore,
+};
+pub use runtime::{
+    CancelableBackend, ClockFn, CompositionRuntime, WakeFn, COMMIT_WAIT_MS, DECODE_WAIT_MS, PAUSE_MS,
 };
 pub use text::{
     align_with_budget, edit_distance_bounded, AlignBudget, AlignBudgetExceeded, Lexicon,

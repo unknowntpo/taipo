@@ -21,6 +21,10 @@ public final class HostOutlet: TextTarget {
     private let document: () -> UUID?
     /// Spec 080 Behavior 13, 14: whether the key that is handled now may go into the field with this identifier.
     private let mayTakeKey: (UUID?) -> Bool
+    /// Set by `only(into:)`: the last look at the field before a draft goes in.
+    private var isItsField: ((UUID?) -> Bool)?
+    /// Set with it: the last question of all.
+    private var isReady: () -> Bool = { true }
     /// Keys that went to the host as they are.
     public private(set) var keysWritten = 0
     private var draftStepsWritten = 0
@@ -52,6 +56,15 @@ public final class HostOutlet: TextTarget {
                 onRefusal?(current == nil ? .documentUnknown : .documentMismatch)
                 return false
             }
+            // Looked at last, and only before the first step: the step itself changes the text of the field.
+            if let isItsField {
+                guard isItsField(current), ordinaryField() == now, isReady() else {
+                    if index == 0 { refusals += 1 }
+                    onRefusal?(current == nil ? .documentUnknown : .documentMismatch)
+                    return false
+                }
+                self.isItsField = { $0 == current }
+            }
             field = now
             if let current {
                 if let first, first != current {
@@ -64,6 +77,18 @@ public final class HostOutlet: TextTarget {
             host.write(step)
         }
         return true
+    }
+
+    /// Behavior 14: the draft writes in `writes` belong to one field, looked at before. `isIt` gets the identifier read for the
+    /// write, and looks at the whole field once more. `isReady` is asked after it, last before each write: `ordinaryField` lets
+    /// a field pass whose kind the host does not tell. True: the host was called to write, and nothing was refused; it does not
+    /// tell whether the text reached the field.
+    public func only(into isIt: @escaping (UUID?) -> Bool, isReady: @escaping () -> Bool = { true }, _ writes: () -> Void) -> Bool {
+        let outer = (isItsField, self.isReady), before = (steps: draftStepsWritten, refusals: refusals)
+        (isItsField, self.isReady) = (isIt, isReady)
+        defer { (isItsField, self.isReady) = outer }
+        writes()
+        return draftStepsWritten > before.steps && refusals == before.refusals
     }
 
     /// Behavior 12: `take` ends the draft and gives its text. It runs only after the field was found to be `start`, so a

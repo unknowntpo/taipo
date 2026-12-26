@@ -31,32 +31,22 @@ public struct Key2TextBeamOptions: Equatable, Sendable {
     /// Tuned to `1.2` for short mixed-language clauses (avg ~13.5 BPE tokens) so English-preserving
     /// hypotheses are not under-compensated relative to shorter truncated beams.
     public static let defaultLengthPenaltyAlpha: Double = 1.2
-    /// Spec 046: gentle log-prob bonus per preserved non-Zhuyin ASCII word typed in `keys`.
-    /// Pure Chinese outputs always receive 0; prevents truncated/English-dropping beams from beating
-    /// faithful mixed-language hypotheses.
-    public static let defaultKeystrokeWordBonus: Double = 0.8
 
     public var beamSize: Int
     public var maxCandidates: Int
     public var lengthPenaltyAlpha: Double
-    public var restoreASCIISpaces: Bool
-    public var keystrokeWordBonus: Double
     public var collectsCharacterMargins: Bool
 
     public init(
         beamSize: Int = 4,
         maxCandidates: Int? = nil,
         lengthPenaltyAlpha: Double = Key2TextBeamOptions.defaultLengthPenaltyAlpha,
-        restoreASCIISpaces: Bool = true,
-        keystrokeWordBonus: Double = Key2TextBeamOptions.defaultKeystrokeWordBonus,
         collectsCharacterMargins: Bool = false
     ) {
         let clampedBeam = min(max(beamSize, 1), Int(Key2TextFrame.maxCandidates))
         self.beamSize = clampedBeam
         self.maxCandidates = min(max(maxCandidates ?? clampedBeam, 1), clampedBeam)
         self.lengthPenaltyAlpha = lengthPenaltyAlpha
-        self.restoreASCIISpaces = restoreASCIISpaces
-        self.keystrokeWordBonus = keystrokeWordBonus
         self.collectsCharacterMargins = collectsCharacterMargins
     }
 }
@@ -378,8 +368,7 @@ public struct Key2TextConverter {
             guard !keys.isEmpty, let prefixIDs = encodeForcedPrefix(forcedPrefixText) else { return nil }
             let ids = try decodeContinuationIDs(keys, softKeys: softKeys, forcedPrefixIDs: prefixIDs,
                                                 shouldCancel: shouldCancel)
-            var suffix = decoder.decode(ids).trimmingCharacters(in: .whitespacesAndNewlines)
-            suffix = Key2TextOutputFilter.restoreASCIISpaces(suffix, keys: keys)
+            let suffix = decoder.decode(ids).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !suffix.isEmpty, !suffix.contains("\u{FFFD}") else { return nil }
             return Key2TextPrefixedSentence(prefix: forcedPrefixText, suffix: suffix)
         }
@@ -425,7 +414,7 @@ public struct Key2TextConverter {
             var scoredSuffixes: [Key2TextCandidate] = []
             for beam in beams {
                 let raw = decoder.decode(beam.ids)
-                let suffix = Self.forcedSuffix(prefix: forcedPrefixText, raw: raw, keys: keys)
+                let suffix = Self.forcedSuffix(prefix: forcedPrefixText, raw: raw)
                 guard !suffix.trimmingCharacters(in: .whitespaces).isEmpty, !suffix.contains("\u{FFFD}"),
                       !suffixes.contains(suffix) else { continue }
                 suffixes.append(suffix)
@@ -470,19 +459,12 @@ public struct Key2TextConverter {
         }
     }
 
-    /// Spec 062 SP7: the continuation after `prefix`, with the spaces of the whole sentence kept.
-    /// Spaces are restored on `prefix + raw` (the keys are the whole sentence's keys), then the
-    /// prefix is cut off. A space between the prefix and the suffix stays as one leading space
+    /// Spec 062 SP7: the continuation after `prefix`, with the model's spaces kept.
+    /// A space between the prefix and the suffix stays as one leading space
     /// (`taipo` + ` 一下`), unless it sits between two CJK characters (Item #188).
-    static func forcedSuffix(prefix: String, raw: String, keys: String) -> String {
-        let full = Key2TextOutputFilter.collapseInterCJKSpaces(
-            Key2TextOutputFilter.restoreASCIISpaces(prefix + raw, keys: keys))
-        var suffix: Substring
-        if full.hasPrefix(prefix) {
-            suffix = full.dropFirst(prefix.count)
-        } else {
-            suffix = Substring(Key2TextOutputFilter.restoreASCIISpaces(raw, keys: keys))
-        }
+    static func forcedSuffix(prefix: String, raw: String) -> String {
+        let full = Key2TextOutputFilter.collapseInterCJKSpaces(prefix + raw)
+        var suffix = full.hasPrefix(prefix) ? full.dropFirst(prefix.count) : Substring(raw)
         while let last = suffix.last, last.isWhitespace { suffix.removeLast() }
         let lead = suffix.prefix(while: \.isWhitespace)
         let body = suffix.dropFirst(lead.count)
@@ -872,21 +854,16 @@ public struct Key2TextConverter {
     /// The whole sentence runs inside one `autoreleasepool` (Spec 043 Behavior 6); only a Swift string leaves it.
     public func convert(
         _ keys: String,
-        softKeys: [Key2TextSoftKey]? = nil,
-        restoreASCIISpaces: Bool = true
+        softKeys: [Key2TextSoftKey]? = nil
     ) throws -> String {
         try autoreleasepool {
-            Key2TextOutputFilter.apply(
-                decoder.decode(try decodeIDs(keys, softKeys: softKeys)),
-                keys: keys,
-                restoreASCIISpaces: restoreASCIISpaces
-            )
+            Key2TextOutputFilter.apply(decoder.decode(try decodeIDs(keys, softKeys: softKeys)))
         }
     }
 
     /// Spec 046 Behavior 4 & FB3: decodes up to `options.maxCandidates` deduplicated non-empty
-    /// candidates inside one `autoreleasepool`, applying `Key2TextOutputFilter` before deduplication
-    /// and keystroke-faithful ASCII word reranking.
+    /// candidates inside one `autoreleasepool`, applying `Key2TextOutputFilter` before deduplication.
+    /// The candidates keep the model's own order and scores.
     public func convertTopK(
         _ keys: String,
         softKeys: [Key2TextSoftKey]? = nil,
@@ -900,17 +877,10 @@ public struct Key2TextConverter {
             result.reserveCapacity(beams.count)
             for beam in beams {
                 let raw = decoder.decode(beam.ids)
-                let text = Key2TextOutputFilter.apply(raw, keys: keys, restoreASCIISpaces: options.restoreASCIISpaces)
+                let text = Key2TextOutputFilter.apply(raw)
                 guard !text.isEmpty, seen.insert(text).inserted else { continue }
                 let margins = decoder.characterMargins(for: beam.ids, margins: beam.margins, raw: raw, shown: text)
                 result.append(Key2TextCandidate(text: text, score: Float(beam.score), characterMargins: margins))
-            }
-            if options.keystrokeWordBonus > 0, result.count > 1 {
-                result = Key2TextOutputFilter.rerankByKeystrokeCoverage(
-                    result,
-                    keys: keys,
-                    bonusPerWord: options.keystrokeWordBonus
-                )
             }
             if result.count > options.maxCandidates {
                 result.removeLast(result.count - options.maxCandidates)
@@ -924,7 +894,6 @@ public struct Key2TextConverter {
         softKeys: [Key2TextSoftKey]? = nil,
         beamSize: Int,
         lengthPenaltyAlpha: Double = Key2TextBeamOptions.defaultLengthPenaltyAlpha,
-        restoreASCIISpaces: Bool = true,
         shouldCancel: () -> Bool = { false }
     ) throws -> [Key2TextCandidate] {
         try convertTopK(
@@ -933,8 +902,7 @@ public struct Key2TextConverter {
             options: Key2TextBeamOptions(
                 beamSize: beamSize,
                 maxCandidates: beamSize,
-                lengthPenaltyAlpha: lengthPenaltyAlpha,
-                restoreASCIISpaces: restoreASCIISpaces
+                lengthPenaltyAlpha: lengthPenaltyAlpha
             ),
             shouldCancel: shouldCancel
         )
@@ -943,19 +911,10 @@ public struct Key2TextConverter {
 
 /// Spec 043 Behavior 4 + Spec 046 Behavior 5.
 public enum Key2TextOutputFilter {
-    /// Early weights sometimes start a sentence with a list-marker artifact `- `.
-    /// Remove this rule once no shipped weights produce it.
-    public static let phase1ListMarker = "- "
-
-    public static func apply(_ text: String, keys: String, restoreASCIISpaces: Bool = true) -> String {
-        var out = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !keys.hasPrefix("-"), out.hasPrefix(phase1ListMarker) {
-            out = String(out.dropFirst(phase1ListMarker.count)).trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        if restoreASCIISpaces {
-            out = Self.restoreASCIISpaces(out, keys: keys)
-        }
-        return Self.collapseInterCJKSpaces(out)
+    /// Trims the model text and removes the spaces between two Chinese characters. Nothing else: a rule
+    /// here must not change an answer that the model got right (Spec 046 Behavior 5).
+    public static func apply(_ text: String) -> String {
+        collapseInterCJKSpaces(text.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     /// Item #188: removes ASCII space runs that sit directly between two CJK Unified Ideographs
@@ -1099,256 +1058,6 @@ public enum Key2TextOutputFilter {
         }
         return out
     }
-
-    /// Spec 046 Behavior 5 (OD2=A): deterministic keystroke-guided ASCII space restoration.
-    /// Splits unbroken ASCII runs in `text` back into space-separated words ONLY when the user
-    /// explicitly typed those exact words separated by spaces in `keys` (length >= 4, every word
-    /// contains at least one ASCII letter, the glued form does not appear unspaced in `keys`, and
-    /// the split is unambiguous). Preserves `text`'s exact casing and never alters Chinese or
-    /// intentionally unspaced identifiers (`Key2Text`, `int4_mixed`, `camelCase`).
-    public static func restoreASCIISpaces(_ text: String, keys: String) -> String {
-        guard !text.isEmpty, keys.utf8.contains(0x20) else { return text }
-
-        let keyBytes = Array(keys.utf8)
-        var runs: [[String]] = []
-        var currentRun: [String] = []
-        var unspacedTokens: Set<String> = []
-
-        var i = 0
-        while i < keyBytes.count {
-            let b = keyBytes[i]
-            if isASCIIAlnum(b) {
-                let end = scanTokenEnd(keyBytes, from: i)
-                let token = lowercasedASCII(keyBytes, i ..< end)
-                unspacedTokens.insert(token)
-                currentRun.append(token)
-                i = end
-            } else if b == 0x20 {
-                while i < keyBytes.count, keyBytes[i] == 0x20 { i += 1 }
-            } else {
-                if currentRun.count >= 2 { runs.append(currentRun) }
-                currentRun.removeAll(keepingCapacity: true)
-                i += 1
-            }
-        }
-        if currentRun.count >= 2 { runs.append(currentRun) }
-        guard !runs.isEmpty else { return text }
-
-        // Map lowercased glued string -> split byte lengths (`nil` marks ambiguity).
-        var splits: [String: [Int]?] = [:]
-        var validCount = 0
-        let maxWordsPerSpan = 6
-
-        for run in runs {
-            let hasLetter = run.map { $0.utf8.contains(where: isASCIILetter) }
-            for start in 0 ..< run.count {
-                guard hasLetter[start] else { continue }
-                var joined = run[start]
-                var lengths = [run[start].utf8.count]
-                let limit = min(run.count, start + maxWordsPerSpan)
-                for end in (start + 1) ..< limit {
-                    guard hasLetter[end] else { break }
-                    joined += run[end]
-                    lengths.append(run[end].utf8.count)
-                    guard joined.utf8.count >= 4, !unspacedTokens.contains(joined) else { continue }
-                    if let existing = splits[joined] {
-                        if let existingLengths = existing, existingLengths != lengths {
-                            splits[joined] = .some(nil)
-                            validCount -= 1
-                        }
-                    } else {
-                        splits[joined] = .some(lengths)
-                        validCount += 1
-                    }
-                }
-            }
-        }
-        guard validCount > 0 else { return text }
-
-        let textBytes = Array(text.utf8)
-        var outBytes: [UInt8] = []
-        var changed = false
-        i = 0
-        while i < textBytes.count {
-            if isASCIIAlnum(textBytes[i]) {
-                let end = scanTokenEnd(textBytes, from: i)
-                let lower = lowercasedASCII(textBytes, i ..< end)
-                if let entry = splits[lower], let lengths = entry {
-                    if !changed {
-                        outBytes.reserveCapacity(textBytes.count + 8)
-                        outBytes.append(contentsOf: textBytes[..<i])
-                        changed = true
-                    }
-                    var cursor = i
-                    for (partIndex, len) in lengths.enumerated() {
-                        if partIndex > 0 { outBytes.append(0x20) }
-                        outBytes.append(contentsOf: textBytes[cursor ..< (cursor + len)])
-                        cursor += len
-                    }
-                } else if changed {
-                    outBytes.append(contentsOf: textBytes[i ..< end])
-                }
-                i = end
-            } else {
-                if changed { outBytes.append(textBytes[i]) }
-                i += 1
-            }
-        }
-        return changed ? String(decoding: outBytes, as: UTF8.self) : text
-    }
-
-    /// Spec 046: deterministic keystroke-faithful ASCII word reranking (0 MB, <0.05 ms).
-    /// Counts how many non-Zhuyin ASCII words from `keys` (length >= 2, containing >= 1 ASCII letter,
-    /// not a valid Daqian tone-1 Zhuyin syllable) appear verbatim (case-insensitive, multiset-capped)
-    /// as ASCII word tokens in each candidate, and adds `bonusPerWord` to its beam score.
-    /// Pure Chinese outputs have 0 matching ASCII words so their relative beam order is unchanged.
-    public static func rerankByKeystrokeCoverage(
-        _ candidates: [Key2TextCandidate],
-        keys: String,
-        bonusPerWord: Double = Key2TextBeamOptions.defaultKeystrokeWordBonus
-    ) -> [Key2TextCandidate] {
-        guard candidates.count > 1, bonusPerWord > 0 else { return candidates }
-        let keyWords = extractNonZhuyinASCIIWordCounts(keys)
-        guard !keyWords.isEmpty else { return candidates }
-
-        let ranked = candidates.enumerated().map { index, candidate -> (index: Int, candidate: Key2TextCandidate, adjusted: Double) in
-            let matched = matchedWordCount(in: candidate.text, targetCounts: keyWords)
-            let adjusted = Double(candidate.score) + bonusPerWord * Double(matched)
-            return (index, candidate, adjusted)
-        }
-        return ranked.sorted { lhs, rhs in
-            if lhs.adjusted != rhs.adjusted { return lhs.adjusted > rhs.adjusted }
-            return lhs.index < rhs.index
-        }.map { Key2TextCandidate(text: $0.candidate.text, score: Float($0.adjusted),
-                                  characterMargins: $0.candidate.characterMargins) }
-    }
-
-    private static func extractNonZhuyinASCIIWordCounts(_ keys: String) -> [String: Int] {
-        let bytes = Array(keys.utf8)
-        var counts: [String: Int] = [:]
-        var i = 0
-        while i < bytes.count {
-            if isASCIIAlnum(bytes[i]) {
-                let end = scanTokenEnd(bytes, from: i)
-                let len = end - i
-                if len >= 2 {
-                    var hasLetter = false
-                    for idx in i ..< end where isASCIILetter(bytes[idx]) {
-                        hasLetter = true
-                        break
-                    }
-                    if hasLetter {
-                        let lower = lowercasedASCII(bytes, i ..< end)
-                        if !isValidDaqianTone1Syllable(lower) {
-                            counts[lower, default: 0] += 1
-                        }
-                    }
-                }
-                i = end
-            } else {
-                i += 1
-            }
-        }
-        return counts
-    }
-
-    private static func matchedWordCount(in text: String, targetCounts: [String: Int]) -> Int {
-        var remaining = targetCounts
-        let bytes = Array(text.utf8)
-        var matched = 0
-        var i = 0
-        while i < bytes.count {
-            if isASCIIAlnum(bytes[i]) {
-                let end = scanTokenEnd(bytes, from: i)
-                let lower = lowercasedASCII(bytes, i ..< end)
-                if let left = remaining[lower], left > 0 {
-                    remaining[lower] = left - 1
-                    matched += 1
-                }
-                i = end
-            } else {
-                i += 1
-            }
-        }
-        return matched
-    }
-
-    /// True if `lower` (all lowercase ASCII) could be a single Daqian Zhuyin tone-1 syllable
-    /// (`[initial]?[medial]?[final]?`, length 1...3). Excludes ambiguous 2-3 letter Zhuyin keys
-    /// such as `su`, `wo`, `ji`, `go`, `do`, `to`, `no`, `so`, `up`, `rul` from English word bonuses.
-    static func isValidDaqianTone1Syllable(_ lower: String) -> Bool {
-        let bytes = Array(lower.utf8)
-        guard (1 ... 3).contains(bytes.count) else { return false }
-        var idx = 0
-        // Daqian initials: 1 q a z 2 w s x e d c r f v 5 t g b y h n
-        if idx < bytes.count, isDaqianInitial(bytes[idx]) { idx += 1 }
-        // Daqian medials: u j m
-        if idx < bytes.count, isDaqianMedial(bytes[idx]) { idx += 1 }
-        // Daqian finals (alnum/joiner subset that can appear in ASCII tokens): 8 i k 9 o l 0 p -
-        if idx < bytes.count, isDaqianFinal(bytes[idx]) { idx += 1 }
-        return idx == bytes.count
-    }
-
-    private static func isDaqianInitial(_ b: UInt8) -> Bool {
-        switch b {
-        case 0x31, 0x32, 0x35, // 1, 2, 5
-             0x71, 0x61, 0x7A, 0x77, 0x73, 0x78, 0x65, 0x64, 0x63, // q a z w s x e d c
-             0x72, 0x66, 0x76, 0x74, 0x67, 0x62, 0x79, 0x68, 0x6E: // r f v t g b y h n
-            return true
-        default:
-            return false
-        }
-    }
-
-    private static func isDaqianMedial(_ b: UInt8) -> Bool {
-        b == 0x75 || b == 0x6A || b == 0x6D // u, j, m
-    }
-
-    private static func isDaqianFinal(_ b: UInt8) -> Bool {
-        switch b {
-        case 0x38, 0x39, 0x30, // 8, 9, 0
-             0x69, 0x6B, 0x6F, 0x6C, 0x70, 0x2D: // i, k, o, l, p, -
-            return true
-        default:
-            return false
-        }
-    }
-
-    private static func isASCIIAlnum(_ b: UInt8) -> Bool {
-        (0x30 ... 0x39).contains(b) || (0x41 ... 0x5A).contains(b) || (0x61 ... 0x7A).contains(b)
-    }
-
-    private static func isASCIILetter(_ b: UInt8) -> Bool {
-        (0x41 ... 0x5A).contains(b) || (0x61 ... 0x7A).contains(b)
-    }
-
-    private static func isASCIIJoiner(_ b: UInt8) -> Bool {
-        b == 0x2D || b == 0x2E || b == 0x5F  // '-', '.', '_'
-    }
-
-    private static func scanTokenEnd(_ bytes: [UInt8], from start: Int) -> Int {
-        var end = start + 1
-        while end < bytes.count {
-            if isASCIIAlnum(bytes[end]) {
-                end += 1
-            } else if isASCIIJoiner(bytes[end]), end + 1 < bytes.count, isASCIIAlnum(bytes[end + 1]) {
-                end += 2
-            } else {
-                break
-            }
-        }
-        return end
-    }
-
-    private static func lowercasedASCII(_ bytes: [UInt8], _ range: Range<Int>) -> String {
-        var lower: [UInt8] = []
-        lower.reserveCapacity(range.count)
-        for idx in range {
-            let b = bytes[idx]
-            lower.append((0x41 ... 0x5A).contains(b) ? (b &+ 32) : b)
-        }
-        return String(decoding: lower, as: UTF8.self)
-    }
 }
 
 /// Strips redundant spaces immediately following an explicit Daqian Zhuyin tone key (`3`/`4`/`6`/`7`)
@@ -1360,6 +1069,10 @@ public enum Key2TextOutputFilter {
 /// Chinese character and a leaked literal `3`/`4`/`6`/`7` digit.
 /// Pure English tokens with digits (`v4 test`, `HTTP 404`, `2026 100`, `gpt4 model`, `mp3 player`,
 /// `S3 bucket`, `504 gateway`) are untouched.
+///
+/// Do not remove this before the model has learned Spaces after tone keys (Spec 049 Behavior 4, TN7). Without it, 100
+/// Chinese sentences with a Space after every tone key fall from 89 right to 19 (v2p9a) and from 86 to 29 (v2p7).
+/// Its known cost: names such as `mp4` and `m3` after a tone key are glued to the Zhuyin too (TN5).
 public enum Key2TextInputNormalizer {
     private static let excludedStandaloneASCII: Set<String> = ["mp3", "mp4"]
 
@@ -1614,7 +1327,7 @@ public enum Key2TextArgmax {
 public struct Key2TextPrefixedSentence: Equatable, Sendable {
     /// The prefix exactly as the caller passed it.
     public let prefix: String
-    /// The text the model generated after the prefix (trimmed, ASCII spaces restored from the keys).
+    /// The text the model generated after the prefix (trimmed).
     public let suffix: String
 
     public init(prefix: String, suffix: String) {

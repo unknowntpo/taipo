@@ -42,6 +42,15 @@ struct MainScreen: Equatable {
     var showsTouchTest = false
     /// Spec 061 UX1: during a voice session the voice screen replaces the settings; this shows them.
     var showsSettingsDuringVoice = false
+    /// 「回報問題」: the mail sheet, or the page to copy the letter.
+    enum Feedback: Identifiable {
+        case letter, copy
+        var id: Self { self }
+    }
+    var feedback: Feedback?
+    /// The voice state changed while the letter covers the page with the voice notice. `FeedbackSheet` then says
+    /// above the letter what went wrong, until the user closes it.
+    var showsVoiceNoticeOnLetter = false
     /// How many voice links arrived: each one scrolls the page to its notice.
     private(set) var voiceLinks = 0
 
@@ -54,13 +63,40 @@ struct MainScreen: Equatable {
         path = path.first == .tryOut ? [.tryOut] : []
         if needsModel { path.append(.voice) }
         showRecording()
+        voiceChanged()
         voiceLinks += 1
     }
 
-    /// 「停止」 and 「取消」 are on the voice screen: nothing may cover it.
+    mutating func openFeedback(canSendMail: Bool) {
+        feedback = canSendMail ? .letter : .copy
+        showsVoiceNoticeOnLetter = false // what went wrong before is on the home page
+    }
+
+    mutating func voiceChanged() {
+        if feedback == .letter { showsVoiceNoticeOnLetter = true }
+    }
+
+    /// 「停止」 and 「取消」 are on the voice screen: nothing may cover it. The letter stays, because closing it
+    /// loses what the user wrote; `FeedbackSheet` shows the two buttons above it.
     mutating func showRecording() {
+        if feedback == .copy { feedback = nil }
         showsTouchTest = false
         showsSettingsDuringVoice = false
+    }
+}
+
+/// The voice key recorded nothing while the letter was open: how to go on without losing the letter. There is no
+/// 「前往設定」 here: iOS may stop the app when the microphone permission changes, and the letter would be gone.
+enum LetterVoiceNotice {
+    /// nil: nothing went wrong.
+    static func advice(_ code: VoiceStateCode) -> String? {
+        switch code {
+        case .idle, .recording, .recognizing, .ready: nil
+        case .modelUnavailable: "信還在。先寄出或存成草稿，再到「語音輸入」下載模型"
+        case .micDenied: "信還在。先寄出或存成草稿，再按 Taipo 裡的「前往設定」。改權限時，iOS 可能會關閉 Taipo"
+        case .containerUnavailable: "信還在。先寄出或存成草稿，再重新打開 Taipo"
+        case .cannotStartInBackground, .interrupted, .empty, .tooShort: "信還在，可以繼續寫"
+        }
     }
 }
 

@@ -604,8 +604,7 @@ private func sessionCall(_ path: String, after marker: String = "") throws -> St
 }
 
 @Test("ZS8: the Mac input method, the iPhone keyboard and both simulator profiles put the spaces; only the iPhone keeps the shown text while editing", arguments: [
-    ("Sources/TaipoIMEApp/main.swift", "final class TaipoInputController", false),
-    ("Sources/TaipoSim/SimRunner.swift", "case .mac:", false),
+    ("Sources/TaipoIME/CompositionSession+Mac.swift", "", false),
     ("iOS/Keyboard/KeyboardViewController.swift", "", true),
     ("Sources/TaipoSim/SimRunner.swift", "// Mirrors `iOS/Keyboard/KeyboardViewController.swift`.", true),
 ])
@@ -615,5 +614,16 @@ func zs8WhoPassesTheParameters(_ c: (path: String, marker: String, keepsText: Bo
     #expect(call.contains("keepsShownTextWhileEditing: true") == c.keepsText, "\(call)")
     #expect(call.contains("keepsShownTextWhileEditing") == c.keepsText, "\(call)")
     let calls = try String(contentsOf: repository.appendingPathComponent(c.path), encoding: .utf8).components(separatedBy: "CompositionSession(").count - 1
-    #expect(calls == (c.path.hasSuffix("SimRunner.swift") ? 2 : 1), "a new session has to be listed here")
+    #expect(calls == 1, "a new session has to be listed here")
+}
+
+@Test("ZS8: the Mac app and the simulator build the Mac session only in the shared function, and the iPhone never does")
+func zs8MacAppUsesTheSharedFunction() throws {
+    let app = try String(contentsOf: repository.appendingPathComponent("Sources/TaipoIMEApp/main.swift"), encoding: .utf8)
+    #expect(app.components(separatedBy: "CompositionSession.macOS(").count == 2)
+    #expect(!app.contains("CompositionSession("))
+    let simulator = try String(contentsOf: repository.appendingPathComponent("Sources/TaipoSim/SimRunner.swift"), encoding: .utf8)
+    #expect(simulator.contains("session = .macOS("))
+    let phone = try String(contentsOf: repository.appendingPathComponent("iOS/Keyboard/KeyboardViewController.swift"), encoding: .utf8)
+    #expect(!phone.contains("CompositionSession.macOS("))
 }

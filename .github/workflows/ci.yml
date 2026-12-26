@@ -109,6 +109,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0  # build.mjs --check compares site/ with origin/main
           persist-credentials: false
       - name: Release consistency
         run: python3 scripts/check-release-consistency.py
@@ -122,6 +123,7 @@ jobs:
           python3 -I scripts/python_test_manifest.py run scripts/test_check_release_consistency.py
           python3 -I scripts/test_ios_testflight_version.py
           python3 -I scripts/test_ios_archive_backup.py
+          python3 -I scripts/test_ios_simctl_limit.py
           python3 -I scripts/test_ios_key2text_assets.py
           python3 -I scripts/test_check_model_os.py
           python3 -I scripts/python_test_manifest.py run scripts/test_ci_matrix.py
@@ -134,6 +136,8 @@ jobs:
           python3 -I scripts/test_python_test_manifest.py
       - name: Site script syntax
         run: node --check site/app.js
+      - name: Site pages up to date
+        run: node scripts/site/build.mjs --check
   public-boundary:
     # Spec 019 Behavior 20: the tests of scripts/public-test-branch.sh and scripts/public_scan.py, too slow for site-checks.
     # Both repos, every run: no if and no path filter. core runs the first file on the Mac too (`python_test_manifest.py
@@ -173,6 +177,9 @@ jobs:
       # The upload script needs macOS tools, so site-checks skips these tests. Everything external is fake.
       - name: iOS upload and archive backup tests
         run: python3 -I scripts/test_ios_archive_backup.py
+      # Also here, because the scripts run with the bash 3.2 and perl of macOS.
+      - name: Time limits of the simulator scripts
+        run: python3 -I scripts/test_ios_simctl_limit.py
       - name: Traceability
         run: swift run taipo-dev check-traceability
       - name: Test plan up to date

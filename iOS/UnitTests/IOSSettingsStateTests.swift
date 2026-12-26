@@ -66,6 +66,52 @@ final class IOSSettingsStateTests: XCTestCase {
         XCTAssertEqual(screen.path, [.slip])
     }
 
+    /// HP28, HP32: with a mail account 「回報問題」 opens the letter, without one the page to copy it. A recording
+    /// closes that page, and keeps the letter with what the user wrote.
+    func testHP32FeedbackAndRecording() {
+        let cases: [(canSendMail: Bool, opens: MainScreen.Feedback, stays: MainScreen.Feedback?)] = [(true, .letter, .letter), (false, .copy, nil)]
+        for (canSendMail, opens, stays) in cases {
+            var screen = MainScreen()
+            screen.openFeedback(canSendMail: canSendMail)
+            XCTAssertEqual(screen.feedback, opens)
+            screen.showRecording()
+            XCTAssertEqual(screen.feedback, stays, "HP32-COPY-PAGE")
+        }
+    }
+
+    /// HP32: the letter covers the notice of the page. A voice key that recorded nothing is told above the letter, also
+    /// a second time after the user closed it. What happened before the letter opened is not.
+    func testHP32VoiceFailureIsToldOnTheLetter() {
+        var screen = MainScreen()
+        screen.voiceChanged()
+        XCTAssertFalse(screen.showsVoiceNoticeOnLetter, "no letter")
+        screen.openFeedback(canSendMail: true)
+        XCTAssertFalse(screen.showsVoiceNoticeOnLetter, "an old failure")
+        for _ in 0 ..< 2 {
+            screen.opened(start, needsModel: true)
+            XCTAssertTrue(screen.showsVoiceNoticeOnLetter, "HP32-NOTICE")
+            XCTAssertEqual(screen.feedback, .letter, "the letter is lost")
+            screen.showsVoiceNoticeOnLetter = false
+        }
+        screen.voiceChanged()
+        XCTAssertTrue(screen.showsVoiceNoticeOnLetter, "a voice key that did not open a link")
+        screen.openFeedback(canSendMail: false)
+        screen.voiceChanged()
+        XCTAssertFalse(screen.showsVoiceNoticeOnLetter, "the copy page has no text field")
+    }
+
+    /// HP32: each failure says that the letter is safe; where the user has to leave Taipo or the letter, to save it first.
+    func testHP32VoiceAdviceKeepsTheLetter() throws {
+        for code in VoiceStateCode.allCases {
+            let advice = LetterVoiceNotice.advice(code)
+            if [.idle, .recording, .recognizing, .ready].contains(code) { XCTAssertNil(advice, code.rawValue); continue }
+            XCTAssertTrue(try XCTUnwrap(advice, code.rawValue).hasPrefix("信還在"), code.rawValue)
+            if [.modelUnavailable, .micDenied, .containerUnavailable].contains(code) {
+                XCTAssertTrue(try XCTUnwrap(advice).contains("先寄出或存成草稿"), code.rawValue)
+            }
+        }
+    }
+
     /// HP11: a rescue switch that cannot be used says why and how to get it back.
     func testHP11DisabledRescueSaysWhy() throws {
         XCTAssertNil(slip().rescueNote)

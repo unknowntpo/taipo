@@ -7,8 +7,10 @@ public enum IOSAppGroup {
     public static let id = "group.com.unknowntpo.taipo.ios"
 
     public static var defaults: UserDefaults {
-        UserDefaults(suiteName: id) ?? .standard
+        defaultsForTesting ?? UserDefaults(suiteName: id) ?? .standard
     }
+    /// Unit-test seam: the settings of the whole process, away from those of the App Group.
+    static var defaultsForTesting: UserDefaults?
 }
 
 /// Current status of the in-process iOS Key2Text CoreML engine.
@@ -64,7 +66,7 @@ public enum IOSKey2TextModelVariant: String, CaseIterable, Equatable, Sendable {
         }
     }
 
-    /// Short tag for the keyboard badge, 「引擎狀態」 and Touch Profiling reports.
+    /// Short tag for the usage line of the keyboard, 「引擎狀態」 and Touch Profiling reports.
     public var displayTag: String {
         switch self {
         case .v2p9a: return "Clean-Room v2p9a-30k"
@@ -325,7 +327,7 @@ public final class IOSKey2TextSettings {
         /// Spec 050 Behavior 10: reveals engineering sections and the keyboard telemetry pill (defaults to `false`).
         public static let opaqueKeyboardCompatibility = "ios.opaqueKeyboardCompatibility"
         public static let developerModeEnabled = "ios.developerModeEnabled"
-        /// Spec 063 US1: the keyboard usage line, toggled by the badge (defaults to `false`).
+        /// Spec 063 US1: the model name and the usage on the spacebar (defaults to `false`).
         public static let keyboardUsageShown = "ios.keyboard.usageShown"
         /// Developer Mode A/B switch for 2D touch-slip tolerance (Key2Text v3 soft keys; defaults to `true`).
         public static let softKeyMixEnabled = "ios.key2text.softKeyMixEnabled"
@@ -357,7 +359,7 @@ public final class IOSKey2TextSettings {
         set { defaults.set(newValue, forKey: Keys.key2textEnabled) }
     }
 
-    /// Spec 063 US1: the usage line on the spacebar, toggled by the badge (defaults to `false`).
+    /// Spec 063 US1: the model name and the usage on the spacebar, the switch in 「開發者選項」 (defaults to `false`).
     public var keyboardUsageShown: Bool {
         get { defaults.object(forKey: Keys.keyboardUsageShown) as? Bool ?? false }
         set { defaults.set(newValue, forKey: Keys.keyboardUsageShown) }

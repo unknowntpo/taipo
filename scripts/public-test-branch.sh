@@ -5,9 +5,10 @@
 #   scripts/public-test-branch.sh --source REV [--dry-run | --check] [--run] [--repo DIR] [--branch ci/ios-test]
 #   scripts/public-test-branch.sh --delete COMMIT      delete the test branch, if it still holds this public commit
 #
-# ONE-TIME EXCEPTION (Behavior 24; revert it after the release): `--branch main --source SHA [--dry-run | --check]` pushes the
-# head of private main to public main from this Mac. It needs its own approval, public-main/<SHA>-<number>.json, which one
-# run uses up, also a run that fails. The normal way stays a public-* tag.
+# FALLBACK while GitHub Actions cannot start (Behavior 24): `--branch main --source SHA [--dry-run | --check]` pushes a commit
+# of private main to public main from this Mac. The commit may be older than the head, as with a public-* tag; the scripts
+# and the lists of the head check it. Each push needs its own approval, public-main/<SHA>-<number>.json, which one run uses
+# up, also a run that fails. The normal way stays a public-* tag.
 #
 # Before the push, scripts/public_scan.py must have read every new line of this public tree (Behavior 21). Its record is on
 # the private branch public-approvals. Without a record the script makes the check itself, which takes some minutes.
@@ -108,7 +109,7 @@ remote_head() { # <pgit|qgit> <branch>: its commit on origin. ls-remote matches 
   "$1" ls-remote --refs origin "refs/heads/$2" | awk -v ref="refs/heads/$2" '$2 == ref { print $1 }'
 }
 unmoved() { # <pgit|qgit> <branch> <commit> <its name>
-  local now  # assigned first, here and below: a failure of $(...) inside a test would only make the test false
+  local now  # assigned first, here and below: a failure of $(...) inside a test would only make the test look at its output
   now="$(remote_head "$1" "$2")" && [ "$now" = "$3" ] || fail "$4 moved during the check, or cannot be read; run again"
 }
 rules() { "$python" -I "$work/scripts/public_rules.py" "$@" 2>/dev/null; }
@@ -116,8 +117,7 @@ hook() { [ -z "${PUBLIC_TEST_BRANCH_HOOK:-}" ] || STAGE="$1" PUB="$pub" sh -c "$
 # git itself resolves the fetch and push addresses; both must be exactly the public repo.
 address_ok() {
   local fetch push
-  fetch="$(qgit remote get-url --all origin)" && push="$(qgit remote get-url --push --all origin)" \
-    && [ "$fetch" = "$public" ] && [ "$push" = "$public" ]
+  fetch="$(qgit remote get-url --all origin)" && push="$(qgit remote get-url --push --all origin)" && [ "$fetch" = "$public" ] && [ "$push" = "$public" ]
 }
 active_runs() { # fails unless the answer is a complete list: RUN_LIMIT rows can be a cut one
   "$gh" run list -R "$slug" --branch "$TEST_BRANCH" --limit "$RUN_LIMIT" --json databaseId,status 2>/dev/null \
@@ -167,7 +167,7 @@ pgit cat-file -e "$main_sha:$SELF" || fail "$SELF is not on private main yet; me
 pgit cat-file blob "$main_sha:$SELF" | cmp -s - "${BASH_SOURCE[0]}" \
   || fail "this copy of $SELF is not the one on private main; run the copy of an up-to-date checkout"
 source_sha="$(pgit rev-parse --verify "$source_rev^{commit}")" || fail "the source commit was not found"
-[ "$branch" != main ] || [ "$source_sha" = "$main_sha" ] || fail "the source is not the head of private main ($main_sha)"
+[ "$branch" != main ] || pgit merge-base --is-ancestor "$source_sha" "$main_sha" || fail "the source is not on private main ($main_sha)"
 approvals_sha=""
 if pgit fetch -q --no-tags origin "+refs/heads/$APPROVALS:$APPROVALS_REF"; then
   approvals_sha="$(pgit rev-parse --verify "$APPROVALS_REF^{commit}")" || fail "$APPROVALS not found"
@@ -202,6 +202,7 @@ fi
 # 3. Build the public tree and check it with the lists of the source. public-sync.sh --dry-run leaves its directory,
 # with the objects and the ids that the gate scanned, inside $work, which is deleted at exit. Dropped from its output:
 # the path of that directory, the commit for public main, a missing leak check record (step 5 looks), and the names of the changed files (printed after step 4).
+[ -z "$release" ] || release="--release --main-ref $main_sha"  # the head that was read above, also when the ref moves
 TMPDIR="$work/sync" bash "$work/scripts/public-sync.sh" --dry-run $release --public "$public" --repo "$repo" --source "$source_sha" \
   | sed -e '/^tree: /d' -e '/^dry run: would push /d' -e '/^scan-record: /,$d' -e $'/^[A-Z]\t/d' \
   || fail "the public content check failed (if public commits are not ported: rebase the source on private main)"
@@ -217,14 +218,17 @@ commit_ok() { # one parent, the tree, and what the audit accepts as a sync commi
   ids="$(qgit rev-parse "$commit^@" "$commit^{tree}")" && [ "$ids" = "$public_main"$'\n'"$tree" ] \
     && synced="$(rules reconcile --repo "$pub" --source "$source_sha" --head "$commit")" && [ "$synced" = "$source_sha" ]
 }
-gate_ok() { # the leak gate on the raw commit, with its whole message, and the lists of the source. It writes the full ids that it hashed
-  local f ids
-  for f in .public-exclude private/asr-eval/sentences.tsv private/leak-patterns.txt private/leak-phrases.txt; do
-    pgit cat-file blob "$source_sha:$f" > "$work/${f##*/}" || return 1
+gate_ok() { # the leak gate on the raw commit, with its whole message. It writes the full ids that it hashed
+  local lists f ids
+  for lists in "$main_sha" "$source_sha"; do  # the lists of private main decide; those of an older source can only refuse more
+    for f in .public-exclude private/asr-eval/sentences.tsv private/leak-patterns.txt private/leak-phrases.txt; do
+      pgit cat-file blob "$lists:$f" > "$work/${f##*/}" || return 1
+    done
+    rm -f "$work/gated"
+    "$python" -I "$work/scripts/public_leak_gate.py" --git-dir "$pub" --commit "$commit" --exclude "$work/.public-exclude" --corpus "$work/sentences.tsv" \
+      --patterns "$work/leak-patterns.txt" --phrases "$work/leak-phrases.txt" --verified "$work/gated" 2>/dev/null \
+      && ids="$(cat "$work/gated")" && [ "$ids" = "tree $tree"$'\n'"commit $commit" ] || return 1
   done
-  "$python" -I "$work/scripts/public_leak_gate.py" --git-dir "$pub" --commit "$commit" --exclude "$work/.public-exclude" --corpus "$work/sentences.tsv" \
-    --patterns "$work/leak-patterns.txt" --phrases "$work/leak-phrases.txt" --verified "$work/gated" 2>/dev/null \
-    && ids="$(cat "$work/gated")" && [ "$ids" = "tree $tree"$'\n'"commit $commit" ]
 }
 if [ "$branch" = main ]; then  # the commit that public-sync.sh made and scanned
   old_tree="$(qgit rev-parse "$public_main^{tree}")" || fail "cannot read the tree of public main"

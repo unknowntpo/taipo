@@ -95,7 +95,7 @@ CORE_SUITES = [
 LINUX_ONLY = {"scripts/test_public_scan.py"}
 # Test files outside the public boundary, which PublicSyncTests.swift does not start. Any other scripts/test_*.py must be in the list.
 OTHER_FILES = {"scripts/test_check_model_os.py", "scripts/test_ios_archive_backup.py", "scripts/test_ios_key2text_assets.py",
-               "scripts/test_ios_testflight_version.py", "scripts/test_k2t_snapshot_bench.py", "scripts/test_prop_diff.py", "scripts/test_python_test_manifest.py"}
+               "scripts/test_ios_simctl_limit.py", "scripts/test_ios_testflight_version.py", "scripts/test_k2t_snapshot_bench.py", "scripts/test_prop_diff.py", "scripts/test_python_test_manifest.py"}
 
 
 class ManifestError(Exception):

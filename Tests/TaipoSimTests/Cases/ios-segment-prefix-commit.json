@@ -1,9 +1,8 @@
 {
   "cases": [
-    {"id": "sp-wei-longest", "keys": "ji3q/6u.3cj;654jo3", "profile": "ios", "actions": ["pause", "prefix:1", "enter"], "expectCommits": ["我朋友黃志偉"], "note": "Spec 062 LK1/SP1/SP3: 我朋友黃, the longest offered, is locked; the forced decode keeps 志偉"},
-    {"id": "sp-wei-first-word", "keys": "ji3q/6u.3cj;654jo3", "profile": "ios", "actions": ["pause", "prefix:3", "enter"], "expectCommits": ["我朋友黃志偉"], "note": "Spec 062 SP4: after 我 the rest is decoded with 我 forced"},
+    {"id": "sp-wei-first-word", "keys": "ji3q/6u.3cj;654jo3", "profile": "ios", "actions": ["pause", "prefix:1", "enter"], "expectCommits": ["我朋友黃志偉"], "note": "Spec 062 SP4: after 我 the rest is decoded with 我 forced"},
     {"id": "sp-wei-then-type", "keys": "ji3q/6u.3cj;654jo3", "profile": "ios", "actions": ["pause", "prefix:1", "type:u4", "pause", "enter"], "expectCommits": ["我朋友黃志偉義"], "note": "Spec 062 SP4: more keys after a lock still decode with it forced"},
-    {"id": "sp-wei-unlock", "keys": "ji3q/6u.3cj;654jo3", "profile": "ios", "actions": ["pause", "prefix:2", "prefix:1", "backspace", "backspace", "enter"], "expectCommits": ["我朋友黃志偉"], "note": "Spec 062 LK3: two locks, two Backspaces: both are taken back, no key is deleted"},
+    {"id": "sp-wei-unlock", "keys": "ji3q/6u.3cj;654jo3", "profile": "ios", "actions": ["pause", "prefix:1", "prefix:1", "backspace", "backspace", "enter"], "expectCommits": ["我朋友黃志偉"], "note": "Spec 062 LK3: two locks, two Backspaces: both are taken back, no key is deleted"},
     {"id": "sp-checku-spaced", "keys": "checku vu84", "profile": "ios", "actions": ["pause", "prefix:1", "enter"], "expectCommits": ["checku 下"], "note": "Spec 084 ZS16/ZS17: the English word has its space, so it can be cut off (Spec 062 SP1)"},
     {"id": "zs-bug", "keys": "5k4ek7bug cp3s06vu. ", "profile": "ios", "actions": ["pause", "enter"], "expectCommits": ["這個 bug 很難修"], "note": "Spec 084 ZS16"},
     {"id": "zs-netflix", "keys": "ji3vu;3d04 netflix", "profile": "ios", "actions": ["pause", "enter"], "expectCommits": ["我想看 netflix"], "note": "Spec 084 ZS16"},

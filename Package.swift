@@ -102,7 +102,7 @@ let package = Package(
         // Spec 019: drives scripts/public-sync.sh and scripts/public_leak_gate.py against fixture git repos.
         .testTarget(name: "TaipoDevTests", dependencies: ["taipo-dev"]),
         .testTarget(name: "TaipoPromptEvalTests", dependencies: ["TaipoPromptEval"]),
-        .testTarget(name: "TaipoSimTests", dependencies: ["TaipoSim", "TaipoIME", "TaipoCore"], resources: [.copy("Cases")]),
+        .testTarget(name: "TaipoSimTests", dependencies: ["TaipoSim", "TaipoIME", "TaipoCore", "taipo"], resources: [.copy("Cases")]),
     ]
 )
 

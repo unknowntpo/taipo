@@ -1,0 +1,53 @@
+name: windows-core
+# Spec 019 Behavior 17: the Rust core on real Windows. The events, the runner, the condition and the pinned action are
+# fixed in scripts/workflow_policy.py. No model, no secret, no artifact.
+on:
+  push:
+    branches: [main, ci/ios-test]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-core-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows-core:
+    # Public repo only: GitHub-hosted standard runners are free there. In the private repo the job is skipped.
+    if: github.repository == 'unknowntpo/taipo'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: 1.100.1
+    steps:
+      # Git for Windows would turn LF into CRLF; the test data must have the bytes of the repository.
+      - name: Keep line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Pinned Rust toolchain
+        run: rustup toolchain install 1.100.1 --profile minimal --no-self-update
+      - name: No model on this machine
+        run: |
+          New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/no-model" | Out-Null
+          "TAIPO_SYSTEM_MODEL_DIR=$env:RUNNER_TEMP/no-model" >> $env:GITHUB_ENV
+      # A failed step does not hide the results of the later ones; the job fails anyway.
+      - name: Rust core tests
+        if: ${{ !cancelled() }}
+        working-directory: linux/rust/taipo-core
+        run: cargo test --locked --no-fail-fast
+      - name: Rust core unit tests with composition-v2
+        if: ${{ !cancelled() }}
+        working-directory: linux/rust/taipo-core
+        run: cargo test --locked --features composition-v2 --lib
+      - name: CompositionCore v2 golden contracts
+        if: ${{ !cancelled() }}
+        working-directory: linux/rust/taipo-core
+        run: cargo test --locked --features composition-v2 --test composition_v2_golden -- --nocapture
+      - name: Rust core FFI tests
+        if: ${{ !cancelled() }}
+        run: cargo test --manifest-path rust/taipo-core-ffi/Cargo.toml --locked
+      - name: Shared primitives FFI tests
+        if: ${{ !cancelled() }}
+        run: cargo test --manifest-path rust/taipo-shared-primitives-ffi/Cargo.toml --locked

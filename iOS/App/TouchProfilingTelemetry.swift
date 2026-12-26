@@ -161,6 +161,9 @@ struct TouchProfilingSession: Codable, Equatable, Sendable {
     /// `standard` or `grid` (temporary Zhuyin alignment experiment); absent in older files.
     var layoutAlignment: String? = nil
     var calibrationMode: TouchProfilingCalibrationMode? = nil
+    /// By `TouchProfilingTouchCode`; absent in older files, like `stopReason` (Spec 055 Behavior 17).
+    var touchCounts: [String: Int]? = nil
+    var stopReason: TouchProfilingStopReason? = nil
     let intendedText: String?
     let userNote: String?
     let events: [TouchProfilingEvent]
@@ -182,6 +185,8 @@ struct TouchProfilingSession: Codable, Equatable, Sendable {
         case typingHabitCustom = "typing_habit_custom"
         case layoutAlignment = "layout_alignment"
         case calibrationMode = "calibration_mode"
+        case touchCounts = "touch_counts"
+        case stopReason = "stop_reason"
         case intendedText = "intended_text"
         case userNote = "user_note"
         case events
@@ -608,6 +613,8 @@ struct TouchProfilingAnalysis: Equatable, Sendable {
         typingHabit: TouchProfilingTypingHabit? = nil,
         typingHabitCustom: String? = nil,
         layoutAlignment: IOSZhuyinLayoutAlignment? = nil,
+        touchCounts: [String: Int]? = nil,
+        stopReason: TouchProfilingStopReason? = nil,
         intendedText: String?,
         userNote: String?
     ) -> TouchProfilingSession {
@@ -629,6 +636,8 @@ struct TouchProfilingAnalysis: Equatable, Sendable {
             typingHabitCustom: typingHabit == .custom ? Self.trimmedOrNil(typingHabitCustom) : nil,
             layoutAlignment: layoutAlignment?.rawValue,
             calibrationMode: calibrationMode,
+            touchCounts: touchCounts,
+            stopReason: stopReason,
             intendedText: Self.trimmedOrNil(intendedText),
             userNote: Self.trimmedOrNil(userNote),
             events: events
@@ -672,6 +681,25 @@ struct TouchProfilingReport: Equatable, Sendable {
         case .hierarchical: return "進階分層（3 層，試用）"
         case .mixed: return "混用（錄製途中曾切換）"
         case nil: return "未記錄（舊版）"
+        }
+    }
+
+    private static func touchCodeText(_ code: TouchProfilingTouchCode) -> String {
+        switch code {
+        case .down: return "按下"
+        case .sent: return "送出"
+        case .cancelled: return "系統取消"
+        case .notRecorded: return "沒錄到"
+        case .slidOut: return "滑出範圍"
+        }
+    }
+
+    private static func stopReasonText(_ reason: TouchProfilingStopReason) -> String {
+        switch reason {
+        case .user: return "使用者按停止"
+        case .appInactive, .appBackground: return "App 離開前景"
+        case .lockMissing, .lockUnreadable, .lockReplaced, .lockWriteFailed: return "錄製鎖檔不見或不能用"
+        case .pageClosed, .other: return "其他"
         }
     }
 
@@ -722,6 +750,11 @@ struct TouchProfilingReport: Equatable, Sendable {
             ))
         }
         lines.append("")
+        if let counts = session.touchCounts {
+            let parts = TouchProfilingTouchCode.allCases.map { "\(Self.touchCodeText($0)) \(counts[$0.rawValue] ?? 0)" }
+            lines.append("觸控次數：" + parts.joined(separator: " · "))
+        }
+        if let reason = session.stopReason { lines.append("停止原因：\(Self.stopReasonText(reason)) (\(reason.rawValue))") }
         lines.append("使用者備註：\(session.userNote ?? "（無）")")
         lines.append("")
         lines.append("附檔：\(attachmentFileName)（完整點擊紀錄 JSON）")

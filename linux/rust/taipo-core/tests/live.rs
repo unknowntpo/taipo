@@ -1,6 +1,8 @@
 //! Live driver (service.rs): real worker thread, timer thread and wake socket, through the C ABI.
 //! No Key2Text pack, so the model rows are empty and the composer falls back to homophones and raw
 //! keys, exactly as an install without the pack.
+// The live service (service.rs) is Unix only.
+#![cfg(unix)]
 
 use std::ffi::{c_char, CStr, CString};
 use std::io::Read;

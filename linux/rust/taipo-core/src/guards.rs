@@ -49,13 +49,13 @@ pub fn is_protected_digits(keys: &str) -> bool {
     !can_partition(keys, true)
 }
 
-const TONES: &[u8] = b"3467";
+pub(crate) const TONES: &[u8] = b"3467";
 /// A run of this many digits is a number even inside a word (`tel23456789`); fewer may be a name (`h264`).
-const LONG_NUMBER: usize = 7;
+pub(crate) const LONG_NUMBER: usize = 7;
 /// The same for a run that starts with 0, as a phone number still being typed does (`tel02-2345`).
-const LONG_ZERO_NUMBER: usize = 4;
+pub(crate) const LONG_ZERO_NUMBER: usize = 4;
 
-fn digit_count(s: &str) -> usize {
+pub(crate) fn digit_count(s: &str) -> usize {
     s.bytes().filter(u8::is_ascii_digit).count()
 }
 
@@ -75,7 +75,7 @@ fn opens_syllable(rest: &str, next: Option<u8>) -> bool {
 }
 
 /// The digit run `s` is all Zhuyin, given the key after it.
-fn reads_as_zhuyin(s: &str, next: Option<u8>) -> bool {
+pub(crate) fn reads_as_zhuyin(s: &str, next: Option<u8>) -> bool {
     let mut p = 0;
     while p < s.len() && !opens_syllable(&s[p..], next) {
         let Some(q) = digit_syllable(s, p) else { return false };
@@ -86,7 +86,7 @@ fn reads_as_zhuyin(s: &str, next: Option<u8>) -> bool {
 
 /// `seg` (the keys of the syllable being typed, no tone key) can be one Zhuyin syllable: initial,
 /// medial, final, each at most once and in this order. `before_final`: a final still follows.
-fn is_syllable(seg: &[u8], before_final: bool) -> bool {
+pub(crate) fn is_syllable(seg: &[u8], before_final: bool) -> bool {
     let mut rest = seg;
     for (slot, keys) in [&b"1qaz2wsxedcrfv5tgbyhn"[..], b"ujm", b"8ik,9ol.0p;/-"].into_iter().enumerate() {
         if (slot < 2 || !before_final) && rest.first().is_some_and(|c| keys.contains(&c.to_ascii_lowercase())) {

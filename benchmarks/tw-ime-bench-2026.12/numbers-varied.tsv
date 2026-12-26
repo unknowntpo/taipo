@@ -1,0 +1,101 @@
+id	register	source	text_before	sentence	zhuyin	profile
+m2-numbers-006	numbers	written:claude-opus-5-5:numbers-phone-all-1:14		報價單的pdf有看不懂的地方打07-335-2816找我就好	ㄅㄠˋ ㄐㄧㄚˋ ㄉㄢ ㄉㄜ˙ pdf ␣ ㄧㄡˇ ㄎㄢˋ ㄅㄨˋ ㄉㄨㄥˇ ㄉㄜ˙ ㄉㄧˋ ㄈㄤ ㄉㄚˇ 07-335-2816 ␣ ㄓㄠˇ ㄨㄛˇ ㄐㄧㄡˋ ㄏㄠˇ	chat
+m2-numbers-007	numbers	written:gpt-6.2-sol:numbers-amount-all-1:10		用openpoint折了35元還滿划算的	ㄩㄥˋ openpoint ㄓㄜˊ ㄌㄜ˙ 35 ㄩㄢˊ ㄏㄞˊ ㄇㄢˇ ㄏㄨㄚˊ ㄙㄨㄢˋ ㄉㄜ˙	chat
+m2-numbers-009	numbers	written:claude-opus-5-5:numbers-phone-all-1:12		阿嬤家沒wi-fi所以暑假要找我就打市話06-238-4519喔	ㄚ ㄇㄚ ㄐㄧㄚ ㄇㄟˊ ␣ wi-fi ㄙㄨㄛˇ ㄧˇ ㄕㄨˇ ㄐㄧㄚˋ ㄧㄠˋ ㄓㄠˇ ㄨㄛˇ ㄐㄧㄡˋ ㄉㄚˇ ㄕˋ ㄏㄨㄚˋ 06-238-4519 ␣ ㄛ	chat
+m2-numbers-011	numbers	written:gpt-6.2-sol:numbers-order-all-1:16		agoda上那間民宿的訂房代號是839206517	agoda ␣ ㄕㄤˋ ㄋㄚˋ ㄐㄧㄢ ㄇㄧㄣˊ ㄙㄨˋ ㄉㄜ˙ ㄉㄧㄥˋ ㄈㄤˊ ㄉㄞˋ ㄏㄠˋ ㄕˋ ␣ 839206517	chat
+m2-numbers-012	numbers	written:gpt-6.2-sol:numbers-amount-all-1:8		我的spotify學生方案每月75元	ㄨㄛˇ ㄉㄜ˙ ␣ spotify ␣ ㄒㄩㄝˊ ㄕㄥ ㄈㄤ ㄢˋ ㄇㄟˇ ㄩㄝˋ 75 ㄩㄢˊ	chat
+m2-numbers-014	numbers	written:gpt-6.2-sol:numbers-code-all-2:4		這筆刷visa的交易驗證碼是395018	ㄓㄜˋ ㄅㄧˇ ㄕㄨㄚ ␣ visa ␣ ㄉㄜ˙ ㄐㄧㄠ ㄧˋ ㄧㄢˋ ㄓㄥˋ ㄇㄚˇ ㄕˋ ␣ 395018	chat
+m2-numbers-015	numbers	written:claude-opus-5-5:numbers-order-all-2:5		剛剛在ibon印的繳費單號碼24118377390615	ㄍㄤ ㄍㄤ ㄗㄞˋ ibon ㄧㄣˋ ㄉㄜ˙ ㄐㄧㄠˇ ㄈㄟˋ ㄉㄢ ㄏㄠˋ ㄇㄚˇ ␣ 24118377390615	chat
+m2-numbers-016	numbers	written:gpt-6.2-sol:numbers-time-all-1:6		幫您預約了下午4點做hpv疫苗評估	ㄅㄤ ㄋㄧㄣˊ ㄩˋ ㄩㄝ ㄌㄜ˙ ㄒㄧㄚˋ ㄨˇ 4 ㄉㄧㄢˇ ㄗㄨㄛˋ ␣ hpv ㄧˋ ㄇㄧㄠˊ ㄆㄧㄥˊ ㄍㄨ	chat
+m2-numbers-017	numbers	written:gpt-6.2-sol:numbers-time-all-1:4		禮拜三9點跟rd討論一下退貨的問題	ㄌㄧˇ ㄅㄞˋ ㄙㄢ ␣ 9 ␣ ㄉㄧㄢˇ ㄍㄣ ␣ rd ㄊㄠˇ ㄌㄨㄣˋ ㄧ ㄒㄧㄚˋ ㄊㄨㄟˋ ㄏㄨㄛˋ ㄉㄜ˙ ㄨㄣˋ ㄊㄧˊ	chat
+m2-numbers-020	numbers	written:gpt-6.2-sol:numbers-order-all-2:10		冷氣報修單號390572已經登進erp了	ㄌㄥˇ ㄑㄧˋ ㄅㄠˋ ㄒㄧㄡ ㄉㄢ ㄏㄠˋ ␣ 390572 ㄧˇ ㄐㄧㄥ ㄉㄥ ㄐㄧㄣˋ ␣ erp ㄌㄜ˙	chat
+m2-numbers-024	numbers	written:gpt-6.2-sol:numbers-order-all-1:19		我家那台sony電視型號是xr55x90l	ㄨㄛˇ ㄐㄧㄚ ㄋㄚˋ ㄊㄞˊ ␣ sony ㄉㄧㄢˋ ㄕˋ ㄒㄧㄥˊ ㄏㄠˋ ㄕˋ ␣ xr55x90l	chat
+m2-numbers-025	numbers	written:claude-opus-5-5:numbers-code-all-2:14		社團的discord邀請碼是8f3kd9x	ㄕㄜˋ ㄊㄨㄢˊ ㄉㄜ˙ ␣ discord ㄧㄠ ㄑㄧㄥˇ ㄇㄚˇ ㄕˋ ␣ 8f3kd9x	chat
+m2-numbers-028	numbers	written:gpt-6.2-sol:numbers-code-all-2:22		我登入uber的時候收到驗證碼7539	ㄨㄛˇ ㄉㄥ ㄖㄨˋ ␣ uber ㄉㄜ˙ ㄕˊ ㄏㄡˋ ㄕㄡ ㄉㄠˋ ㄧㄢˋ ㄓㄥˋ ㄇㄚˇ ␣ 7539	chat
+m2-numbers-031	numbers	written:gpt-6.2-sol:numbers-amount-all-1:7		netflix現在一個月390喔	netflix ␣ ㄒㄧㄢˋ ㄗㄞˋ ㄧ ㄍㄜˋ ㄩㄝˋ 390 ㄛ	chat
+m2-numbers-032	numbers	written:claude-opus-5-5:numbers-amount-all-1:13		用wise匯100美金給美國朋友	ㄩㄥˋ wise ␣ ㄏㄨㄟˋ ␣ 100 ␣ ㄇㄟˇ ㄐㄧㄣ ㄍㄟˇ ㄇㄟˇ ㄍㄨㄛˊ ㄆㄥˊ ㄧㄡˇ	chat
+m2-numbers-034	numbers	written:gpt-6.2-sol:numbers-code-all-2:5		進我們的discord群組要輸入邀請碼682145	ㄐㄧㄣˋ ㄨㄛˇ ㄇㄣ˙ ㄉㄜ˙ ␣ discord ㄑㄩㄣˊ ㄗㄨˇ ㄧㄠˋ ㄕㄨ ㄖㄨˋ ㄧㄠ ㄑㄧㄥˇ ㄇㄚˇ 682145	chat
+m2-numbers-036	numbers	written:claude-opus-5-5:numbers-order-all-2:10		我在it系統開了單號inc0058219麻煩幫忙處理	ㄨㄛˇ ㄗㄞˋ it ㄒㄧˋ ㄊㄨㄥˇ ㄎㄞ ㄌㄜ˙ ㄉㄢ ㄏㄠˋ inc0058219 ␣ ㄇㄚˊ ㄈㄢˊ ㄅㄤ ㄇㄤˊ ㄔㄨˇ ㄌㄧˇ	chat
+m2-numbers-037	numbers	written:claude-opus-5-5:numbers-code-all-1:8		公司wifi密碼改成27183645了	ㄍㄨㄥ ㄙ ␣ wifi ␣ ㄇㄧˋ ㄇㄚˇ ㄍㄞˇ ㄔㄥˊ ␣ 27183645 ␣ ㄌㄜ˙	chat
+m2-numbers-038	numbers	written:gpt-6.2-sol:numbers-order-all-2:1		蝦皮這筆nike訂單編號5820137可以取消嗎	ㄒㄧㄚ ㄆㄧˊ ㄓㄜˋ ㄅㄧˇ nike ␣ ㄉㄧㄥˋ ㄉㄢ ㄅㄧㄢ ㄏㄠˋ ␣ 5820137 ㄎㄜˇ ㄧˇ ㄑㄩˇ ㄒㄧㄠ ㄇㄚ˙	chat
+m2-numbers-039	numbers	written:claude-opus-5-5:numbers-time-all-1:20		小孩英文家教改成每週二晚上6:30用teams上課	ㄒㄧㄠˇ ㄏㄞˊ ㄧㄥ ㄨㄣˊ ㄐㄧㄚ ㄐㄧㄠˋ ㄍㄞˇ ㄔㄥˊ ㄇㄟˇ ㄓㄡ ㄦˋ ㄨㄢˇ ㄕㄤˋ ␣ 6:30 ␣ ㄩㄥˋ teams ㄕㄤˋ ㄎㄜˋ	chat
+m2-numbers-040	numbers	written:claude-opus-5-5:numbers-time-all-1:13		我們的zoom會議改到明天早上9:30	ㄨㄛˇ ㄇㄣ˙ ㄉㄜ˙ ␣ zoom ㄏㄨㄟˋ ㄧˋ ㄍㄞˇ ㄉㄠˋ ㄇㄧㄥˊ ㄊㄧㄢ ㄗㄠˇ ㄕㄤˋ 9:30	chat
+m2-numbers-042	numbers	written:gpt-6.2-sol:numbers-time-all-1:19		等下9點會在twitch開台打遊戲	ㄉㄥˇ ㄒㄧㄚˋ 9 ␣ ㄉㄧㄢˇ ㄏㄨㄟˋ ㄗㄞˋ ␣ twitch ␣ ㄎㄞ ㄊㄞˊ ㄉㄚˇ ㄧㄡˊ ㄒㄧˋ	chat
+m2-numbers-046	numbers	written:gpt-6.2-sol:numbers-code-all-2:12		line社群的加入密碼設成0608好了	line ␣ ㄕㄜˋ ㄑㄩㄣˊ ㄉㄜ˙ ㄐㄧㄚ ㄖㄨˋ ㄇㄧˋ ㄇㄚˇ ㄕㄜˋ ㄔㄥˊ 0608 ␣ ㄏㄠˇ ㄌㄜ˙	chat
+m2-numbers-047	numbers	written:gpt-6.2-sol:numbers-time-all-1:7		英文老師說週五10點在google meet上課	ㄧㄥ ㄨㄣˊ ㄌㄠˇ ㄕ ㄕㄨㄛ ㄓㄡ ㄨˇ ␣ 10 ㄉㄧㄢˇ ㄗㄞˋ ␣ google meet ␣ ㄕㄤˋ ㄎㄜˋ	chat
+m2-numbers-049	numbers	written:gpt-6.2-sol:numbers-amount-all-1:9		今天去逛gu有件外套直接降到690	ㄐㄧㄣ ㄊㄧㄢ ㄑㄩˋ ㄍㄨㄤˋ gu ␣ ㄧㄡˇ ㄐㄧㄢˋ ㄨㄞˋ ㄊㄠˋ ㄓˊ ㄐㄧㄝ ㄐㄧㄤˋ ㄉㄠˋ 690	chat
+m2-numbers-051	numbers	written:gpt-6.2-sol:numbers-time-all-1:17		記得今晚12點前把pdf交上去	ㄐㄧˋ ㄉㄜ˙ ㄐㄧㄣ ㄨㄢˇ 12 ␣ ㄉㄧㄢˇ ㄑㄧㄢˊ ㄅㄚˇ ␣ pdf ␣ ㄐㄧㄠ ㄕㄤˋ ㄑㄩˋ	chat
+m2-numbers-053	numbers	written:claude-opus-5-5:numbers-time-all-1:21		我下午3點要拿excel的月報給經理看	ㄨㄛˇ ㄒㄧㄚˋ ㄨˇ 3 ㄉㄧㄢˇ ㄧㄠˋ ㄋㄚˊ excel ␣ ㄉㄜ˙ ㄩㄝˋ ㄅㄠˋ ㄍㄟˇ ㄐㄧㄥ ㄌㄧˇ ㄎㄢˋ	chat
+m2-numbers-055	numbers	written:claude-opus-5-5:numbers-order-all-2:21		客人那筆pinkoi訂單編號pk2411200583要改寄送地址	ㄎㄜˋ ㄖㄣˊ ㄋㄚˋ ㄅㄧˇ ␣ pinkoi ㄉㄧㄥˋ ㄉㄢ ㄅㄧㄢ ㄏㄠˋ ␣ pk2411200583 ␣ ㄧㄠˋ ㄍㄞˇ ㄐㄧˋ ㄙㄨㄥˋ ㄉㄧˋ ㄓˇ	chat
+m2-numbers-056	numbers	written:gpt-6.2-sol:numbers-amount-all-1:16		那間租金12000還有附一台lg洗衣機	ㄋㄚˋ ㄐㄧㄢ ㄗㄨ ㄐㄧㄣ ␣ 12000 ␣ ㄏㄞˊ ㄧㄡˇ ㄈㄨˋ ㄧ ㄊㄞˊ lg ㄒㄧˇ ㄧ ㄐㄧ	chat
+m2-numbers-057	numbers	written:gpt-6.2-sol:numbers-time-all-1:3		下午2點的teams會議記得開錄影	ㄒㄧㄚˋ ㄨˇ ␣ 2 ␣ ㄉㄧㄢˇ ㄉㄜ˙ teams ␣ ㄏㄨㄟˋ ㄧˋ ㄐㄧˋ ㄉㄜ˙ ㄎㄞ ㄌㄨˋ ㄧㄥˇ	chat
+m2-numbers-058	numbers	written:gpt-6.2-sol:numbers-time-all-1:22		3月27日的sap教育訓練改到下午了	3 ㄩㄝˋ ␣ 27 ㄖˋ ㄉㄜ˙ sap ␣ ㄐㄧㄠˋ ㄩˋ ㄒㄩㄣˋ ㄌㄧㄢˋ ㄍㄞˇ ㄉㄠˋ ㄒㄧㄚˋ ㄨˇ ㄌㄜ˙	chat
+m2-numbers-060	numbers	written:claude-opus-5-5:numbers-code-all-2:10		下班幫我去拿一下i郵箱的momo包裹取件碼是774102	ㄒㄧㄚˋ ㄅㄢ ㄅㄤ ㄨㄛˇ ㄑㄩˋ ㄋㄚˊ ㄧ ㄒㄧㄚˋ i ␣ ㄧㄡˊ ㄒㄧㄤ ㄉㄜ˙ ␣ momo ㄅㄠ ㄍㄨㄛˇ ㄑㄩˇ ㄐㄧㄢˋ ㄇㄚˇ ㄕˋ 774102	chat
+m2-numbers-061	numbers	written:gpt-6.2-sol:numbers-phone-all-1:16		你用wechat找0937-162-805應該就找得到我	ㄋㄧˇ ㄩㄥˋ ␣ wechat ㄓㄠˇ 0937-162-805 ␣ ㄧㄥ ㄍㄞ ㄐㄧㄡˋ ㄓㄠˇ ㄉㄜ˙ ㄉㄠˋ ㄨㄛˇ	chat
+m2-numbers-063	numbers	written:claude-opus-5-5:numbers-code-all-2:2		你的gmail新密碼我先設成ab7731qq	ㄋㄧˇ ㄉㄜ˙ gmail ␣ ㄒㄧㄣ ㄇㄧˋ ㄇㄚˇ ㄨㄛˇ ㄒㄧㄢ ㄕㄜˋ ㄔㄥˊ ab7731qq	chat
+m2-numbers-065	numbers	written:claude-opus-5-5:numbers-phone-all-1:13		公司搬家後總機改成04-2358-6170但email都一樣喔	ㄍㄨㄥ ㄙ ㄅㄢ ㄐㄧㄚ ㄏㄡˋ ㄗㄨㄥˇ ㄐㄧ ㄍㄞˇ ㄔㄥˊ 04-2358-6170 ␣ ㄉㄢˋ ␣ email ㄉㄡ ㄧ ㄧㄤˋ ㄛ	chat
+m2-numbers-066	numbers	written:gpt-6.2-sol:numbers-phone-all-1:17		家裡mod壞掉的話打給我媽06-236-7081	ㄐㄧㄚ ㄌㄧ˙ ␣ mod ㄏㄨㄞˋ ㄉㄧㄠˋ ㄉㄜ˙ ㄏㄨㄚˋ ㄉㄚˇ ㄍㄟˇ ㄨㄛˇ ㄇㄚ ␣ 06-236-7081	chat
+m2-numbers-067	numbers	written:claude-opus-5-5:numbers-amount-all-1:7		chatgpt plus一個月20美金	chatgpt plus ㄧ ㄍㄜˋ ㄩㄝˋ 20 ␣ ㄇㄟˇ ㄐㄧㄣ	chat
+m2-numbers-068	numbers	written:claude-opus-5-5:numbers-order-all-1:3		我在momo下的訂單編號20241105338271已經五天了還在處理中	ㄨㄛˇ ㄗㄞˋ momo ㄒㄧㄚˋ ㄉㄜ˙ ㄉㄧㄥˋ ㄉㄢ ㄅㄧㄢ ㄏㄠˋ 20241105338271 ㄧˇ ㄐㄧㄥ ㄨˇ ㄊㄧㄢ ㄌㄜ˙ ㄏㄞˊ ㄗㄞˋ ㄔㄨˇ ㄌㄧˇ ㄓㄨㄥ	chat
+m2-numbers-069	numbers	written:claude-opus-5-5:numbers-amount-all-1:16		趁年底特賣先在steam錢包儲值1,000元	ㄔㄣˋ ㄋㄧㄢˊ ㄉㄧˇ ㄊㄜˋ ㄇㄞˋ ㄒㄧㄢ ㄗㄞˋ ␣ steam ␣ ㄑㄧㄢˊ ㄅㄠ ㄔㄨˊ ㄓˊ 1,000 ␣ ㄩㄢˊ	chat
+m2-numbers-070	numbers	written:claude-opus-5-5:numbers-amount-all-1:18		iphone 16在momo比燦坤便宜1,200	iphone 16 ␣ ㄗㄞˋ ␣ momo ㄅㄧˇ ㄘㄢˋ ㄎㄨㄣ ㄆㄧㄢˊ ㄧˊ ␣ 1,200	chat
+m2-numbers-071	numbers	written:gpt-6.2-sol:numbers-code-all-2:8		奇怪netflix怎麼突然寄驗證碼519362給我	ㄑㄧˊ ㄍㄨㄞˋ netflix ㄗㄣˇ ㄇㄜ˙ ㄊㄨˊ ㄖㄢˊ ㄐㄧˋ ㄧㄢˋ ㄓㄥˋ ㄇㄚˇ 519362 ㄍㄟˇ ㄨㄛˇ	chat
+m2-numbers-072	numbers	written:gpt-6.2-sol:numbers-phone-all-1:5		我line綁的是0968-251-407	ㄨㄛˇ ␣ line ␣ ㄅㄤˇ ㄉㄜ˙ ㄕˋ 0968-251-407	chat
+m2-numbers-073	numbers	written:gpt-6.2-sol:numbers-order-all-2:22		維修前要先抄一下switch的機身序號xkj503821764	ㄨㄟˊ ㄒㄧㄡ ㄑㄧㄢˊ ㄧㄠˋ ㄒㄧㄢ ㄔㄠ ㄧ ㄒㄧㄚˋ switch ␣ ㄉㄜ˙ ㄐㄧ ㄕㄣ ㄒㄩˋ ㄏㄠˋ ␣ xkj503821764	chat
+m2-numbers-074	numbers	written:claude-opus-5-5:numbers-phone-all-1:11		iphone送修這幾天要找我就打家裡02-2918-4357吧	iphone ㄙㄨㄥˋ ㄒㄧㄡ ㄓㄜˋ ㄐㄧˇ ㄊㄧㄢ ㄧㄠˋ ㄓㄠˇ ㄨㄛˇ ㄐㄧㄡˋ ㄉㄚˇ ㄐㄧㄚ ㄌㄧ˙ 02-2918-4357 ␣ ㄅㄚ˙	chat
+m2-numbers-075	numbers	written:claude-opus-5-5:numbers-amount-all-1:19		dyson吸塵器官網賣19,900	dyson ㄒㄧ ㄔㄣˊ ㄑㄧˋ ㄍㄨㄢ ㄨㄤˇ ㄇㄞˋ ␣ 19,900	chat
+m2-numbers-076	numbers	written:claude-opus-5-5:numbers-time-all-1:10		今晚9點youtube直播開箱新耳機	ㄐㄧㄣ ㄨㄢˇ 9 ㄉㄧㄢˇ youtube ㄓˊ ㄅㄛˋ ㄎㄞ ㄒㄧㄤ ㄒㄧㄣ ㄦˇ ㄐㄧ	chat
+m2-numbers-078	numbers	written:claude-opus-5-5:numbers-amount-all-1:6		團購costco的牛排一盒2,380	ㄊㄨㄢˊ ㄍㄡˋ ␣ costco ␣ ㄉㄜ˙ ㄋㄧㄡˊ ㄆㄞˊ ㄧ ㄏㄜˊ 2,380	chat
+m2-numbers-079	numbers	written:claude-opus-5-5:numbers-amount-all-1:3		房東說押金12,000用atm轉就可以	ㄈㄤˊ ㄉㄨㄥ ㄕㄨㄛ ㄧㄚ ㄐㄧㄣ 12,000 ␣ ㄩㄥˋ atm ␣ ㄓㄨㄢˇ ㄐㄧㄡˋ ㄎㄜˇ ㄧˇ	chat
+m2-numbers-082	numbers	written:gpt-6.2-sol:numbers-phone-all-1:10		cisco那台交換器有問題就打03-578-2064轉32	cisco ㄋㄚˋ ㄊㄞˊ ㄐㄧㄠ ㄏㄨㄢˋ ㄑㄧˋ ㄧㄡˇ ㄨㄣˋ ㄊㄧˊ ㄐㄧㄡˋ ㄉㄚˇ ␣ 03-578-2064 ㄓㄨㄢˇ ␣ 32	chat
+m2-numbers-083	numbers	written:gpt-6.2-sol:numbers-code-all-1:5		我們discord的入群驗證碼改成6720了	ㄨㄛˇ ㄇㄣ˙ discord ␣ ㄉㄜ˙ ㄖㄨˋ ㄑㄩㄣˊ ㄧㄢˋ ㄓㄥˋ ㄇㄚˇ ㄍㄞˇ ㄔㄥˊ 6720 ㄌㄜ˙	chat
+m2-numbers-086	numbers	written:claude-opus-5-5:numbers-phone-all-1:5		師傅送pchome的洗衣機之前會先打0956-147-923給我嗎	ㄕ ㄈㄨˋ ㄙㄨㄥˋ pchome ␣ ㄉㄜ˙ ㄒㄧˇ ㄧ ㄐㄧ ㄓ ㄑㄧㄢˊ ㄏㄨㄟˋ ㄒㄧㄢ ㄉㄚˇ 0956-147-923 ␣ ㄍㄟˇ ㄨㄛˇ ㄇㄚ˙	chat
+m2-numbers-087	numbers	written:gpt-6.2-sol:numbers-phone-all-1:6		whatsapp可以直接加我0983-517-062這支	whatsapp ␣ ㄎㄜˇ ㄧˇ ㄓˊ ㄐㄧㄝ ㄐㄧㄚ ㄨㄛˇ 0983-517-062 ␣ ㄓㄜˋ ㄓ	chat
+m2-numbers-089	numbers	written:gpt-6.2-sol:numbers-phone-all-1:15		如果黑貓送來的是apple的包裹就打0922-803-614	ㄖㄨˊ ㄍㄨㄛˇ ㄏㄟ ㄇㄠ ㄙㄨㄥˋ ㄌㄞˊ ㄉㄜ˙ ㄕˋ apple ␣ ㄉㄜ˙ ㄅㄠ ㄍㄨㄛˇ ㄐㄧㄡˋ ㄉㄚˇ 0922-803-614	chat
+m2-numbers-090	numbers	written:claude-opus-5-5:numbers-code-all-2:3		蝦皮傳來的otp是902615	ㄒㄧㄚ ㄆㄧˊ ㄔㄨㄢˊ ㄌㄞˊ ㄉㄜ˙ ␣ otp ㄕˋ ␣ 902615	chat
+m2-numbers-091	numbers	written:gpt-6.2-sol:numbers-amount-all-1:2		ktv的錢算你380就好	ktv ㄉㄜ˙ ㄑㄧㄢˊ ㄙㄨㄢˋ ㄋㄧˇ ␣ 380 ␣ ㄐㄧㄡˋ ㄏㄠˇ	chat
+m2-numbers-094	numbers	written:claude-opus-5-5:numbers-order-all-1:11		上禮拜用apple pay付款的發票號碼tz-71046325到現在app裡都還沒出現	ㄕㄤˋ ㄌㄧˇ ㄅㄞˋ ㄩㄥˋ ␣ apple pay ␣ ㄈㄨˋ ㄎㄨㄢˇ ㄉㄜ˙ ㄈㄚ ㄆㄧㄠˋ ㄏㄠˋ ㄇㄚˇ ␣ tz-71046325 ␣ ㄉㄠˋ ㄒㄧㄢˋ ㄗㄞˋ app ㄌㄧˇ ㄉㄡ ㄏㄞˊ ㄇㄟˊ ㄔㄨ ㄒㄧㄢˋ	chat
+m2-numbers-095	numbers	written:gpt-6.2-sol:numbers-order-all-2:18		booking上面那筆訂房代號8527046319是我的	booking ␣ ㄕㄤˋ ㄇㄧㄢˋ ㄋㄚˋ ㄅㄧˇ ㄉㄧㄥˋ ㄈㄤˊ ㄉㄞˋ ㄏㄠˋ ␣ 8527046319 ␣ ㄕˋ ㄨㄛˇ ㄉㄜ˙	chat
+m2-numbers-096	numbers	written:gpt-6.2-sol:numbers-order-all-1:5		dhl單號5830274619目前還在海關那邊	dhl ␣ ㄉㄢ ㄏㄠˋ 5830274619 ␣ ㄇㄨˋ ㄑㄧㄢˊ ㄏㄞˊ ㄗㄞˋ ㄏㄞˇ ㄍㄨㄢ ㄋㄚˋ ㄅㄧㄢ	chat
+m2-numbers-098	numbers	written:claude-opus-5-5:numbers-time-all-1:9		企劃書最晚11/30中午12點前要上傳到google drive	ㄑㄧˋ ㄏㄨㄚˋ ㄕㄨ ㄗㄨㄟˋ ㄨㄢˇ ␣ 11/30 ␣ ㄓㄨㄥ ㄨˇ ␣ 12 ␣ ㄉㄧㄢˇ ㄑㄧㄢˊ ㄧㄠˋ ㄕㄤˋ ㄔㄨㄢˊ ㄉㄠˋ ␣ google drive	chat
+m2-numbers-100	numbers	written:claude-opus-5-5:numbers-phone-all-1:6		uber eats外送到樓下了一直打0910-526-381都沒人接	uber eats ㄨㄞˋ ㄙㄨㄥˋ ㄉㄠˋ ㄌㄡˊ ㄒㄧㄚˋ ㄌㄜ˙ ㄧ ㄓˊ ㄉㄚˇ 0910-526-381 ␣ ㄉㄡ ㄇㄟˊ ㄖㄣˊ ㄐㄧㄝ	chat
+m2-numbers-101	numbers	written:claude-opus-5-5:numbers-order-all-1:18		這次agoda訂房代號1083726451可以提早入住嗎	ㄓㄜˋ ㄘˋ ␣ agoda ㄉㄧㄥˋ ㄈㄤˊ ㄉㄞˋ ㄏㄠˋ ␣ 1083726451 ␣ ㄎㄜˇ ㄧˇ ㄊㄧˊ ㄗㄠˇ ㄖㄨˋ ㄓㄨˋ ㄇㄚ˙	chat
+m2-numbers-102	numbers	written:gpt-6.2-sol:numbers-time-all-1:14		我們週日11點才開始接uber eats的單喔	ㄨㄛˇ ㄇㄣ˙ ㄓㄡ ㄖˋ ␣ 11 ㄉㄧㄢˇ ㄘㄞˊ ㄎㄞ ㄕˇ ㄐㄧㄝ uber eats ㄉㄜ˙ ㄉㄢ ㄛ	chat
+m2-numbers-103	numbers	written:claude-opus-5-5:numbers-amount-all-1:11		客服說uber eats會退65元到帳戶裡	ㄎㄜˋ ㄈㄨˊ ㄕㄨㄛ ␣ uber eats ㄏㄨㄟˋ ㄊㄨㄟˋ 65 ㄩㄢˊ ㄉㄠˋ ㄓㄤˋ ㄏㄨˋ ㄌㄧˇ	chat
+m2-numbers-104	numbers	written:claude-opus-5-5:numbers-order-all-2:13		happy go卡號8800371925641029上週的點數好像少算了一次	happy go ␣ ㄎㄚˇ ㄏㄠˋ ␣ 8800371925641029 ␣ ㄕㄤˋ ㄓㄡ ㄉㄜ˙ ㄉㄧㄢˇ ㄕㄨˋ ㄏㄠˇ ㄒㄧㄤˋ ㄕㄠˇ ㄙㄨㄢˋ ㄌㄜ˙ ㄧ ㄘˋ	chat
+m2-numbers-105	numbers	written:claude-opus-5-5:numbers-phone-all-1:16		新人報到有問題可以打hr的02-8751-4062分機118	ㄒㄧㄣ ㄖㄣˊ ㄅㄠˋ ㄉㄠˋ ㄧㄡˇ ㄨㄣˋ ㄊㄧˊ ㄎㄜˇ ㄧˇ ㄉㄚˇ hr ␣ ㄉㄜ˙ 02-8751-4062 ㄈㄣ ㄐㄧ ␣ 118	chat
+m2-numbers-106	numbers	written:gpt-6.2-sol:numbers-phone-all-1:2		週六來試騎gogoro之前可以先打0926-471-835跟我約時間	ㄓㄡ ㄌㄧㄡˋ ㄌㄞˊ ㄕˋ ㄑㄧˊ ␣ gogoro ␣ ㄓ ㄑㄧㄢˊ ㄎㄜˇ ㄧˇ ㄒㄧㄢ ㄉㄚˇ 0926-471-835 ㄍㄣ ㄨㄛˇ ㄩㄝ ㄕˊ ㄐㄧㄢ	chat
+m2-numbers-107	numbers	written:claude-opus-5-5:numbers-order-all-1:12		公司那台canon影印機報修單號tk2412-0583還沒人來修	ㄍㄨㄥ ㄙ ㄋㄚˋ ㄊㄞˊ ␣ canon ㄧㄥˇ ㄧㄣˋ ㄐㄧ ㄅㄠˋ ㄒㄧㄡ ㄉㄢ ㄏㄠˋ tk2412-0583 ㄏㄞˊ ㄇㄟˊ ㄖㄣˊ ㄌㄞˊ ㄒㄧㄡ	chat
+m2-numbers-108	numbers	written:claude-opus-5-5:numbers-time-all-1:4		下週二晚上8點的python課改成線上	ㄒㄧㄚˋ ㄓㄡ ㄦˋ ㄨㄢˇ ㄕㄤˋ ␣ 8 ␣ ㄉㄧㄢˇ ㄉㄜ˙ python ㄎㄜˋ ㄍㄞˇ ㄔㄥˊ ㄒㄧㄢˋ ㄕㄤˋ	chat
+m2-numbers-109	numbers	written:gpt-6.2-sol:numbers-order-all-2:6		寄回去的asus包裹單號是7290481635	ㄐㄧˋ ㄏㄨㄟˊ ㄑㄩˋ ㄉㄜ˙ ␣ asus ␣ ㄅㄠ ㄍㄨㄛˇ ㄉㄢ ㄏㄠˋ ㄕˋ ␣ 7290481635	chat
+m2-numbers-110	numbers	written:claude-opus-5-5:numbers-time-all-1:1		明天下午3點用google meet開會	ㄇㄧㄥˊ ㄊㄧㄢ ㄒㄧㄚˋ ㄨˇ ␣ 3 ㄉㄧㄢˇ ㄩㄥˋ google meet ␣ ㄎㄞ ㄏㄨㄟˋ	chat
+m2-numbers-111	numbers	written:gpt-6.2-sol:numbers-amount-all-1:11		刷apple pay的那筆890已經幫您退刷	ㄕㄨㄚ ␣ apple pay ㄉㄜ˙ ㄋㄚˋ ㄅㄧˇ ␣ 890 ㄧˇ ㄐㄧㄥ ㄅㄤ ㄋㄧㄣˊ ㄊㄨㄟˋ ㄕㄨㄚ	chat
+m2-numbers-112	numbers	written:gpt-6.2-sol:numbers-code-all-2:1		我剛收到ig的驗證碼483921	ㄨㄛˇ ㄍㄤ ㄕㄡ ㄉㄠˋ ig ㄉㄜ˙ ㄧㄢˋ ㄓㄥˋ ㄇㄚˇ ␣ 483921	chat
+m2-numbers-113	numbers	written:gpt-6.2-sol:numbers-order-all-1:17		訂房代號57308219是我用booking訂的四人房	ㄉㄧㄥˋ ㄈㄤˊ ㄉㄞˋ ㄏㄠˋ ␣ 57308219 ␣ ㄕˋ ㄨㄛˇ ㄩㄥˋ booking ㄉㄧㄥˋ ㄉㄜ˙ ㄙˋ ㄖㄣˊ ㄈㄤˊ	chat
+m2-numbers-114	numbers	written:gpt-6.2-sol:numbers-code-all-1:19		班上的quizlet邀請碼是842019	ㄅㄢ ㄕㄤˋ ㄉㄜ˙ quizlet ␣ ㄧㄠ ㄑㄧㄥˇ ㄇㄚˇ ㄕˋ ␣ 842019	chat
+m2-numbers-115	numbers	written:claude-opus-5-5:numbers-time-all-1:12		我下週三下午4點要去做mri	ㄨㄛˇ ㄒㄧㄚˋ ㄓㄡ ㄙㄢ ㄒㄧㄚˋ ㄨˇ 4 ␣ ㄉㄧㄢˇ ㄧㄠˋ ㄑㄩˋ ㄗㄨㄛˋ ␣ mri	chat
+m2-numbers-116	numbers	written:claude-opus-5-5:numbers-amount-all-1:10		退款1,280元已退回您的pchome帳戶	ㄊㄨㄟˋ ㄎㄨㄢˇ 1,280 ␣ ㄩㄢˊ ㄧˇ ㄊㄨㄟˋ ㄏㄨㄟˊ ㄋㄧㄣˊ ㄉㄜ˙ pchome ㄓㄤˋ ㄏㄨˋ	chat
+m2-numbers-117	numbers	written:gpt-6.2-sol:numbers-time-all-1:8		這期的zumba是從8月12日開始上喔	ㄓㄜˋ ㄑㄧˊ ㄉㄜ˙ zumba ㄕˋ ㄘㄨㄥˊ 8 ㄩㄝˋ 12 ㄖˋ ㄎㄞ ㄕˇ ㄕㄤˋ ㄛ	chat
+m2-numbers-118	numbers	written:gpt-6.2-sol:numbers-amount-all-1:22		這組dyson配件單買要1850喔	ㄓㄜˋ ㄗㄨˇ dyson ␣ ㄆㄟˋ ㄐㄧㄢˋ ㄉㄢ ㄇㄞˇ ㄧㄠˋ ␣ 1850 ␣ ㄛ	chat
+m2-numbers-119	numbers	written:claude-opus-5-5:numbers-time-all-1:19		下週一早上10點跟客戶的demo改成線上	ㄒㄧㄚˋ ㄓㄡ ㄧ ㄗㄠˇ ㄕㄤˋ ␣ 10 ␣ ㄉㄧㄢˇ ㄍㄣ ㄎㄜˋ ㄏㄨˋ ㄉㄜ˙ ␣ demo ␣ ㄍㄞˇ ㄔㄥˊ ㄒㄧㄢˋ ㄕㄤˋ	chat
+m2-numbers-120	numbers	written:claude-opus-5-5:numbers-time-all-1:18		期末報告的ppt週四早上8點前要交	ㄑㄧˊ ㄇㄛˋ ㄅㄠˋ ㄍㄠˋ ㄉㄜ˙ ␣ ppt ㄓㄡ ㄙˋ ㄗㄠˇ ㄕㄤˋ 8 ㄉㄧㄢˇ ㄑㄧㄢˊ ㄧㄠˋ ㄐㄧㄠ	chat
+m2-numbers-121	numbers	written:gpt-6.2-sol:numbers-time-all-1:1		明天7點在ikea門口碰面好嗎	ㄇㄧㄥˊ ㄊㄧㄢ 7 ␣ ㄉㄧㄢˇ ㄗㄞˋ ␣ ikea ␣ ㄇㄣˊ ㄎㄡˇ ㄆㄥˋ ㄇㄧㄢˋ ㄏㄠˇ ㄇㄚ˙	chat
+m2-numbers-122	numbers	written:gpt-6.2-sol:numbers-code-all-1:16		家裡asus分享器的密碼換成88201736了	ㄐㄧㄚ ㄌㄧ˙ ␣ asus ㄈㄣ ㄒㄧㄤˇ ㄑㄧˋ ㄉㄜ˙ ㄇㄧˋ ㄇㄚˇ ㄏㄨㄢˋ ㄔㄥˊ 88201736 ㄌㄜ˙	chat
+m2-numbers-123	numbers	written:gpt-6.2-sol:numbers-amount-all-1:4		買鞋的1680我已經用網銀轉到richart了	ㄇㄞˇ ㄒㄧㄝˊ ㄉㄜ˙ 1680 ␣ ㄨㄛˇ ㄧˇ ㄐㄧㄥ ㄩㄥˋ ㄨㄤˇ ㄧㄣˊ ㄓㄨㄢˇ ㄉㄠˋ richart ㄌㄜ˙	chat
+m2-numbers-124	numbers	written:claude-opus-5-5:numbers-code-all-1:22		公司門口那台yale電子鎖密碼5813	ㄍㄨㄥ ㄙ ㄇㄣˊ ㄎㄡˇ ㄋㄚˋ ㄊㄞˊ yale ㄉㄧㄢˋ ㄗˇ ㄙㄨㄛˇ ㄇㄧˋ ㄇㄚˇ ␣ 5813	chat
+m2-numbers-125	numbers	written:claude-opus-5-5:numbers-code-all-2:13		爸你剛剛在uber eats刷卡要的驗證碼830267我收到了	ㄅㄚˋ ㄋㄧˇ ㄍㄤ ㄍㄤ ㄗㄞˋ ␣ uber eats ␣ ㄕㄨㄚ ㄎㄚˇ ㄧㄠˋ ㄉㄜ˙ ㄧㄢˋ ㄓㄥˋ ㄇㄚˇ ␣ 830267 ␣ ㄨㄛˇ ㄕㄡ ㄉㄠˋ ㄌㄜ˙	chat
+m2-numbers-126	numbers	written:claude-opus-5-5:numbers-code-all-1:17		zoom會議id 853 4021 7765密碼4729	zoom ㄏㄨㄟˋ ㄧˋ ␣ id 853 4021 7765 ␣ ㄇㄧˋ ㄇㄚˇ 4729	chat
+m2-numbers-127	numbers	written:gpt-6.2-sol:numbers-code-all-2:18		手機跳出一個otp驗證碼907143	ㄕㄡˇ ㄐㄧ ㄊㄧㄠˋ ㄔㄨ ㄧ ㄍㄜˋ ␣ otp ㄧㄢˋ ㄓㄥˋ ㄇㄚˇ 907143	chat
+m2-numbers-128	numbers	written:claude-opus-5-5:numbers-amount-all-1:4		這組logo設計含三次修改報價是8,000元	ㄓㄜˋ ㄗㄨˇ ␣ logo ㄕㄜˋ ㄐㄧˋ ㄏㄢˊ ㄙㄢ ㄘˋ ㄒㄧㄡ ㄍㄞˇ ㄅㄠˋ ㄐㄧㄚˋ ㄕˋ ␣ 8,000 ␣ ㄩㄢˊ	chat
+m2-numbers-129	numbers	written:claude-opus-5-5:numbers-amount-all-1:2		splitwise上面寫你還要給我1,250喔	splitwise ㄕㄤˋ ㄇㄧㄢˋ ㄒㄧㄝˇ ㄋㄧˇ ㄏㄞˊ ㄧㄠˋ ㄍㄟˇ ㄨㄛˇ ␣ 1,250 ㄛ	chat
+m2-numbers-130	numbers	written:gpt-6.2-sol:numbers-phone-all-1:18		hp印表機報修是留07-338-5206	hp ␣ ㄧㄣˋ ㄅㄧㄠˇ ㄐㄧ ㄅㄠˋ ㄒㄧㄡ ㄕˋ ㄌㄧㄡˊ 07-338-5206	chat
+m2-numbers-131	numbers	written:gpt-6.2-sol:numbers-order-all-2:5		pchome的宅配單號6802174390你有收到嗎	pchome ␣ ㄉㄜ˙ ㄓㄞˊ ㄆㄟˋ ㄉㄢ ㄏㄠˋ 6802174390 ␣ ㄋㄧˇ ㄧㄡˇ ㄕㄡ ㄉㄠˋ ㄇㄚ˙	chat
+m2-numbers-132	numbers	written:gpt-6.2-sol:numbers-phone-all-1:19		erp進不去可以打02-2658-7104轉26問資訊部	erp ㄐㄧㄣˋ ㄅㄨˋ ㄑㄩˋ ㄎㄜˇ ㄧˇ ㄉㄚˇ 02-2658-7104 ␣ ㄓㄨㄢˇ 26 ㄨㄣˋ ㄗ ㄒㄩㄣˋ ㄅㄨˋ	chat
+m2-numbers-133	numbers	written:gpt-6.2-sol:numbers-phone-all-1:20		剛打04-2359-6138問hr沒人接	ㄍㄤ ㄉㄚˇ ␣ 04-2359-6138 ㄨㄣˋ ␣ hr ㄇㄟˊ ㄖㄣˊ ㄐㄧㄝ	chat
+m2-numbers-134	numbers	written:claude-opus-5-5:numbers-phone-all-1:22		我notion裡記的你公司電話是02-2511-7480對嗎	ㄨㄛˇ notion ㄌㄧˇ ㄐㄧˋ ㄉㄜ˙ ㄋㄧˇ ㄍㄨㄥ ㄙ ㄉㄧㄢˋ ㄏㄨㄚˋ ㄕˋ 02-2511-7480 ␣ ㄉㄨㄟˋ ㄇㄚ˙	chat
+m2-numbers-135	numbers	written:claude-opus-5-5:numbers-phone-all-1:10		我們群組改用telegram你搜0975-312-864就會找到我	ㄨㄛˇ ㄇㄣ˙ ㄑㄩㄣˊ ㄗㄨˇ ㄍㄞˇ ㄩㄥˋ telegram ㄋㄧˇ ㄙㄡ ␣ 0975-312-864 ㄐㄧㄡˋ ㄏㄨㄟˋ ㄓㄠˇ ㄉㄠˋ ㄨㄛˇ	chat
+m2-numbers-136	numbers	written:claude-opus-5-5:numbers-phone-all-1:20		店裡市話換成02-2706-3914了粉專跟google商家我晚點再改	ㄉㄧㄢˋ ㄌㄧˇ ㄕˋ ㄏㄨㄚˋ ㄏㄨㄢˋ ㄔㄥˊ ␣ 02-2706-3914 ㄌㄜ˙ ㄈㄣˇ ㄓㄨㄢ ㄍㄣ google ㄕㄤ ㄐㄧㄚ ㄨㄛˇ ㄨㄢˇ ㄉㄧㄢˇ ㄗㄞˋ ㄍㄞˇ	chat
+m2-numbers-137	numbers	written:claude-opus-5-5:numbers-order-all-2:8		家裡的panasonic冷氣報修單號r2411050372	ㄐㄧㄚ ㄌㄧ˙ ㄉㄜ˙ ␣ panasonic ㄌㄥˇ ㄑㄧˋ ㄅㄠˋ ㄒㄧㄡ ㄉㄢ ㄏㄠˋ ␣ r2411050372	chat
+m2-numbers-138	numbers	written:gpt-6.2-sol:numbers-code-all-2:21		aqara門鎖的臨時密碼設成618053就好	aqara ㄇㄣˊ ㄙㄨㄛˇ ㄉㄜ˙ ㄌㄧㄣˊ ㄕˊ ㄇㄧˋ ㄇㄚˇ ㄕㄜˋ ㄔㄥˊ 618053 ㄐㄧㄡˋ ㄏㄠˇ	chat
+m2-numbers-139	numbers	written:claude-opus-5-5:numbers-order-all-1:22		dyson吸塵器序號sx4-tw-hka0921b要登記保固	dyson ㄒㄧ ㄔㄣˊ ㄑㄧˋ ㄒㄩˋ ㄏㄠˋ ␣ sx4-tw-hka0921b ␣ ㄧㄠˋ ㄉㄥ ㄐㄧˋ ㄅㄠˇ ㄍㄨˋ	chat
+m2-numbers-140	numbers	written:claude-opus-5-5:numbers-code-all-2:6		wi-fi密碼還是07250725沒有變	wi-fi ㄇㄧˋ ㄇㄚˇ ㄏㄞˊ ㄕˋ ␣ 07250725 ␣ ㄇㄟˊ ㄧㄡˇ ㄅㄧㄢˋ	chat

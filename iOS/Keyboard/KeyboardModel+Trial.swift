@@ -24,9 +24,9 @@ extension KeyboardModel {
     /// EXP-TRIAL-1P1 Behavior 11: a symbol from `?123`. A common Chinese punctuation mark returns
     /// to the letter page it was opened from (Zhuyin unless `?123` was opened from English).
     func insertSymbol(_ symbol: String, needsHaptic: Bool = true) {
-        enter(.user)
+        guard enter(.key) || isSecureInput else { return }
         insertDirect(symbol, needsHaptic: needsHaptic)
-        guard isTrialEnabled(.symbolsAutoReturn), SymbolsAutoReturn.returns(after: symbol),
+        guard mayReachHost, isTrialEnabled(.symbolsAutoReturn), SymbolsAutoReturn.returns(after: symbol),
               activePage == .symbols1 || activePage == .symbols2 else { return }
         let back: KeyboardPage = isSecureInput ? .english : pageBeforeSymbols
         activePage = back

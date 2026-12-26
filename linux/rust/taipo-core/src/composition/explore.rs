@@ -15,6 +15,11 @@
 //! has none), an English run is its keys in lower case, and a request whose keys end in `0` gets no rows.
 //! Rows: the main sentence, the main sentence with the first character swapped for its second homophone, and
 //! the main sentence plus 「了」. Whole-sentence rows carry margins.
+//!
+//! The `explore_number*` runs start from drafts with a long number, or with keys that become one. Their fake model
+//! first answers with a `7` behind and before the sentence, as a real one does for `u4` (`74`, `以4`). Two checks do
+//! not use the segment rule (`number_ranges`), so they also see a number it misses: `0000` stays as typed, and no
+//! digit that was not typed there stands next to it.
 
 use std::collections::HashSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -26,8 +31,9 @@ use std::sync::Mutex;
 use super::core::{CompositionCore, Probe};
 use super::memory::{LearnOutcome, MemoryApplier, MemoryStore, NoMemory, ReplaceAfterDecode, SharedStore};
 use crate::personal_memory::same_text;
-use super::text::{is_single_syllable, split_text, split_units, GrainKind, Lexicon, UnitKind};
+use super::text::{is_single_syllable, split_text, split_units, Grain, GrainKind, Lexicon, UnitKind};
 use super::types::*;
+use super::numbers::number_ranges;
 use crate::guards::is_protected_digits;
 
 const KEYS: [char; 6] = ['j', '3', 'a', 'A', '0', ' '];
@@ -74,6 +80,8 @@ fn touch() -> Option<Touch> {
 
 struct FakeModel {
     lex: Arc<Lexicon>,
+    /// The first rows have a digit at an end that nobody typed.
+    digits: bool,
 }
 
 impl FakeModel {
@@ -107,7 +115,8 @@ impl FakeModel {
             units.drain(..n);
         }
         let main: String = units.concat();
-        let mut texts = vec![main.clone()];
+        let mut texts = if self.digits { vec![format!("{main}7"), format!("7{main}")] } else { Vec::new() };
+        texts.push(main.clone());
         let first_keys: Option<String> = {
             let chars: Vec<char> = r.keys.chars().collect();
             let skip = r.forced_prefix.as_ref().map_or(0, |p| split_text(p).len());
@@ -168,7 +177,7 @@ fn state_key(p: &Probe, req: &Option<DecodeRequest>) -> String {
         p.cands,
         p.cand_base,
         p.stack_full,
-        p.pending,
+        (&p.pending, &p.answers),
         p.send_wait.map(|w| w.kind),
         p.forcing,
         p.redo,
@@ -284,8 +293,12 @@ fn check(lex: &Lexicon, store: Option<&MemStore>, p: &Probe, d: &DisplayState, e
     // 1. Locked characters stay; only Backspace, SetSegmentPrefix(false), dropping the draft and keys that
     // become protected digits (shell 3, checked below) unlock.
     let verbatim_now = is_protected_digits(&q.keys.iter().collect::<String>());
+    let numbers = number_ranges(&q.keys);
+    let apart = |g: &Grain| numbers.contains(&(g.start, g.end)) || !numbers.iter().any(|n| g.start < n.1 && n.0 < g.end);
+    // Locked grains that became part of a long number unlock too (shell 3).
+    let keep = p.grains[..p.locked].iter().position(|g| !apart(g)).unwrap_or(p.locked);
     if draft_left && !verbatim_now && !matches!(e, InputEvent::Backspace | InputEvent::SetSegmentPrefix(false)) {
-        if q.locked < p.locked || texts(q).get(..p.locked) != texts(p).get(..p.locked) {
+        if q.locked < keep || texts(q).get(..keep) != texts(p).get(..keep) {
             fail("1 locked characters changed");
         }
     }
@@ -397,8 +410,13 @@ fn check(lex: &Lexicon, store: Option<&MemStore>, p: &Probe, d: &DisplayState, e
     // 第 1 節: every request carries the per-key touches as they are.
     for f in fx {
         if let Effect::Decode(r) = f {
-            if r.touches != q.touches || r.touches.len() != q.keys.len() {
+            let sent: Vec<char> = r.keys.chars().collect();
+            let mut at = (0..=q.keys.len() - sent.len()).filter(|&i| q.keys[i..].starts_with(&sent));
+            if !at.any(|i| r.touches == q.touches[i..i + sent.len()]) || numbers.is_empty() && sent != q.keys {
                 fail("1 Decode touches differ from the keys' touches");
+            }
+            if !number_ranges(&sent).is_empty() {
+                fail("shell 3 Decode holds a long number");
             }
         }
     }
@@ -456,6 +474,44 @@ fn check(lex: &Lexicon, store: Option<&MemStore>, p: &Probe, d: &DisplayState, e
     {
         fail("shell 3 protected digits are not one verbatim grain");
     }
+    // Shell 3: a long number in the draft is one verbatim grain, and is sent as typed, on every path.
+    if !is_protected_digits(&qk) {
+        let verbatim: Vec<_> = q.grains.iter().filter(|g| g.kind == GrainKind::Verbatim).map(|g| (g.start, g.end)).collect();
+        if verbatim != numbers || q.grains.iter().any(|g| g.kind == GrainKind::Verbatim && !q.keys[g.start..g.end].iter().copied().eq(g.text.chars())) {
+            fail("shell 3 a long number is not one verbatim grain");
+        }
+    }
+    let sent_numbers: Vec<String> = number_ranges(&p.keys).iter().map(|n| p.keys[n.0..n.1].iter().collect()).collect();
+    if !p.secure && commits.iter().any(|c| sent_numbers.iter().any(|n| !c.contains(n.as_str()))) {
+        fail("shell 3 a long number sent as something else");
+    }
+    if learns.iter().any(|k| !number_ranges(&k.chars().collect::<Vec<_>>()).is_empty()) {
+        fail("shell 3 a long number learned");
+    }
+    // The same without the segment rule: four or more `0` keys stay as typed, next to no digit that was not typed there.
+    if let Some(from) = qk.find("0000") {
+        let to = from + qk[from..].bytes().take_while(|&c| c == b'0').count();
+        let next = |s: &str| s.chars().find(|c| c.is_alphanumeric()).filter(|c| c.is_numeric());
+        let last = |s: &str| next(&s.chars().rev().collect::<String>());
+        let shown: String = texts(q).concat();
+        let sound = shown.match_indices(&qk[from..to]).any(|(i, n)| {
+            let (before, after) = (last(&shown[..i]), next(&shown[i + n.len()..]));
+            (before.is_none() || before == last(&qk[..from])) && (after.is_none() || after == next(&qk[to..]))
+        });
+        if !sound {
+            fail("shell 3 a digit was added to the zeros, or they changed");
+        }
+    }
+    // An answer never moves the frame to other keys. If it takes the frame away, clicks on the old rows are stale.
+    if let (InputEvent::DecodeReply { .. } | InputEvent::DecodeFailed { .. }, true) = (e, p.framed && draft_left && commits.is_empty()) {
+        let framed = |s: &Probe| (s.grains[s.caret - 1].start, s.grains[s.caret - 1].end);
+        if q.framed && framed(q) != framed(p) {
+            fail("5 an answer moved the frame to other keys");
+        }
+        if !q.framed && s.display.revision == d.revision {
+            fail("5 an answer took the frame away under the same revision");
+        }
+    }
     // Shell 4: a whole-sentence reply to one syllable lists every homophone of the lexicon.
     if let (InputEvent::DecodeReply { .. } | InputEvent::DecodeFailed { .. }, false) = (e, stale) {
         let whole = matches!(&p.pending, Some((Purpose::Pause, 0, _, None)));
@@ -493,14 +549,32 @@ fn check(lex: &Lexicon, store: Option<&MemStore>, p: &Probe, d: &DisplayState, e
 
 #[test]
 fn explore() {
-    run("CC12", None, 3);
+    run("CC12", None, 3, "", 5);
+}
+
+/// CC12 from a decoded draft with a long number in the middle (`j3` + `0000` + `j3`): locks, picks, frames, deletions.
+#[test]
+fn explore_number() {
+    run("CC12 number", None, 3, "j30000j3|", 3);
+}
+
+/// CC12 from a draft that ends with a long number: it grows, shrinks and joins other keys, before and after a decode.
+#[test]
+fn explore_number_at_the_end() {
+    run("CC12 number at the end", None, 3, "j30000", 3);
+}
+
+/// CC12 from a decoded draft that turns into a number and its neighbour: the answer (`我7`) came before the zeros.
+#[test]
+fn explore_number_after_a_decode() {
+    run("CC12 number after a decode", None, 3, "j3|000", 3);
 }
 
 /// CC12 with personal memory: `ReplaceAfterDecode` over `MemStore::seeded` (NFC tombstone j3 → U+F914, the
 /// compatibility form of the lexicon row 樂). Every candidate row can be chosen.
 #[test]
 fn explore_memory() {
-    let stats = run("CC12 memory", Some(MemStore::seeded()), usize::MAX);
+    let stats = run("CC12 memory", Some(MemStore::seeded()), usize::MAX, "", 5);
     assert!(stats.rerank_hits > 0, "memory never changed a reply's candidates");
     assert!(stats.tombstone_blocks > 0, "no Learn met the tombstone");
     assert!(stats.memory_rows > 0, "no Memory row was offered");
@@ -515,17 +589,25 @@ struct MemoryStats {
     memory_rows: usize,
 }
 
-fn run(name: &str, store: Option<MemStore>, rows: usize) -> MemoryStats {
+/// `typed`: the keys of the draft the search starts from; `|` is a pause with its answers.
+fn run(name: &str, store: Option<MemStore>, rows: usize, typed: &str, depth: usize) -> MemoryStats {
     let mut stats = MemoryStats::default();
-    let depth: usize = std::env::var("TAIPO_EXPLORE_DEPTH").ok().and_then(|v| v.parse().ok()).unwrap_or(5);
+    let depth: usize = std::env::var("TAIPO_EXPLORE_DEPTH").ok().and_then(|v| v.parse().ok()).unwrap_or(depth);
     let lex = Arc::new(Lexicon::parse_zh(LEX));
-    let model = FakeModel { lex: lex.clone() };
+    let model = FakeModel { lex: lex.clone(), digits: typed.contains('0') };
     let started = Instant::now();
     let mut seen: HashSet<String> = HashSet::new();
     let memory: Option<SharedStore> = store.clone().map(|m| -> SharedStore { Arc::new(Mutex::new(m)) });
     let mut frontier: Vec<(Node, Vec<String>)> = Vec::new();
     for sp in [true, false] {
-        let core = CompositionCore::new(Settings { segment_prefix: sp, learning: true }, lex.clone(), applier(&memory));
+        let settings = Settings { segment_prefix: sp, learning: true };
+        let mut core = CompositionCore::new(settings, lex.clone(), applier(&memory));
+        for ch in typed.chars() {
+            let mut s = core.handle(if ch == '|' { InputEvent::Pause } else { InputEvent::Key { ch, touch: None } });
+            while let Some(Effect::Decode(r)) = s.effects.pop() {
+                s = core.handle(InputEvent::DecodeReply { id: r.id, rows: model.rows(&r) });
+            }
+        }
         let node = Node { core, req: None };
         if seen.insert(state_key(&node.core.probe(), &node.req)) {
             frontier.push((node, vec![format!("root segment_prefix={sp}")]));

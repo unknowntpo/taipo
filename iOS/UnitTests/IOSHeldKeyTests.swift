@@ -90,21 +90,7 @@ final class IOSHeldKeyTests: XCTestCase {
             finger.lift()
         }
 
-        static func find(_ label: String, in root: UIView) -> NSObject? {
-            var seen: Set<ObjectIdentifier> = []
-            func walk(_ any: Any) -> NSObject? {
-                guard let node = any as? NSObject, seen.insert(ObjectIdentifier(node)).inserted else { return nil }
-                if node.accessibilityLabel == label { return node }
-                let count = node.accessibilityElementCount()
-                let children = (node.accessibilityElements ?? [])
-                    + (count != NSNotFound && count > 0 ? (0 ..< count).compactMap { node.accessibilityElement(at: $0) } : [])
-                    + ((node as? UIView)?.subviews ?? [])
-                // Not `lazy.compactMap(walk).first`: it calls `walk` twice for the match, and the second time the node is seen.
-                for child in children { if let found = walk(child) { return found } }
-                return nil
-            }
-            return walk(root)
-        }
+        static func find(_ label: String, in root: UIView) -> NSObject? { AccessibilityTree.find(label, in: root) }
     }
 
     private func show(_ board: Board, on field: FakeHostField, type keys: String = "") throws -> Keyboard {

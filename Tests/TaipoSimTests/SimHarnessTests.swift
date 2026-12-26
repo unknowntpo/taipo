@@ -27,12 +27,12 @@ func runner(_ mock: MockModel?, _ edit: (inout SimConfig) -> Void = { _ in }) th
 let rexBeams = ["趕快來", "出來", "回來", "起來"]
 let jo3Beams = ["尾", "唯", "偉", "我"]
 
-@Suite struct SimHarnessTests {
+@MainActor @Suite struct SimHarnessTests {
     @Test("KX51: eligible Mac pass-through keys wait at most 200 ms and keep passing through")
     func kx51PassThroughCommitWait() throws {
         let keys = "su3cl3rex"
         let answer = Key2TextResult(text: "你好 rex", helperMs: 0, roundTripMs: 0)
-        let r = try runner(MockModel([:]))
+        let r = SimRunner(lexicon: try simLexicon.get(), model: SimKey2Text(table: [:]), config: SimConfig())
         for key in [Key.equals, .pageUp, .pageDown, .shiftTab] {
             let drive = try Drive(runner: r, profile: .mac, learning: false, seeds: [])
             defer { drive.cleanUp() }
@@ -259,7 +259,7 @@ let jo3Beams = ["尾", "唯", "偉", "我"]
         let result = try runner(mock).run(SimCase(id: "jo3", keys: "jo3", expectCandidateContains: ["煒"], expectTabContains: ["偉"]))
         #expect(result.passed, "\(result.failures)")
         #expect(result.tabCursor == 0)
-        let trace = SimReport.trace(result, b1: ["尾"], b4: jo3Beams, header: ["model": "mock"])
+        let trace = SimReport.trace(result, b1: ["尾"], b4: jo3Beams, header: ["model": "mock"], limits: SimReport.limits([.mac]))
         for stage in ["1. rule engine:", "2. Key2Text B1: 尾", "3. ↓ candidates: 1.尾", "Tab: segments", "4. guards:", "5. commit: 尾"] {
             #expect(trace.contains(stage), "\(stage)")
         }
@@ -309,7 +309,48 @@ let jo3Beams = ["尾", "唯", "偉", "我"]
         let mock = MockModel(["rex": rexBeams])
         let ios = try runner(mock) { $0.profile = .ios }.run(SimCase(id: "rex", keys: "rex"))
         #expect(!ios.guards.contains("withMacPhysicalKeyboardPriors"))
-        #expect(ios.commit == "趕快來")
+        // Spec 072: the iPhone keeps a visible literal ahead of the model.
+        #expect(ios.commit == "rex" && ios.downCandidates.prefix(2).map(\.text) == ["rex", "趕快來"])
+    }
+
+    @Test("SM14: with the confirmed draft rail on, as on the iPhone, a typed word that the rule engine shows first stays first; off, the model's first answer wins")
+    func sm14ConfirmedDraftRail() throws {
+        for (rail, sent) in [(true, "git"), (false, "師傅")] {
+            for mode in SimMode.allCases {
+                var config = SimConfig()
+                config.profile = .ios
+                config.usesConfirmedDraftRail = rail
+                let r = SimRunner(lexicon: try simLexicon.get(), model: SimKey2Text(table: ["git": ["師傅", "git"]]), config: config)
+                let result = try r.run(SimCase(id: "git", keys: "git", mode: mode, expectCommit: sent))
+                #expect(result.ruleCandidates.first?.text == "git")
+                #expect(result.passed, "\(rail) \(mode): \(result.failures) \(result.key2text)")
+            }
+        }
+    }
+
+    @Test("SM15: with the confirmed draft rail on, a fast Enter asks the model only for the last syllable that is still Zhuyin, as the iPhone does")
+    func sm15FastEnterCompletesOnlyTheLastSyllable() throws {
+        var asked: [String] = []
+        let model = SimKey2Text({ keys, beam in asked.append("\(keys) B\(beam)"); return ["整句答案"] },
+                                forced: { keys, prefix, beam in asked.append("\(keys) [\(prefix)] B\(beam)"); return ["批"] })
+        var config = SimConfig()
+        config.profile = .ios
+        config.usesConfirmedDraftRail = true
+        let r = SimRunner(lexicon: try simLexicon.get(), model: model, config: config)
+
+        let whole = try r.run(SimCase(id: "whole", keys: "su3cl3", mode: .fastEnter))
+        #expect(asked.isEmpty)
+        #expect(whole.commit == whole.ruleCandidates.first?.text)
+
+        let drive = try Drive(runner: r, profile: .ios, learning: false, seeds: [])
+        defer { drive.cleanUp() }
+        drive.type("e; y94 xj4")
+        #expect(drive.session.insertGenerated(["剛在陸"], ifBuffer: drive.session.key2TextInput))
+        drive.type("qu")
+        let request = try #require(drive.session.draftCompletionRequest)
+        drive.press(.enter)
+        #expect(asked == ["e; y94 xj4qu [\(request.prefix)] B1"])
+        #expect(drive.committed == request.prefix + "批")
     }
 
     @Test("LK7: pick:<n>:<text> changes one character; repick also decodes the text to its right again")
@@ -318,12 +359,15 @@ let jo3Beams = ["尾", "唯", "偉", "我"]
         var config = SimConfig()
         config.profile = .ios
         let r = SimRunner(lexicon: try simLexicon.get(), model: model, config: config)
-        for (action, sent) in [("pick:1:沒", "沒但法"), ("repick:1:沒", "沒辦法"), ("repick:2:辦", "每辦法")] {
+        for (action, sent) in [("pick:1:沒", "沒但法"), ("repick:1:沒", "沒辦法"), ("repick:2:蛋", "每蛋法")] {
             let result = try r.run(SimCase(id: action, keys: "ao6204z83", actions: ["pause", action, "enter"], expectCommits: [sent]))
             #expect(result.passed, "\(result.failures) \(result.key2text)")
         }
         #expect(!SimRunner.isKnown("pick:0:沒") && !SimRunner.isKnown("repick:1"))
-        #expect(try r.run(SimCase(id: "none", keys: "ao6204z83", actions: ["pause", "pick:9:沒"])).unavailable == ["pick:9:沒"])
+        // The picker of the trial offers 但 and its homophones; 辦 is a near reading (Spec 068), which needs the model.
+        for action in ["pick:9:沒", "repick:2:辦"] {
+            #expect(try r.run(SimCase(id: "none", keys: "ao6204z83", actions: ["pause", action])).unavailable == [action])
+        }
     }
 
     @Test("SP8: prefix:<n> commits a prefix word and runs the forced decode on the whole keys; the Spec 062 case file parses")
@@ -337,7 +381,7 @@ let jo3Beams = ["尾", "唯", "偉", "我"]
         let model = SimKey2Text({ keys, _ in keys == "ji3q/6u.3cj;654jo3" ? ["我朋友黃志偉", "我朋友黃智偉"] : ["我"] },
                                 forced: { keys, prefix, beam in
                                     forcedCalls.append((keys, prefix, beam))
-                                    return ["志偉", "志瑋"]
+                                    return ["朋友黃志偉", "朋友黃志瑋"]
                                 })
         var config = SimConfig()
         config.profile = .ios
@@ -345,8 +389,8 @@ let jo3Beams = ["尾", "唯", "偉", "我"]
         let result = try r.run(SimCase(id: "wei", keys: "ji3q/6u.3cj;654jo3", actions: ["pause", "prefix:1", "enter"],
                                        expectCommit: "我朋友黃志偉"))
         #expect(result.passed, "\(result.failures) \(result.key2text)")
-        #expect(forcedCalls.contains { $0 == ("ji3q/6u.3cj;654jo3", "我朋友黃", 2) })
-        #expect(result.key2text.contains { $0.contains("prefix words [\"我朋友黃\", \"我朋友\", \"我\"]") })
+        #expect(forcedCalls.contains { $0 == ("ji3q/6u.3cj;654jo3", "我", 2) })
+        #expect(result.key2text.contains { $0.hasPrefix("prefix words [\"我\", ") })
         #expect(!SimRunner.isKnown("prefix:0"))
 
         // A lock that finds nothing fails the case, unless the case says so; a missing failure fails too.
@@ -362,9 +406,10 @@ let jo3Beams = ["尾", "唯", "偉", "我"]
         #expect(try failures(["pause", "prefix:1", "enter"], commits: ["我朋友黃", "志偉"]).count == 1)
     }
 
-    @Test("SP8: the forced decode at Enter and punctuation is Beam 1 and the one at a pause is Beam 2, like the iOS keyboard")
+    @Test("SP8: the forced decode at a pause is Beam 2; Enter and punctuation ask for no sentence and send what is shown, like the iOS keyboard")
     func sp8ForcedBeamsMatchIOS() throws {
-        for finish in ["enter", "type:?"] {
+        /// `rail` off scores the model: only there does Enter ask for the sentence, with Beam 1.
+        func run(_ finish: [String], rail: Bool = true) throws -> (beams: [Int], result: SimResult) {
             var beams: [Int] = []
             let model = SimKey2Text({ _, _ in ["我朋友黃志偉", "我朋友黃智偉"] }, forced: { _, _, beam in
                 beams.append(beam)
@@ -372,12 +417,20 @@ let jo3Beams = ["尾", "唯", "偉", "我"]
             })
             var config = SimConfig()
             config.profile = .ios
+            config.usesConfirmedDraftRail = rail
             let r = SimRunner(lexicon: try simLexicon.get(), model: model, config: config)
-            let result = try r.run(SimCase(id: "fast", keys: "ji3q/6u.3cj;654jo3",
-                                           actions: ["pause", "prefix:3", "type:u4jo3", finish]))
-            #expect(beams == [2, 1], "\(finish): \(result.key2text)")
-            if finish == "enter" { #expect(result.commit == "我朋友黃志偉亦瑋") }
+            let result = try r.run(SimCase(id: "fast", keys: "ji3q/6u.3cj;654jo3", actions: ["pause", "prefix:1", "type:u4jo3"] + finish))
+            return (beams, result)
         }
+        let shown = try #require(try run([]).result.pending)
+        #expect(!shown.isEmpty && shown != "我朋友黃志偉亦瑋")
+        for (finish, sent) in [("enter", shown), ("type:?", shown + "？")] {
+            let phone = try run([finish])
+            #expect(phone.beams == [2], "\(finish): \(phone.result.key2text)")
+            #expect(phone.result.commit == sent, "\(finish): \(phone.result.key2text)")
+            #expect(try run([finish], rail: false).beams == [2, 1], "\(finish)")
+        }
+        #expect(try run(["enter"], rail: false).result.commit == "我朋友黃志偉亦瑋")
     }
 
     @Test("a --user-dict path that does not exist is an empty dictionary, never the real one")

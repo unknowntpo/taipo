@@ -16,8 +16,8 @@ final class IOSSettingsMapTests: XCTestCase {
         let folder = "iOS/App/Settings"
         let pages = try FileManager.default.contentsOfDirectory(atPath: Self.root.appendingPathComponent(folder).path)
             .filter { $0.hasSuffix(".swift") }
-            .filter { try text("\(folder)/\($0)").contains(".navigationBarTitleDisplayMode(.inline)") }
-        XCTAssertEqual(pages, ["PrivacyPage.swift"], "every page with an inline title is checked below")
+            .filter { try text("\(folder)/\($0)").contains(".navigationBarTitleDisplayMode(.inline)") }.sorted()
+        XCTAssertEqual(pages, ["FeedbackPage.swift", "PrivacyPage.swift"], "every page with an inline title is checked below")
         for page in pages {
             let source = try text("\(folder)/\(page)")
             XCTAssertTrue(source.contains(".navigationBarTitleDisplayMode(.inline)\n        .contentMargins(.top, nil, for: .scrollContent)"), page)
@@ -40,6 +40,17 @@ final class IOSSettingsMapTests: XCTestCase {
             SettingsVersionRow(details: SettingsVersionDetails(info: Bundle.main.infoDictionary ?? [:])) \
             .accessibilityIdentifier("versionFooter") }
             """), "the version row does not read the bundle")
+    }
+
+    /// HP5: the home page has nine rows: 「回報問題」 is above 「隱私與授權」, the version below it.
+    func testHP5FeedbackAndVersionRows() throws {
+        let home = try code("iOS/App/Settings/SettingsHomePage.swift")
+        XCTAssertTrue(home.contains("""
+            Section { if pages.contains(.privacy) { feedbackRows } ForEach(pages, id: \\.self) { row($0) } \
+            if pages.contains(.privacy) { SettingsVersionRow(
+            """), "HP5-ROW")
+        XCTAssertTrue(home.contains("Button(action: onFeedback) { SettingsRowLabel(title: \"回報問題\", icon: \"envelope\") }"))
+        XCTAssertFalse(try text("iOS/App/Settings/SlipCorrectionPage.swift").contains("回報問題"), "one entry")
     }
 
     /// HP24: a tap opens the dialog, the dialog shows the build number, and 「複製」 writes it to the clipboard.
@@ -179,11 +190,14 @@ final class IOSSettingsMapTests: XCTestCase {
         "iOS/App/Settings/TrialFeaturesPage.swift": ["trial-"],
         "iOS/App/Settings/PrivacyPage.swift": ["privacyPolicyLink", "thirdPartyNoticesButton", "thirdPartyNoticesContent",
             "App 原始碼採用 Apache-2.0", "clearDeviceRecordsButton"],
-        "iOS/App/Settings/SettingsHomePage.swift": ["versionFooter", "developerModeToggle", "$model.developerModeEnabled"],
+        "iOS/App/Settings/SettingsHomePage.swift": ["feedbackButton", "feedbackOutcome", "versionFooter",
+            "developerModeToggle", "$model.developerModeEnabled"],
+        "iOS/App/Settings/FeedbackPage.swift": ["feedbackCopyLetter", "feedbackCopyAddress", "feedbackOpenMailApp",
+            "feedbackLetterBody", "feedbackClose", "feedbackVoiceNotice", "feedbackVoiceClose"],
         "iOS/App/Settings/DeveloperPage.swift": ["englishLegendStylePicker", "$model.englishLegendStyle",
             "zhuyinLayoutAlignmentPicker", "$model.zhuyinLayoutAlignment", "key2TextToggle", "$model.key2TextEnabled",
             "enKey2TextToggle", "$model.enKey2TextEnabled", "$model.key2TextBeamSize", "modelVariantPicker",
-            "$model.modelVariant", "TestSupportSection"],
+            "$model.modelVariant", "keyboardUsageToggle", "$model.keyboardUsageShown", "TestSupportSection"],
         "iOS/App/SpacebarFeelSection.swift": ["glideSpeedModePicker", "glideHapticStylePicker", "glideHapticNote",
             "glideHapticCooldownToggle", "hapticTryOutStrip", "hapticTryOutReset"],
         "iOS/App/Settings/EngineStatusPage.swift": ["activeModelVariantLabel", "softKeyMixStatus", "內建模型", "鍵盤引擎狀態",

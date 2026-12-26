@@ -35,7 +35,7 @@ import public_leak_gate  # noqa: E402
 OUT = ROOT / "site/assets/fonts"
 CACHE = Path.home() / ".cache/taipo-site-fonts"
 RAW = "https://github.com/google/fonts/raw/main/ofl/"
-TEXT_FILES = ["index.html", "privacy/index.html", "app.js"]
+TEXT_FILES = [*sorted(str(p.relative_to(ROOT / "site")) for p in (ROOT / "site").rglob("*.html")), "app.js"]
 FONTS = {
     "noto-sans-tc-taipo.woff2": (RAW + "notosanstc/NotoSansTC%5Bwght%5D.ttf", RAW + "notosanstc/OFL.txt", (400, 800)),
 }

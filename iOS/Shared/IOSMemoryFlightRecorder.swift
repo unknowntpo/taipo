@@ -20,6 +20,10 @@ public enum IOSMemoryEvent: Int, CaseIterable, Sendable {
     case decodeDone = 9
     /// The keyboard is on screen (`viewDidAppear`). `appear` without it, then a new pid: it died while showing.
     case shown = 10
+    /// Spec 053 MF21: the keyboard went away, with or without a draft.
+    case draftClosed = 11
+    /// Spec 053 MF21: the keyboard is back and a draft was waiting.
+    case draftChecked = 12
 
     /// Short fixed English tag for the report (never user text).
     public var tag: String {
@@ -34,6 +38,8 @@ public enum IOSMemoryEvent: Int, CaseIterable, Sendable {
         case .memoryWarning: "memWarn"
         case .decodeDone: "decode"
         case .shown: "shown"
+        case .draftClosed: "draftEnd"
+        case .draftChecked: "draftBack"
         }
     }
 }
@@ -114,6 +120,40 @@ public struct IOSKeyboardLifecycle: Equatable, Sendable {
     }
 }
 
+/// Spec 053 MF21: what became of the text that was not confirmed. Codes only: never the text, its length or an identifier.
+public enum IOSDraftOutcome: Int, CaseIterable, Sendable {
+    // The keyboard goes away. A write may still have reached no field: nothing tells (Spec 065 Evidence).
+    case noDraft = 1, kept, keptAndWritten, written, lost
+    // The keyboard is back. A field without an identifier is an unknown field: no row. `restoreCalled`: every check passed and
+    // the proxy was called with the draft; also here nothing tells whether it reached the field.
+    case restoreCalled = 10, otherField, cleared, tooLate, otherText, selection, unsure, newDraft
+
+    var tag: String { "\(self)" }
+}
+
+public struct IOSDraftRecord: Equatable, Sendable {
+    public var hasDraft: Bool
+    public var outcome: IOSDraftOutcome
+    /// Whole seconds, nil when not known.
+    public var secondsSinceInput: Int?
+    public var secondsSinceClose: Int?
+
+    public init(hasDraft: Bool, outcome: IOSDraftOutcome, secondsSinceInput: Int? = nil, secondsSinceClose: Int? = nil) {
+        self.hasDraft = hasDraft
+        self.outcome = outcome
+        self.secondsSinceInput = secondsSinceInput
+        self.secondsSinceClose = secondsSinceClose
+    }
+
+    static let fieldCount = 4
+    var encoded: [Int] { [hasDraft ? 1 : 0, outcome.rawValue, secondsSinceInput.map { max(0, $0) } ?? -1, secondsSinceClose.map { max(0, $0) } ?? -1] }
+    init?(encoded v: ArraySlice<Int>) {
+        let v = Array(v)
+        guard v.count == Self.fieldCount, let outcome = IOSDraftOutcome(rawValue: v[1]) else { return nil }
+        self.init(hasDraft: v[0] != 0, outcome: outcome, secondsSinceInput: v[2] < 0 ? nil : v[2], secondsSinceClose: v[3] < 0 ? nil : v[3])
+    }
+}
+
 /// One stored row. On disk it is a positional JSON array of integers (MB values in tenths),
 /// about 70 bytes, so 200 rows stay under 24 KB.
 public struct IOSMemoryFlightEntry: Equatable, Sendable {
@@ -129,8 +169,13 @@ public struct IOSMemoryFlightEntry: Equatable, Sendable {
     public var beamSize: Int
 
     public var lifecycle: IOSKeyboardLifecycle?
+    /// Only with a `lifecycle`.
+    public var draft: IOSDraftRecord?
     static let fieldCount = 16
     static let lifecycleFieldCount = fieldCount + 5
+    static let draftFieldCount = lifecycleFieldCount + IOSDraftRecord.fieldCount
+    /// The lengths a row may have; a row of another length is not read.
+    static let rowLengths: Set<Int> = [fieldCount, lifecycleFieldCount, draftFieldCount]
 
     var encoded: [Int] {
         func t(_ v: Double) -> Int {
@@ -146,12 +191,14 @@ public struct IOSMemoryFlightEntry: Equatable, Sendable {
                 liveVC, totalVCInits, liveModels, totalDecodes, modelLoaded ? 1 : 0, beamSize]
         guard let lifecycle else { return fields }
         return fields + [lifecycle.vcID, lifecycle.mountID, lifecycle.hadModel ? 1 : 0,
-                         lifecycle.inPool ? 1 : 0, lifecycle.closePath.rawValue]
+                         lifecycle.inPool ? 1 : 0, lifecycle.closePath.rawValue] + (draft?.encoded ?? [])
     }
 
     init(time: Int, pid: Int, event: IOSMemoryEvent, snapshot: IOSMemorySnapshot, liveVC: Int,
-         totalVCInits: Int, liveModels: Int, totalDecodes: Int, modelLoaded: Bool, beamSize: Int, lifecycle: IOSKeyboardLifecycle? = nil) {
+         totalVCInits: Int, liveModels: Int, totalDecodes: Int, modelLoaded: Bool, beamSize: Int, lifecycle: IOSKeyboardLifecycle? = nil,
+         draft: IOSDraftRecord? = nil) {
         self.lifecycle = lifecycle
+        self.draft = draft
         self.time = time
         self.pid = pid
         self.event = event
@@ -165,10 +212,10 @@ public struct IOSMemoryFlightEntry: Equatable, Sendable {
     }
 
     init?(encoded v: [Int]) {
-        guard [Self.fieldCount, Self.lifecycleFieldCount].contains(v.count),
+        guard Self.rowLengths.contains(v.count),
               let event = IOSMemoryEvent(rawValue: v[2]) else { return nil }
         let lifecycle: IOSKeyboardLifecycle?
-        if v.count == Self.lifecycleFieldCount, let path = IOSKeyboardClosePath(rawValue: v[20]) {
+        if v.count >= Self.lifecycleFieldCount, let path = IOSKeyboardClosePath(rawValue: v[20]) {
             lifecycle = IOSKeyboardLifecycle(vcID: v[16], mountID: v[17], hadModel: v[18] != 0,
                                              inPool: v[19] != 0, closePath: path)
         } else {
@@ -181,7 +228,8 @@ public struct IOSMemoryFlightEntry: Equatable, Sendable {
                                               compressedMB: mb(v[7]), reusableMB: mb(v[8]),
                                               residentMB: mb(v[9])),
                   liveVC: v[10], totalVCInits: v[11], liveModels: v[12], totalDecodes: v[13],
-                  modelLoaded: v[14] != 0, beamSize: v[15], lifecycle: lifecycle)
+                  modelLoaded: v[14] != 0, beamSize: v[15], lifecycle: lifecycle,
+                  draft: lifecycle == nil ? nil : IOSDraftRecord(encoded: v.dropFirst(Self.lifecycleFieldCount)))
     }
 }
 
@@ -212,10 +260,13 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
     }
 
     /// The keyboard extension's recorder. Inactive until `activate(state:)`.
-    public static let shared = IOSMemoryFlightRecorder(
+    public static var shared: IOSMemoryFlightRecorder { sharedForTesting ?? keyboard }
+    private static let keyboard = IOSMemoryFlightRecorder(
         fileURL: defaultFileURL,
         isEnabled: { IOSKey2TextSettings().developerModeEnabled }
     )
+    /// Unit-test seam: a recorder in a temporary folder for the whole keyboard. Without a signature there is no App Group folder.
+    static var sharedForTesting: IOSMemoryFlightRecorder?
 
     private let fileURL: URL?
     private let isEnabled: () -> Bool
@@ -235,6 +286,13 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
     private var inputEpoch = 0
     private var inputWritePending = false
     private var inputFlushScheduled = false
+    /// What changed since the last look at the files that found no clear, and `inputSnapshot` as it was then. When a look finds a
+    /// clear by another process, only what came after it stays. In memory only, and gone with the next look.
+    private var sinceCheck: [Change] = []
+    private var atCheck = IOSInputPipelineSnapshot()
+    private struct Change { let time: UInt64, update: (inout IOSInputPipelineSnapshot) -> Bool }
+    private static let maxSinceCheck = 1_000
+    private var checkQueued = false
     private var inputMountStart: TimeInterval = 0
     private var knownClearGeneration: UInt64 = 0
     private var processSeq: Int?
@@ -264,6 +322,9 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
     public private(set) var inputWriteCount = 0
     /// Unit-test seam invoked on `inputQueue` right before entering `commitLock` to exercise revocation/clear races.
     var beforeInputDiskWriteForTesting: (() -> Void)?
+    /// Unit-test seam: every row that passes the eligibility check. An unsigned simulator build has no App Group folder,
+    /// so `shared` writes no file there.
+    var eligibleRowObserverForTesting: ((IOSMemoryEvent) -> Void)?
 
     public init(fileURL: URL?,
                 isEnabled: @escaping () -> Bool,
@@ -305,14 +366,16 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
         return id
     }
 
-    public func viewControllerDidDeinit(lifecycle: IOSKeyboardLifecycle? = nil, recordRow: Bool = true) {
+    /// `isInWindow`: the container was still in a window (nil: freed off the main thread, not known).
+    public func viewControllerDidDeinit(lifecycle: IOSKeyboardLifecycle? = nil, recordRow: Bool = true,
+                                        isInWindow: Bool? = nil) {
         lock.withLock { liveVC -= 1 }
         guard recordRow else { return }
         if let lifecycle {
             if lifecycle.closePath == .unexpectedNoDisappear, lifecycle.hadModel {
-                recordUnexpectedNoDisappear(lifecycle: lifecycle)
+                recordUnexpectedNoDisappear(lifecycle: lifecycle, isInWindow: isInWindow)
             }
-            inputUnmounted(mountID: lifecycle.mountID, controllerAlive: false)
+            inputUnmounted(mountID: lifecycle.mountID, controllerAlive: false, isInWindow: isInWindow)
         }
         record(.vcDeinit, lifecycle: lifecycle)
     }
@@ -349,13 +412,14 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
     }
 
     /// Records a milestone now (synchronously) when active and Developer Mode is on.
-    public func record(_ event: IOSMemoryEvent, lifecycle: IOSKeyboardLifecycle? = nil) {
+    public func record(_ event: IOSMemoryEvent, lifecycle: IOSKeyboardLifecycle? = nil, draft: IOSDraftRecord? = nil) {
         switch event {
         case .shown, .disappear, .vcDeinit: flushInputPipeline()
         default: break
         }
+        if let observer = eligibleRowObserverForTesting, isDiagnosticEligibleForTesting { observer(event) }
         guard isRecording, let snapshot = sampler() else { return }
-        write(event, snapshot: snapshot, lifecycle: lifecycle)
+        write(event, snapshot: snapshot, lifecycle: lifecycle, draft: draft)
     }
 
     private var isRecording: Bool {
@@ -397,29 +461,33 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
         lock.withLock { active && !secureInputActive && focusConfirmed } && isEnabled()
     }
 
-    private func write(_ event: IOSMemoryEvent, snapshot: IOSMemorySnapshot, lifecycle: IOSKeyboardLifecycle? = nil) {
+    private func write(_ event: IOSMemoryEvent, snapshot: IOSMemorySnapshot, lifecycle: IOSKeyboardLifecycle? = nil,
+                       draft: IOSDraftRecord? = nil) {
         guard let fileURL else { return }
         let (loaded, beam) = lock.withLock { state }()
         commitLock.withLock {
             _ = withCrossProcessLock(createLockFile: true) {
-                lock.withLock {
-                    // Spec 058 SB27 + R2: re-checked under commitLock + lock right before writing.
-                    guard active, !secureInputActive, focusConfirmed, isEnabled() else { return }
-                    let entry = IOSMemoryFlightEntry(
+                // Spec 058 SB27 + R2: re-checked under commitLock + lock right before writing. A field that turns secure
+                // after this waits for `commitLock`, so the write is over when `setDiagnosticEligibility` returns.
+                // `lock` is not held during the write: every count of a key takes it.
+                let entry: IOSMemoryFlightEntry? = lock.withLock {
+                    guard active, !secureInputActive, focusConfirmed, isEnabled() else { return nil }
+                    return IOSMemoryFlightEntry(
                         time: now(), pid: pid, event: event, snapshot: snapshot,
                         liveVC: liveVC, totalVCInits: totalVCInits, liveModels: liveModels,
-                        totalDecodes: totalDecodes, modelLoaded: loaded, beamSize: beam, lifecycle: lifecycle)
-                    var rows = Self.readEncodedRows(fileURL)
-                    rows.append(entry.encoded)
-                    if rows.count > Self.capacity { rows.removeFirst(rows.count - Self.capacity) }
-                    let text = rows.map { "[" + $0.map(String.init).joined(separator: ",") + "]" }
-                        .joined(separator: "\n") + "\n"
-                    do {
-                        try Data(text.utf8).write(to: fileURL, options: .atomic)
-                        writeCount += 1
-                        lastRecordedPhysMB = snapshot.physFootprintMB
-                        maxRecordedPhysMB = max(maxRecordedPhysMB, snapshot.physFootprintMB)
-                    } catch {}
+                        totalDecodes: totalDecodes, modelLoaded: loaded, beamSize: beam, lifecycle: lifecycle, draft: draft)
+                }
+                guard let entry else { return }
+                var rows = Self.readEncodedRows(fileURL)
+                rows.append(entry.encoded)
+                if rows.count > Self.capacity { rows.removeFirst(rows.count - Self.capacity) }
+                let text = rows.map { "[" + $0.map(String.init).joined(separator: ",") + "]" }
+                    .joined(separator: "\n") + "\n"
+                guard (try? Data(text.utf8).write(to: fileURL, options: .atomic)) != nil else { return }
+                lock.withLock {
+                    writeCount += 1
+                    lastRecordedPhysMB = snapshot.physFootprintMB
+                    maxRecordedPhysMB = max(maxRecordedPhysMB, snapshot.physFootprintMB)
                 }
             }
         }
@@ -477,7 +545,15 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
         }
     }
 
-    private enum ClearGenRead { case value(UInt64), missing, failed }
+    /// The one clock of every process of this phone: it is never set, unlike the time of day.
+    private static func clock() -> UInt64 { DispatchTime.now().uptimeNanoseconds }
+
+    /// How often the files were cleared, and when last by `clock`. An older version wrote no time.
+    private struct Clear {
+        var generation: UInt64 = 0, time: UInt64?
+        var data: Data { Data(([generation] + [time].compactMap { $0 }).map { "\($0)" }.joined(separator: " ").appending("\n").utf8) }
+    }
+    private enum ClearGenRead { case value(Clear), missing, failed }
 
     private func withCrossProcessLock<T>(createLockFile: Bool, _ body: () -> T) -> T? {
         guard let lockURL else { return body() }
@@ -506,9 +582,19 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
         case .oversized, .failed: return .failed
         case let .data(data):
             guard let text = String(data: data, encoding: .utf8)?
-                .trimmingCharacters(in: .whitespacesAndNewlines),
-                let gen = UInt64(text) else { return .failed }
-            return .value(gen)
+                .trimmingCharacters(in: .whitespacesAndNewlines) else { return .failed }
+            let numbers = text.split(separator: " ").map { UInt64($0) }
+            guard (1 ... 2).contains(numbers.count), let generation = numbers[0] else { return .failed }
+            return .value(Clear(generation: generation, time: numbers.count == 2 ? numbers[1] : nil))
+        }
+    }
+
+    /// Spec 065 Behavior 14: grows with every `clear()` of any process. Nil when it cannot be read.
+    var clearCount: UInt64? {
+        switch readClearGenerationUnlocked() {
+        case let .value(clear): clear.generation
+        case .missing: 0
+        case .failed: nil
         }
     }
 
@@ -537,8 +623,10 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
         return Int(floored)
     }
 
+    private var currentProcessSeq: Int? { lock.withLock { processSeq } }
+
     private func currentMountSecond() -> Int {
-        let delta = uptime() - inputMountStart
+        let delta = uptime() - lock.withLock { inputMountStart }
         guard delta.isFinite, delta > 0 else { return 0 }
         let floored = delta.rounded(.down)
         if !floored.isFinite || floored >= Double(Int.max) { return Int.max }
@@ -550,9 +638,7 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
             let disabledNow = lock.withLock { () -> Bool in
                 guard active, !secureInputActive, inputEnabled != false else { return false }
                 inputEnabled = false
-                inputEpoch &+= 1
-                inputDirty = false
-                inputSnapshot = IOSInputPipelineSnapshot()
+                forgetInput()
                 return true
             }
             if disabledNow { commitLock.withLock {} }
@@ -568,16 +654,72 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
         syncClearAndDiskState()
     }
 
+    /// `configureInputPipeline(enabled: true)` for the main thread of the keyboard: with a mount registered, the files are
+    /// read on `inputQueue`, so nothing waits for them or for another process that holds the lock. Without one they are
+    /// read first, as a clear must not wipe the mount that is registered next. `onKey` false: a clear by another process
+    /// is looked for at once, with one small read and no lock, so that the caller can register its mount again.
+    /// A look that finds a clear keeps the mount and what was counted after the clear, whenever the look was queued.
+    public func refreshInputPipeline(onKey: Bool) {
+        guard isEnabled() else { return }
+        let known: UInt64? = lock.withLock {
+            guard active, inputEnabled, !secureInputActive, focusConfirmed, processSeq != nil,
+                  inputSnapshot.mountID != nil, inputSnapshot.mountState == .mounted else { return nil }
+            return knownClearGeneration
+        }
+        guard let known else { return configureInputPipeline(enabled: true) }
+        if !onKey, case let .value(clear) = readClearGenerationUnlocked(), clear.generation != known { return configureInputPipeline(enabled: true) }
+        let isDue = lock.withLock { () -> Bool in
+            defer { checkQueued = true }
+            return !checkQueued
+        }
+        guard isDue else { return }
+        inputQueue.async {
+            self.lock.withLock { self.checkQueued = false }
+            self.syncClearAndDiskState()
+        }
+    }
+
+    /// Under `lock`: what changed until `time` is part of `atCheck`, and goes with the next clear.
+    private func settle(until time: UInt64) {
+        let count = sinceCheck.prefix { $0.time <= time }.count
+        for change in sinceCheck.prefix(count) { _ = change.update(&atCheck) }
+        sinceCheck.removeFirst(count)
+    }
+
+    /// Under `lock`: another process made `clear`. What came before it goes, and what came after it stays. The mount stays too, so
+    /// that no key has to register it again. Without a time of the clear all of it goes. A time after now is from before the phone
+    /// started again: all of it came later.
+    private func startOver(after clear: Clear) {
+        let now = Self.clock(), time = clear.time.map { $0 > now ? 0 : $0 } ?? now
+        settle(until: time)
+        atCheck.procSeq = processSeq
+        let ago = Int((now - time) / 1_000_000_000)
+        atCheck = atCheck.startedOver(wallClockSec: self.now() - ago, uptimeSec: max(0, currentUptimeSec() - ago))
+        inputSnapshot = atCheck
+        for change in sinceCheck { _ = change.update(&inputSnapshot) }
+        inputDirty = !sinceCheck.isEmpty
+        knownClearGeneration = clear.generation
+        inputEpoch &+= 1
+    }
+
+    /// Under `lock`: every change of the numbers goes through here.
+    private func change(_ update: @escaping (inout IOSInputPipelineSnapshot) -> Bool) -> Bool {
+        if sinceCheck.count >= Self.maxSinceCheck { settle(until: sinceCheck[Self.maxSinceCheck / 2].time) }
+        sinceCheck.append(Change(time: Self.clock(), update: update))
+        inputDirty = true
+        return update(&inputSnapshot)
+    }
+
     /// Synchronizes `.clear_gen`, persisted anonymous `processSeq`, and existing frozen/timeline state from disk
     /// before starting or resuming a mount so a clear never wipes a new mount and concurrent processes never share a seq.
     private func syncClearAndDiskState() {
         guard let inputURL, isEnabled() else { return }
         commitLock.withLock {
-            _ = withCrossProcessLock(createLockFile: true) {
-                let diskGen: UInt64
+            let _: Void? = withCrossProcessLock(createLockFile: true) {
+                let lookedAt = Self.clock(), clear: Clear
                 switch readClearGenerationUnlocked() {
-                case let .value(g): diskGen = g
-                case .missing: diskGen = 0
+                case let .value(found): clear = found
+                case .missing: clear = Clear()
                 case .failed: return
                 }
                 let readResult = Self.decodeInputSnapshot(from: inputURL)
@@ -605,12 +747,8 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
                     if let allocatedSeq, processSeq == nil {
                         processSeq = allocatedSeq
                     }
-                    if diskGen != knownClearGeneration {
-                        inputSnapshot = IOSInputPipelineSnapshot()
-                        inputDirty = false
-                        knownClearGeneration = diskGen
-                        inputEpoch &+= 1
-                    }
+                    if clear.generation != knownClearGeneration { startOver(after: clear) }
+                    settle(until: lookedAt)
                     if case let .decoded(disk) = readResult {
                         Self.mergeDiskSnapshot(disk, into: &inputSnapshot, wallNow: wallNow, upSec: upSec)
                     } else {
@@ -637,12 +775,21 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
         }
     }
 
+    /// Spec 053 MF22: an interruption of the app is ordinary; it never takes the place of a keyboard that was lost.
+    private static func mergeLoss(_ local: IOSFrozenBlackbox?, _ disk: IOSFrozenBlackbox?) -> IOSFrozenBlackbox? {
+        guard let local, let disk, (local.reason == .hostInterrupted) != (disk.reason == .hostInterrupted) else {
+            return mergeFrozen(local, disk)
+        }
+        return local.reason == .hostInterrupted ? disk : local
+    }
+
     private static func mergeDiskSnapshot(_ disk: IOSInputPipelineSnapshot,
                                           into target: inout IOSInputPipelineSnapshot,
                                           wallNow: Int,
                                           upSec: Int) {
         target.frozenHardAnomaly = mergeFrozen(target.frozenHardAnomaly, disk.frozenHardAnomaly)
         target.frozenSuspectedInsert = mergeFrozen(target.frozenSuspectedInsert, disk.frozenSuspectedInsert)
+        target.frozenKeyboardLoss = mergeLoss(target.frozenKeyboardLoss, disk.frozenKeyboardLoss)
         let combined = IOSInputPipelineSnapshot.mergeTimelines(
             disk.crossMountTimeline ?? [],
             target.crossMountTimeline ?? [],
@@ -652,13 +799,13 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
         target.crossMountTimeline = combined.isEmpty ? nil : combined
     }
 
-    private func updateInputPipelineReturningFlush(mountID: Int? = nil, flushNow: Bool = false, _ update: (inout IOSInputPipelineSnapshot) -> Bool) {
+    /// `update` may run again on another snapshot: it takes the time and everything else of the recorder from outside.
+    private func updateInputPipelineReturningFlush(mountID: Int? = nil, flushNow: Bool = false, _ update: @escaping (inout IOSInputPipelineSnapshot) -> Bool) {
         guard isEnabled() else { return }
         let shouldFlushNow = lock.withLock { () -> Bool in
             guard active, inputEnabled, !secureInputActive, focusConfirmed else { return false }
             if let mountID, mountID != inputSnapshot.mountID { return false }
-            let extraFlush = update(&inputSnapshot)
-            inputDirty = true
+            let extraFlush = change(update)
             if flushNow || extraFlush { return true }
             // A background flush can persist the last completed hook even if the main thread stops.
             guard !inputFlushScheduled else { return false }
@@ -672,14 +819,14 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
         if shouldFlushNow { flushInputPipeline() }
     }
 
-    private func updateInputPipeline(mountID: Int? = nil, flushNow: Bool = false, _ update: (inout IOSInputPipelineSnapshot) -> Void) {
+    private func updateInputPipeline(mountID: Int? = nil, flushNow: Bool = false, _ update: @escaping (inout IOSInputPipelineSnapshot) -> Void) {
         updateInputPipelineReturningFlush(mountID: mountID, flushNow: flushNow) { snapshot in
             update(&snapshot)
             return false
         }
     }
 
-    private func freezeHardBlackboxLocked(
+    private static func freezeHardBlackbox(
         in snapshot: inout IOSInputPipelineSnapshot,
         reason: IOSFrozenAnomalyReason,
         wallClockSec: Int, uptimeSec: Int, vcID: Int, mountID: Int,
@@ -702,9 +849,15 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
         syncClearAndDiskState()
         let wall = now()
         let upSec = currentUptimeSec()
+        let start = uptime()
+        // Without a kept number this mount could not be told from one of another process: the next tick registers it.
+        let kept: Int? = lock.withLock {
+            guard active, inputEnabled, !secureInputActive, focusConfirmed, let processSeq else { return nil }
+            inputMountStart = start
+            return processSeq
+        }
+        guard let seq = kept else { return }
         updateInputPipeline {
-            // Without a kept number this mount could not be told from one of another process: the next tick registers it.
-            guard let seq = self.processSeq else { return }
             $0.procSeq = seq
             $0.mountCount += 1
             $0.mountSeq = mountID
@@ -712,7 +865,7 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
             $0.snapshotVersion = 4
             $0.mountValidity = nil
             $0.vcID = vcID
-            $0.pid = pid
+            $0.pid = self.pid
             $0.mountState = .mounted
             $0.background = opaque ? .opaqueE : .transparentD
             $0.mountCounts = [:]
@@ -720,7 +873,6 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
             $0.buckets = Array(repeating: nil, count: IOSInputPipelineSnapshot.bucketCount)
             $0.mainThreadHeartbeatLastSec = nil
             $0.mainThreadMaxLagMs = 0
-            inputMountStart = uptime()
             $0.width = 0
             $0.height = 0
             $0.keyLayoutCount = 0
@@ -740,8 +892,43 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
         }
     }
 
-    public func inputUnmounted(mountID: Int, controllerAlive: Bool = true) {
+    /// Spec 053 MF22: one row about the keyboard on screen or the app around it. With `reason` the last 30 s are kept in
+    /// `frozenKeyboardLoss`, so the report still has them long after the 60 s of the timeline.
+    public func keyboardState(_ kind: IOSTimelineEventKind, vcID: Int? = nil, mountID: Int? = nil, isVisible: Bool? = nil,
+                              heldCount: Int? = nil, keep reason: IOSFrozenAnomalyReason? = nil) {
         let wall = now()
+        let upSec = currentUptimeSec()
+        // Read now: the change can run again later, on another queue.
+        let (seq, controllers, models) = lock.withLock { (processSeq, liveVC, liveModels) }
+        // iOS can stop the process right after these.
+        let isLast = reason != nil || kind == .windowLeft || kind == .hostInactive || kind == .hostBackground
+        updateInputPipeline(flushNow: isLast) {
+            let event = IOSTimelineEvent(
+                wallClockSec: wall, uptimeSec: upSec, procSeq: seq,
+                vcID: vcID ?? $0.vcID ?? 0, mountID: mountID ?? $0.mountID ?? 0,
+                kind: kind, isActiveMount: $0.mountState == .mounted, isVisible: isVisible,
+                heldCount: heldCount, liveVC: controllers, liveModels: models
+            )
+            // Every host of this process sends the same notice.
+            if $0.crossMountTimeline?.last != event { $0.appendTimelineEvent(event) }
+            if let reason { Self.freezeLoss(in: &$0, reason: reason, event: event) }
+        }
+    }
+
+    private static func freezeLoss(in snapshot: inout IOSInputPipelineSnapshot, reason: IOSFrozenAnomalyReason, event: IOSTimelineEvent) {
+        let loss = IOSFrozenBlackbox(
+            reason: reason, triggeredAtSec: event.wallClockSec, uptimeSec: event.uptimeSec, vcID: event.vcID, mountID: event.mountID,
+            mountValidity: snapshot.mountValidity,
+            events: IOSInputPipelineSnapshot.frozenWindowEvents(
+                from: snapshot.crossMountTimeline ?? [],
+                triggeredAtSec: event.wallClockSec, triggeredUptimeSec: event.uptimeSec ?? 0
+            )
+        )
+        snapshot.frozenKeyboardLoss = mergeLoss(loss, snapshot.frozenKeyboardLoss)
+    }
+
+    public func inputUnmounted(mountID: Int, controllerAlive: Bool = true, isInWindow: Bool? = nil) {
+        let wall = now(), seq = currentProcessSeq
         let upSec = currentUptimeSec()
         updateInputPipeline(mountID: mountID) {
             $0.mountState = .unmounted
@@ -749,31 +936,35 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
             $0.appendTimelineEvent(IOSTimelineEvent(
                 wallClockSec: wall,
                 uptimeSec: upSec,
-                procSeq: self.processSeq,
+                procSeq: seq,
                 vcID: $0.vcID ?? 0,
                 mountID: mountID,
                 kind: .unmounted,
-                isActiveMount: false
+                isActiveMount: false,
+                isVisible: isInWindow
             ))
         }
     }
 
-    private func recordUnexpectedNoDisappear(lifecycle: IOSKeyboardLifecycle) {
+    private func recordUnexpectedNoDisappear(lifecycle: IOSKeyboardLifecycle, isInWindow: Bool?) {
         let wall = now()
         let upSec = currentUptimeSec()
-        let validity = IOSInputMountValidity(isActiveMount: false, controllerAlive: false, inPool: lifecycle.inPool)
+        let validity = IOSInputMountValidity(isActiveMount: false, controllerAlive: false, inPool: lifecycle.inPool), seq = currentProcessSeq
         updateInputPipeline(flushNow: true) {
             $0.snapshotVersion = 4
-            $0.appendTimelineEvent(IOSTimelineEvent(
+            let event = IOSTimelineEvent(
                 wallClockSec: wall,
                 uptimeSec: upSec,
-                procSeq: self.processSeq,
+                procSeq: seq,
                 vcID: lifecycle.vcID,
                 mountID: lifecycle.mountID,
                 kind: .unexpectedNoDisappear,
-                isActiveMount: false
-            ))
-            self.freezeHardBlackboxLocked(
+                isActiveMount: false,
+                isVisible: isInWindow
+            )
+            $0.appendTimelineEvent(event)
+            if isInWindow == true { Self.freezeLoss(in: &$0, reason: .freedOnScreen, event: event) }
+            Self.freezeHardBlackbox(
                 in: &$0, reason: .unexpectedNoDisappear,
                 wallClockSec: wall, uptimeSec: upSec,
                 vcID: lifecycle.vcID, mountID: lifecycle.mountID, validity: validity
@@ -786,11 +977,12 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
     }
 
     public func inputHeartbeat(mountID: Int, lagMs: Int) {
+        let wall = now(), second = currentMountSecond()
         updateInputPipeline(mountID: mountID) {
             guard $0.mountState == .mounted else { return }
-            $0.mainThreadHeartbeatLastSec = now()
+            $0.mainThreadHeartbeatLastSec = wall
             $0.mainThreadMaxLagMs = max($0.mainThreadMaxLagMs ?? 0, lagMs)
-            $0.advanceBucket(to: currentMountSecond())
+            $0.advanceBucket(to: second)
         }
     }
 
@@ -806,7 +998,7 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
     public func countInput(_ event: IOSInputPipelineEvent, count: Int = 1, elapsedMs: Int = 0, mountID: Int? = nil,
                            vcID: Int? = nil, validity: IOSInputMountValidity? = nil) {
         let hardReason = event.hardAnomalyReason
-        let wall = now()
+        let wall = now(), seq = currentProcessSeq, second = currentMountSecond()
         let upSec = currentUptimeSec()
         updateInputPipeline(flushNow: hardReason != nil) {
             $0.counts[event.rawValue, default: 0] += count
@@ -817,7 +1009,6 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
             let eventInBucket = current ? event.bucketEvent : nil
             let boundary = event.recordsSendBoundary ? validity : nil
             if $0.mountID != nil, eventInBucket != nil || boundary != nil {
-                let second = currentMountSecond()
                 $0.advanceBucket(to: second)
                 let slot = second % IOSInputPipelineSnapshot.bucketCount
                 if let eventInBucket {
@@ -836,7 +1027,7 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
                 $0.appendTimelineEvent(IOSTimelineEvent(
                     wallClockSec: wall,
                     uptimeSec: upSec,
-                    procSeq: self.processSeq,
+                    procSeq: seq,
                     vcID: resolvedVCID,
                     mountID: resolvedMountID,
                     kind: kind,
@@ -844,7 +1035,7 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
                 ))
                 if let hardReason {
                     $0.snapshotVersion = 4
-                    self.freezeHardBlackboxLocked(
+                    Self.freezeHardBlackbox(
                         in: &$0, reason: hardReason,
                         wallClockSec: wall, uptimeSec: upSec,
                         vcID: resolvedVCID, mountID: resolvedMountID, validity: validity
@@ -854,13 +1045,18 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
         }
     }
 
+    /// Spec 053 MF20: adds one time to its range.
+    public func recordDelay(_ delay: IOSInputDelay, ms: Int) {
+        updateInputPipeline { $0.delays[delay.rawValue, default: IOSDelayHistogram()].add(ms) }
+    }
+
     /// Records a key-agnostic send-succeeded timeline event (zero key/source/length/millisecond timing info).
     public func recordSendSucceeded(
         mountID: Int?,
         vcID: Int?,
         validity: IOSInputMountValidity?
     ) {
-        let wall = now()
+        let wall = now(), seq = currentProcessSeq
         let upSec = currentUptimeSec()
         updateInputPipeline {
             $0.snapshotVersion = 4
@@ -871,7 +1067,7 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
             $0.appendTimelineEvent(IOSTimelineEvent(
                 wallClockSec: wall,
                 uptimeSec: upSec,
-                procSeq: self.processSeq,
+                procSeq: seq,
                 vcID: resolvedVCID,
                 mountID: resolvedMountID,
                 kind: .sendSucceeded,
@@ -892,7 +1088,7 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
         voiceClaimMode: IOSVoiceClaimMode? = nil
     ) {
         let hardReason = kind.hardAnomalyReason
-        let wall = now()
+        let wall = now(), seq = currentProcessSeq
         let upSec = currentUptimeSec()
         updateInputPipeline(flushNow: hardReason != nil) {
             $0.snapshotVersion = 4
@@ -903,7 +1099,7 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
             $0.appendTimelineEvent(IOSTimelineEvent(
                 wallClockSec: wall,
                 uptimeSec: upSec,
-                procSeq: self.processSeq,
+                procSeq: seq,
                 vcID: resolvedVCID,
                 mountID: resolvedMountID,
                 kind: kind,
@@ -914,7 +1110,7 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
                 isVisible: isVisible
             ))
             if let hardReason {
-                self.freezeHardBlackboxLocked(
+                Self.freezeHardBlackbox(
                     in: &$0, reason: hardReason,
                     wallClockSec: wall, uptimeSec: upSec,
                     vcID: resolvedVCID, mountID: resolvedMountID, validity: validity
@@ -972,8 +1168,10 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
         guard isEnabled() else { return nil }
         return lock.withLock {
             guard active, inputEnabled, !secureInputActive, focusConfirmed else { return nil }
-            inputSnapshot.counts[IOSInputPipelineEvent.preloadAttemptCount.rawValue, default: 0] += 1
-            inputDirty = true
+            _ = change {
+                $0.counts[IOSInputPipelineEvent.preloadAttemptCount.rawValue, default: 0] += 1
+                return false
+            }
             return inputEpoch
         }
     }
@@ -982,11 +1180,11 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
         guard isEnabled() else { return }
         lock.withLock {
             guard active, inputEnabled, !secureInputActive, focusConfirmed, inputEpoch == epoch else { return }
-            inputSnapshot.preloadLastOutcome = outcome
-            if outcome == .loaded {
-                inputSnapshot.counts[IOSInputPipelineEvent.preloadSuccessCount.rawValue, default: 0] += 1
+            _ = change {
+                $0.preloadLastOutcome = outcome
+                if outcome == .loaded { $0.counts[IOSInputPipelineEvent.preloadSuccessCount.rawValue, default: 0] += 1 }
+                return false
             }
-            inputDirty = true
         }
     }
 
@@ -1012,26 +1210,28 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
                 self.beforeInputDiskWriteForTesting?()
                 self.commitLock.withLock {
                     let locked: Void? = self.withCrossProcessLock(createLockFile: true) {
-                        let diskGen: UInt64
+                        let lookedAt = Self.clock(), clear: Clear
                         switch self.readClearGenerationUnlocked() {
-                        case let .value(g): diskGen = g
-                        case .missing: diskGen = 0
+                        case let .value(found): clear = found
+                        case .missing: clear = Clear()
                         case .failed:
                             self.lock.withLock { if self.inputEpoch == epoch { self.inputDirty = true } }
                             return
                         }
+                        let diskGen = clear.generation
                         if diskGen != work.expectedGen {
-                            // Another process/instance cleared after this snapshot was built: discard stale write only.
-                            self.lock.withLock {
-                                if self.knownClearGeneration == work.expectedGen {
-                                    self.knownClearGeneration = diskGen
-                                    self.inputDirty = false
-                                    self.inputEpoch &+= 1
-                                    self.inputSnapshot = IOSInputPipelineSnapshot()
-                                }
+                            // Another process/instance cleared after this snapshot was built: discard stale write only. What
+                            // came after the clear is written next.
+                            let hasMore = self.lock.withLock { () -> Bool in
+                                guard self.knownClearGeneration == work.expectedGen else { return false }
+                                self.startOver(after: clear)
+                                self.settle(until: lookedAt)
+                                return self.inputDirty
                             }
+                            if hasMore { self.flushInputPipeline() }
                             return
                         }
+                        self.lock.withLock { if self.knownClearGeneration == diskGen { self.settle(until: lookedAt) } }
                         // A clear that failed keeps the generation: only the epoch shows that this snapshot is old.
                         guard self.lock.withLock({ self.inputEpoch == epoch }) else { return }
                         switch Self.decodeInputSnapshot(from: inputURL) {
@@ -1150,10 +1350,10 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
             defer { lock.withLock { forgetInput() } }
             return withCrossProcessLock(createLockFile: true) {
                 let genRead = readClearGenerationUnlocked()
-                let currentGen: UInt64
+                let current: Clear
                 switch genRead {
-                case let .value(g): currentGen = g
-                case .missing: currentGen = 0
+                case let .value(found): current = found
+                case .missing: current = Clear()
                 case .failed: return false
                 }
                 guard let clearGenURL else { return false }
@@ -1178,9 +1378,9 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
                         return rollback()
                     }
                 }
-                let nextGen = (currentGen &+ 1 == 0) ? 1 : (currentGen &+ 1)
+                let next = Clear(generation: max(1, current.generation &+ 1), time: Self.clock())
                 do {
-                    try Data("\(nextGen)\n".utf8).write(to: clearGenURL, options: .atomic)
+                    try next.data.write(to: clearGenURL, options: .atomic)
                 } catch {
                     return rollback()
                 }
@@ -1188,13 +1388,13 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
                     for item in staged { try fm.removeItem(at: item.temp) }
                 } catch {
                     if case .value = genRead {
-                        try? Data("\(currentGen)\n".utf8).write(to: clearGenURL, options: .atomic)
+                        try? current.data.write(to: clearGenURL, options: .atomic)
                     } else {
                         try? fm.removeItem(at: clearGenURL)
                     }
                     return rollback()
                 }
-                lock.withLock { knownClearGeneration = nextGen }
+                lock.withLock { knownClearGeneration = next.generation }
                 return true
             } ?? false
         }
@@ -1205,6 +1405,7 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
         inputEpoch &+= 1
         inputDirty = false
         inputSnapshot = IOSInputPipelineSnapshot()
+        (sinceCheck, atCheck) = ([], inputSnapshot)
     }
 
     private static func readEncodedRows(_ url: URL) -> [[Int]] {
@@ -1212,7 +1413,7 @@ public final class IOSMemoryFlightRecorder: @unchecked Sendable {
               let text = String(data: data, encoding: .utf8) else { return [] }
         return text.split(separator: "\n").compactMap { line in
             guard let row = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [NSNumber],
-                  [IOSMemoryFlightEntry.fieldCount, IOSMemoryFlightEntry.lifecycleFieldCount].contains(row.count) else { return nil }
+                  IOSMemoryFlightEntry.rowLengths.contains(row.count) else { return nil }
             return row.map(\.intValue)
         }
     }
@@ -1253,7 +1454,7 @@ public struct IOSMemoryFlightSummary: Equatable, Sendable {
             switch row.event {
             case .appear, .shown, .decodeDone, .segmentEditOpen: return true
             case .disappear: return false
-            case .vcInit, .vcDeinit, .modelLoad, .modelUnload, .memoryWarning: continue
+            case .vcInit, .vcDeinit, .modelLoad, .modelUnload, .memoryWarning, .draftClosed, .draftChecked: continue
             }
         }
         return false
@@ -1272,6 +1473,10 @@ public struct IOSMemoryFlightSummary: Equatable, Sendable {
                       e.totalDecodes, e.modelLoaded ? 1 : 0, e.beamSize)
         guard let lifecycle = e.lifecycle else { return line }
         let ids = " vcID=\(lifecycle.vcID) mountID=\(lifecycle.mountID)"
+        if let draft = e.draft {
+            func seconds(_ value: Int?) -> String { value.map { "\($0)s" } ?? "?" }
+            return line + ids + " draft=\(draft.hasDraft ? 1 : 0) \(draft.outcome.tag) sinceInput=\(seconds(draft.secondsSinceInput)) sinceClose=\(seconds(draft.secondsSinceClose))"
+        }
         guard e.event == .vcDeinit else { return line + ids }
         return line + ids + " hadModel=\(lifecycle.hadModel) inPool=\(lifecycle.inPool) closePath=\(lifecycle.closePath.tag)"
     }
@@ -1318,6 +1523,9 @@ public enum IOSInputPipelineEvent: String, CaseIterable, Codable, Sendable {
     case dropFocusMismatch, dropFocusTimeout, dropDocChanged, dropSecureSwitch, dropOther
     case rejectOutletNotOrdinary, rejectOutletEpoch, rejectOutletDocMismatch
     case proxyMutationAttempt
+    /// Spec 053 MF20: a finger that left the letters before it lifted; a key that its field did not take; a key that would
+    /// have sent the draft where no field is known; a spacebar that went down and sent nothing.
+    case touchSlidOutCount, keyDroppedCount, sendKeptCount, spaceNotSentCount
 
     public var recordsSendBoundary: Bool {
         switch self {
@@ -1369,6 +1577,43 @@ public enum IOSInputPipelineEvent: String, CaseIterable, Codable, Sendable {
     var hardAnomalyReason: IOSFrozenAnomalyReason? { timelineKind?.hardAnomalyReason }
 }
 
+/// Spec 053 MF20: what is timed. `touchToKeyboard`: from the time the system gives a touch on the letters until the keyboard
+/// gets it. `liftToScreen`: from the event that sends a letter until the next screen update after its work. The host draws
+/// the text in its own process, so that is not in it.
+public enum IOSInputDelay: String, CaseIterable, Codable, Sendable { case touchToKeyboard, liftToScreen }
+
+/// How long something took, as the count of each range and the longest one. No single time is kept.
+struct IOSDelayHistogram: Codable, Equatable, Sendable {
+    static let boundsMs = [8, 16, 33, 50, 100, 200, 500]
+    static let limitMs = 600_000
+    /// One for each bound (up to and with it), and the last for everything longer.
+    private(set) var counts = Array(repeating: 0, count: boundsMs.count + 1)
+    private(set) var maxMs = 0
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let read = try c.decode([Int].self, forKey: .counts)
+        guard read.count == counts.count, read.allSatisfy({ $0 >= 0 }) else {
+            throw DecodingError.dataCorruptedError(forKey: .counts, in: c, debugDescription: "not the ranges of this build")
+        }
+        counts = read
+        maxMs = min(max(try c.decode(Int.self, forKey: .maxMs), 0), Self.limitMs)
+    }
+
+    mutating func add(_ ms: Int) {
+        let ms = min(max(ms, 0), Self.limitMs)
+        counts[Self.boundsMs.firstIndex { ms <= $0 } ?? Self.boundsMs.count] += 1
+        maxMs = max(maxMs, ms)
+    }
+
+    var report: String {
+        let ranges = zip(Self.boundsMs, counts).map { "le\($0)=\($1)" } + ["gt\(Self.boundsMs.last ?? 0)=\(counts.last ?? 0)"]
+        return "maxMs=\(maxMs) " + ranges.joined(separator: " ")
+    }
+}
+
 enum IOSInputBucketEvent: String, CaseIterable {
     case captureHit, began, ended, cancel, commit, controlTap, bridgeEnter, bridgeExit
     case insertEnter, insertExit, setMarkedEnter, setMarkedExit
@@ -1410,6 +1655,12 @@ public enum IOSCaretKeyOutcome: String, CaseIterable, Codable, Equatable, Sendab
 
 public enum IOSTimelineEventKind: String, Codable, Equatable, Sendable {
     case mounted, unmounted, unexpectedNoDisappear, sendSucceeded
+    /// Spec 053 MF22: the keyboard on screen had no keys and was built again. The name tells what was wrong.
+    case rebuiltAfterDisappear, rebuiltAfterEviction, rebuiltMissingView, rebuiltNeverAppeared, rebuiltNotDrawn
+    /// Spec 053 MF22: the app around the keyboard, a screenshot, the keyboard's window, and what the keyboard found then.
+    case hostInactive, hostActive, hostBackground, hostForeground, screenshot
+    case windowEntered, windowLeft, drawn, notDrawn
+    case containerReturned, containerReplaced, hostTold, hostSilent, linkCut
     case proxyMissing, dropFocusMismatch, dropFocusTimeout, dropDocChanged, dropOther
     case rejectOutletNotOrdinary, rejectOutletEpoch, rejectOutletDocMismatch
     case voiceNotifyReceived, voiceCheckResult, voiceResultRemoved
@@ -1424,6 +1675,9 @@ public enum IOSFrozenAnomalyReason: String, Codable, Equatable, Sendable {
     case rejectOutletNotOrdinary, rejectOutletEpoch, rejectOutletDocMismatch
     case unexpectedNoDisappear, voiceRestoreFailed, voiceProxyMissing, voiceDeletedWithoutInsert
     case repeatedBackspaceAtStart
+    /// Spec 053 MF22, only in `frozenKeyboardLoss`.
+    case blankAfterDisappear, blankAfterEviction, blankMissingView, blankNeverAppeared, blankNotDrawn
+    case freedOnScreen, hostLinkLost, containerReturned, hostInterrupted
 }
 
 /// Strictly anonymous cross-mount timeline event (whole-second timestamps and fixed enum codes only;
@@ -1440,6 +1694,10 @@ public struct IOSTimelineEvent: Codable, Equatable, Hashable, Sendable {
     public var voiceReason: IOSVoiceCheckReason? = nil
     public var voiceClaimMode: IOSVoiceClaimMode? = nil
     public var isVisible: Bool? = nil
+    /// Spec 053 MF22: keyboards held while off screen, live controllers and live models at that moment.
+    public var heldCount: Int? = nil
+    public var liveVC: Int? = nil
+    public var liveModels: Int? = nil
 
     var isValid: Bool {
         guard wallClockSec >= 0, (uptimeSec ?? 0) >= 0, vcID >= 0, mountID >= 0 else { return false }
@@ -1455,6 +1713,9 @@ public struct IOSTimelineEvent: Codable, Equatable, Hashable, Sendable {
         if let voiceReason { parts.append("reason=\(voiceReason.rawValue)") }
         if let voiceClaimMode { parts.append("mode=\(voiceClaimMode.rawValue)") }
         if let isVisible { parts.append("visible=\(isVisible)") }
+        if let heldCount { parts.append("held=\(heldCount)") }
+        if let liveVC { parts.append("liveVC=\(liveVC)") }
+        if let liveModels { parts.append("liveModels=\(liveModels)") }
         return parts.joined(separator: " ")
     }
 }
@@ -1653,6 +1914,8 @@ struct IOSInputPipelineSnapshot: Codable, Equatable, Sendable {
     var crossMountTimeline: [IOSTimelineEvent]?
     var frozenHardAnomaly: IOSFrozenBlackbox?
     var frozenSuspectedInsert: IOSFrozenBlackbox?
+    /// Spec 053 MF22: the last time the keyboard on screen was blank, freed or cut off; otherwise the last interruption of the app.
+    var frozenKeyboardLoss: IOSFrozenBlackbox?
 
     init() {}
 
@@ -1660,9 +1923,10 @@ struct IOSInputPipelineSnapshot: Codable, Equatable, Sendable {
         case procSeq, vcID, mountID, pid, snapshotTimestamp, mountState, mountValidity, background
         case buckets, mainThreadHeartbeatLastSec, mainThreadMaxLagMs
         case caretKeyOutcomeCounts, mountCaretKeyOutcomeCounts, crossMountTimeline
-        case frozenHardAnomaly, frozenSuspectedInsert
+        case frozenHardAnomaly, frozenSuspectedInsert, frozenKeyboardLoss
         case mountCount, snapshotVersion, mountSeq, mountCounts, width, height, keyLayoutCount
         case hasFullAccess, bridgeReady, rustMemoryEnabled, counts, hapticMaxMs, bridgePressMaxMs, preloadLastOutcome
+        case delays
     }
 
     init(from decoder: Decoder) throws {
@@ -1683,6 +1947,7 @@ struct IOSInputPipelineSnapshot: Codable, Equatable, Sendable {
         crossMountTimeline = c.decodeLossyArrayIfPresent(IOSTimelineEvent.self, forKey: .crossMountTimeline)
         frozenHardAnomaly = try? c.decode(IOSFrozenBlackbox.self, forKey: .frozenHardAnomaly)
         frozenSuspectedInsert = try? c.decode(IOSFrozenBlackbox.self, forKey: .frozenSuspectedInsert)
+        frozenKeyboardLoss = try? c.decode(IOSFrozenBlackbox.self, forKey: .frozenKeyboardLoss)
         mountCount = try c.decodeIfPresent(Int.self, forKey: .mountCount) ?? 0
         snapshotVersion = try c.decodeIfPresent(Int.self, forKey: .snapshotVersion)
         mountSeq = try c.decodeIfPresent(Int.self, forKey: .mountSeq)
@@ -1697,6 +1962,8 @@ struct IOSInputPipelineSnapshot: Codable, Equatable, Sendable {
         hapticMaxMs = try c.decodeIfPresent(Int.self, forKey: .hapticMaxMs) ?? 0
         bridgePressMaxMs = try c.decodeIfPresent(Int.self, forKey: .bridgePressMaxMs) ?? 0
         preloadLastOutcome = (try? c.decode(IOSInputPreloadOutcome.self, forKey: .preloadLastOutcome)) ?? .none
+        delays = ((try? c.decode([String: IOSDelayHistogram].self, forKey: .delays)) ?? [:])
+            .filter { IOSInputDelay(rawValue: $0.key) != nil }
     }
 
     func sanitized() -> IOSInputPipelineSnapshot {
@@ -1724,6 +1991,7 @@ struct IOSInputPipelineSnapshot: Codable, Equatable, Sendable {
         }
         copy.frozenHardAnomaly = copy.frozenHardAnomaly?.sanitized()
         copy.frozenSuspectedInsert = copy.frozenSuspectedInsert?.sanitized()
+        copy.frozenKeyboardLoss = copy.frozenKeyboardLoss?.sanitized()
         return copy
     }
 
@@ -1876,6 +2144,24 @@ struct IOSInputPipelineSnapshot: Codable, Equatable, Sendable {
     var hapticMaxMs = 0
     var bridgePressMaxMs = 0
     var preloadLastOutcome: IOSInputPreloadOutcome = .none
+    /// By `IOSInputDelay`, for the whole process.
+    var delays: [String: IOSDelayHistogram] = [:]
+
+    /// The mount that is on the screen, as if it was registered now, and nothing that was counted.
+    func startedOver(wallClockSec: Int, uptimeSec: Int) -> IOSInputPipelineSnapshot {
+        var new = IOSInputPipelineSnapshot()
+        guard mountState == .mounted, let mountID else { return new }
+        (new.procSeq, new.vcID, new.mountID, new.pid, new.mountSeq) = (procSeq, vcID, mountID, pid, mountSeq)
+        (new.mountState, new.mountValidity, new.background, new.snapshotVersion) = (.mounted, mountValidity, background, snapshotVersion)
+        (new.width, new.height, new.keyLayoutCount) = (width, height, keyLayoutCount)
+        (new.hasFullAccess, new.bridgeReady, new.rustMemoryEnabled) = (hasFullAccess, bridgeReady, rustMemoryEnabled)
+        (new.mountCount, new.mountCounts, new.mountCaretKeyOutcomeCounts) = (1, [:], [:])
+        new.buckets = Array(repeating: nil, count: Self.bucketCount)
+        new.mainThreadMaxLagMs = 0
+        new.appendTimelineEvent(IOSTimelineEvent(wallClockSec: wallClockSec, uptimeSec: uptimeSec, procSeq: procSeq, vcID: vcID ?? 0,
+                                                 mountID: mountID, kind: .mounted, isActiveMount: true))
+        return new
+    }
 
     var report: String {
         let mountEvents: [(String, IOSInputPipelineEvent)] = [
@@ -1892,6 +2178,8 @@ struct IOSInputPipelineSnapshot: Codable, Equatable, Sendable {
         let mountAggregateKeyEvents: [IOSInputPipelineEvent] = [
             .unmarkText, .deleteBackward, .adjustTextPosition,
             .confirmKeyEnter, .confirmChipTap, .directPunctTap, .commitEmptyDraft,
+            .touchesCancelledCount, .touchSlidOutCount, .resolveNilCount, .focusWaitCount,
+            .keyDroppedCount, .sendKeptCount, .spaceNotSentCount,
         ]
         let mounted = mountCounts.map { counters in
             let counts = mountEvents.map { "\($0.0)=\(counters[$0.1.rawValue, default: 0])" }
@@ -1903,6 +2191,9 @@ struct IOSInputPipelineSnapshot: Codable, Equatable, Sendable {
         let counts = IOSInputPipelineEvent.allCases.map { event in
             "\(event.rawValue)=\(self.counts[event.rawValue, default: 0])"
         }.joined(separator: " ")
+        let delays = IOSInputDelay.allCases.map {
+            "\($0.rawValue) \((self.delays[$0.rawValue] ?? IOSDelayHistogram()).report)"
+        }.joined(separator: "\n")
         let timestamp = snapshotTimestamp.map {
             ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: TimeInterval($0)))
         } ?? "unavailable"
@@ -1928,6 +2219,7 @@ struct IOSInputPipelineSnapshot: Codable, Equatable, Sendable {
         }
         let hardSection = frozenHardAnomaly.map { "frozenHardAnomaly: " + $0.reportLines.joined(separator: "\n") } ?? "frozenHardAnomaly: none"
         let suspectedSection = frozenSuspectedInsert.map { "frozenSuspectedInsert: " + $0.reportLines.joined(separator: "\n") } ?? "frozenSuspectedInsert: none"
+        let lossSection = frozenKeyboardLoss.map { "frozenKeyboardLoss: " + $0.reportLines.joined(separator: "\n") } ?? "frozenKeyboardLoss: none"
         let mountCaretOutcomes = mountCaretKeyOutcomeCounts.map { counters in
             IOSCaretKeyOutcome.allCases.map { "\($0.rawValue)=\(counters[$0.rawValue, default: 0])" }.joined(separator: " ")
         } ?? "unavailable"
@@ -1946,12 +2238,14 @@ struct IOSInputPipelineSnapshot: Codable, Equatable, Sendable {
         本次掛載 caretKeyOutcome \(mountCaretOutcomes)
         程序累計 caretKeyOutcome \(totalCaretOutcomes)
         hapticMaxMs=\(hapticMaxMs) bridgePressMaxMs=\(bridgePressMaxMs) preloadLastOutcome=\(preloadLastOutcome.rawValue)
+        \(delays)
         \(recent)
         --- Cross-Mount Timeline (60s / 5 mounts / max 80)
         \(timelineSection)
         --- Frozen Blackbox
         \(hardSection)
         \(suspectedSection)
+        \(lossSection)
         """
     }
 }

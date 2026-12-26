@@ -12,7 +12,6 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
-use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -311,6 +310,21 @@ fn child_worker() {
     }
 }
 
+/// The lock that `PersonalMemory` takes, held by someone else: on the directory, on Windows on a file in it.
+fn hold_lock(dir: &Path) -> fs::File {
+    let f = if cfg!(windows) { fs::File::open(dir.join(".user.json.lock")) } else { fs::File::open(dir) }.unwrap();
+    f.lock().unwrap();
+    f
+}
+
+/// Whether `Child::kill` ended the process: signal 9, on Windows exit code 1 (a failed test exits with 101).
+fn was_killed(status: std::process::ExitStatus) -> bool {
+    #[cfg(unix)]
+    return std::os::unix::process::ExitStatusExt::signal(&status) == Some(9);
+    #[cfg(windows)]
+    return status.code() == Some(1);
+}
+
 /// Waits until both children have opened the file, then starts them together.
 fn release(s: &Scenario, names: &[&str]) {
     let go = s.base.join("go");
@@ -458,8 +472,7 @@ fn a_held_lock_times_out_and_the_learn_is_written_later() {
     let (mut kb, mut app) = (s.open("kb", 10), s.open("app", 10));
     app.learn(20, "one").unwrap().unwrap();
     kb.reload(21).unwrap();
-    let held = fs::File::open(s.dir()).unwrap();
-    held.lock().unwrap();
+    let held = hold_lock(s.dir());
     let timed_out = MemoryError::Io { kind: "TimedOut".into() };
     assert_eq!(kb.learn(30, "two"), Err(timed_out.clone()));
     assert_eq!(app.reload(31), Err(timed_out));
@@ -494,7 +507,7 @@ fn killed_writer(name: &'static str) -> bool {
             let _ = child.kill();
         }
     }
-    let killed = child.wait().unwrap().signal() == Some(9);
+    let killed = was_killed(child.wait().unwrap());
     if !killed || s.temp_files().is_empty() || fs::read(&s.path).unwrap() != before {
         let _ = fs::remove_dir_all(&s.base);
         return false;
@@ -504,7 +517,7 @@ fn killed_writer(name: &'static str) -> bool {
     let orphan = s.temp_files();
     assert_eq!(orphan.len(), 1);
     assert!(String::from_utf8_lossy(&fs::read(&orphan[0]).unwrap()).contains("\"one\""), "it holds user text");
-    // The kernel released the lock, so every call goes through.
+    // The system released the lock, so every call goes through.
     match name {
         "fixed_f7_open" => drop(s.open("late", 40)),
         "fixed_f7_save" => app.save(40).unwrap(),
@@ -645,8 +658,7 @@ fn fixed_f1_a_reset_that_timed_out_deletes_nothing_later() {
         let mut app = s.open("app", 10);
         app.learn(20, "old").unwrap().unwrap();
         let mut ime = s.open("ime", 21);
-        let held = fs::File::open(s.dir()).unwrap();
-        held.lock().unwrap();
+        let held = hold_lock(s.dir());
         assert!(if clear { ime.clear_auto(30) } else { ime.reset_all(30) }.is_err(), "the caller is told that it failed");
         drop(held);
         assert!(ime.id_of("old").is_some(), "memory is as before the call");

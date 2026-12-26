@@ -249,7 +249,9 @@ final class IOSKeyboardLifecycleMF15Tests: XCTestCase {
             done.wait()
             entriesAfterRelease = KeyboardViewController.attachedControllerEntryCountForTesting
         }
-        let c = KeyboardViewController()
+        // UIKit now and then puts the open keyboard B into the current autorelease pool while C is made. A run loop event
+        // ends its pool; this test is one long event, so C is made in a pool of its own and only `boxB` owns B.
+        let c = autoreleasepool { KeyboardViewController() }
         c.loadViewIfNeeded()
         appear(c, true)
         KeyboardViewController.evictionHookForTesting = nil

@@ -150,6 +150,14 @@ final class SettingsWalkTests: XCTestCase {
             XCTAssertTrue(self.element("qwen3DownloadButton").waitForExistence(timeout: 20), "the download did not stop")
         }
         try visit("settings-trial", "試用功能", shot: "trial")
+        // A simulator has no mail account, so 「回報問題」 opens the page to copy the letter.
+        try tap("feedbackButton")
+        XCTAssertTrue(element("feedbackCopyLetter").waitForExistence(timeout: 10), "「回報問題」 opened nothing")
+        shot("feedback") // `shots` swipes down at the end, which would close the sheet
+        try tap("feedbackCopyLetter")
+        XCTAssertTrue(text("已複製信件內容").waitForExistence(timeout: 5), "nothing says that it was copied")
+        element("feedbackClose").tap()
+        XCTAssertTrue(element("feedbackCopyLetter").waitForNonExistence(timeout: 10))
         try visit("settings-privacy", "隱私與授權", shot: "privacy") {
             try self.visit("thirdPartyNoticesButton", "第三方開源授權", shot: "privacy-notices", pages: 2)
             if self.opensLinks { try self.leave("privacyPolicyLink", to: "com.apple.mobilesafari") }

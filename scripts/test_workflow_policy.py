@@ -202,18 +202,20 @@ class ParserTests(unittest.TestCase):
 
 
     def test_G30_cross_check_tells_private_from_public_checkouts(self):
-        # The private repo (.public-exclude present) must hold all three workflows; the public copy must hold
-        # ci.yml and pages.yml and must not hold the excluded public-sync.yml. A missing file is a problem, not a skip.
+        # The private repo (.public-exclude present) must hold all four workflows; the public copy must hold
+        # ci.yml, pages.yml and windows-core.yml and must not hold the excluded public-sync.yml. A missing file is a problem, not a skip.
         parser = self.wp.standard_parsers()[0]
-        texts = {"ci.yml": CI, "pages.yml": PAGES, "public-sync.yml": SYNC}
+        texts = {"ci.yml": CI, "pages.yml": PAGES, "windows-core.yml": CI, "public-sync.yml": SYNC}
+        public = ("ci.yml", "pages.yml", "windows-core.yml")
         cases = {
-            "private-complete": (True, ("ci.yml", "pages.yml", "public-sync.yml"), []),
-            "private-without-sync": (True, ("ci.yml", "pages.yml"), ["public-sync.yml: missing"]),
-            "private-without-pages": (True, ("ci.yml", "public-sync.yml"), ["pages.yml: missing"]),
-            "public-complete": (False, ("ci.yml", "pages.yml"), []),
-            "public-with-sync": (False, ("ci.yml", "pages.yml", "public-sync.yml"),
+            "private-complete": (True, (*public, "public-sync.yml"), []),
+            "private-without-sync": (True, public, ["public-sync.yml: missing"]),
+            "private-without-pages": (True, ("ci.yml", "windows-core.yml", "public-sync.yml"), ["pages.yml: missing"]),
+            "public-complete": (False, public, []),
+            "public-without-windows": (False, ("ci.yml", "pages.yml"), ["windows-core.yml: missing"]),
+            "public-with-sync": (False, (*public, "public-sync.yml"),
                                  ["public-sync.yml: present in a public checkout"]),
-            "public-without-ci": (False, ("pages.yml",), ["ci.yml: missing"]),
+            "public-without-ci": (False, ("pages.yml", "windows-core.yml"), ["ci.yml: missing"]),
         }
         for name, (private, files, expected) in cases.items():
             with self.subTest(name=name), tempfile.TemporaryDirectory(prefix="taipo-wf-") as d:
@@ -228,7 +230,7 @@ class ParserTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="taipo-wf-") as d:
             os.makedirs(os.path.join(d, ".github", "workflows"))
             for w, text in (("ci.yml", CI.replace("      - name: Test\n", "      - name: no .deb: x\n        run: 'true'\n"
-                                                                     "      - name: Test\n")), ("pages.yml", PAGES)):
+                                                                     "      - name: Test\n")), ("pages.yml", PAGES), ("windows-core.yml", CI)):
                 with open(os.path.join(d, ".github", "workflows", w), "w") as f:
                     f.write(text)
             self.assertEqual([p.split(":")[0] for p in cross_check_workflows(self.wp, d, parser)], ["ci.yml"])
@@ -236,12 +238,12 @@ class ParserTests(unittest.TestCase):
 
 def cross_check_workflows(wp, root, parser):
     """Problems of the standard YAML parser cross-check of root's workflows. A checkout with .public-exclude is the
-    private repo: ci.yml, pages.yml and public-sync.yml must all exist. Without it the checkout is the public copy:
-    ci.yml and pages.yml must exist and public-sync.yml, which the export excludes, must not."""
+    private repo: ci.yml, pages.yml, windows-core.yml and public-sync.yml must all exist. Without it the checkout is the
+    public copy: the first three must exist and public-sync.yml, which the export excludes, must not."""
     folder = os.path.join(root, ".github", "workflows")
     private = os.path.exists(os.path.join(root, ".public-exclude"))
     problems = []
-    for name in ("ci.yml", "pages.yml") + (("public-sync.yml",) if private else ()):
+    for name in ("ci.yml", "pages.yml", "windows-core.yml") + (("public-sync.yml",) if private else ()):
         path = os.path.join(folder, name)
         if not os.path.isfile(path):
             problems.append(f"{name}: missing")
@@ -648,6 +650,80 @@ class PublicMatrixPolicyTests(unittest.TestCase):
         finally:
             self.wp.PUBLIC_JOBS.clear()
             self.wp.PUBLIC_JOBS.update(jobs)
+        self.assertEqual(self.wp.policy_problems(), [])
+        self.wp.WINDOWS_JOBS["windows-core"] = ("windows-2025", None, None)
+        self.assertEqual(self.wp.policy_problems(), ["windows-core: not public only"])
+
+
+class WindowsWorkflowTests(unittest.TestCase):
+    """G30 and G36: windows-core.yml runs only in the public repo, on the one free Windows runner, with a read-only token and
+    one action that is pinned to a commit."""
+
+    CHECKOUT = "actions/checkout@11d5960a326750d5838078e36cf38b85af677262"
+    IF = "    if: github.repository == 'unknowntpo/taipo'\n"
+
+    def setUp(self):
+        self.wp = load()
+        with open(os.path.join(ROOT, ".github", "workflows", "windows-core.yml"), encoding="utf-8") as f:
+            self.text = f.read()
+
+    def rejects(self, rule, cases):
+        for name, (old, new) in cases.items():
+            with self.subTest(name=name):
+                self.assertEqual(self.text.count(old), 1)
+                findings = self.wp.check_workflow("windows-core.yml", self.text.replace(old, new), public=True)
+                self.assertIn(rule, rules(findings))
+
+    def test_G36_windows_core_passes_in_both_repos(self):
+        for public in (True, False):
+            self.assertEqual(self.wp.check_workflow("windows-core.yml", self.text, public=public), [])
+
+    def test_G36_windows_core_runner_and_condition_are_exact(self):
+        self.assertEqual(self.wp.PUBLIC_WORKFLOWS["windows-core.yml"]["runners"], {"windows-2025"})
+        runner = "    runs-on: windows-2025\n"
+        self.rejects("workflow-runner", {r: (runner, f"    runs-on: {r}\n") for r in (
+            "self-hosted", "[self-hosted, Windows, X64]", "windows-latest", "windows-2025-16core", "ubuntu-latest",
+            "${{ fromJSON('[\"self-hosted\"]') }}", "${{ github.event.inputs.runner }}")})
+        self.rejects("workflow-job", {
+            "no-condition": (self.IF, ""),
+            "private-repo": (self.IF, self.IF.replace("taipo'", "taipo-private'")),
+            "any-repo": (self.IF, self.IF.replace("\n", " || always()\n")),
+            "needs": (self.IF, self.IF + "    needs: [other]\n"),
+            "second-job": ("jobs:\n", "jobs:\n  more:\n" + self.IF + runner + "    steps:\n      - run: echo ok\n"),
+            "continue-on-error": (runner, runner + "    continue-on-error: true\n"),
+        })
+
+    def test_G30_windows_core_action_is_pinned_to_a_commit(self):
+        self.assertRegex(self.CHECKOUT, r"@[0-9a-f]{40}$")
+        self.assertEqual(self.wp.PUBLIC_WORKFLOWS["windows-core.yml"]["actions"], {self.CHECKOUT})
+        self.rejects("workflow-action", {a: (self.CHECKOUT, a) for a in (
+            "actions/checkout@v4", "actions/checkout@v4.4.0", "actions/checkout@main", self.CHECKOUT[:-1],
+            "actions/checkout@" + "0" * 40, "someone/checkout@11d5960a326750d5838078e36cf38b85af677262")})
+        self.rejects("workflow-action", {
+            "keeps-token": ("persist-credentials: false", "persist-credentials: true"),
+            "another-action": ("      - name: Pinned Rust toolchain\n", "      - uses: someone/rust@v1\n      - name: Pinned Rust toolchain\n"),
+        })
+
+    def test_G30_windows_core_events_permissions_and_secrets(self):
+        self.rejects("workflow-event", {
+            "pull_request_target": ("  pull_request:\n", "  pull_request_target:\n"),
+            "workflow_run": ("  pull_request:\n", "  pull_request:\n  workflow_run:\n"),
+            "schedule": ("  pull_request:\n", "  pull_request:\n  schedule:\n    - cron: '0 0 * * *'\n"),
+            "other-branch": ("[main, ci/ios-test]", "[main, ci/ios-test, dev]"),
+            "no-test-branch": ("[main, ci/ios-test]", "[main]"),
+            "tags": ("    branches: [main, ci/ios-test]\n", "    branches: [main, ci/ios-test]\n    tags: ['*']\n"),
+            "no-dispatch": ("  workflow_dispatch:\n", ""),
+        })
+        top = "permissions:\n  contents: read\n"
+        self.rejects("workflow-permissions", {
+            "write": (top, top.replace("read", "write")), "write-all": (top, "permissions: write-all\n"), "none-given": (top, ""),
+            "more": (top, top + "  id-token: write\n"), "job": (self.IF, self.IF + "    permissions:\n      contents: write\n"),
+        })
+        run = "        run: git config --global core.autocrlf false\n"
+        self.rejects("workflow-secret", {
+            "token": (run, run + "        env:\n          T: ${{ secrets.GITHUB_TOKEN }}\n"),
+            "inherit": (self.IF, self.IF + "    secrets: inherit\n"),
+        })
 
 
 class PrivatePolicyTests(unittest.TestCase):

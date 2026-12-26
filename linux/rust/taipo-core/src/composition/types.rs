@@ -133,6 +133,9 @@ pub struct Hint {
     pub text: String,
 }
 
+/// `keys` never hold a long number (Spec 078 外殼 3). A draft with one is decoded in parts, the keys between the
+/// numbers, one request after the other: the reply to one part returns the `Decode` of the next. `forced_prefix` and
+/// `touches` belong to `keys`, not to the whole draft. All parts share the time limit of the first request.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DecodeRequest {
     pub id: u64,
@@ -174,6 +177,8 @@ pub struct GrainView {
     pub chosen: bool,
     pub locked: bool,
     pub margin: Option<f32>,
+    /// A long number, as typed (Spec 078 外殼 3): no other text can be picked for it.
+    pub verbatim: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]

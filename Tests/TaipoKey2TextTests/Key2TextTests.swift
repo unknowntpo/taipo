@@ -157,12 +157,11 @@ private let repoRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent
         #expect(script.fed.map(\.position) == [0, 1, 2, 3])
     }
 
-    @Test("KX6: the Phase 1 rule drops a leading '- ' unless the keys start with '-'; other text only loses outer spaces")
+    @Test("KX6: the output only loses outer spaces; a leading '- ' stays")
     func outputRule() {
-        #expect(Key2TextOutputFilter.apply("- 依然卡在", keys: "u b06d83y94") == "依然卡在")
-        #expect(Key2TextOutputFilter.apply("- 依然卡在", keys: "-u b06") == "- 依然卡在")
-        #expect(Key2TextOutputFilter.apply("  依然卡在 ", keys: "u b06d83y94") == "依然卡在")
-        #expect(Key2TextOutputFilter.apply("-consumer", keys: "consumer") == "-consumer")
+        #expect(Key2TextOutputFilter.apply("- 依然卡在") == "- 依然卡在")
+        #expect(Key2TextOutputFilter.apply("  依然卡在 ") == "依然卡在")
+        #expect(Key2TextOutputFilter.apply("-consumer") == "-consumer")
     }
 
     @Test("KX7: convert, candidates and error frames round-trip")

@@ -9,33 +9,22 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+. "$ROOT/scripts/ios/simctl.sh"
 NAME="${TAIPO_SHOTS_SIM:-taipo-settings}"
 OUT="${TAIPO_SHOTS_OUT:-/tmp/taipo-settings-shots}"
 DD="${TAIPO_SHOTS_DD:-$ROOT/.build/dd-ios}"
 GROUP=group.com.unknowntpo.taipo.ios
 APP_ID=com.unknowntpo.taipo.ios
 
-udid() {
-  xcrun simctl list devices -j | python3 -c '
-import json, sys
-for devices in json.load(sys.stdin)["devices"].values():
-    for d in devices:
-        if d["name"] == sys.argv[1] and d.get("isAvailable"): print(d["udid"]); sys.exit()' "$NAME"
-}
-if [ -z "$(udid)" ]; then
-  RUNTIME="$(xcrun simctl list runtimes -j | python3 -c '
-import json, sys
-print([r["identifier"] for r in json.load(sys.stdin)["runtimes"] if r["isAvailable"] and r["platform"] == "iOS"][-1])')"
-  xcrun simctl create "$NAME" "iPhone 17 Pro" "$RUNTIME" >/dev/null
-fi
-SIM="$(udid)"
-xcrun simctl boot "$SIM" 2>/dev/null || true
-xcrun simctl bootstatus "$SIM" >/dev/null
+SIM="$(simulator "$NAME")"
+[ -n "$SIM" ] || SIM="$(new_simulator "$NAME")"
+simctl_try boot "$SIM" || true
+simctl bootstatus "$SIM" >/dev/null
 # The UI-test app answers to taipo:// too.
-xcrun simctl uninstall "$SIM" com.unknowntpo.taipo.ios.uitest 2>/dev/null || true
-xcrun simctl install "$SIM" "$DD/Build/Products/Debug-iphonesimulator/Taipo.app"
+simctl_try uninstall "$SIM" com.unknowntpo.taipo.ios.uitest || true
+simctl install "$SIM" "$DD/Build/Products/Debug-iphonesimulator/Taipo.app"
 # A still clock, so two screenshots of the same screen are equal.
-xcrun simctl status_bar "$SIM" override --time 9:41 --batteryState charged --batteryLevel 100
+simctl status_bar "$SIM" override --time 9:41 --batteryState charged --batteryLevel 100
 
 failed=0
 for MODE in "${@:-light dark large}"; do for mode in $MODE; do
@@ -48,17 +37,18 @@ for MODE in "${@:-light dark large}"; do for mode in $MODE; do
     *) echo "unknown mode $mode" >&2; exit 2 ;;
   esac
   dir="$OUT/$mode"; mkdir -p "$dir"
-  xcrun simctl terminate "$SIM" "$APP_ID" 2>/dev/null || true
-  xcrun simctl ui "$SIM" appearance "$look"
-  xcrun simctl ui "$SIM" content_size "$size"
-  xcrun simctl privacy "$SIM" revoke microphone "$APP_ID"
+  simctl_try terminate "$SIM" "$APP_ID" || true
+  simctl ui "$SIM" appearance "$look"
+  simctl ui "$SIM" content_size "$size"
+  simctl privacy "$SIM" revoke microphone "$APP_ID"
   # Touch counts of the current reset generation, so 「重設個人握姿」 has something to reset.
-  plist="$(xcrun simctl get_app_container "$SIM" "$APP_ID" "$GROUP")/Library/Preferences/$GROUP"
-  generation="$(xcrun simctl spawn "$SIM" defaults read "$plist" ios.keyboard.gripCalibration.resetGeneration 2>/dev/null || echo 0)"
+  plist="$(simctl get_app_container "$SIM" "$APP_ID" "$GROUP")/Library/Preferences/$GROUP"
+  generation="$(simctl_try spawn "$SIM" defaults read "$plist" ios.keyboard.gripCalibration.resetGeneration)" \
+    || { stop_if_late $?; generation=0; }
   json='{"generation":'$generation',"hierarchical":{"backspaces":1,"divergences":3,"taps":40},"twoZone":{"backspaces":2,"divergences":4,"taps":120}}'
-  xcrun simctl spawn "$SIM" defaults write "$plist" ios.keyboard.spatialCalibration.telemetryRecord \
+  simctl spawn "$SIM" defaults write "$plist" ios.keyboard.spatialCalibration.telemetryRecord \
     -data "$(printf %s "$json" | xxd -p | tr -d '\n')"
-  containers="$(dirname "$(xcrun simctl get_app_container "$SIM" "$APP_ID" data)")"
+  containers="$(simctl get_app_container "$SIM" "$APP_ID" data)"; containers="$(dirname "$containers")"
   if TEST_RUNNER_TAIPO_SHOTS_DIR="$dir" TEST_RUNNER_TAIPO_SHOTS_CONTAINERS="$containers" TEST_RUNNER_TAIPO_SHOTS_LINKS="$links" \
     xcodebuild test-without-building -project "$ROOT/iOS/TaipoiOS.xcodeproj" -scheme TaipoDrive \
       -destination "platform=iOS Simulator,id=$SIM" -derivedDataPath "$DD" \

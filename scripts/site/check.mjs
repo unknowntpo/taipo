@@ -11,7 +11,7 @@
    page     language survives reload, policy links, no script,
             the blue string (one a sentence, bent below the slip, through no letters, ending as the cursor), the single file, words that must not come back,
             text enlarged after layout, as iOS does (Chromium only: Playwright’s WebKit has no text-size-adjust)
-   colour   light and dark, both pages, both languages, a phone that enlarges text and a desktop: contrast is read from the pixels on the screen,
+   colour   light and dark, every page, both languages, a phone that enlarges text and a desktop: contrast is read from the pixels on the screen,
             not from the styles; the page follows the system at once; paper stays light;
             the button that switches the two, what it remembers, and the first row of the page on phones
    The analytics script is never loaded. chrome-headless-shell cannot decode H.264. There the film is a stand-in that says it plays, so the checks see what the
@@ -22,9 +22,11 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { more } from "./more.mjs";
 
 const { chromium, webkit } = await import(process.env.PLAYWRIGHT || "playwright-core");
 const SITE = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../site");
+const PAGES = ["/", "/privacy/", ...(more ? Object.keys(more.focus) : [])];
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".mp4": "video/mp4" };
 const server = http.createServer((req, res) => {
   let file = decodeURIComponent(new URL(req.url, "http://x").pathname);
@@ -72,13 +74,12 @@ async function visit(browser, { size = [1440, 900], script = true, calm = false,
       (r) => r.fulfill({ contentType: TYPES[path.extname(broken.file)], body: text.replaceAll(broken.from, broken.to) }));
   }
   if (bent) { /* a phone that draws text larger than asked: see "the title and the examples fit" */
-    const css = fs.readFileSync(path.join(SITE, "styles.css"), "utf8"), [text, wide] = bent;
-    const body = (broken && broken.file === "styles.css" ? css.replaceAll(broken.from, broken.to) : css)
+    const [text, wide] = bent, bend = (file, css = fs.readFileSync(path.join(SITE, file), "utf8")) => (broken && broken.file === file ? css.replaceAll(broken.from, broken.to) : css)
       .replace(/(\d*\.?\d+)(cqw|cqi)\b/g, (_, n, unit) => n * wide + unit)
       .replace(/font-size:\s*([^;}]+)/g, (all, size) => (/rem|cq|px/.test(size) ? `font-size: calc((${size}) * ${/--fit/.test(size) ? wide : text})` : all)).replace(/font: 400 ([\d.]+rem)/g, (_, size) => `font: 400 calc(${size} * ${text})`)
       .replace(/(--size|--small): ([\d.]+rem)/g, (_, name, size) => `${name}: calc(${size} * ${text})`)
       .replace(/line-height:\s*([\d.]+)px/g, (_, size) => `line-height: ${size * text}px`); /* the phone enlarges these too, but not the height of a box */
-    await context.route((url) => url.pathname === "/styles.css", (r) => r.fulfill({ contentType: "text/css", body }));
+    await context.route((url) => url.pathname.endsWith(".css"), (r) => r.fulfill({ contentType: "text/css", body: bend(new URL(r.request().url()).pathname.slice(1)) }));
   }
   if (framed) await context.route((url) => url.pathname === "/frame", (r) => r.fulfill({ contentType: "text/html", body: `<!DOCTYPE html><meta name="viewport" content="width=device-width"><style>body { margin: 0; } iframe { display: block; width: 100%; height: 100vh; border: 0; }</style><iframe src="${where}"></iframe>` }));
   if (late) { /* under a name of its own, or WebKit takes the font from its memory */
@@ -194,7 +195,7 @@ const settle = (page) => page.evaluate(() => document.getAnimations().forEach((a
 
 async function layout(browser, size, lang, scale, broken) {
   const tell = [];
-  for (const where of ["/", "/privacy/"]) {
+  for (const where of PAGES) {
     tell.push(...await visit(browser, { size, broken }, where + (lang === "en" ? "?lang=en" : ""), async (page, is) => {
       await grow(page, scale);
       const look = async (when) => {
@@ -206,9 +207,10 @@ async function layout(browser, size, lang, scale, broken) {
       await later(120);
       await look("at rest " + where);
       is("skip link shows before it has focus", await page.evaluate(() => document.querySelector(".skip-link").getBoundingClientRect().bottom <= 0));
-      if (where !== "/") return;
+      if (where === "/privacy/") return;
       await page.evaluate(() => document.querySelectorAll("details").forEach((d) => { d.open = true; }));
       await look("everything open " + where);
+      if (where !== "/") return;
       await page.click("#film-button");
       await look("film stopped");
       if (size[0] >= 1152 && scale === 1) {
@@ -289,7 +291,7 @@ async function readColours([pngs, top, wide, dots, dark]) {
     document.querySelectorAll("section.ground-ink").forEach((e) => { const b = box(e); edge("line", "top of " + e.id, 4, b.top, 0, 1); edge("line", "bottom of " + e.id, 4, b.low - 1, 0, -1); });
     document.querySelectorAll(".film").forEach((e) => { const b = box(e); if (b.wide) edge("line", "bottom of the film", b.left + 40, b.low, 0, -1); });
     document.querySelectorAll(".foot").forEach((e) => edge("line", "top of the footer", 4, box(e).top, 0, 1));
-    const films = [...document.querySelectorAll(".film-frame")].map(box); /* a film has its own colours */
+    const films = [...document.querySelectorAll(".film-frame, .sign")].map(box); /* a film has its own colours */
     for (let y = top + 3; y < top + high; y += 40) { if (films.some((film) => y + 8 > film.top && y < film.low)) continue; const l = Math.min(at(blank, 4, y), at(blank, 4, y + 8)); if (l > 0.08) { out.push(["slab", "bright at " + y, 1, 0]); break; } }
   }
   return out;
@@ -314,7 +316,7 @@ const reel = (page, which = "#film") => page.evaluate((which) => {
   const film = document.querySelector(which), v = film.querySelector("video"), b = film.querySelector(".film-button"), box = film.getBoundingClientRect(), r = b.getBoundingClientRect(), still = film.querySelector(".film-still");
   return { paused: v.paused, picture: Number(getComputedStyle(v).opacity) === 1, still: still.complete && still.naturalWidth > 0 && still.getClientRects().length > 0 && still.checkVisibility({ visibilityProperty: true, opacityProperty: true, checkVisibilityCSS: true, checkOpacity: true }), loud: !v.muted, loop: v.loop, inline: v.playsInline, controls: v.controls, name: r.width ? b.textContent.trim() : "", button: [r.width, r.height].map(Math.round), film: [box.width, box.height].map(Math.round), src: v.currentSrc };
 }, which);
-const LOOKS = [["/", "zh", 420], ["/", "en", 1440], ["/", "zh", 1440], ["/", "en", 420], ["/privacy/", "zh", 420], ["/privacy/", "en", 1440], ["/privacy/", "zh", 1440], ["/privacy/", "en", 420]];
+const LOOKS = [["/", "zh", 420], ["/", "en", 1440], ["/", "zh", 1440], ["/", "en", 420], ["/privacy/", "zh", 420], ["/privacy/", "en", 1440], ["/privacy/", "zh", 1440], ["/privacy/", "en", 420], ...(more ? more.looks : [])];
 
 const PAGE = {
   async "light and dark can be read everywhere"(browser, broken) {
@@ -326,12 +328,12 @@ const PAGE = {
     return wrong;
   },
   async "light and dark can be read without script"(browser, broken) {
-    return (await Promise.all(["/", "/privacy/"].map((at) => visit(browser, { size: [420, 912], script: false, scheme: "dark", dots: 2, broken }, at, (page, is) => colours(page, is, "dark", 420, 2))))).flat();
+    return (await Promise.all(PAGES.map((at) => visit(browser, { size: [420, 912], script: false, scheme: "dark", dots: 2, broken }, at, (page, is) => colours(page, is, "dark", 420, 2))))).flat();
   },
   /* The frame around what the keyboard is on, on every ground, and the letters someone has selected. */
   async "focus and selection show in light and dark"(browser, broken) {
-    return (await Promise.all(["light", "dark"].flatMap((scheme) => ["/", "/privacy/"].map((at) => visit(browser, { size: [1440, 900], calm: true, scheme, broken }, at, async (page, is) => {
-      const picks = at === "/" ? [".skip-link", ".nav a", ".theme", ".hero-say .button:not(.button-line)", ".hero-say .button-line", ".film-button", "[data-part=voice]", "#privacy a", "#download .button", ".fold summary", ".foot-links a"] : [".skip-link", ".langs button", ".theme", ".lang-zh .button", "main .lang-zh a"];
+    return (await Promise.all(["light", "dark"].flatMap((scheme) => PAGES.map((at) => visit(browser, { size: [1440, 900], calm: true, scheme, broken }, at, async (page, is) => {
+      const picks = at === "/" ? [".skip-link", ".nav a", ".theme", ".hero-say .button:not(.button-line)", ".hero-say .button-line", ".film-button", "[data-part=voice]", "#privacy a", "#download .button", ".fold summary", ".foot-links a"] : more && more.focus[at] ? more.focus[at] : [".skip-link", ".langs button", ".theme", ".lang-zh .button", "main .lang-zh a"];
       await page.keyboard.press("Tab");
       const read = async (area, work, more) => page.evaluate(`(async () => { const bytes = Uint8Array.from(atob(${JSON.stringify((await page.screenshot({ clip: area })).toString("base64"))}), (c) => c.charCodeAt(0)), img = await createImageBitmap(new Blob([bytes], { type: "image/png" })), c = document.createElement("canvas").getContext("2d"); c.canvas.width = img.width; c.canvas.height = img.height; c.drawImage(img, 0, 0); const d = c.getImageData(0, 0, img.width, img.height).data, lum = (i) => [0.2126, 0.7152, 0.0722].reduce((s, w, k) => { const v = d[i + k] / 255; return s + w * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); }, 0), ratio = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05); return (${work})(lum, ratio, img.width, img.height, d); })()`);
       for (const pick of picks) {
@@ -373,7 +375,7 @@ const PAGE = {
       })];
   },
   async "paper stays light"(browser, broken) {
-    return (await Promise.all(["/", "/privacy/"].map((at) => visit(browser, { size: [800, 900], calm: true, broken }, at, async (page, is) => {
+    return (await Promise.all(PAGES.map((at) => visit(browser, { size: [800, 900], calm: true, broken }, at, async (page, is) => {
       await page.emulateMedia({ media: "print", colorScheme: "light" }); await later(200);
       const light = await page.screenshot();
       await page.emulateMedia({ media: "print", colorScheme: "dark" }); await later(200);
@@ -383,7 +385,7 @@ const PAGE = {
   },
   /* What the browser draws around the page. Values that another version of the site might have stored change nothing. */
   async "the browser is told about both colours"(browser, broken) {
-    return (await Promise.all(["light", "dark"].flatMap((scheme) => ["/", "/privacy/"].map((at) => visit(browser, { scheme, broken }, at, async (page, is) => {
+    return (await Promise.all(["light", "dark"].flatMap((scheme) => PAGES.map((at) => visit(browser, { scheme, broken }, at, async (page, is) => {
       await page.evaluate(() => { for (const key of ["theme", "data-theme", "color-scheme", "themeToggle"]) for (const store of [localStorage, sessionStorage]) store.setItem(key, matchMedia("(prefers-color-scheme: dark)").matches ? "light" : "dark"); localStorage.setItem("taipo-theme", "sepia"); });
       await page.reload();
       const m = await page.evaluate(async () => {
@@ -402,7 +404,7 @@ const PAGE = {
     const now = () => { const meets = (e) => !e.media || matchMedia(e.media).matches, dark = getComputedStyle(document.body).backgroundColor === "rgb(20, 21, 24)", bars = [...document.querySelectorAll('meta[name="theme-color"]')].filter(meets).map((e) => e.content).join(), icon = [...document.querySelectorAll('link[rel="icon"]')].filter(meets).map((e) => e.getAttribute("href")).join();
       return { colour: dark ? "dark" : "light", around: getComputedStyle(document.documentElement).colorScheme + " " + bars + " " + /mark-dark/.test(icon) + icon.split(",").length, kept: localStorage.getItem("taipo-theme"), names: [...document.querySelectorAll(".theme svg")].filter((e) => e.checkVisibility()).map((e) => e.getAttribute("aria-label")).join() }; };
     const AROUND = { light: "light #FFFFFF false1", dark: "dark #141518 true1" }, NAME = { zh: { light: "切換成深色", dark: "切換成淺色" }, en: { light: "Switch to dark", dark: "Switch to light" } };
-    return (await Promise.all(["light", "dark"].flatMap((system) => ["/", "/privacy/"].map((at) => visit(browser, { size: [420, 912], calm: true, scheme: system, broken }, at, async (page, is) => {
+    return (await Promise.all(["light", "dark"].flatMap((system) => PAGES.map((at) => visit(browser, { size: [420, 912], calm: true, scheme: system, broken }, at, async (page, is) => {
       const other = system === "light" ? "dark" : "light", expect = async (when, colour, kept, lang = "zh") => { const m = await page.evaluate(now); is(`${system} system ${at} ${when}`, m.colour === colour && m.around === AROUND[colour] && m.kept === kept && m.names === NAME[lang][colour] && await page.getByRole("button", { name: NAME[lang][colour], exact: true }).count() === 1, m); };
       await expect("at first", system, null);
       await page.click(".theme"); await expect("one press", other, other);
@@ -440,7 +442,7 @@ const PAGE = {
   },
   /* Private windows and embedded frames may refuse storage, for reading or only for writing. */
   async "the button works where nothing can be stored"(browser, broken) {
-    return (await Promise.all(["read", "write"].flatMap((block) => ["/", "/privacy/"].map((at) => visit(browser, { size: [420, 912], calm: true, broken }, at, async (page, is) => {
+    return (await Promise.all(["read", "write"].flatMap((block) => PAGES.map((at) => visit(browser, { size: [420, 912], calm: true, broken }, at, async (page, is) => {
       await page.addInitScript((kind) => {
         if (kind === "read") Object.defineProperty(window, "localStorage", { get() { throw new DOMException("denied", "SecurityError"); } });
         else Storage.prototype.setItem = Storage.prototype.removeItem = () => { throw new DOMException("full", "QuotaExceededError"); };
@@ -454,8 +456,8 @@ const PAGE = {
   /* One row on every phone from 331 wide, and from 352 when the phone draws text larger: download, the other language and the colour.
      The name beside the icon gives way first, as a whole. */
   async "the first row holds on phones"(browser, broken) {
-    const jobs = [[1, 1], [1.235, 1.53]].flatMap((bent) => ["/", "/privacy/"].flatMap((at) => ["zh", "en"].map((lang) => [bent, at, lang])));
-    return (await Promise.all((broken ? jobs.slice(4, 6) : jobs).map(([bent, at, lang]) => visit(browser, { size: [420, 700], calm: true, bent, broken }, at + (lang === "en" ? "?lang=en" : ""), async (page, is) => {
+    const jobs = [[1, 1], [1.235, 1.53]].flatMap((bent) => PAGES.flatMap((at) => ["zh", "en"].map((lang) => [bent, at, lang])));
+    return (await Promise.all((broken ? jobs.slice(2 * PAGES.length, 2 * PAGES.length + 2) : jobs).map(([bent, at, lang]) => visit(browser, { size: [420, 700], calm: true, bent, broken }, at + (lang === "en" ? "?lang=en" : ""), async (page, is) => {
       for (const wide of [...(bent[0] === 1 ? [331] : []), 352, 375, 390, 402, 420, 430, 440]) {
         await page.setViewportSize({ width: wide, height: 700 }); await later(60);
         const m = await page.evaluate(() => {
@@ -464,7 +466,7 @@ const PAGE = {
           const mid = (r) => (r.top + r.bottom) / 2, name = mid(word), seen = (q) => [...document.querySelectorAll(q)].filter((e) => e.offsetParent), lang = seen(".langs button")[0]; range.selectNodeContents(lang);
           return { level: Math.abs(name - mid(range.getBoundingClientRect())), high: low - top, scroll: document.documentElement.scrollWidth - innerWidth, right: Math.max(...all.map((r) => r.right)), theme: [theme.width, theme.height, theme.right], word: word.top >= box.bottom - 1 ? "away" : word.right <= box.right + 1 && word.bottom <= box.bottom + 8 ? "whole" : "cut", named: /Taipo/.test(mark.getAttribute("aria-label") || mark.textContent), menu: seen(".nav a").map((e) => e.innerText.trim()).join(), small: all.filter((b) => b.width < 44 || b.height < 44).length, others: seen(".langs button").length };
         });
-        is(`${wide} ${at} ${lang} ×${bent[0]}`, m.high < 58 && m.scroll <= 0 && m.right <= wide - 19 && m.theme[0] >= 44 && m.theme[1] >= 44 && m.theme[2] === m.right && m.word !== "cut" && (m.word === "away" || m.level < 1) && m.named && m.menu === (lang === "zh" ? "下載" : "Get") && !m.small && m.others === 1, m);
+        is(`${wide} ${at} ${lang} ×${bent[0]}`, m.high < 58 && m.scroll <= 0 && m.right <= wide - 19 && m.theme[0] >= 44 && m.theme[1] >= 44 && m.theme[2] === m.right && m.word !== "cut" && (m.word === "away" || m.level < 1) && m.named && m.menu === [lang === "zh" ? "下載" : "Get", ...(more ? more.menu.map((x) => x[lang === "zh" ? 1 : 2]) : [])].join() && !m.small && m.others === 1, m);
       }
     })))).flat();
   },
@@ -509,9 +511,9 @@ const PAGE = {
     }
     is("no page leads to a file of the site", all.every((f) => seen.has(f)), all.filter((f) => !seen.has(f)));
     const HOME = { "/": ["", ""], "/privacy/": ["../", "../?lang=en"] };
-    for (const at of ["/", "/privacy/"]) wrong.push(...await visit(browser, { broken }, at, async (page, is) => {
+    for (const at of PAGES) wrong.push(...await visit(browser, { broken }, at, async (page, is) => {
       const menu = await page.evaluate(() => ["zh", "en"].map((lang) => [...document.querySelectorAll(`.nav.lang-${lang} a`)].map((a) => a.textContent.trim() + " " + a.getAttribute("href"))));
-      const want = [["示範 #try", "隱私 #privacy", "下載 #download"], ["Demo #try", "Privacy #privacy", "DownloadGet #download"]].map((row, i) => row.map((x) => x.replace(" #", " " + HOME[at][i] + "#")));
+      const want = [["示範 #try", "隱私 #privacy", "下載 #download"], ["Demo #try", "Privacy #privacy", "DownloadGet #download"]].map((row, i) => [...row.map((x) => x.replace(" #", " " + (HOME[at] || HOME["/privacy/"])[i] + "#")), ...(more ? [more.links[at][i]] : [])]);
       is(at + ": the menu", JSON.stringify(menu) === JSON.stringify(want), menu);
       if (at === "/") is("an address without a page", (await page.request.get(BASE + "/no-such-page/")).status() === 404);
     }));
@@ -520,7 +522,7 @@ const PAGE = {
   /* A phone that enlarges text does so once more for an element that sets a weight, a font or a language but takes its size from outside.
      Seen on the owner’s phone: next to each other, one word was 1.24, 1.53 or 1.9 times as large as asked. So each element that sets such a thing says its size in rem. */
   async "text on one level has one size on a phone that enlarges it"(browser, broken) {
-    const jobs = ["/", "/privacy/"].flatMap((at) => ["zh", "en"].flatMap((lang) => [420, 1440].map((wide) => [at, lang, wide])));
+    const jobs = PAGES.flatMap((at) => ["zh", "en"].flatMap((lang) => [420, 1440].map((wide) => [at, lang, wide])));
     return (await Promise.all((broken ? jobs.filter((j) => j[2] === 420) : jobs).map(([at, lang, wide]) => visit(browser, { size: [wide, 900], calm: true, broken }, at + (lang === "en" ? "?lang=en" : ""), async (page, is) => {
       const m = await page.evaluate(() => {
         document.querySelectorAll("details").forEach((d) => { d.open = true; });
@@ -726,7 +728,7 @@ const PAGE = {
   /* No words about work in progress, for the eye or for a screen reader. */
   async "nothing is said about work in progress"(browser, broken) {
     const LOOSE = /還(沒|未)(有)?(測|跑|公開|推出|上線|開放|發布|做|好)|(?<!檢)沒(測|跑)(過|完)?|尚未(測|跑|公開|推出)|not (yet )?(been )?(tested|run|public|released|published|available|measured)[a-z ]{0,12} yet|not yet (tested|run|public|released|published|available|measured)|untested|unreleased/i;
-    return (await Promise.all(["/", "/privacy/"].flatMap((at) => ["zh", "en"].map((lang) => visit(browser, { size: [352, 764], calm: true, broken }, at + (lang === "en" ? "?lang=en" : ""), async (page, is) => {
+    return (await Promise.all(PAGES.flatMap((at) => ["zh", "en"].map((lang) => visit(browser, { size: [352, 764], calm: true, broken }, at + (lang === "en" ? "?lang=en" : ""), async (page, is) => {
       const said = await page.evaluate(() => [document.title, ...[...document.querySelectorAll("body *")].filter((e) => !e.matches("script, style, noscript")).flatMap((e) => [...[...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data), ...["aria-label", "aria-description", "aria-roledescription", "title", "alt", "placeholder"].map((a) => e.getAttribute(a) || "")]), ...[...document.querySelectorAll("p, li, dd, td, th, summary, span")].map((e) => e.textContent), ...[...document.querySelectorAll("meta[content]")].map((e) => e.content)].map((s) => s.replace(/\s+/g, " ").trim()).filter(Boolean));
       const bad = [...new Set(said.filter((s) => LOOSE.test(s)).map((s) => s.match(LOOSE)[0]))];
       is(`${at} ${lang}: words about work in progress`, !bad.length, bad);
@@ -1037,6 +1039,7 @@ const PAGE = {
     })))).flat();
   },
 };
+if (more) Object.assign(PAGE, more.checks({ visit, grow, later }));
 /* ---- run ---- */
 const ONLY = new RegExp(process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1] : ".");
 let failed = 0;
@@ -1046,7 +1049,7 @@ async function pool(jobs, width = 8) {
   await Promise.all(Array.from({ length: width }, async () => { for (let j = line.shift(); j; j = line.shift()) await j(); }));
 }
 
-const SIZES = [[320, 700], [390, 844], [768, 1024], [1040, 800], [1160, 800], [1440, 900], [1440, 768]];
+const SIZES = [[320, 700], [390, 844], ...(more ? [[430, 932]] : []), [768, 1024], [1040, 800], [1160, 800], [1440, 900], [1440, 768]];
 if (process.argv.includes("--broken")) {
   const js = (from, to) => ({ file: "app.js", from, to }), css = (from, to) => ({ file: "styles.css", from, to });
   const at = (size, lang, scale) => (b, broken) => layout(b, size, lang, scale, broken);
@@ -1139,13 +1142,14 @@ if (process.argv.includes("--broken")) {
     ["a link of the home page is marked as the page itself", { file: "index.html", from: '<a href="#download">下載</a>', to: '<a href="#download" aria-current="page">下載</a>' }, PAGE["the way back home keeps the language and the colour"], "the way back home keeps the language and the colour", /: \/ has a link marked as the page already/],
     ["a link of the policy is marked as the page itself", { file: "privacy/index.html", from: '<a href="../#download">下載</a>', to: '<a href="../#download" aria-current="page">下載</a>' }, PAGE["the way back home keeps the language and the colour"], "the way back home keeps the language and the colour", /: \/privacy\/ has a link marked as the page already/],
     ["the other language takes the focus away", { file: "privacy/index.html", from: "if (!document.activeElement.offsetParent)", to: "if (false)" }, PAGE["the way back home keeps the language and the colour"], "the way back home keeps the language and the colour", /focus is lost/],
+    ...(more ? more.broken(PAGE) : []),
     ["the menu needs two rows", css("padding-inline: 3px; text-decoration", "padding-inline: 90px; text-decoration"), PAGE["the first row holds on phones"], "the first row holds on phones", /"high":(8|9|1\d)\d?/],
     ["the tags of the policy are enlarged twice", css("gap: 0 24px; font-size: var(--size); font-weight: 600; }", "gap: 0 24px; font-weight: 600; }"), PAGE["text on one level has one size on a phone that enlarges it"], "text on one level has one size", /without a size/],
     ["a touched link stays blue", css("@media (hover: hover) { .nav a:hover { text-decoration-line: underline; } }", ".nav a:hover { text-decoration-line: underline; }"), PAGE["text on one level has one size on a phone that enlarges it"], "text on one level has one size", /hover colour behind/],
     ["the home page says that something is not done", { file: "index.html", from: 'aria-label="EN, English"', to: 'aria-label="EN 還沒測"' }, PAGE["nothing is said about work in progress"], "nothing is said about work in progress", /還沒測/],
     ["the name sits lower than the buttons", css("font-size: 1.25rem; line-height: 1; white-space: nowrap;", "font-size: 1.25rem; line-height: 44px; white-space: nowrap;"), PAGE["the first row holds on phones"], "the first row holds on phones", /"level":5/],
     ["the page is full from side to side", css(".hero-title { --room: .86;", ".hero-title { --room: 1;"), PAGE["phones keep some room"], "phones keep some room", /"title":(0\.9|1)/],
-    ["the name lands on the title", css("margin-right: auto; overflow: clip;", "margin-right: auto;"), async (b, broken) => (await Promise.all([1, 2].map((scale) => layout(b, [390, 844], "en", scale, broken)))).flat(), "layout 390 en 100% and 200%", /^overlap at rest .*\["Taipo","(Type two|Taipo )/],
+    ["the name lands on the title", css("margin-right: auto; overflow: clip;", "margin-right: auto;"), async (b, broken) => (await Promise.all([1, 2].map((scale) => layout(b, [390, 844], "en", scale, broken)))).flat(), "layout 390 en 100% and 200%", new RegExp(`^overlap at rest .*\\["Taipo","(${["Type two", "Taipo ", ...(more ? more.titles : [])].join("|")})`)],
     ["keys sit on each other", css(".cell { color: var(--fg); font-weight: 600; }", ".cell { color: var(--fg); font-weight: 600; display: inline-block; width: 6px; }"), at([390, 844], "zh", 2), "layout 390 zh 200%", /^overlap/],
     ["desktop columns ignore the font size", css("(min-width: 72rem)", "(min-width: 1040px)"), at([1160, 800], "zh", 2), "layout 1160 zh 200%", /^squeezed/],
     ["the sentence does not fit", css(".type .strung { margin-top: 14px; }", ".type .said { font-size: 14rem !important; }"), at([1160, 1000], "zh", 1), "layout 1160 zh", /^window|sideways/],

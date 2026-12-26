@@ -1,5 +1,5 @@
 // Spec 043 Stage 0 & Spec 046: development CLI for the Key2Text model. Not installed into Taipo.app.
-//   taipo-key2text eval <model dir> <cases.json> [units] [--beam 1..4] [--lp-alpha 0.6] [--space-fix|--no-space-fix] [--compute-units cpuOnly|cpuAndNeuralEngine]
+//   taipo-key2text eval <model dir> <cases.json> [units] [--beam 1..4] [--lp-alpha 0.6] [--compute-units cpuOnly|cpuAndNeuralEngine]
 //     Whole-sentence evaluation; prints numbers only (strict/loose exact, Top-K Oracle, English
 //     retention, latency percentiles by length bucket, and memory). No sentence text is printed.
 //   taipo-key2text eval-clauses <model dir> <cases.json> [...]
@@ -8,7 +8,7 @@
 //     Legacy fragment evaluation (each English segment and Chinese run converted separately).
 //   taipo-key2text eval-pieces-zh <model dir> <cases.json> [...]
 //     Legacy oracle_en upper bound (English segments use reference verbatim).
-//   taipo-key2text convert <model dir> <keys> [--beam 1..4] [--lp-alpha 0.6] [--space-fix|--no-space-fix]
+//   taipo-key2text convert <model dir> <keys> [--beam 1..4] [--lp-alpha 0.6]
 //     Prints the conversion of one key string, for a person at the terminal.
 //   taipo-key2text bench <model dir> <keys.tsv> [--beam 1..4] [--domain none|mac|ios]
 //     Reads `id<TAB>keys` lines and writes `id<TAB>output<TAB>ms` to stdout (the fair-eval driver
@@ -100,20 +100,14 @@ var positional: [String] = []
 var units: Key2TextComputeUnits = .default
 var beamSize = 1
 var lpAlpha = Key2TextBeamOptions.defaultLengthPenaltyAlpha
-var spaceFix = true
-var wordBonus = Key2TextBeamOptions.defaultKeystrokeWordBonus
 var domainPrefix: Key2TextDomainPrefix = .none
 
 var idx = 0
 while idx < rawArgs.count {
     let arg = rawArgs[idx]
     switch arg {
-    case "--word-bonus":
-        guard idx + 1 < rawArgs.count, let parsed = Double(rawArgs[idx + 1]), parsed.isFinite, parsed >= 0 else {
-            fail("--word-bonus expects a non-negative finite number")
-        }
-        wordBonus = parsed
-        idx += 2
+    case "--word-bonus", "--space-fix", "--no-space-fix":
+        fail("\(arg) was removed: the model's text and order are not patched any more (Spec 046 Behavior 5)")
     case "--beam":
         guard idx + 1 < rawArgs.count, let parsed = Int(rawArgs[idx + 1]), (1 ... 4).contains(parsed) else {
             fail("--beam expects an integer in 1...4")
@@ -132,12 +126,6 @@ while idx < rawArgs.count {
         }
         domainPrefix = parsed
         idx += 2
-    case "--space-fix":
-        spaceFix = true
-        idx += 1
-    case "--no-space-fix":
-        spaceFix = false
-        idx += 1
     case "--compute-units":
         guard idx + 1 < rawArgs.count, let parsed = Key2TextComputeUnits(rawValue: rawArgs[idx + 1]) else {
             fail("--compute-units expects cpuOnly or cpuAndNeuralEngine")
@@ -151,7 +139,7 @@ while idx < rawArgs.count {
 }
 
 guard positional.count >= 3 else {
-    fail("usage: taipo-key2text eval|eval-clauses|eval-pieces|eval-pieces-zh <model dir> <cases.json> [cpuOnly|cpuAndNeuralEngine] [--beam 1..4] [--lp-alpha 0.6] [--space-fix|--no-space-fix] [--domain none|mac|ios]\n       taipo-key2text convert <model dir> <keys> [--beam 1..4] [--lp-alpha 0.6] [--space-fix|--no-space-fix] [--domain none|mac|ios]")
+    fail("usage: taipo-key2text eval|eval-clauses|eval-pieces|eval-pieces-zh <model dir> <cases.json> [cpuOnly|cpuAndNeuralEngine] [--beam 1..4] [--lp-alpha 0.6] [--domain none|mac|ios]\n       taipo-key2text convert <model dir> <keys> [--beam 1..4] [--lp-alpha 0.6] [--domain none|mac|ios]")
 }
 let mode = positional[0]
 let modelDir = URL(fileURLWithPath: positional[1], isDirectory: true)
@@ -165,9 +153,7 @@ if positional.count >= 4, mode.hasPrefix("eval") {
 let beamOptions = Key2TextBeamOptions(
     beamSize: beamSize,
     maxCandidates: beamSize,
-    lengthPenaltyAlpha: lpAlpha,
-    restoreASCIISpaces: spaceFix,
-    keystrokeWordBonus: wordBonus
+    lengthPenaltyAlpha: lpAlpha
 )
 
 let baseline = footprintMB()
@@ -184,7 +170,7 @@ switch mode {
 case "convert":
     do {
         if beamSize <= 1 {
-            print(try converter.convert(positional[2], restoreASCIISpaces: spaceFix))
+            print(try converter.convert(positional[2]))
         } else {
             let candidates = try converter.convertTopK(positional[2], options: beamOptions)
             for (rank, candidate) in candidates.enumerated() {
@@ -258,14 +244,14 @@ case "eval", "eval-clauses", "eval-pieces", "eval-pieces-zh":
             case "eval-pieces":
                 top1 = try imePieces(c.segments).map { piece in
                     modelCalls += 1
-                    return try converter.convert(piece.keys, restoreASCIISpaces: spaceFix)
+                    return try converter.convert(piece.keys)
                 }.joined(separator: " ")
                 allCandidates = [top1]
             case "eval-pieces-zh":
                 top1 = try imePieces(c.segments).map { piece in
                     if let english = piece.english { return english }
                     modelCalls += 1
-                    return try converter.convert(piece.keys, restoreASCIISpaces: spaceFix)
+                    return try converter.convert(piece.keys)
                 }.joined(separator: " ")
                 allCandidates = [top1]
             default:
@@ -326,8 +312,6 @@ case "eval", "eval-clauses", "eval-pieces", "eval-pieces-zh":
         "model_calls": modelCalls,
         "beam_size": beamSize,
         "lp_alpha": lpAlpha,
-        "word_bonus": wordBonus,
-        "space_fix": spaceFix,
         "decoder_mode": decoderMode,
         "exact": looseExact,
         "loose_exact": looseExact,

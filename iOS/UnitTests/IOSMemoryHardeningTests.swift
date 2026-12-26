@@ -177,11 +177,13 @@ final class IOSMemoryHardeningTests: XCTestCase {
         let engine = IOSKey2TextEngine(settings: settings)
         XCTAssertEqual(engine.telemetryWriteCountForTesting, 0, "silent until a normal field is confirmed")
         engine.setSecureInputActive(false)
+        engine.drainWorkerForTesting()  // Spec 053 MF19: another queue writes
         let writesAfterInit = engine.telemetryWriteCountForTesting
         XCTAssertEqual(writesAfterInit, 1, "initial state transition writes once")
 
         // First decode transitions unloaded -> loading -> ready.
         XCTAssertNotNil(engine.convertSync(keys: "ji3", beamSize: 1, timeout: 15.0))
+        engine.drainWorkerForTesting()
         let writesAfterReady = engine.telemetryWriteCountForTesting
         XCTAssertGreaterThan(writesAfterReady, writesAfterInit)
         XCTAssertEqual(settings.readTelemetry().state, .ready)
@@ -191,6 +193,7 @@ final class IOSMemoryHardeningTests: XCTestCase {
         for keys in sampleInputs {
             XCTAssertNotNil(engine.convertSync(keys: keys, beamSize: 1, timeout: 10.0))
         }
+        engine.drainWorkerForTesting()
         XCTAssertEqual(
             engine.telemetryWriteCountForTesting,
             writesAfterReady,
@@ -202,15 +205,18 @@ final class IOSMemoryHardeningTests: XCTestCase {
         let waitUnload = expectation(description: "unload telemetry")
         DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { waitUnload.fulfill() }
         wait(for: [waitUnload], timeout: 3.0)
+        engine.drainWorkerForTesting()
         XCTAssertGreaterThan(engine.telemetryWriteCountForTesting, writesAfterReady)
         XCTAssertEqual(settings.readTelemetry().state, .unloaded)
 
         // Developer mode re-enables per-decode telemetry updates.
         settings.developerModeEnabled = true
         XCTAssertNotNil(engine.convertSync(keys: "ji3", beamSize: 1, timeout: 15.0))
+        engine.drainWorkerForTesting()
         let writesInDevAfterFirst = engine.telemetryWriteCountForTesting
         XCTAssertNotNil(engine.convertSync(keys: "su3cl3", beamSize: 1, timeout: 10.0))
         XCTAssertNotNil(engine.convertSync(keys: "u b06d83y94", beamSize: 1, timeout: 10.0))
+        engine.drainWorkerForTesting()
         XCTAssertEqual(
             engine.telemetryWriteCountForTesting,
             writesInDevAfterFirst + 2,

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Spec 019 Behavior 18 (G44-G47, G49-G51, G58-G63): scripts/public-test-branch.sh against fixture repositories on disk.
 Every sentence, phrase and identity here is made up. No network: both repos are local directories."""
+import datetime
 import json
 import os
 import shutil
@@ -543,6 +544,31 @@ class SettingsTests(Case):
                 self.assertNotEqual(r.returncode, 0)
                 self.assertIn("the push address is not the public repo", r.stdout)
 
+    def failing_git(self, arguments):
+        """A PATH with a git that does its work and prints the right answer, but reports a failure for these arguments."""
+        folder = tempfile.mkdtemp(dir=self.dir)
+        path = os.path.join(folder, "git")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(f"#!/bin/sh\n'{shutil.which('git')}' \"$@\" || exit\ncase \"$*\" in *'{arguments}'*) exit 1 ;; esac\n")
+        os.chmod(path, 0o755)
+        return folder + os.pathsep + ENV["PATH"]
+
+    def test_G49_a_command_that_fails_does_not_count_by_its_output(self):
+        self.commit(self.priv, {"new.txt": "new\n"})
+        before = self.refs()
+        for arguments, message in (("/priv ls-remote --get-url origin", "a git setting rewrites the address of origin"),
+                                   ("/priv ls-remote --refs origin refs/heads/main", "private main moved during the check, or cannot be read"),
+                                   ("/public.git remote get-url --all origin", "the push address is not the public repo"),
+                                   ("/public.git remote get-url --push --all origin", "the push address is not the public repo")):
+            with self.subTest(arguments=arguments):
+                self.refused(self.push(PATH=self.failing_git(arguments)), before, message)
+        r = self.push(PATH=self.failing_git("/back.git rev-parse "))  # after the push
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("does not hold the checked commit", r.stdout)
+        self.assertNotEqual(self.refs(), before)
+        r = self.push(PATH=self.failing_git("no such command"))  # control: the same git without a failure
+        self.assertEqual(r.returncode, 0, r.stdout)
+
     def test_G49_no_tag_is_pushed(self):
         self.lands_only_in_public(PUBLIC_TEST_BRANCH_HOOK=self.at(
             "push", 'git -C "$PUB" config push.followTags true; git -C "$PUB" ' + IDENT + ' tag -a -m t extra main'))
@@ -993,7 +1019,7 @@ class ApprovalTests(Case):
 
 
 class MainTests(Case):
-    """G90: the one-time exception (Behavior 24). --branch main pushes the head of private main to public main from this Mac."""
+    """G90: the fallback (Behavior 24). --branch main pushes a commit of private main to public main from this Mac."""
 
     def setUp(self):
         super().setUp()
@@ -1004,7 +1030,7 @@ class MainTests(Case):
 
     def approve(self, number=1, folder="public-main", **fields):
         self.pull_approvals()
-        record = {"commit": self.sha, "item": "7", "approved_by": "somebody", "approved_on": "2026-12-23", "reason": "made up",
+        record = {"commit": self.sha, "item": "7", "approved_by": "somebody", "approved_on": datetime.date.today().isoformat(), "reason": "made up",
                   "public_parent": git(self.pub, "rev-parse", "main"), "public_tree": self.public_tree(), **fields}
         self.commit(self.approvals, {f"{folder}/{self.sha}-{number}.json": json.dumps(record)})
         git(self.approvals, "push", "-q", "origin", "public-approvals")
@@ -1057,17 +1083,118 @@ class MainTests(Case):
         self.refused(self.release(), self.refs(), "the approval was used already")  # also when nothing is left to push
         self.assertEqual(self.sync().returncode, 0)  # the normal sync goes on from here
 
-    def test_G90_only_the_head_of_private_main_is_a_source(self):
-        old, self.sha = self.sha, git(self.priv, "commit-tree", "main^{tree}", "-p", "main", "-m", "not on private main")
+    def older_source(self, **files):
+        """Private main goes on after the commit to publish: a new public file and a new private one."""
+        self.commit(self.priv, {"other.txt": "not to be published yet\n", "private/later.md": "another plan\n", **files})
+        git(self.priv, "push", "-q", "origin", "main")
+        return git(self.priv, "rev-parse", "main")
+
+    def test_G90_only_a_commit_of_private_main_is_a_source(self):
+        self.sha = git(self.priv, "commit-tree", "main^{tree}", "-p", "main", "-m", "not on private main")
         git(self.priv, "update-ref", "refs/heads/main", self.sha)  # the local branch is ahead
         git(self.priv, "push", "-q", "origin", self.sha + ":refs/heads/work")
         self.approve()
-        self.refused(self.release(), self.before, "the source is not the head of private main")
-        git(self.priv, "push", "-q", "origin", "main")  # now the old head is behind
-        self.sha = old
-        self.approve()
-        self.refused(self.release("--dry-run"), self.before, "the source is not the head of private main")
+        for option in ((), ("--check",), ("--dry-run",)):
+            with self.subTest(option=option):
+                self.refused(self.release(*option), self.before, "the source is not on private main")
         self.assertFalse(self.used())
+
+    def test_G90_an_older_commit_of_private_main_is_pushed_without_later_changes(self):
+        old, newest = self.sha, self.older_source()
+        self.sha = newest
+        tree = self.public_tree()
+        self.sha = old
+        self.approve(public_tree=tree)  # the owner looked at the newest content
+        r = self.release()
+        self.refused(r, self.before, "the approval is not for this public main and tree")
+        self.assertIn("the approval is for another public_tree", r.stdout)
+        self.approve(number=2)
+        r = self.release()
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertEqual(git(self.pub, "log", "-1", "--format=%B", "main"), f"Sync from private main\n\nSynced-From: {old}")
+        files = git(self.pub, "ls-tree", "-r", "--name-only", "main").split()
+        self.assertIn("new.txt", files)
+        self.assertNotIn("other.txt", files)
+        after = self.refs()
+        self.refused(self.release(), after, "the approval was used already")
+        self.assertEqual(self.sync().returncode, 0)  # the normal sync goes on from here, with the later changes
+        self.assertIn("other.txt", git(self.pub, "ls-tree", "-r", "--name-only", "main"))
+
+    def test_G90_a_source_before_the_last_published_one_is_refused(self):
+        self.older_source()
+        self.assertEqual(self.sync().returncode, 0)  # the newest commit is public
+        before = self.refs()
+        self.approve()
+        for option in (("--dry-run",), ()):
+            with self.subTest(option=option):
+                r = self.release(*option)
+                self.refused(r, before, "the public content check failed")
+                self.assertIn("precedes or diverges from the last published source", r.stdout)
+
+    def test_G90_the_lists_of_the_newest_private_main_check_an_older_source(self):
+        """The phrase is in the source, whose own list does not have it yet. The last check finds it also on its own."""
+        self.commit(self.priv, {"notes.md": "a Brindle Harbor word\n"})
+        self.sha = git(self.priv, "rev-parse", "main")
+        self.older_source(**{"private/leak-phrases.txt": PHRASE + "\nBrindle Harbor\n"})
+        self.approve()
+        r = self.release()
+        self.refused(r, self.before, "the public content check failed")
+        self.assertNotIn("Brindle", r.stdout)
+        old = self.sha
+        self.patch("scripts/public-sync.sh", ('if [ -n "$latest" ]; then scan_gate "$latest" "$@" || return 1; fi', ":"))
+        self.sha = old
+        self.approve(number=2)
+        self.refused(self.release(), self.before, "the commit to push does not pass the last check")
+
+    def test_G90_the_head_of_private_main_is_read_once(self):
+        self.older_source()
+        self.approve()
+        back = f"git -C '{self.priv}' update-ref refs/remotes/origin/main {self.sha}^"  # another command moves the local ref
+        r = self.release(PUBLIC_TEST_BRANCH_HOOK=self.at("resolved", back))
+        self.assertEqual(r.returncode, 0, r.stdout)
+
+    def test_G90_an_old_approval_has_expired(self):
+        for number, days, valid in ((1, 4, False), (2, -1, False), (3, 3, True)):
+            with self.subTest(days=days):
+                self.approve(number, approved_on=(datetime.date.today() - datetime.timedelta(days)).isoformat())
+                r = self.release()
+                if valid:
+                    self.assertEqual(r.returncode, 0, r.stdout)
+                else:
+                    self.refused(r, self.before, "the approval has expired (3 days), or its date is not reached yet")
+
+    def test_G90_an_approval_with_a_placeholder_is_refused(self):
+        cases = [("item", v, "not an Item number") for v in ("填Item編號", "<Item 編號>", "Item 456", "0", "４５６", "456\n")]
+        cases += [("approved_by", v, "not a GitHub account") for v in ("<GitHub 帳號>", "填帳號", "TODO", "owner", "a b", "somebody\n")]
+        for number, (field, value, message) in enumerate(cases, 1):
+            with self.subTest(field=field, value=value):
+                self.approve(number, **{field: value})
+                r = self.release()
+                self.refused(r, self.before, "no valid approval record")
+                self.assertIn(message, r.stdout)
+        self.assertFalse(self.used())
+
+    def test_G62_the_record_of_the_test_branch_keeps_its_rule(self):
+        self.record("main", item="Item 7", approved_by="the owner")
+        r = self.push(source="main", approve=False)
+        self.assertEqual(r.returncode, 0, r.stdout)
+
+    def test_G90_a_run_that_was_killed_needs_a_new_approval(self):
+        kill = {"TMPDIR": self.dir}  # what a killed run leaves behind
+        self.approve()
+        r = self.release(PUBLIC_TEST_BRANCH_HOOK=self.at("push", "kill -9 $PPID"), **kill)
+        self.refused(r, self.before, "commit for main:")
+        self.refused(self.release(), self.before, "the approval was used already")
+        self.approve(number=2)
+        r = self.release(PUBLIC_TEST_BRANCH_HOOK=self.at("pushed", "kill -9 $PPID"), **kill)
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        after = self.refs()
+        self.assertNotEqual(after, self.before)  # it is public, but the run did not say so
+        self.refused(self.release(), after, "the approval was used already")
+        self.approve(number=3)
+        r = self.release()
+        self.assertEqual((r.returncode, self.refs()), (0, after), r.stdout)
+        self.assertIn("already in sync: nothing to push", r.stdout)
 
     def test_G90_only_an_approval_for_public_main_counts(self):
         self.record("main")  # an approval for the test branch
@@ -1289,7 +1416,8 @@ class MainTests(Case):
             text = f.read().split("<SHA>-1.json", 1)[1].split("```sh\n")[1].split("```")[0].replace("\n   ", "\n")
         self.approve(number=2, folder="other")  # makes the branch
         for old, new in (("https://github.com/unknowntpo/taipo-private.git", self.origin), ("<SHA>", self.sha),
-                         ("<公開 main>", git(self.pub, "rev-parse", "main")), ("<tree>", self.public_tree()), ("<YYYY-MM-DD>", "2026-12-23")):
+                         ("<公開 main>", git(self.pub, "rev-parse", "main")), ("<tree>", self.public_tree()), ("<Item 編號>", "7"), ("<GitHub 帳號>", "somebody"),
+                         ("<YYYY-MM-DD>", datetime.date.today().isoformat())):
             self.assertIn(old, text)
             text = text.replace(old, new)
         other, records, config = self.other(), self.refs(self.origin), os.path.join(self.dir, "worktrees.config")

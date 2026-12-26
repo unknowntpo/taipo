@@ -101,6 +101,8 @@ CI_JOBS = {
     "public-sync-dry-run": ("ubuntu-latest", None, "github.repository == 'unknowntpo/taipo-private'"),
     **PUBLIC_JOBS,
 }
+# Every job of windows-core.yml: the Rust core on real Windows, only in the public repo.
+WINDOWS_JOBS = {"windows-core": ("windows-2025", None, PUBLIC_REPO)}
 # (job, action) -> the exact `with:` of the one artifact step allowed there. The step (or its job) must require
 # PUBLIC_REPO; uploads keep at most MAX_RETENTION_DAYS and list each file by name (never a folder), so nothing
 # else that lands in the folder is uploaded. The files are the ones scripts/ci_matrix.py writes.
@@ -146,6 +148,16 @@ PUBLIC_WORKFLOWS = {
         "uploads": {},
         "jobs": CI_JOBS,
         "artifacts": ARTIFACTS,
+    },
+    "windows-core.yml": {
+        "events": {"pull_request", "push", "workflow_dispatch"},
+        "exact_events": {"push": {"branches": ["main", "ci/ios-test"]}, "pull_request": "", "workflow_dispatch": ""},
+        "permissions": {"contents": "read"},
+        "runners": {"windows-2025"},
+        "actions": {"actions/checkout@11d5960a326750d5838078e36cf38b85af677262"},  # v4.4.0; a tag can move
+        "secrets": {},
+        "uploads": {},
+        "jobs": WINDOWS_JOBS,
     },
     "pages.yml": {
         "events": {"push", "workflow_dispatch"},
@@ -959,7 +971,7 @@ def policy_problems():
     for (job, action), with_ in ARTIFACTS.items():
         if action.startswith("actions/download-artifact@") and upload_dirs.get(with_.get("name")) != {with_.get("path")}:
             problems.append(f"{job}: download path is not the upload folder")
-    for job, (runner, needs, cond) in PUBLIC_JOBS.items():
+    for job, (runner, needs, cond) in [*PUBLIC_JOBS.items(), *WINDOWS_JOBS.items()]:
         if not _requires(cond, [PUBLIC_REPO]):
             problems.append(f"{job}: not public only")
     return problems

@@ -17,7 +17,7 @@
 //! - Files over `MAX_FILE_BYTES` or with invalid UTF-8 anywhere are rejected and left untouched; `save` never
 //!   writes a file over `MAX_FILE_BYTES`, so every saved file reopens.
 //! - Several handles (threads or processes) may share one path. `save` holds an advisory lock on the parent
-//!   directory, re-reads the file, and merges another handle's changes three-way against the state this handle
+//!   directory (on Windows on a lock file in it, see `platform::open_lock`), re-reads the file, and merges another handle's changes three-way against the state this handle
 //!   last loaded or wrote: deletions and tombstones from either side win, a tombstone purges matching `.auto`
 //!   entries. A persistent `record` / `add_manual_entry` is newer than another handle's plain delete (one that
 //!   left no tombstone), so it is written again as a new entry. A file this handle cannot read (corrupt, newer version, too large) is never overwritten; after a
@@ -33,10 +33,11 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::hash::{BuildHasher, Hash, Hasher};
-use std::io::{Read, Write};
+use std::io::Read;
+#[cfg(all(test, unix))]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const SCHEMA_VERSION: i64 = 2;
 pub const DEFAULT_HALF_LIFE_SECONDS: f64 = 14.0 * 86_400.0;
@@ -51,7 +52,7 @@ pub const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 pub const CONTEXT_TAIL_SCALARS: usize = 32;
 /// Longest wait for the directory lock; then the call fails with `Io { kind: "TimedOut" }`. A keyboard must
 /// not hang on a lock held by a suspended process.
-pub const LOCK_TIMEOUT: Duration = Duration::from_secs(2);
+pub const LOCK_TIMEOUT: Duration = crate::platform::LOCK_TIMEOUT;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -757,7 +758,7 @@ fn check_now(now: f64) -> Result<f64, MemoryError> {
 
 /// Reads at most `MAX_FILE_BYTES`; `None` when the file does not exist.
 fn read_bounded(path: &Path) -> Result<Option<Vec<u8>>, MemoryError> {
-    let f = match fs::File::open(path) {
+    let f = match crate::platform::retry_busy(|| fs::File::open(path)) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(io_err(e)),
@@ -777,21 +778,9 @@ fn disk_sig(bytes: &[u8]) -> (usize, u64) {
     (bytes.len(), content_hash(bytes))
 }
 
-/// Advisory exclusive (`exclusive`) or shared lock on the directory holding user.json (flock semantics:
-/// one lock per open file description, so two handles in one process exclude each other too). Locking the
-/// directory leaves no lock file next to user.json. Released when the returned handle drops. Waits at most
-/// `LOCK_TIMEOUT`.
+/// `platform::lock_dir` with this module's error.
 fn lock_dir(dir: &Path, exclusive: bool) -> Result<fs::File, MemoryError> {
-    let d = fs::File::open(dir).map_err(io_err)?;
-    let deadline = Instant::now() + LOCK_TIMEOUT;
-    loop {
-        match if exclusive { d.try_lock() } else { d.try_lock_shared() } {
-            Ok(()) => return Ok(d),
-            Err(fs::TryLockError::WouldBlock) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(1)),
-            Err(fs::TryLockError::WouldBlock) => return Err(io_err(std::io::ErrorKind::TimedOut.into())),
-            Err(fs::TryLockError::Error(e)) => return Err(io_err(e)),
-        }
-    }
+    crate::platform::lock_dir(dir, exclusive).map_err(io_err)
 }
 
 /// Removes the temp files of writers that died before their rename. They hold user text. The caller must hold
@@ -1029,7 +1018,11 @@ impl PersonalMemory {
         if lock.is_some() {
             sweep_orphans(self.dir());
         }
-        let (file, disk) = match read_bounded(&self.path)? {
+        let bytes = read_bounded(&self.path)?;
+        // Release before the slow part. Waiters poll and do not queue, so a handle that reloads in a loop and holds
+        // the lock while it decodes leaves a writer almost no moment to take it, and the writer times out.
+        drop(lock);
+        let (file, disk) = match bytes {
             Some(bytes) => (Self::decode(&bytes, now)?, Some(disk_sig(&bytes))),
             None => (FileV2::default(), None),
         };
@@ -1442,20 +1435,14 @@ impl PersonalMemory {
             if body.is_none() {
                 return Ok(self.nothing_to_delete(state, &gone));
             }
-            fs::create_dir_all(&dir).map_err(io_err)?;
-            let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+            crate::platform::create_private_dir(&dir).map_err(io_err)?;
         }
         let _lock = lock_dir(&dir, true)?;
         sweep_orphans(&dir);
         let disk = self.read_disk(now, matches!(change, Change::Delete(_)))?;
         let (state, body) = self.output(&disk, now, change)?;
         let Some(body) = body else { return Ok(self.nothing_to_delete(state, &disk)) };
-        let (tmp, mut f) = crate::userdict::new_temp(&dir).map_err(io_err)?;
-        let r = f.write_all(body.as_bytes()).and_then(|_| f.sync_all()).and_then(|_| fs::rename(&tmp, &self.path));
-        if r.is_err() {
-            let _ = fs::remove_file(&tmp);
-        }
-        r.map_err(io_err)?;
+        crate::userdict::replace_file(&dir, &self.path, body.as_bytes()).map_err(io_err)?;
         if let Some(f) = state {
             self.file = f;
             self.rebuild_indexes();
@@ -1507,10 +1494,17 @@ impl PersonalMemory {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
 
     fn temp_path(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("taipo-pm-{}-{}-{}", tag, std::process::id(), random_uuid()));
         d.join("user.json")
+    }
+
+    /// What is in the directory of `p`, without the lock file that Windows keeps there.
+    fn files(p: &Path) -> Vec<String> {
+        let list = fs::read_dir(p.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap());
+        list.filter(|n| cfg!(unix) || n != crate::platform::LOCK_FILE).collect()
     }
 
     const T0: f64 = 1_765_000_000.0;
@@ -1543,8 +1537,8 @@ mod tests {
         m.record("su3cl3", "妳好", "", None, true).unwrap();
         m.record("su3cl3", "妳好", "", None, true).unwrap();
         assert_eq!(m.best_match("su3cl3", "").unwrap().text, "妳好");
-        let mode = fs::metadata(&p).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o600);
+        #[cfg(unix)]
+        assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
         let m2 = PersonalMemory::open(p.clone()).unwrap();
         assert_eq!(m2.entry_count(), 2);
         let _ = fs::remove_dir_all(p.parent().unwrap());
@@ -1981,7 +1975,7 @@ mod tests {
         assert_eq!(m.record("big", &huge, "", None, true), Err(MemoryError::TooLarge));
         assert_eq!(m.add_manual_entry("big", "", &huge, Language::En, true), Err(MemoryError::TooLarge));
         assert_eq!(fs::read(&p).unwrap(), before, "file untouched");
-        assert_eq!(fs::read_dir(p.parent().unwrap()).unwrap().count(), 1, "no temp file left");
+        assert_eq!(files(&p), ["user.json"], "no temp file left");
         assert_eq!(m.entry_count(), 1, "the rejected entry is rolled back");
         assert!(m.best_match("big", "").is_none());
         assert!(!m.is_write_blocked());
@@ -2010,7 +2004,7 @@ mod tests {
         assert!(m.export_json().unwrap().len() + 1 > MAX_FILE_BYTES as usize, "pretty output is over the limit");
         assert_eq!(m.save(), Err(MemoryError::TooLarge));
         assert_eq!(fs::read(&p).unwrap(), body.as_bytes(), "file untouched byte for byte");
-        assert_eq!(fs::read_dir(p.parent().unwrap()).unwrap().count(), 1, "no temp file left");
+        assert_eq!(files(&p), ["user.json"], "no temp file left");
         assert_eq!(PersonalMemory::open(p.clone()).unwrap().entry_count(), 1, "still reopens");
         let _ = fs::remove_dir_all(p.parent().unwrap());
     }
@@ -2142,6 +2136,71 @@ mod tests {
         let _ = fs::remove_dir_all(p.parent().unwrap());
     }
 
+    #[test]
+    fn uf19_a_left_over_lock_file_never_blocks() {
+        // Windows locks this file. Unix ignores it.
+        let p = temp_path("lock-file");
+        let lock = p.with_file_name(crate::platform::LOCK_FILE);
+        write(&lock, b"pid 4294967295 {broken");
+        let start = Instant::now();
+        let mut m = open_at(&p, T0);
+        m.record("k", "word", "", None, true).unwrap();
+        m.reset_all().unwrap();
+        assert!(start.elapsed() < LOCK_TIMEOUT, "{:?}", start.elapsed());
+        assert_eq!(fs::read(&lock).unwrap(), b"pid 4294967295 {broken", "neither swept nor written to");
+        let _ = fs::remove_dir_all(p.parent().unwrap());
+    }
+
+    #[test]
+    fn uf13_a_save_replaces_a_file_that_a_reader_has_open() {
+        let p = temp_path("open-reader");
+        let mut m = open_at(&p, T0);
+        m.record("k", "one", "", None, true).unwrap();
+        let before = fs::read(&p).unwrap();
+        let mut reader = fs::File::open(&p).unwrap();
+        m.record("k", "two", "", None, true).unwrap();
+        let mut seen = Vec::new();
+        reader.read_to_end(&mut seen).unwrap();
+        assert_eq!(seen, before, "the reader keeps the complete old file");
+        drop(reader);
+        assert_eq!(texts(&p), ["one", "two"]);
+        assert_eq!(files(&p), ["user.json"], "no temp file left");
+        let _ = fs::remove_dir_all(p.parent().unwrap());
+    }
+
+    /// Another program has user.json open and does not share it: a short time is waited out, a long one is an error.
+    #[cfg(windows)]
+    #[test]
+    fn uf13_windows_a_file_that_is_not_shared_is_waited_for_and_then_reported() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let p = temp_path("not-shared");
+        let mut m = open_at(&p, T0);
+        m.record("k", "one", "", None, true).unwrap();
+        // 1 = others may read, but neither write nor replace (a rename needs delete access).
+        let hold = |share: u32| fs::OpenOptions::new().read(true).share_mode(share).open(&p).unwrap();
+        for share in [0, 1] {
+            let held = hold(share);
+            std::thread::scope(|s| {
+                s.spawn(move || {
+                    std::thread::sleep(Duration::from_millis(100));
+                    drop(held);
+                });
+                m.record("k", "one", "", None, true).unwrap();
+            });
+        }
+        assert_eq!(PersonalMemory::open(p.clone()).unwrap().list_entries()[0].count, 3);
+        let before = fs::read(&p).unwrap();
+        let held = hold(1);
+        let start = Instant::now();
+        assert!(matches!(m.save(), Err(MemoryError::Io { .. })));
+        assert!(start.elapsed() < LOCK_TIMEOUT, "{:?}", start.elapsed());
+        assert_eq!(fs::read(&p).unwrap(), before);
+        assert_eq!(files(&p), ["user.json"], "no temp file left");
+        drop(held);
+        m.save().unwrap();
+        let _ = fs::remove_dir_all(p.parent().unwrap());
+    }
+
     // Concurrency fixes found with docs/formal/personal-memory (UF30-UF35). More of them, with traces, are in
     // tests/personal_memory_tla_trace.rs.
 
@@ -2160,7 +2219,12 @@ mod tests {
         let orphan = dir.join(".user.json.0123456789abcdef.tmp");
         let others = [".user.json.ABCDEF0123456789.tmp", ".user.json.0123.tmp", "user.json.pre-rust.bak", ".user.json.x.tmp"];
         others.iter().for_each(|n| fs::write(dir.join(n), b"keep").unwrap());
+        #[cfg(unix)]
         std::os::unix::fs::symlink(dir.join("user.json"), dir.join(".user.json.00000000000000aa.tmp")).unwrap();
+        // The old staging name (`.user.json.<pid>.tmp`), planted as a second name of another file.
+        let (victim, planted) = (dir.join("victim.txt"), dir.join(format!(".user.json.{}.tmp", std::process::id())));
+        fs::write(&victim, b"keep me").unwrap();
+        fs::hard_link(&victim, &planted).unwrap();
         type Call = fn(&mut PersonalMemory, &Path);
         let calls: [Call; 6] = [
             |_, p| drop(PersonalMemory::open(p.into()).unwrap()),
@@ -2179,8 +2243,12 @@ mod tests {
             drop(held);
             call(&mut m, &p);
             assert!(!orphan.exists(), "call {i}");
+            assert_eq!((fs::read(&victim).unwrap(), fs::read(&planted).unwrap()), (b"keep me".to_vec(), b"keep me".to_vec()), "call {i}");
         }
+        fs::write(&victim, b"changed").unwrap();
+        assert_eq!(fs::read(&planted).unwrap(), b"changed", "still the same file");
         assert!(others.iter().all(|n| dir.join(n).exists()));
+        #[cfg(unix)]
         assert!(dir.join(".user.json.00000000000000aa.tmp").symlink_metadata().is_ok(), "a link is not ours");
         // An unreadable file does not stop the sweep.
         fs::write(&p, b"{broken").unwrap();
@@ -2192,23 +2260,68 @@ mod tests {
 
     #[test]
     fn uf30_a_live_writers_temp_file_is_never_swept() {
-        // A swept live temp file would make the writer's rename fail.
+        // A swept live temp file would make the writer's rename fail. These handles call without a pause, so on a
+        // busy machine one of them can wait `LOCK_TIMEOUT` in vain (UF19). Only `TimedOut` is tried again, and all
+        // three threads share the limit, so a lock that nobody gets makes the test fail and not hang.
+        // With 60 threads on 2 CPUs, 121 runs needed at most 2 retries each.
+        const MAX_RETRIES: usize = 10;
+        let retries = std::sync::atomic::AtomicUsize::new(0);
+        let timed_out = |e: &MemoryError| {
+            let again = matches!(e, MemoryError::Io { kind } if kind == "TimedOut");
+            if again {
+                let n = retries.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                assert!(n <= MAX_RETRIES, "TimedOut {n} times: gave up after {MAX_RETRIES} retries");
+            }
+            again
+        };
         let p = temp_path("live-temp");
         PersonalMemory::open(p.clone()).unwrap().save().unwrap();
         std::thread::scope(|s| {
-            let writers: Vec<_> = ["a", "b"].into_iter().map(|tag| {
-                let p = p.clone();
+            let handles = ["a", "b"].map(|tag| (tag, open_at(&p, T0)));
+            let writers = handles.map(|(tag, mut m)| {
                 s.spawn(move || {
-                    let mut m = open_at(&p, T0);
-                    (0..150).for_each(|i| drop(m.record(&format!("{tag}{i}"), "word", "", None, true).unwrap()));
+                    for i in 0..150 {
+                        // A `record` that timed out stays in memory, so only the save is left to do.
+                        let mut r = m.record(&format!("{tag}{i}"), "word", "", None, true).map(drop);
+                        while r.as_ref().is_err_and(timed_out) {
+                            r = m.save();
+                        }
+                        r.unwrap();
+                    }
                 })
-            }).collect();
+            });
             while !writers.iter().all(|w| w.is_finished()) {
-                PersonalMemory::open(p.clone()).unwrap();
+                match PersonalMemory::open(p.clone()) {
+                    Err(e) if timed_out(&e) => {}
+                    r => drop(r.unwrap()),
+                }
             }
         });
         assert_eq!(PersonalMemory::open(p.clone()).unwrap().entry_count(), 300);
-        assert_eq!(fs::read_dir(p.parent().unwrap()).unwrap().count(), 1);
+        assert_eq!(files(&p), ["user.json"]);
+        let _ = fs::remove_dir_all(p.parent().unwrap());
+    }
+
+    #[test]
+    fn uf30_a_reload_does_not_hold_the_lock_while_it_decodes() {
+        // Waiters poll. If back-to-back reloads held the lock while they decode, a writer would time out.
+        let p = temp_path("reload-lock");
+        let mut m = open_at(&p, T0);
+        (0..1_500).for_each(|i| drop(m.record(&format!("k{i}"), "word", "", None, false).unwrap()));
+        m.save().unwrap();
+        let dir = p.parent().unwrap();
+        let (mut free, mut looks) = (0, 0);
+        std::thread::scope(|s| {
+            let reader = s.spawn(|| (0..40).for_each(|_| m.reload().unwrap()));
+            while !reader.is_finished() {
+                looks += 1;
+                if crate::platform::open_lock(dir).unwrap().try_lock().is_ok() {
+                    free += 1; // the handle is closed again, so the lock is free
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        });
+        assert!(looks >= 20 && free * 2 > looks, "the lock was free in {free} of {looks} looks");
         let _ = fs::remove_dir_all(p.parent().unwrap());
     }
 

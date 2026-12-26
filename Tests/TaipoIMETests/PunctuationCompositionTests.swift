@@ -175,7 +175,10 @@ struct PunctuationCompositionTests {
         #expect(!ReviewSettings.isKeepPunctuationInCompositionEnabled(in: defaults))
 
         let main = try String(contentsOf: punctCompRepoRoot.appendingPathComponent("Sources/TaipoIMEApp/main.swift"), encoding: .utf8)
-        #expect(main.contains("keepPunctuationInComposition: { ReviewSettings.isKeepPunctuationInCompositionEnabled() }"))
+        // The app builds its session in the shared function.
+        #expect(main.contains("CompositionSession.macOS("))
+        let shared = try String(contentsOf: punctCompRepoRoot.appendingPathComponent("Sources/TaipoIME/CompositionSession+Mac.swift"), encoding: .utf8)
+        #expect(shared.contains("keepPunctuationInComposition: { ReviewSettings.isKeepPunctuationInCompositionEnabled(in: settings()) }"))
         #expect(main.contains("session.key2TextInput"))
         #expect(!main.contains("SegmentFlashPanel"))
 

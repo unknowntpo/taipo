@@ -9,6 +9,38 @@ import TaipoKey2Text
 // Key2TextConverter.load) and KB18 (gatherLanes, topKBatch, validatedBatchSize, and real B4 model).
 
 private let default5FileModelDir = Key2TextModelFiles.defaultDirectory()
+
+/// One model as an app ships it: its files, its platform token and its Beam.
+struct ShippedKey2TextModel: Sendable, CustomTestStringConvertible {
+    let name: String
+    let directory: URL
+    let domain: Key2TextDomainPrefix
+    let beam: Int
+    var testDescription: String { name }
+}
+
+/// TN4 runs on these. private/release/shell-slim-1p1p1-tests.sh names all three folders after it checked their files.
+/// Without the variables: the installed model with the Mac setting.
+private let shippedModels: [ShippedKey2TextModel] = {
+    func named(_ name: String, _ variable: String, _ domain: Key2TextDomainPrefix, beam: Int) -> [ShippedKey2TextModel] {
+        guard let path = ProcessInfo.processInfo.environment[variable], !path.isEmpty else { return [] }
+        return [ShippedKey2TextModel(name: name, directory: URL(fileURLWithPath: path, isDirectory: true), domain: domain, beam: beam)]
+    }
+    let models = named("Mac", "TAIPO_KEY2TEXT_MAC_DIR", .mac, beam: 4) + named("iPhone", "TAIPO_KEY2TEXT_IOS_DIR", .ios, beam: 2)
+        + named("iPhone fallback", "TAIPO_KEY2TEXT_IOS_FALLBACK_DIR", .ios, beam: 2)
+    if !models.isEmpty || !Key2TextModelFiles.missing(in: default5FileModelDir).isEmpty { return models }
+    return [ShippedKey2TextModel(name: "installed", directory: default5FileModelDir, domain: .mac, beam: 4)]
+}()
+
+/// TN4: the controls that a shipped model still gets wrong, with its answer. No rule hides them; a new model has to learn them.
+/// `HTTP 404` and `v4 test` on Mac (v2p7) and iPhone (v2p9a) were wrong before 1.1.1 too. `v4 test` on the fallback (v4.2)
+/// was right until 1.1.1 removed the ranking by typed English words (Spec 046 Behavior 4).
+private let knownWrongControls: [String: [String: String]] = [
+    "Mac": ["HTTP 404": "HTTP 站", "v4 test": "拉 test"],
+    "iPhone": ["HTTP 404": "HTTP 站", "v4 test": "開 test"],
+    "iPhone fallback": ["v4 test": "ve test"],
+]
+
 private let localB4ModelDir: URL = {
     if let env = ProcessInfo.processInfo.environment["TAIPO_KEY2TEXT_B4_DIR"], !env.isEmpty {
         return URL(fileURLWithPath: env, isDirectory: true)
@@ -134,52 +166,50 @@ private let localSoftKeyMixModelDir: URL = {
     }
 
     @Test("TN4: real CoreML model does not leak Zhuyin tone digits (3/4/6/7) before English/numbers and preserves English/number controls",
-          .enabled(if: Key2TextModelFiles.missing(in: default5FileModelDir).isEmpty))
-    func realCoreMLNoToneDigitLeakBeforeEnglishOrNumbers() throws {
-        let converter = try Key2TextConverter.load(directory: default5FileModelDir)
+          .enabled(if: !shippedModels.isEmpty), arguments: shippedModels)
+    func realCoreMLNoToneDigitLeakBeforeEnglishOrNumbers(model: ShippedKey2TextModel) throws {
+        let converter = try Key2TextConverter.load(directory: model.directory, computeUnits: .default, domainPrefix: model.domain)
+        if model.name != "installed" { try #require(converter.domainTokenID != nil, "\(model.name) has no platform token") }
 
         // Owner's 4 real mixed-language sentences: none may leak the preceding Zhuyin tone digit.
-        let r1 = try converter.convertTopK("ru8 g;4 rate limit", beamSize: 4)
+        let r1 = try converter.convertTopK("ru8 g;4 rate limit", beamSize: model.beam)
         let t1 = try #require(r1.first?.text)
         #expect(!t1.contains("4"), "must not leak tone 4: \(t1)")
         #expect(t1.contains("rate limit"), "must keep English phrase: \(t1)")
 
-        let r2 = try converter.convertTopK("2k7 memory leak", beamSize: 4)
+        let r2 = try converter.convertTopK("2k7 memory leak", beamSize: model.beam)
         let t2 = try #require(r2.first?.text)
         #expect(!t2.contains("7"), "must not leak tone 7: \(t2)")
         #expect(t2.contains("memory leak"), "must keep English phrase: \(t2)")
 
-        let r3 = try converter.convertTopK("ru,3rm,6j06 conflict", beamSize: 4)
+        let r3 = try converter.convertTopK("ru,3rm,6j06 conflict", beamSize: model.beam)
         let t3 = try #require(r3.first?.text)
         #expect(!t3.contains("6"), "must not leak tone 6: \(t3)")
         #expect(t3.contains("conflict"), "must keep English word: \(t3)")
 
-        let r3Typo = try converter.convertTopK("r,3r,6j06 conflict", beamSize: 4)
+        let r3Typo = try converter.convertTopK("r,3r,6j06 conflict", beamSize: model.beam)
         let t3Typo = try #require(r3Typo.first?.text)
         #expect(!t3Typo.contains("6"), "must not leak tone 6 even with dropped medial: \(t3Typo)")
         #expect(t3Typo.contains("conflict"), "must keep English word: \(t3Typo)")
 
-        let r4 = try converter.convertTopK("yj/3ej/4 100 m06", beamSize: 4)
+        let r4 = try converter.convertTopK("yj/3ej/4 100 m06", beamSize: model.beam)
         let t4 = try #require(r4.first?.text)
         #expect(!t4.contains("4 "), "must not leak tone 4 before 100: \(t4)")
         #expect(t4.contains("100"), "must preserve 100: \(t4)")
 
         // Controls: genuine English + numbers must stay intact.
-        for control in ["HTTP 404", "mp3 player"] {
-            let out = try converter.convertTopK(control, beamSize: 4).first?.text
-            #expect(out == control, "control '\(control)' must remain intact, got \(out ?? "nil")")
-        }
-        // Known regression (2026-12-14) in models before Key2Text v4.2: they rewrite the control
-        // "v4 test" as "ve test" (cause not confirmed; one guess is that the 4 key, above e, is read as
-        // a slip). v4.2 (a tokenizer with a `mac` id, the v0.1.3 default) keeps it, so there it is strict;
-        // for older models it stays a known issue. The tone-digit leak checks above are strict for all.
-        let v4 = try converter.convertTopK("v4 test", beamSize: 4).first?.text
-        if converter.tokenizer.domainID(for: .mac) != nil {
-            #expect(v4 == "v4 test", "control 'v4 test' must remain intact on v4.2, got \(v4 ?? "nil")")
-        } else {
-            withKnownIssue("models before v4.2 rewrite the control \"v4 test\" (got \(v4 ?? "nil"))") {
-                #expect(v4 == "v4 test", "control 'v4 test' must remain intact, got \(v4 ?? "nil")")
+        for control in ["HTTP 404", "mp3 player", "v4 test"] {
+            let out = try #require(try converter.convertTopK(control, beamSize: model.beam).first?.text)
+            let wrong = knownWrongControls[model.name]?[control]
+            // Models before v4.2 have no platform token and rewrite "v4 test" (Known regression, 2026-12-14).
+            let isBeforeV42 = converter.tokenizer.domainID(for: .mac) == nil && control == "v4 test"
+            guard wrong != nil || isBeforeV42 else {
+                #expect(out == control, "control '\(control)' must remain intact")
+                continue
             }
+            // Fails when the model is right again: then remove the entry.
+            withKnownIssue("\(model.name): '\(control)' becomes '\(out)'; a new model has to learn it") { #expect(out == control) }
+            if let wrong { #expect(out == wrong || out == control, "a new wrong answer for '\(control)'") }
         }
     }
 

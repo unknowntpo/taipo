@@ -1646,8 +1646,10 @@ public final class CompositionSession {
 
         if usesConfirmedDraftRail, candidates.indices.contains(selectedIndex),
            candidates[selectedIndex].text == expected,
-           ambiguousVerbatimCandidate(for: expected, list: candidates)?.text == expected {
-            // A visible literal such as git keeps its place ahead of model suggestions.
+           ambiguousVerbatimCandidate(for: expected, list: candidates)?.text == expected,
+           [.lexicon, .user, .learned].contains(candidates[selectedIndex].source) || !readsAsTypedKeys(unique[0]) {
+            // Spec 043 KX64: an English word of the dictionary or the user (git), and letters that the answer does not
+            // read as (pdf → /doctor), stay ahead of the model. Toneless Zhuyin (sucl → 你好) does not.
             unique.removeAll { $0 == expected }
             unique.insert(expected, at: 0)
         }
@@ -1709,6 +1711,35 @@ public final class CompositionSession {
         isHeld = false
         let text = commitShown(learnLocked: false, blockBareASCII: true)
         return isHeld ? nil : text
+    }
+
+    /// Spec 065 Behavior 14: a whole draft, for another session of the same keyboard. Opaque: nothing in it can be read or stored.
+    public struct KeptComposition {
+        fileprivate let putInto: (CompositionSession) -> Void
+    }
+
+    /// The draft as it is shown, before this session goes away. Nil without one, and for keys of a password field.
+    public func keptComposition() -> KeptComposition? {
+        guard isComposing, !isSecureInput(), !bufferTaintedBySecureInput else { return nil }
+        if retype != nil { finishRetype(moveCursor: .none) }
+        guard !buffer.isEmpty else { return nil }
+        let state = currentInlineUndo(), preceding = compositionPrecedingText, language = previousLanguage, whole = draftStaysWhole
+        let marks = beforeMarks  // Spec 071 ST5: Backspace on the last mark brings the candidates of the sentence back
+        return KeptComposition { session in
+            session.restoreInline(state)
+            session.compositionPrecedingText = preceding
+            session.previousLanguage = language
+            session.draftStaysWhole = whole
+            session.beforeMarks = marks
+            session.draftRevision = max(session.draftRevision, state.revision) &+ 1
+        }
+    }
+
+    /// Puts it into this session, which must have no draft. The undo of the last edit does not come back.
+    public func restore(_ kept: KeptComposition) -> Bool {
+        guard !isComposing, !isSecureInput() else { return false }
+        kept.putInto(self)
+        return true
     }
 
     private func pass() -> Response { Response(consumed: false, commit: nil) }
@@ -4897,6 +4928,24 @@ public final class CompositionSession {
         }
         guard idx == shown.endIndex, Self.join(aligned).text == shown else { return nil }
         return aligned
+    }
+
+    /// Spec 043 KX64: true when the tail is only letters, `text` is only Chinese, every character has a reading, and those
+    /// readings are the keys, tones ignored. `-g` is not toneless Zhuyin, and an unknown character is not a match.
+    private func readsAsTypedKeys(_ text: String) -> Bool {
+        let keys = tailKeys.utf8
+        guard !keys.isEmpty, keys.allSatisfy({ (97...122).contains($0) }), !text.isEmpty,
+              text.allSatisfy({ SegmentCorrectionModel.isCJK($0) && !decoder.zhuyinReadings(of: $0).isEmpty }) else { return false }
+        return alignedPiecesMatchReadings([Piece(start: tailStart, end: buffer.utf8.count, text: text, language: .zh, isTail: false)])
+    }
+
+    /// Spec 043 KX64: the typed letters while Chinese that reads as them is shown (dj → 哭). The rail of the iPhone keeps
+    /// them within reach. 2 to 12 letters, as in `ambiguousVerbatimCandidate`. Nil when a part is locked: the chips are then
+    /// of the rest only.
+    public var typedLettersBehindChinese: String? {
+        guard usesConfirmedDraftRail, fixed.isEmpty, cursor == nil, (2...12).contains(tailKeys.utf8.count), candidates.indices.contains(selectedIndex),
+              readsAsTypedKeys(candidates[selectedIndex].text), segmentRest() == nil else { return nil }
+        return tailKeys
     }
 
     /// Spec 056 Behavior 12: false when an aligned all-Chinese piece sits on keys that do not split

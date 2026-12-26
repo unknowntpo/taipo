@@ -323,7 +323,13 @@ private final class World: DraftFocusOwner {
 /// The fewest parts of a keyboard for one named case: keys in, writes out, and a host that is set by hand.
 @MainActor
 private final class Typist: DraftFocusOwner {
-    var hostDocument: UUID?
+    private var id: UUID?
+    /// Runs when the host has told its identifier: the next answer can be another one.
+    var didTell: (() -> Void)?
+    var hostDocument: UUID? {
+        get { defer { didTell?() }; return id }
+        set { id = newValue }
+    }
     var before: String?
     /// Nil: a host that does not tell.
     var hasText: Bool?
@@ -332,6 +338,7 @@ private final class Typist: DraftFocusOwner {
     /// Like the keyboard: of a secure field only the identifier is told.
     var hostField: HostFieldSnapshot { HostFieldSnapshot(document: hostDocument, before: isFieldSecure ? nil : before, hasText: isFieldSecure ? nil : hasText) }
     var isFieldSecure = false
+    var mayReachHost = true
     private(set) var buffer = ""
     private(set) var writes: [String] = []
     var isDraftOpen: Bool { !buffer.isEmpty }
@@ -391,7 +398,8 @@ private final class Typist: DraftFocusOwner {
         gate.hostChanged()
     }
     /// The wait of the gate is over: its timers run once.
-    func timeIsUp() { let due = timers; timers = []; wait(0.3); due.forEach { $0() } }
+    func timeIsUp() { let due = takeTimers(); wait(0.3); due.forEach { $0() } }
+    func takeTimers() -> [@MainActor () -> Void] { defer { timers = [] }; return timers }
     func wait(_ seconds: Double) { clock += seconds }
 }
 
@@ -437,6 +445,115 @@ struct DraftFocusGateTests {
         return events
     }
 
+    @Test("MF22: a key waits until its field is known and the keyboard may write, whatever comes first", arguments: [true, false])
+    func waitsForTheScreen(isKnownFirst: Bool) {
+        let id = UUID(), t = Typist(id)
+        t.focus(nil, told: true)
+        t.type("u")
+        #expect(t.gate.hasWaitingKeys, "positive control")
+        t.mayReachHost = false
+        if isKnownFirst { t.focus(id, told: true) }
+        t.timeIsUp()
+        t.type("3")
+        t.timeIsUp()
+        #expect(t.writes == [] && t.buffer == "")
+        t.mayReachHost = true
+        t.gate.cameOnScreen()
+        if !isKnownFirst {
+            #expect(t.writes == [])
+            t.focus(id, told: true)
+        }
+        #expect(t.buffer == "u3" && t.writes == ["u", "u3"] && !t.gate.hasWaitingKeys)
+    }
+
+    @Test("MF22: a key that waited off screen goes into no other field, and back on screen the wait has an end again")
+    func waitsForItsOwnField() {
+        let id = UUID(), t = Typist(id)
+        t.mayReachHost = false
+        t.type("u")
+        t.focus(UUID(), told: true)
+        t.mayReachHost = true
+        t.gate.cameOnScreen()
+        #expect(t.buffer == "" && t.writes == [] && !t.gate.isMoving)
+
+        let lost = Typist(id)
+        lost.focus(nil, told: true)
+        lost.type("u")
+        lost.mayReachHost = false
+        lost.timeIsUp()
+        #expect(lost.gate.hasWaitingKeys)
+        lost.mayReachHost = true
+        lost.gate.cameOnScreen()
+        lost.timeIsUp()
+        #expect(lost.buffer == "u")
+    }
+
+    @Test("MF22: a key pressed in a field the keyboard sees but may not write to goes nowhere else, not even when no field is known")
+    func aKeyBehindACutLinkStaysInItsField() {
+        for hasDraft in [false, true] {
+            let t = Typist(UUID())
+            if hasDraft { t.type("j") }
+            t.mayReachHost = false
+            t.type("u")
+            t.timeIsUp()
+            t.focus(nil, told: false)
+            t.mayReachHost = true
+            t.gate.hostReported()
+            #expect(t.buffer == (hasDraft ? "j" : "") && t.gate.isMoving, "the time starts now")
+            t.timeIsUp()
+            #expect(t.buffer == (hasDraft ? "ju" : ""), "only the draft of its own field may take it")
+            #expect(!t.gate.isMoving)
+        }
+    }
+
+    @Test("MF22: the identifier goes away while the key is put aside: the key still belongs to the field it was seen in", arguments: 1 ... 4)
+    func theIdentifierGoesAwayMeanwhile(afterAnswers: Int) {
+        let t = Typist(UUID())
+        t.mayReachHost = false
+        var answers = 0
+        t.didTell = { [unowned t] in
+            answers += 1
+            if answers == afterAnswers { t.hostDocument = nil }
+        }
+        t.type("u")
+        #expect(answers > 0 && t.gate.hasWaitingKeys, "positive control")
+        t.didTell = nil
+        t.focus(nil, told: false)
+        t.mayReachHost = true
+        t.gate.hostReported()
+        t.timeIsUp()
+        t.focus(UUID(), told: true)
+        #expect(t.buffer == "" && t.writes == [])
+    }
+
+    @Test("MF22: a time that began before the keyboard left the screen ends nothing after it came back")
+    func theOldTimeIsVoid() {
+        let t = Typist(UUID())
+        t.focus(nil, told: true)
+        t.type("u")
+        t.mayReachHost = false
+        t.mayReachHost = true
+        let old = t.takeTimers()
+        t.gate.cameOnScreen()
+        old.forEach { $0() }
+        #expect(t.gate.isMoving && t.buffer == "")
+        t.timeIsUp()
+        #expect(!t.gate.isMoving && t.buffer == "u")
+    }
+
+    @Test("MF22: the same for a host that never tells an identifier")
+    func waitsWithoutIdentifiers() {
+        let t = Typist(nil)
+        t.type("j")
+        t.mayReachHost = false
+        t.type("i")
+        t.timeIsUp()
+        #expect(t.buffer == "j" && !t.gate.mayWriteNow() && !t.gate.mayWriteLate())
+        t.mayReachHost = true
+        t.gate.cameOnScreen()
+        #expect(t.buffer == "ji" && t.gate.mayWriteNow())
+    }
+
     /// 「ji3」 is marked in a field that has nothing else, and a timer looked at it.
     private func typed(hasText: Bool? = true, before: String? = nil) -> Typist {
         let t = Typist(UUID(), before: before)
@@ -444,6 +561,21 @@ struct DraftFocusGateTests {
         t.hasText = hasText
         t.gate.match()
         return t
+    }
+
+    @Test("MF22: behind a cut link or off screen the host may tell an empty field: the draft stays, and the key joins it later")
+    func emptyWhileNothingMayBeWritten() {
+        let t = typed()
+        t.mayReachHost = false
+        t.hasText = false
+        t.wait(1)
+        t.type("s")
+        #expect(t.buffer == "ji3" && t.gate.hasWaitingKeys)
+        #expect(!t.gate.mayTap() && t.buffer == "ji3")
+        t.hasText = true
+        t.mayReachHost = true
+        t.gate.cameOnScreen()
+        #expect(t.buffer == "ji3s" && !t.gate.hasWaitingKeys)
     }
 
     @Test("DF19: the app emptied the field: the next key begins a new draft, and nothing of the old one is written", arguments: [0.31, 0.5, 5])
@@ -774,6 +906,99 @@ struct DraftFocusGateTests {
         #expect(t.writes == [])
         t.focus(UUID(), told: true)
         #expect(t.writes == ["u"])
+    }
+
+    @Test("MF20: keys that waited and go nowhere are told as a number, but not those of a password field")
+    func waitingKeysThatGoNowhere() {
+        for isSecure in [false, true] {
+            let t = Typist(UUID())
+            var dropped: [Int] = []
+            t.gate.onWaitingKeysDrop = { dropped.append($0) }
+            t.focus(nil, told: false)
+            // The first key moves the focus on, so the two after it have no field.
+            #expect(t.gate.waits { t.hostDocument = UUID(); t.isFieldSecure = isSecure })
+            t.type("ab")
+            t.focus(UUID(), told: true)
+            #expect(t.writes == [])
+            #expect(dropped == (isSecure ? [] : [2]))
+        }
+    }
+
+    @Test("MF20: of the keys that waited and go nowhere, each one is asked about its own finger, a letter and a spacebar alike")
+    func waitingKeysOfSeveralFields() {
+        final class Told { var counts: [Int] = [], mayCount: [Bool] = [], wentIn = 0 }
+        /// Of an ordinary field before a password field, of that password field, of the ordinary field after it; or not known.
+        enum Finger: CaseIterable { case before, secret, after, unknown }
+        typealias Key = (finger: Finger, isLetter: Bool)
+        let past: [Key] = [(.before, true), (.secret, true), (.before, false), (.secret, false)]
+        let here: [Key] = [(.after, true), (.after, false), (.unknown, true)]
+        let mixed: [Key] = [past[0], here[0], past[1], past[2], here[1], past[3], here[2]]
+        let queues: [(keys: [Key], told: [Int])] = [(past, []), (here, [3]), (mixed, [3]), ([past[2]], []), ([here[1]], [1])]
+        for queue in queues {
+            // The finger that is handled when the wait ends has nothing to do with the keys that waited.
+            for handled in Finger.allCases {
+                let t = Typist(UUID()), told = Told()
+                t.gate.onWaitingKeysDrop = { [unowned t] count in
+                    told.counts.append(count)
+                    told.mayCount.append(t.gate.mayCount(nil))
+                }
+                let before = t.gate.touchOrigin()
+                t.isFieldSecure = true
+                t.gate.enter()
+                let secret = t.gate.touchOrigin()
+                t.isFieldSecure = false
+                t.gate.enter()
+                let after = t.gate.touchOrigin()
+                let origins: [Finger: KeyTouchOrigin] = [.before: before, .secret: secret, .after: after]
+
+                t.focus(nil, told: false)
+                // The first key moves the focus on, so the ones after it have no field.
+                #expect(t.gate.waits { t.hostDocument = UUID() })
+                for key in queue.keys {
+                    let press: () -> Void = { #expect(t.gate.waits { told.wentIn += 1 }) }
+                    if key.isLetter { t.gate.during(origins[key.finger], press) } else { t.gate.counting(origins[key.finger], press) }
+                }
+                t.gate.counting(origins[handled]) { t.focus(UUID(), told: true) }
+                #expect(told.wentIn == 0, "control: none of them has a field")
+                #expect(told.counts == queue.told, "\(queue.keys), handled: \(handled)")
+                #expect(told.mayCount == queue.told.map { _ in true }, "the keyboard asks once more when it is told")
+            }
+        }
+    }
+
+    @Test("MF20: a finger may be counted until a password field comes, and one of a password field never")
+    func whichFingerMayBeCounted() {
+        let t = Typist(UUID())
+        #expect(t.gate.enter() && t.gate.mayCount(nil))
+        let ordinary = t.gate.touchOrigin()
+        #expect(t.gate.mayCount(ordinary))
+        t.focus(UUID(), told: true)
+        #expect(t.gate.mayCount(ordinary), "another ordinary field")
+        t.isFieldSecure = true
+        #expect(t.gate.mayCount(ordinary), "control: it is asked from memory")
+        t.gate.enter()
+        let secret = t.gate.touchOrigin()
+        #expect(secret.isOfPasswordField)
+        for origin in [nil, ordinary, secret] { #expect(!t.gate.mayCount(origin), "in the password field") }
+        t.isFieldSecure = false
+        t.gate.enter()
+        #expect(!t.gate.mayCount(secret) && !t.gate.mayCount(ordinary), "past the password field")
+        #expect(t.gate.mayCount(t.gate.touchOrigin()) && t.gate.mayCount(nil), "control: the next finger")
+
+        // What its key does says nothing about the finger: the gate knows which one is handled, also when the key waited.
+        let ways: [(DraftFocusGate, KeyTouchOrigin, () -> Void) -> Void] = [{ $0.during($1, $2) }, { $0.counting($1, $2) }]
+        for (origin, may) in [(ordinary, false), (secret, false), (t.gate.touchOrigin(), true)] {
+            for run in ways { run(t.gate, origin) { #expect(t.gate.mayCount(nil) == may) } }
+            #expect(t.gate.mayCount(nil), "it is over")
+        }
+        for (origin, may) in [(secret, false), (t.gate.touchOrigin(), true)] {
+            final class Seen { var may: [Bool] = [] }
+            let seen = Seen()
+            t.focus(nil, told: false)
+            t.gate.counting(origin) { #expect(t.gate.waits { seen.may.append(t.gate.mayCount(nil)) }) }
+            t.focus(UUID(), told: true)
+            #expect(seen.may == [may], "a key that waited")
+        }
     }
 
     /// Any look at the identifier ends the wait, so the key is B's and the next move waits anew.

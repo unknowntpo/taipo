@@ -7,8 +7,11 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
+import { compare, more } from "./more.mjs";
 
 const SITE = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../site");
+const wrong = more ? more.problems() : []; /* before anything is written */
+if (wrong.length) { console.error("nothing is written:\n  " + wrong.join("\n  ")); process.exit(1); }
 const read = (f) => fs.readFileSync(path.join(SITE, f), "utf8");
 const app = read("app.js");
 const zh = vm.runInNewContext("(" + app.slice(app.indexOf("{", app.indexOf("const I18N =")), app.indexOf("\n  };\n") + 4) + ")").zh;
@@ -70,11 +73,11 @@ const theme = {
 };
 /* The row at the top. Both languages are in the page and the styles show one, so the links keep the language without a script.
    Phones show the last link and the button for the other language. "Get" stands in for "Download" where English has no room for it. */
-const MENU = [["#try", "示範", "Demo", "far"], ["#privacy", "隱私", "Privacy", "far"], ["#download", "下載", "Download", "Get"]];
+const MENU = [["#try", "示範", "Demo", "far"], ["#privacy", "隱私", "Privacy", "far"], ["#download", "下載", "Download", "Get"], ...(more ? more.menu : [])];
 function masthead(here) {
-  const home = here ? "../" : "", at = (to, en) => (home ? home + (en ? "?lang=en" : "") : "") + to;
+  const home = here ? "../" : "", at = (to, en) => (to.startsWith("#") ? (home ? home + (en ? "?lang=en" : "") : "") + to : (here === to ? (en ? "" : "./") : home + to) + (en ? "?lang=en" : ""));
   const menu = (en) => `<nav class="nav lang-${en ? "en" : "zh"}" aria-label="${en ? "Main" : "主要選單"}"${en ? ' lang="en"' : ""}>${MENU.map(([to, zh, english, how]) => `
-        <a${how === "far" ? ' class="is-far"' : ""} href="${at(to, en)}">${!en ? zh : how && how !== "far" ? `<span class="is-long">${english}</span><span class="is-short">${how}</span>` : english}</a>`).join("")}
+        <a${how === "far" ? ' class="is-far"' : ""} href="${at(to, en)}"${here === to ? ' aria-current="page"' : ""}>${!en ? zh : how && how !== "far" ? `<span class="is-long">${english}</span><span class="is-short">${how}</span>` : english}</a>`).join("")}
       </nav>`;
   return `<a class="skip-link" href="#main"><span class="lang-zh">跳到主要內容</span><span class="lang-en" lang="en">Skip to main content</span></a>
 
@@ -93,7 +96,7 @@ function masthead(here) {
   </header>`;
 }
 
-/* The language of the smaller page: both languages are in the page. "#voice" and "#voice-en" are the same place in the two. */
+/* The language of a smaller page: both languages are in the page. "#voice" and "#voice-en" are the same place in the two. */
 const language = (zh, en) => `<noscript><style>main .lang-en { display: block !important; margin-top: 96px; }</style></noscript>
 
   <script>
@@ -143,12 +146,26 @@ html = html.replace(/(<(\w+)[^>]*\sdata-i18n="(\w+)"[^>]*>)[^]*?(<\/\2>)/g, (all
 });
 html = html.replace(/<(\w+)([^>]*?)(?:\s+aria-label="[^"]*")?(\s+data-i18n-label="(\w+)")/g, (_, tag, rest, attr, key) => `<${tag}${rest} aria-label="${escape(zh[key])}"${attr}`);
 
-const policy = read("privacy/index.html");
-for (const [name, was, now] of [
-  ["index.html", before, html],
-  ["privacy/index.html", policy, write(policy, { ...theme, "page:masthead": masthead("privacy/"), "page:language": language("Taipo | 隱私權政策", "Taipo | Privacy Policy") })],
-]) {
-  if (!process.argv.includes("--check")) { fs.writeFileSync(path.join(SITE, name), now); console.log("wrote site/" + name); }
+const policy = read("privacy/index.html"), CHECK = process.argv.includes("--check"), MADE = "made by scripts/site/build.mjs, which may delete it";
+const pages = {
+  "index.html": html,
+  "privacy/index.html": write(policy, { ...theme, "page:masthead": masthead("privacy/"), "page:language": language("Taipo | 隱私權政策", "Taipo | Privacy Policy") }),
+  ...(more ? Object.fromEntries(Object.entries(more.files({ write, theme, masthead, language, text, escape })).map(([name, now]) => [name, name.endsWith(".css") ? `/* ${MADE} */\n${now}` : now.replace("<head>", `<head>\n  <!-- ${MADE} -->`)])) : {}),
+};
+for (const [name, now] of Object.entries(pages)) {
+  const file = path.join(SITE, name), was = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+  if (!CHECK) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, now); console.log("wrote site/" + name); }
   else if (now === was) console.log(`site/${name} is up to date`);
   else { console.error(`site/${name} is out of date: run node scripts/site/build.mjs`); process.exitCode = 1; }
 }
+/* What was written while the page was switched on goes away, but only when every file in site/bench/ has the mark of this program. */
+const OLD = path.join(SITE, "bench"), found = more ? undefined : fs.lstatSync(OLD, { throwIfNoEntry: false });
+const refuse = (what) => { console.error(what); process.exitCode = 1; };
+if (found && CHECK) refuse("site/bench does not belong there: run node scripts/site/build.mjs");
+else if (found && !found.isDirectory()) refuse("site/bench is not a folder: it is left alone");
+else if (found) {
+  const names = fs.readdirSync(OLD), own = (name) => ["index.html", "bench.css"].includes(name) && fs.lstatSync(path.join(OLD, name)).isFile() && fs.readFileSync(path.join(OLD, name), "utf8").includes(MADE);
+  if (!names.every(own)) refuse("site/bench has files that build.mjs did not make, so nothing there is deleted: " + names.filter((name) => !own(name)).join(", "));
+  else { for (const name of names) fs.rmSync(path.join(OLD, name)); fs.rmdirSync(OLD); }
+}
+if (CHECK && compare && !compare()) process.exitCode = 1;

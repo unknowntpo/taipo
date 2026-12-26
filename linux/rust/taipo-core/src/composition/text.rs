@@ -33,7 +33,7 @@ pub enum GrainKind {
     Punct,
     /// An undecoded unit: its text is the raw keys.
     Raw,
-    /// The whole draft is protected digits (Spec 078 外殼 3): decoded, verbatim.
+    /// Protected digits, the whole draft or a long number in it (Spec 078 外殼 3): decoded, verbatim.
     Verbatim,
 }
 
@@ -510,20 +510,40 @@ pub fn align(lex: &Lexicon, text: &str, keys: &[char], offset: usize) -> Vec<Gra
     align_impl(LexRef::Parsed(lex), text, keys, offset, &mut unlimited).expect("unlimited budget")
 }
 
-/// Raw grains for undecoded keys `keys[from..]`, one per unit.
-pub fn raw_grains(keys: &[char], from: usize) -> Vec<Grain> {
-    split_units(&keys[from..])
-        .into_iter()
-        .map(|(s, e, _)| Grain {
-            text: keys[from + s..from + e].iter().collect(),
-            start: from + s,
-            end: from + e,
+/// A number that stays as typed.
+pub fn verbatim_grain(keys: &[char], start: usize, end: usize) -> Grain {
+    Grain {
+        text: keys[start..end].iter().collect(),
+        start,
+        end,
+        kind: GrainKind::Verbatim,
+        chosen: false,
+        margin: None,
+        aligned: true,
+    }
+}
+
+/// Grains for undecoded keys `keys[from..]`: one raw grain per unit, one verbatim grain per range of `numbers`.
+pub fn raw_grains(keys: &[char], from: usize, numbers: &[(usize, usize)]) -> Vec<Grain> {
+    let mut out = Vec::new();
+    let mut at = from;
+    let end = (keys.len(), keys.len());
+    for &(start, stop) in numbers.iter().filter(|n| n.0 >= from).chain([&end]) {
+        out.extend(split_units(&keys[at..start]).into_iter().map(|(s, e, _)| Grain {
+            text: keys[at + s..at + e].iter().collect(),
+            start: at + s,
+            end: at + e,
             kind: GrainKind::Raw,
             chosen: false,
             margin: None,
             aligned: false,
-        })
-        .collect()
+        }));
+        if start < stop {
+            out.push(verbatim_grain(keys, start, stop));
+        }
+        at = stop;
+    }
+    out
 }
 
 /// Spec 078 CA1: an English grain that differs from its keys only in letter case takes the typed spelling.

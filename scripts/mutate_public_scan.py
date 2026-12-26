@@ -163,6 +163,8 @@ MUTANTS = [
      [HOOKS + "other_repositories_are_not_touched"]),
     ("the hook stops other repositories", HOOK, "*) exit 0 ;; esac", "*) ;; esac", [HOOKS + "other_repositories_are_not_touched"]),
     ("the hook goes on without the records", HOOK, '|| refuse "cannot read the leak check records"', "|| true", [HOOKS + "what_cannot_be_read_is_refused"]),
+    ("the push address of the records is not checked", C, 'if git(repo, "remote", "get-url", "--push", "--all", "origin").strip() != url:', "if False:",
+     [RECORD + "a_record_is_not_pushed_to_another_address"]),
     ("the hook takes any origin", HOOK, '*) refuse "origin is not the private repo" ;; esac', "*) ;; esac", [HOOKS + "what_cannot_be_read_is_refused"]),
 ]
 M.TESTS = "test_public_scan.py"

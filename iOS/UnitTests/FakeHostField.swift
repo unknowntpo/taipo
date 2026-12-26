@@ -67,6 +67,12 @@ class FakeHostField: NSObject, @preconcurrency UITextDocumentProxy {
         (writes, sent, sends) = ([], [], 0)
     }
 
+    /// The app takes only the draft out and keeps the text around it.
+    func emptyDraft() {
+        marked = ""
+        (writes, sent, sends) = ([], [], 0)
+    }
+
     /// The focus leaves: the host keeps the marked text as text.
     func loseFocus() {
         before += marked
@@ -75,6 +81,22 @@ class FakeHostField: NSObject, @preconcurrency UITextDocumentProxy {
         sends = 0
         sent = []
     }
+
+    /// Another keyboard is chosen, as measured in iOS (Spec 065 Evidence): first the host empties the marked text, then the
+    /// keyboard is told. Its proxy tells nothing of that: it still says that the field has text, and tells back what the
+    /// keyboard writes from then on, which reaches no field.
+    func cutOff() {
+        frozen = (shownBefore, hasText)
+        marked = ""
+        echo = ""
+        writes = []
+        sends = 0
+    }
+    /// The keyboard is connected again.
+    func reconnect() { (echo, frozen) = (nil, nil) }
+    private var echo: String?
+    private var frozen: (before: String, hasText: Bool)?
+    private var shownBefore: String { countsMarked ? before + marked : before }
 
     /// While the focus moves a real proxy has no identifier.
     override func responds(to selector: Selector!) -> Bool {
@@ -87,22 +109,24 @@ class FakeHostField: NSObject, @preconcurrency UITextDocumentProxy {
     }
     var documentContextBeforeInput: String? {
         if looksEmpty { return nil }
-        let real = countsMarked ? before + marked : before
+        let real = (frozen?.before ?? shownBefore) + (echo ?? "")
         if let tells { return tells(real) }
         return real.isEmpty ? nil : real
     }
     var documentContextAfterInput: String? { after.isEmpty || looksEmpty ? nil : after }
     var selectedText: String? { nil }
     var documentInputMode: UITextInputMode? { nil }
-    var hasText: Bool { !text.isEmpty && !looksEmpty }
+    var hasText: Bool { frozen?.hasText ?? (!text.isEmpty && !looksEmpty) }
 
     func setMarkedText(_ text: String, selectedRange: NSRange) {
+        guard echo == nil else { return }
         writes.append(text)
         lastMarkedSelection = selectedRange
         marked = text
         didWrite?()
     }
     func unmarkText() {
+        guard echo == nil else { return }
         sends += 1
         sent.append(marked)
         before += marked
@@ -110,6 +134,7 @@ class FakeHostField: NSObject, @preconcurrency UITextDocumentProxy {
         didWrite?()
     }
     func insertText(_ text: String) {
+        guard echo == nil else { return echo! += text }
         writes.append(text)
         sends += 1
         sent.append(text)
@@ -139,6 +164,7 @@ final class UnknownSecurityHostProxy: NSObject, @preconcurrency UITextDocumentPr
     func insertText(_ text: String) { before += text }
     func deleteBackward() { if !before.isEmpty { before.removeLast() } }
     func adjustTextPosition(byCharacterOffset offset: Int) {}
-    func setMarkedText(_ markedText: String, selectedRange: NSRange) {}
+    private(set) var marks: [String] = []
+    func setMarkedText(_ markedText: String, selectedRange: NSRange) { marks.append(markedText) }
     func unmarkText() {}
 }
