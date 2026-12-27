@@ -1,4 +1,4 @@
-/* iPhone page: the title and the seven headings are typed once, the string is drawn from one to the next, and the language switch.
+/* iPhone page: the title and the headings are typed once, the string is drawn from one to the next, and the language switch.
    Without JavaScript every heading is complete, has a plain underline, and the language switch still works. */
 (() => {
   "use strict";
@@ -22,7 +22,7 @@
     const rows = said.map((el) => {
       const box = el.getBoundingClientRect(), em = parseFloat(getComputedStyle(el).fontSize), at = el.querySelector(".at"), key = at && at.getBoundingClientRect();
       /* The bend hangs under its character only when that character is on the last line. */
-      return { y: box.bottom - from.top + em * 0.32, right: box.right - from.left, em, at: key && box.bottom - key.bottom < em * 0.7 ? (key.left + key.right) / 2 - from.left : 0 };
+      return { y: box.bottom - from.top + em * 0.32, left: box.left - from.left, right: box.right - from.left, em, at: key && box.bottom - key.bottom < em * 0.7 ? (key.left + key.right) / 2 - from.left : 0 };
     });
     return { wide: from.width, pad: parseFloat(getComputedStyle(main).paddingLeft), rows };
   }
@@ -30,17 +30,22 @@
     /* The string runs down between the edge of the page and the text. */
     const broad = pad > 60, edge = broad ? 40 : 14, turn = broad ? 28 : 16, stops = [];
     let toRight = true, d = `M${-(root.clientWidth - wide) / 2 - 10} ${rows[0].y}`;
-    rows.forEach(({ y, right, em, at }, i) => {
+    rows.forEach(({ y, left, right, em, at }, i) => {
       const way = toRight ? 1 : -1, enter = d;
       if (at) {
         const half = em * 0.75, deep = y + em * 0.5;
         d += `H${at - way * half}C${at - way * half * 0.45} ${y} ${at - way * half * 0.5} ${deep} ${at} ${deep}S${at + way * half * 0.45} ${y} ${at + way * half} ${y}`;
       }
       if (i === rows.length - 1) {
-        const x = right + em * 0.45;
-        d += `H${x - way * 9}`;
+        const x = right + em * 0.45, side = wide - edge;
+        d += `H${toRight ? x - 9 : left}`;
         stops.push(enter, d);
-        d += `Q${x} ${y} ${x} ${y - 9}V${y - em * 1.45}`;
+        /* From the right, the string goes under the sentence to its beginning, then back along the same line to stand up at its end.
+           When there is no room between the sentence and the turn, it stands up along the turn. */
+        if (toRight) d += `Q${x} ${y} ${x} ${y - 9}`;
+        else if (x > side - turn / 2) d += `H${side - turn}Q${side} ${y} ${side} ${y - turn}`;
+        else d += `H${x}`;
+        d += `V${y - em * 1.45}`;
         return;
       }
       const side = toRight ? wide - edge : edge, next = rows[i + 1].y;

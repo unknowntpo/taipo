@@ -3,7 +3,7 @@
      PLAYWRIGHT=… CHROME=… WEBKIT=… node <這支程式> [--file 單檔.html] [--words 清單.txt] [--only layout,other] [--grep 名稱] [--broken [--case 名稱]]
    版面：320 到 1440、中英文、字放大到 200%。標題：375 到 440 寬，內文和標題各放大不同倍數。
    內文：一個詞不從中間拆開，標點不在行首，最後一行不只剩兩三個字；標題比內文大、比內文粗，後面沒有句號。
-   打字：主標題和七個小標題各打一次，同時只有一個游標，版面不移動，朗讀讀得到完整文字；藍線等標題打完才往下畫。
+   打字：主標題和每個小標題各打一次，同時只有一個游標，版面不移動，朗讀讀得到完整文字；藍線等標題打完才往下畫。
          快速捲過、按 End、跳到段落、切換語言、離開分頁、減少動態、程式出錯或沒載到，標題都要完整。
    載入（load）：ios.js 正常、慢、過了時間上限才到、沒載到、拋錯、別的檔案失敗，乘上四種切換語言的方式。
    打字的時間（timing）：一次只開一頁，等其他項目跑完才開始，印出每一句的開始、結束和最長的影格間隔。兩個引擎不要同時跑這一項。
@@ -234,7 +234,9 @@ const report = () => ({ flash: window.typingLog.flash, most: window.typingLog.mo
 const blanks = () => [document.querySelector("h1"), ...document.querySelectorAll(".said")].flatMap((h, i) => { const f = h.querySelector(".full"), s = getComputedStyle(f); return s.opacity === "1" && s.visibility === "visible" && f.getClientRects().length && f.innerText.trim() && !h.querySelector(".typed") ? [] : [i]; });
 /* 用每秒 speed 像素捲到底或捲回頂 */
 const roll = ([speed, down]) => new Promise((done) => { let last = performance.now(), y = scrollY; const go = () => { const now = performance.now(), dt = Math.min(40, now - last); last = now; y += (down ? 1 : -1) * speed * dt / 1000; scrollTo({ top: y, behavior: "instant" }); if (down ? scrollY + innerHeight >= document.documentElement.scrollHeight - 1 : scrollY <= 0) done(); else requestAnimationFrame(go); }; requestAnimationFrame(go); });
-const HEADS = { zh: ["中英一起打，手滑不用改", "請問 wifi 密碼多少", "我快到了你先點", "我明天要去台北開會", "今天天氣真好", "手上拿著東西，就用說的", "你打的字，留在 iPhone 裡", "裝好，加進鍵盤就能打"], en: ["Two languages, one iPhone keyboard. Slip? Keep typing.", "請問 wifi 密碼多少", "我快到了你先點", "我明天要去台北開會", "今天天氣真好", "Hands full? Say it", "What you type stays on your iPhone", "Install it, add the keyboard, type"] };
+const HEADS = { zh: ["中英一起打，手滑不用改", "請問 wifi 密碼多少", "我快到了你先點", "今天天氣真好", "手上拿著東西，就用說的", "你打的字，留在 iPhone 裡", "裝好，加進鍵盤就能打"], en: ["Two languages, one iPhone keyboard. Slip? Keep typing.", "請問 wifi 密碼多少", "我快到了你先點", "今天天氣真好", "Hands full? Say it", "What you type stays on your iPhone", "Install it, add the keyboard, type"] };
+/* 標題的數量只看 HEADS：LAST 是最後一個的編號，ORDER 是照順序各一次 */
+const LAST = HEADS.zh.length - 1, ORDER = HEADS.zh.map((_, i) => i).join("");
 /* 朗讀軟體讀到的標題 */
 const spoken = async (page) => [...(await page.locator("main").ariaSnapshot()).matchAll(/heading "([^"]*)"/g)].map((m) => m[1].replace(/\s+/g, " ").replace(/， /g, "，").trim());
 
@@ -344,10 +346,10 @@ const CHECKS = {
       is("the title is not held while it is read", await page.locator("h1 .typed").count()); await page.evaluate(() => window.goOn());
       await page.waitForFunction(() => window.typingLog.runs[1]?.end, null, { timeout: 8000 });
       await page.evaluate(roll, [450, true]);
-      await page.waitForFunction(() => window.typingLog.runs.at(-1).i === 7 && window.typingLog.runs.at(-1).end, null, { timeout: 5000 }).catch(() => {});
+      await page.waitForFunction((last) => window.typingLog.runs.at(-1).i === last && window.typingLog.runs.at(-1).end, LAST, { timeout: 5000 }).catch(() => {});
       await later(500);
       const r = await page.evaluate(report);
-      is("not typed once each, in order", r.runs.map((x) => x.i).join("") === "01234567", r.runs.map((x) => x.i).join(""));
+      is("not typed once each, in order", r.runs.map((x) => x.i).join("") === ORDER, r.runs.map((x) => x.i).join(""));
       is("title shows before it is typed", !r.flash, r.flash);
       is("more than one cursor", r.most[0] === 1 && r.most[1] === 1, r.most);
       is("the page moves", !r.moved.length, r.moved.slice(0, 5));
@@ -364,9 +366,9 @@ const CHECKS = {
       "to a part": (page) => page.evaluate(() => { location.hash = "#privacy"; })
     }).map(([how, go]) => visit("typing jump " + how, b, play, async (page, is) => {
       await later(700); await go(page); await later(how === "to the end" ? 200 : 900);
-      const left = await page.evaluate(blanks), seen = left.filter((i) => how !== "to a part" || i < 7);
+      const left = await page.evaluate(blanks), seen = left.filter((i) => how !== "to a part" || i < LAST);
       is("heading is not complete after a jump", !seen.length, seen);
-      const runs = await page.evaluate(() => window.typingLog.runs.map((r) => r.i).filter((i) => i && i < 7)); is("a heading is typed after a jump", !runs.length, runs);
+      const runs = await page.evaluate((last) => window.typingLog.runs.map((r) => r.i).filter((i) => i && i < last), LAST); is("a heading is typed after a jump", !runs.length, runs);
       if (how !== "to a part") { await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" })); await still(page, is, "after a jump"); }
     })), visit("typing opened at a part", b, { ...play, hash: "#privacy" }, (page, is) => still(page, is, "when opened at a part")),
     visit("typing language", b, play, async (page, is) => {
@@ -395,7 +397,7 @@ const CHECKS = {
       is("the heading is not typed", (await page.evaluate(report)).runs.at(-1).i === 2);
     })];
   },
-  /* ios.js 載入的每一種情況，乘上每一種切換語言的方式。每一步都要：八個標題看得見、朗讀讀得到、語言正確、句子下面有線。
+  /* ios.js 載入的每一種情況，乘上每一種切換語言的方式。每一步都要：每個標題都看得見、朗讀讀得到、語言正確、句子下面有線。
      另外有不支援 :has() 的瀏覽器：有 ios.js 時照常切換，沒有時完整顯示中文；還有減少動態效果時 ios.js 沒載到或拋錯 */
   load: (b, broken) => {
     const WAYS = { "normal": {}, "slow": { slow: 3200 }, "after the time limit": { slow: 9000 }, "not loaded": { slow: "never" }, "throws at once": { slow: "throws" }, "throws late": { init: () => { delete window.ResizeObserver; } }, "slow, other files fail": { slow: 3200 },
@@ -404,10 +406,10 @@ const CHECKS = {
     const TURNS = { "stay": ["zh"], "EN": ["zh", "en"], "EN, then Chinese": ["zh", "en", "zh"], "?lang=en, then Chinese": ["en", "zh"], "?lang=en": ["en"] };
     /* 和 ios.js 無關的樣式、圖和程式失敗，還有別的程式拋錯。直接寫在 HTML 裡：用程式塞樣式檔時，WebKit 有時會停止繪製 */
     const others = '<link rel="stylesheet" href="/other/missing.css"><script src="/other/missing.js" defer></script><script>document.head.append(Object.assign(document.createElement("img"), { src: "/other/missing.png" })); setTimeout(() => { throw new Error("another script"); }, 50);</script>';
-    const state = () => {
+    const state = (last) => {
       const seen = (q) => [...document.querySelectorAll(q)].filter((e) => e.getClientRects().length).length, path = document.querySelector(".cord path"), s = getComputedStyle(path);
       const cord = path.getClientRects().length > 0 && s.visibility === "visible" && !!path.getAttribute("d") && parseFloat(path.style.strokeDashoffset) < path.getTotalLength() - 5, plain = [...document.querySelectorAll(".said")].filter((e) => getComputedStyle(e).textDecorationLine === "underline").length;
-      return { zh: seen(".lang-zh"), en: seen(".lang-en"), lines: cord ? plain === 0 : plain === 7 && s.visibility === "hidden", checked: document.querySelector("#lang-en").checked ? "en" : "zh", marked: [...document.querySelectorAll(".langs label")].filter((l) => [l, l.querySelector("span")].some((e) => getComputedStyle(e).textDecorationLine === "underline")).map((l) => l.querySelector("input").value).join() };
+      return { zh: seen(".lang-zh"), en: seen(".lang-en"), lines: cord ? plain === 0 : plain === last && s.visibility === "hidden", checked: document.querySelector("#lang-en").checked ? "en" : "zh", marked: [...document.querySelectorAll(".langs label")].filter((l) => [l, l.querySelector("span")].some((e) => getComputedStyle(e).textDecorationLine === "underline")).map((l) => l.querySelector("input").value).join() };
     };
     /* 正在打的字，要和底下看不見的標題是同一種語言，不然打出來的字會壓在另一種語言的位置上 */
     const typing = () => { const look = () => { const at = document.querySelector(".typed"), plain = (t) => t.replace(/\s+/g, ""); if (at) window.typedOver = [plain(at.textContent), plain(at.parentElement.querySelector(".full").innerText)]; else requestAnimationFrame(look); }; look(); addEventListener("change", () => { window.typedBefore ??= window.typingLog.runs.length; }, true); };
@@ -417,7 +419,7 @@ const CHECKS = {
     return ways.flatMap(([way, how]) => Object.entries(TURNS).filter(([turn]) => how.old || turn !== "?lang=en").map(([turn, [from, ...to]]) => {
       const works = !how.init && !["never", "throws"].includes(how.slow), ahead = how.slow > 0, plays = works && way !== "after the time limit";
       const right = async (page, is, lang, when) => {
-        const left = await page.evaluate(blanks), s = await page.evaluate(state), heard = await spoken(page), js = await page.evaluate(() => document.documentElement.classList.contains("js"));
+        const left = await page.evaluate(blanks), s = await page.evaluate(state, LAST), heard = await spoken(page), js = await page.evaluate(() => document.documentElement.classList.contains("js"));
         const shown = how.old && !js ? "zh" : lang; /* 沒有 :has() 也沒有 ios.js：一直是完整的中文 */
         is(`a heading is blank ${when}`, !left.length, left); is(`wrong language ${when}`, s.checked === lang && s[shown] > 20 && !s[shown === "en" ? "zh" : "en"], s); is(`headings are not read aloud in full ${when}`, heard.join("|") === HEADS[shown].join("|"), heard);
         if (js || !how.old) is(`the chosen language is not marked ${when}`, s.marked === lang, s.marked);
@@ -448,7 +450,7 @@ const CHECKS = {
         await page.evaluate(() => scrollTo({ top: 1e6, behavior: "instant" })); await later(250); await right(page, is, last, "at the end of the page");
         if (!works || single) return;
         const query = await page.evaluate(() => location.search); is("address does not follow the language", query === (last === "en" ? "?lang=en" : ""), query);
-        await page.waitForLoadState("load"); await page.reload(); await later(300); const s = await page.evaluate(state); is("language changes after a reload", s.checked === last && s[last] > 20, s);
+        await page.waitForLoadState("load"); await page.reload(); await later(300); const s = await page.evaluate(state, LAST); is("language changes after a reload", s.checked === last && s[last] > 20, s);
       }, before);
     }));
   },
@@ -456,10 +458,10 @@ const CHECKS = {
   timing: (b, broken) => ["zh", "en"].flatMap((lang) => [[393, 852], [1280, 800]].map((size) => visit(`timing ${size[0]} ${lang}`, b, { calm: false, init: clock, size, lang, broken }, async (page, is) => {
     await page.waitForFunction(() => window.typingClock.runs[1]?.end, null, { timeout: 8000 });
     await page.evaluate(roll, [450, true]);
-    await page.waitForFunction(() => window.typingClock.runs.at(-1).i === 7 && window.typingClock.runs.at(-1).end, null, { timeout: 5000 }).catch(() => {});
+    await page.waitForFunction((last) => window.typingClock.runs.at(-1).i === last && window.typingClock.runs.at(-1).end, LAST, { timeout: 5000 }).catch(() => {});
     const all = await page.evaluate(times), [title, ...heads] = all;
     if (!broken) console.log(b.browserType().name(), `timing ${size[0]} ${lang}`, all.map((r) => `${r.i}: ${r.start}–${r.end} (${r.ms} ms, gap ${r.gap})`).join("; "));
-    is("not all headings were timed", all.map((r) => r.i).join("") === "01234567", all.map((r) => r.i));
+    is("not all headings were timed", all.map((r) => r.i).join("") === ORDER, all.map((r) => r.i));
     is("title does not take about two seconds", title.ms > 1500 && title.ms < 2700, title);
     is("title is not typed one by one", title.steps >= (lang === "zh" ? 8 : 15), title);
     is("a heading is too fast or too slow", heads.every((h) => h.ms > 60 && h.ms < 1000 && h.steps > 2), heads);
@@ -504,7 +506,7 @@ const CHECKS = {
     is("text past the edge", !all.some((l) => l.out), all.filter((l) => l.out).map((l) => l.rows[0]));
     const { title, heads, body } = await page.evaluate(ranks), least = Math.min(...heads.map((h) => h.size)), most = Math.max(...body.map((p) => p.size));
     /* 320 寬又放大到 2 倍時，主標題要縮小才不拆字，和小標題的差距比較小 */
-    is("headings and text look alike", heads.length === 7 && title.size > most && title.size > least * (wide === 320 && bent[0] === 2 ? 1.15 : 1.3) && least > most * 1.25 && heads.every((h) => body.every((p) => h.weight - p.weight >= 200)), [title.size, least, most]);
+    is("headings and text look alike", heads.length === LAST && title.size > most && title.size > least * (wide === 320 && bent[0] === 2 ? 1.15 : 1.3) && least > most * 1.25 && heads.every((h) => body.every((p) => h.weight - p.weight >= 200)), [title.size, least, most]);
     is("a heading ends with a full stop", !heads.some((h) => /[。.]$/.test(h.text)));
   })))]
 };
@@ -536,11 +538,11 @@ const BROKEN = [
   ["捲回頂端又打一次", "ios.js", "    seen.push([now, scrollY]);", '    seen.push([now, scrollY]); if (scrollY < 5 && cord.drawn > 3000) items.forEach((it) => { it.done = false; it.el.classList.add("wait"); });', "typing", /^types again after scrolling back/, /393 zh/],
   ["減少動態效果時還是會打字", "ios.js", [PLAY, "calm.matches"], ["if (true)", "false"], "typing", /with reduced motion/, /reduced/],
   ["關掉 JavaScript 時標題空白", "ios.css", ".full { display: block; }", ".full { display: block; } html:not(.js) .full { opacity: 0; }", "other", /^heading is not complete without script/],
-  ["關掉 JavaScript 時小標題空白", "ios.css", ".full { display: block; }", ".full { display: block; } html:not(.js) .said .full { opacity: 0; }", "other", /^heading is not complete without script \[1,2,3,4,5,6,7\]/],
+  ["關掉 JavaScript 時小標題空白", "ios.css", ".full { display: block; }", ".full { display: block; } html:not(.js) .said .full { opacity: 0; }", "other", new RegExp(`^heading is not complete without script \\[${[...ORDER].slice(1)}\\]`)],
   ["打出來的字也被朗讀", "ios.js", '    layer.setAttribute("aria-hidden", "true");\n', "", "typing", /^headings are not read aloud in full while typing/, /393 zh/],
   ["還沒打的標題朗讀讀不到", "ios.css", ".wait .full { opacity: 0; }", ".wait .full { opacity: 0; } .wait .full { visibility: hidden; }", "typing", /^headings are not read aloud in full while typing/, /393 zh/],
   ["主標題還沒打完就畫藍線", "ios.js", "      limit = 0;\n", "      limit = cord.marks[0];\n", "typing", /string is ahead of heading 0/, /393 zh/],
-  ["小標題還沒打完藍線就往下畫", "ios.js", "      limit = arrive;\n", "      limit = cord.total;\n", "typing", /string is ahead of heading [1-7]/, /393 zh/],
+  ["小標題還沒打完藍線就往下畫", "ios.js", "      limit = arrive;\n", "      limit = cord.total;\n", "typing", new RegExp(`string is ahead of heading [1-${LAST}]`), /393 zh/],
   ["往回捲時藍線縮回去", "ios.js", "Math.max(cord.drawn, Math.min(want, limit))", "Math.min(want, limit)", "typing", /string goes back/, /393 zh/],
   ["快速捲到底，標題還要等", "ios.js", "(jumping && reached[i - 1])", "false", "typing", /after a jump/, /jump to the end|jump with/],
   ["兩個游標", "ios.js", "item.el.append(layer, caret);", 'item.el.append(layer, caret); if (item.el !== title) title.append(caret.cloneNode());', "typing", /^more than one cursor/, /393 zh/],

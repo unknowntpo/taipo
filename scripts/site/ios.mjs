@@ -32,7 +32,8 @@ const prose = (zh, en) => `<span class="lang-zh">${proseZh(zh)}</span><span clas
 const typed = (text, at = "") => `<span lang="zh-Hant-TW">${zhPart(text).replace(at || /$^/, (c) => `<span class="at">${c}</span>`).replace(/[A-Za-z]+(?![^<]*>)/g, (w) => `<span lang="en">${w}</span>`)}</span>`;
 let flip = false;
 function beat(id, said, notes, pics = "") {
-  const names = ["beat", flip && "flip", !pics && "is-plain"].filter(Boolean).join(" ");
+  /* 最後一段（下載）固定靠左 */
+  const names = ["beat", flip && id !== "download" && "flip", !pics && "is-plain"].filter(Boolean).join(" ");
   flip = !flip;
   return `<section class="${names}" id="${id}">
       <h2 class="run"><span class="said"><span class="full">${said}</span></span></h2>
@@ -145,15 +146,6 @@ const html = `<!DOCTYPE html>
       `<p>${prose("例句是_挑過的，不代表_整體的_正確率。", "We chose the examples. They are not an overall accuracy figure.")}</p>`
     ])
   ], shot("slip", "打「我快到了你先點」，「快」的 ㄎ 按成 ㄑ。候選列第一個仍是「我快到了你先點」。", "Typing 我快到了你先點 with ㄑ hit instead of ㄎ. 我快到了你先點 is still the first suggestion."))}
-
-    ${beat("hold", typed("我_明天_要去_台北_開會"), [
-    gloss("“Tomorrow I’m going to Taipei for a meeting.”"),
-    `<p>${prose("前半句_對了，先_固定住。", "First half right? Lock it in.")}</p>`,
-    list("ol", [
-      prose("點_候選列上的「我明天_要去」，這段_就固定了。", "Tap 我明天要去 (“tomorrow I’m going to”) in the suggestions to lock that part."),
-      prose("接著_只選「台北開會」。", "Then choose only the rest: 台北開會 (“to Taipei for a meeting”).")
-    ])
-  ], shot("hold-before", "候選列依序是「我明天要去台北開會」、「我明天要去」、「我」。", "The suggestions: 我明天要去台北開會, 我明天要去, 我.") + shot("hold-after", "點了「我明天要去」之後，候選列依序是「台北開會」、「台北」、「台」。", "After the tap, the suggestions are 台北開會, 台北, 台."))}
 
     ${beat("fix", typed("今天_天氣_真好"), [
     gloss("“Nice weather today.”"),
