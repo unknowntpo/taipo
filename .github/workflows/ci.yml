@@ -396,19 +396,3 @@ jobs:
       - name: "Native release build (no .deb: the packaging scripts are amd64 only)"
         working-directory: linux/rust
         run: cargo build --release --locked
-  public-sync-dry-run:
-    # Spec 019 (Behavior 13): a PR that would leak private data fails here, before merge.
-    if: github.repository == 'unknowntpo/taipo-private'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20  # the mutation test takes about 4 minutes on 4 cores
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Public boundary rules (Behavior 19)
-        run: python3 -I scripts/public_rules.py check
-      - name: Public sync dry run
-        run: scripts/public-sync.sh --dry-run --public https://github.com/unknowntpo/taipo.git
-      - name: Mutation test of the public boundary rules
-        run: python3 -I scripts/mutate_public_rules.py

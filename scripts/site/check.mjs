@@ -27,7 +27,7 @@ import { more } from "./more.mjs";
 const { chromium, webkit } = await import(process.env.PLAYWRIGHT || "playwright-core");
 const SITE = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../site");
 const PAGES = ["/", "/privacy/", ...(more ? Object.keys(more.focus) : [])];
-const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".mp4": "video/mp4" };
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".mp4": "video/mp4", ".webm": "video/webm" };
 const server = http.createServer((req, res) => {
   let file = decodeURIComponent(new URL(req.url, "http://x").pathname);
   if (file === "/privacy") { res.writeHead(301, { location: "/privacy/" + new URL(req.url, "http://x").search }); res.end(); return; }
@@ -90,7 +90,7 @@ async function visit(browser, { size = [1440, 900], script = true, calm = false,
     await context.route((url) => url.pathname === "/styles.css", (r) => r.fulfill({ contentType: "text/css", body: css.replaceAll(".woff2", `.woff2?late=${late}-${Math.random()}`) }));
     await context.route(/\.woff2\?late/, async (r) => { await later(late); await r.continue(); });
   }
-  if (film === "missing") await context.route(/\.mp4$/, (r) => r.fulfill({ contentType: "video/mp4", body: "not a film" }));
+  if (film === "missing") await context.route(/\.(mp4|webm)$/, (r) => r.fulfill({ contentType: "video/mp4", body: "not a film" }));
   else if (script) await context.addInitScript(standIn, film);
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
@@ -214,7 +214,7 @@ async function layout(browser, size, lang, scale, broken) {
       await page.evaluate(() => document.querySelectorAll("details").forEach((d) => { d.open = true; }));
       await look("everything open " + where);
       if (where !== "/") return;
-      await page.click("#film-button");
+      await page.click(".hero .film-button:visible");
       await look("film stopped");
       if (size[0] >= 1152 && scale === 1) {
         await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
@@ -315,7 +315,7 @@ const same = async (page, one, two) => (one.equals(two) ? 0 : page.evaluate(asyn
   return n / (a.length / 4);
 }, [one.toString("base64"), two.toString("base64")]));
 /* What the film does now. */
-const reel = (page, which = "#film") => page.evaluate((which) => {
+const reel = (page, which) => page.evaluate((which) => {
   const film = document.querySelector(which), v = film.querySelector("video"), b = film.querySelector(".film-button"), box = film.getBoundingClientRect(), r = b.getBoundingClientRect(), still = film.querySelector(".film-still");
   return { paused: v.paused, picture: Number(getComputedStyle(v).opacity) === 1, still: still.complete && still.naturalWidth > 0 && still.getClientRects().length > 0 && still.checkVisibility({ visibilityProperty: true, opacityProperty: true, checkVisibilityCSS: true, checkOpacity: true }), loud: !v.muted, loop: v.loop, inline: v.playsInline, controls: v.controls, name: r.width ? b.textContent.trim() : "", button: [r.width, r.height].map(Math.round), film: [box.width, box.height].map(Math.round), src: v.currentSrc };
 }, which);
@@ -372,9 +372,9 @@ const PAGE = {
         is("loaded again, or the string moved", await page.evaluate(() => window.mark === 1) && await string() === before);
       }),
       ...await visit(browser, { size: [420, 912], broken }, "/", async (page, is) => {
-        await page.waitForFunction(() => document.querySelector("#film").matches(".has-picture"));
+        await page.waitForFunction(() => document.querySelector("#film-phone").matches(".has-picture"));
         await page.emulateMedia({ colorScheme: "dark" }); await later(200);
-        is("the film stopped", !(await reel(page)).paused);
+        is("the film stopped", !(await reel(page, "#film-phone")).paused);
       })];
   },
   async "paper stays light"(browser, broken) {
@@ -563,9 +563,9 @@ const PAGE = {
       const m = await page.evaluate(() => {
         const range = document.createRange(), full = document.querySelector(".masthead .theme").getBoundingClientRect().right - 20, box = (q) => { range.selectNodeContents(document.querySelector(q)); const all = [...range.getClientRects()].filter((r) => r.width > 1); return { top: Math.min(...all.map((r) => r.top)), low: Math.max(...all.map((r) => r.bottom)) }; };
         const wide = (els) => { const all = [...document.querySelectorAll(els)].map((e) => { range.selectNodeContents(e); return range.getBoundingClientRect(); }); return (Math.max(...all.map((r) => r.right)) - 20) / full; };
-        const lead = box(".hero-for"), film = document.querySelector("#film").getBoundingClientRect();
-        const title = box("#hero-title"), above = document.documentElement.dataset.lang === "zh" ? lead : title, get = [...document.querySelectorAll(".hero-say .button")].find((b) => b.offsetParent).getBoundingClientRect();
-        return { title: wide("#hero-title .ph"), lead: document.documentElement.dataset.lang === "zh" ? lead.top - title.low : lead.top - get.bottom, film: film.top - above.low, get: get.top - film.bottom, weight: getComputedStyle(document.querySelector(".hero-for")).fontWeight };
+        const lead = box(".hero-for.on-narrow"), film = document.querySelector("#film-phone").getBoundingClientRect();
+        const title = box(".hero-title.on-narrow"), above = document.documentElement.dataset.lang === "zh" ? lead : title, get = [...document.querySelectorAll(".hero-say .button")].find((b) => b.offsetParent).getBoundingClientRect();
+        return { title: wide(".hero-title.on-narrow .ph"), lead: document.documentElement.dataset.lang === "zh" ? lead.top - title.low : lead.top - get.bottom, film: film.top - above.low, get: get.top - film.bottom, weight: getComputedStyle(document.querySelector(".hero-for.on-narrow")).fontWeight };
       });
       is(`${wide} ${lang} ×${bent[0]}`, m.title < 0.88 && m.lead > 10 && m.film > 14 && m.get > 14 && m.weight === "400", m);
     })))).flat();
@@ -578,7 +578,7 @@ const PAGE = {
       is("English after reload", await page.evaluate(() => document.documentElement.lang === "en" && document.title.startsWith("Taipo | Type")));
       is("how long the microphone waits is hidden in a fold", !(await page.locator("details [data-part=voice]").count()));
       is("link to the policy section", (await page.getAttribute("[data-part=voice]", "href")) === "/privacy/?lang=en#voice-en");
-      is("link to the iPhone page", (await page.getAttribute("[data-i18n=ios_more]", "href")) === "/ios/?lang=en");
+      is("links to the iPhone page", await page.evaluate(() => { const all = [...document.querySelectorAll("[data-i18n=ios_more]")].map((e) => e.closest("a").getAttribute("href")); return all.length === 2 && all.every((to) => to === "/ios/?lang=en"); }));
       await page.click("[data-part=voice]");
       await page.waitForURL(/privacy/, { waitUntil: "commit" });
       await page.waitForLoadState();
@@ -599,13 +599,24 @@ const PAGE = {
       is("English summary", (await read(page, "#english p")).length === 4);
       is("what macOS 14 gets, in both languages", (await read(page, '[data-i18n="mac_basic"], #english p')).filter((t) => /^Mac 版的整句選字需要 macOS\s15\s以上。macOS\s14\s可以安裝，但只有基本選字。$|^Whole-sentence conversion on Mac needs macOS 15 or later\. Taipo installs on macOS 14, but with basic conversion only\.$/.test(t)).length === 2);
       is("what iPhone needs, in both languages", (await read(page, '[data-i18n="ios_need"], #english p')).filter((t) => /^Taipo 1\.1。需要 iOS\s18\s以上。$|App Store for iPhone \(iOS 18 or later\)/.test(t)).length === 2);
-      is("the browser’s own button for the film", await page.evaluate(() => { const v = document.querySelector("#film-video"); return v.controls && getComputedStyle(v).opacity === "1" && v.getBoundingClientRect().height > 150 && !!v.poster && !v.autoplay; }));
+      is("the browser’s own button for the film", await page.evaluate(() => { const v = document.querySelector("#film-phone video"), still = document.querySelector("#film-phone .film-still"); return v.controls && getComputedStyle(v).opacity === "1" && v.getBoundingClientRect().height > 150 && still.complete && still.naturalWidth > 0 && !v.autoplay; }));
       is("the string without script: under every sentence, bent under the slip", await page.evaluate(() => { const blue = (e, which) => { const line = getComputedStyle(e, which); return /rgb\((106, 150, 255|31, 81, 204)\)/.test(line.backgroundColor) ? parseFloat(line.height) : 0; }; return [...document.querySelectorAll(".said-text")].every((e) => blue(e, "::before") > 2) && document.querySelectorAll(".at").length === 1 && [...document.querySelectorAll(".at")].every((e) => blue(e, "::after") > 8); }));
       is("downloads", (await read(page, 'a[href$=".dmg"]')).length >= 2);
     }), ...await visit(browser, { script: false, size: [390, 844] }, "/privacy/", async (page, is) => {
       is("both languages", (await read(page, "h1")).length === 2 && (await read(page, '.masthead a[href="#en"]')).length === 1);
       is("no dead buttons", !(await read(page, "button")).length);
     })];
+  },
+  async "the links of the single file follow the language"(browser, broken) {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "taipo-site-")), "site.html");
+    execFileSync(process.execPath, [path.join(SITE, "../scripts/site/preview.mjs"), file]);
+    if (broken) fs.writeFileSync(file, fs.readFileSync(file, "utf8").replaceAll(broken.from, broken.to));
+    const wrong = await visit(browser, { size: [390, 844], calm: true }, pathToFileURL(file).href, async (page, is) => {
+      const to = () => page.evaluate(() => [...document.querySelectorAll("[data-i18n=ios_more]")].map((e) => e.closest("a").getAttribute("href")).join());
+      for (const [lang, end] of [["en", "?lang=en"], ["zh", ""]]) { await page.click(`[data-set-lang="${lang}"]`); const now = await to(), want = "https://taipo.dev/ios/" + end; is("to the iPhone page in " + lang, now === [want, want].join(), now); }
+    });
+    fs.rmSync(path.dirname(file), { recursive: true });
+    return wrong;
   },
   async "single file without script"(browser) {
     const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "taipo-site-")), "site.html");
@@ -627,24 +638,82 @@ const PAGE = {
   },
   /* The owner’s phone shows 352×665 inside another app and enlarges text. */
   async "the title, the film and a download button are on the first screen"(browser, broken) {
-    const jobs = [[1440, 900], [1440, 768], [1160, 768], [1024, 768], [768, 1024], [390, 844], [375, 667], [352, 665]].flatMap((size) => ["zh", "en"].flatMap((lang) => (size[0] > 600 ? [[1, 1]] : [[1, 1], [1.235, 1.53]]).flatMap((bent) => [true, false].map((script) => [size, lang, bent, script]))));
-    return (await Promise.all((broken ? jobs.slice(0, 1) : jobs).filter(([, lang, bent, script]) => script || (lang === "zh" && bent[0] === 1)).map(([size, lang, bent, script]) => visit(browser, { size, script, bent, calm: true, broken }, lang === "en" ? "/?lang=en" : "/", async (page, is) => {
+    const jobs = [[1440, 900], [1440, 768], [1160, 768], [1024, 768], [768, 1024], [390, 844], [375, 667], [352, 665], [352, 764], [393, 660], [331, 560]].flatMap((size) => ["zh", "en"].flatMap((lang) => (size[0] > 600 ? [[1, 1]] : [[1, 1], [1.235, 1.53]]).flatMap((bent) => [true, false].map((script) => [size, lang, bent, script]))));
+    return (await Promise.all((broken ? jobs.slice(0, 1) : jobs).filter(([size, lang, bent, script]) => (script || (lang === "zh" && bent[0] === 1))).map(([size, lang, bent, script]) => visit(browser, { size, script, bent, calm: true, broken }, lang === "en" ? "/?lang=en" : "/", async (page, is) => {
       if (script) await later(200);
-      const low = await page.evaluate(() => ["#hero-title", "#film", ".hero-say .button"].map((q) => { const r = [...document.querySelectorAll(q)].find((e) => e.getClientRects().length).getBoundingClientRect(); return r.height > 0 && r.top >= 0 ? Math.round(r.bottom) : 9999; }));
+      const low = await page.evaluate(() => [".hero-title", ".hero .film", ".hero-say .button"].map((q) => { const r = [...document.querySelectorAll(q)].find((e) => e.getClientRects().length).getBoundingClientRect(); return r.height > 0 && r.top >= 0 ? Math.round(r.bottom) : 9999; }));
       is(`${size.join("x")} ${lang} ×${bent[0]}${script ? "" : " without script"}: below the first screen`, Math.max(...low) <= size[1], low);
-      if (lang === "zh") is("says what it is", (await page.textContent(".hero-for")).includes("注音輸入法"));
+      if (lang === "zh") is("says what it is", (await page.evaluate(() => [...document.querySelectorAll(".hero-for")].find((e) => e.getClientRects().length).textContent)).includes("注音輸入法"));
     })))).flat();
   },
+  /* Under 640px the page has the iPhone films, a title of its own and a link to the iPhone page. From 640px on it has the Mac films. Neither loads the files of the
+     other, also without a script, and when the page sets its letters twice as large. */
+  async "phones get the iPhone film, and other screens the Mac film"(browser, broken) {
+    const jobs = [[331, 560], [352, 764], [393, 660], [639, 900], [640, 900], [800, 900], [1280, 800]].flatMap((size) => ["zh", "en"].flatMap((lang) => [[1, true], [2, true], [1, false]].map(([scale, script]) => [size, lang, scale, script]))).filter(([, lang, , script]) => script || lang === "zh");
+    const some = [[[352, 764], "zh", 1, true], [[352, 764], "en", 1, true], [[352, 764], "zh", 1, false], [[800, 900], "zh", 2, true], [[1280, 800], "zh", 1, true]];
+    return (await Promise.all((broken ? some : jobs).map(([size, lang, scale, script]) => visit(browser, { size, script, broken }, "/", async (page, is) => {
+      const asked = []; page.on("request", (r) => { if (r.url().includes("/assets/film/")) asked.push(path.basename(r.url())); });
+      if (scale !== 1) await page.route((url) => url.pathname === "/styles.css", async (r) => { const css = files(broken).includes("styles.css") ? fs.readFileSync(path.join(SITE, "styles.css"), "utf8").replaceAll(broken.from, broken.to) : fs.readFileSync(path.join(SITE, "styles.css"), "utf8"); await r.fulfill({ contentType: "text/css", body: css + ` html { font-size: ${scale * 100}%; }` }); });
+      await page.goto(BASE + (lang === "en" ? "/?lang=en" : "/")); await later(300);
+      const phone = size[0] < 640, when = `${size.join("x")} ${lang} ${scale * 100}%${script ? "" : " without script"}: `, shows = page.locator(".film:visible");
+      is(when + "two films", await shows.count() === 2, await shows.count());
+      for (const [i, name] of ["typing", "slip"].entries()) { /* one place after the other */
+        await shows.nth(i).evaluate((e) => e.scrollIntoView({ block: "center", behavior: "instant" })); await later(400);
+        const m = await shows.nth(i).evaluate((e) => { const v = e.querySelector("video"), still = e.querySelector(".film-still"); return { ios: e.matches(".film-ios"), video: (v.currentSrc || "").split("/").pop(), still: still.currentSrc.split("/").pop(), drawn: still.naturalWidth, loop: v.loop, muted: v.muted, inline: v.playsInline }; });
+        const want = phone ? `ios-${name}` : name;
+        is(when + name + ": the wrong film", m.ios === phone && m.video.replace(/\.(mp4|webm)$/, "") === want && m.still === want + (phone ? "-poster.png" : ".png") && m.drawn === (phone ? 1080 : 1280) && m.loop && m.muted && m.inline, m);
+      }
+      is(when + "the files of the other film", asked.length >= 2 && asked.every((name) => name.startsWith("ios-") === phone), asked);
+      const m = await page.evaluate(() => {
+        const seen = (q) => [...document.querySelectorAll(q)].filter((e) => e.getClientRects().length), more = seen(".hero-more a")[0];
+        return { h1: seen("h1").map((e) => e.textContent), size: parseFloat(getComputedStyle(seen("h1")[0]).fontSize), lines: seen("h1")[0].getBoundingClientRect().height / parseFloat(getComputedStyle(seen("h1")[0]).lineHeight), lead: seen(".hero-for").length, more: more ? [more.getAttribute("href"), more.getBoundingClientRect().height] : null, order: more ? more.getBoundingClientRect().top - seen(".hero-say .button")[0].getBoundingClientRect().bottom : 0, gap: seen(".hero-meta")[0].getBoundingClientRect().top - Math.max(...seen(".hero-say .button").map((e) => e.getBoundingClientRect().bottom)) };
+      });
+      is(when + "the title", m.lead === 1 && m.h1.join() === (phone ? { zh: "注音＋英文，同一個鍵盤打", en: "Two languages,one keyboard." } : { zh: "中英一起打，手滑不用改", en: "Type two languages.Slip? Keep typing." })[lang], m.h1);
+      if (phone && lang === "en" && scale === 1) is(when + "the title is small, or not on two lines", m.size >= 31 && Math.round(m.lines) === 2, [m.size, m.lines]);
+      is(when + "the link to the iPhone page", phone ? m.more && m.more[0] === (lang === "en" ? "/ios/?lang=en" : "/ios/") && m.more[1] >= 44 && m.order >= 0 : !m.more, m);
+      if (!phone) is(when + "the hidden link takes the space above the small print", Math.abs(m.gap - 14) < 1, m.gap);
+    })))).flat();
+  },
+  /* A phone is turned, or a window is made wider: the other film of the same place takes over, playing or stopped as the visitor left it. */
+  async "a stopped film stays stopped when the other film takes over"(browser, broken) {
+    return (await Promise.all([".hero-try", ".type-one"].flatMap((place) => [[[393, 660], [844, 390]], [[800, 900], [393, 660]]].map(([from, to]) => visit(browser, { broken, size: from }, "/", async (page, is) => {
+      const when = `${place} ${from.join("x")} to ${to.join("x")}: `, size = ([width, height]) => page.setViewportSize({ width, height });
+      const film = page.locator(`${place} .film:visible`), show = async () => { await film.evaluate((e) => e.scrollIntoView({ block: "center", behavior: "instant" })); await later(400); };
+      const now = async () => { await show(); return page.evaluate((place) => [...document.querySelectorAll(place + " .film")].map((e) => ({ seen: e.getClientRects().length > 0, ios: e.matches(".film-ios"), paused: e.querySelector("video").paused, says: e.querySelector(".film-word").textContent })), place); };
+      const good = (all, [wide], plays) => all.length === 2 && all.every((f) => f.seen === (f.ios === wide < 640) && f.paused === !(plays && f.seen) && f.says === (plays ? "暫停影片" : "播放影片"));
+      const wait = async (at, plays) => { let all; for (let i = 0; i < 12; i += 1) { all = await now(); if (good(all, at, plays)) break; } return all; };
+      let all = await wait(from, true); is(when + "plays at first", good(all, from, true), all);
+      await size(to); all = await wait(to, true); is(when + "the other film does not go on", good(all, to, true), all);
+      await film.locator(".film-button").click(); await later(150);
+      for (const at of [from, to]) { await size(at); await later(300); all = await now(); is(when + "starts again against the visitor’s wish", good(all, at, false), all); }
+      await film.locator(".film-button").click(); all = await wait(to, true); is(when + "the button plays it again", good(all, to, true), all);
+      await size(from); all = await wait(from, true); is(when + "and the first film goes on", good(all, from, true), all);
+    }))))).flat();
+  },
+  /* A phone chooses between two files. The button goes only when neither can be played. */
+  async "one bad file does not take the button away"(browser, broken) {
+    return visit(browser, { broken, size: [393, 660], calm: true }, "/", async (page, is) => {
+      is("the button went with the last file", await page.locator("#film-phone video source").last().evaluate((e) => { e.dispatchEvent(new Event("error")); return document.querySelector("#film-phone .film-button").getClientRects().length > 0; }));
+      is("the button stays when both files fail", !(await page.locator("#film-phone video source").first().evaluate((e) => { e.dispatchEvent(new Event("error")); return document.querySelector("#film-phone .film-button").getClientRects().length > 0; })));
+      await page.reload(); await later(200);
+      const after = await page.evaluate(() => { const v = document.querySelector("#film-phone video"); v.dispatchEvent(new Event("error")); return { left: [...v.querySelectorAll("source")].map((e) => e.getAttribute("src")), button: document.querySelector("#film-phone .film-button").getClientRects().length > 0 }; });
+      is("a file that breaks later: the next one is not tried", after.button && after.left.length === 1 && after.left[0].endsWith(".mp4"), after);
+    });
+  },
   async "the film plays by itself, and only when it should"(browser, broken) {
-    const zh = { on: "暫停影片", off: "播放影片" }, en = { on: "Pause video", off: "Play video" }, size = [390, 844];
-    /* both films: the one on the first screen, and the one about the slip further down */
-    return (await Promise.all(["#film", ".type .film"].flatMap((which) => {
-    const button = which + " .film-button", first = which === "#film";
+    const zh = { on: "暫停影片", off: "播放影片" }, en = { on: "Pause video", off: "Play video" };
+    /* both films: the one on the first screen, and the one about the slip further down; on a phone the iPhone films, elsewhere the Mac films */
+    return (await Promise.all([["#film-phone", [390, 844]], [".type .film-ios", [390, 844]], ["#film", [1280, 800]], [".type .film:not(.film-ios)", [1280, 800]]].flatMap(([which, size]) => {
+    const button = which + " .film-button", first = which.startsWith("#");
     const plays = (page) => page.waitForFunction((which) => { const f = document.querySelector(which); return !f.querySelector("video").paused && f.matches(".has-picture"); }, which, { timeout: 6000 }).then(() => true, () => false);
     const show = (page) => page.evaluate((which) => document.querySelector(which).scrollIntoView({ block: "center", behavior: "instant" }), which), hide = (page) => page.evaluate((y) => scrollTo({ top: y, behavior: "instant" }), first ? 3000 : 0);
     return [
       visit(browser, { broken, size }, "/", async (page, is) => {
-        if (!first) { await later(500); is("it plays or loads before anyone sees it", (await reel(page, which)).paused && !(await reel(page, which)).src.startsWith("blob") && await page.evaluate((w) => document.querySelector(w + " video").networkState !== 2 && document.querySelector(w + " video").readyState === 0, which)); }
+        if (!first) { /* what was asked for, not networkState: WebKit says 2 for a choice of files that it has not touched */
+          const asked = [], name = await page.evaluate((w) => { const v = document.querySelector(w + " video"); return [v, ...v.querySelectorAll("source")].map((e) => e.getAttribute("src")).filter(Boolean); }, which);
+          page.on("request", (r) => asked.push(r.url())); await page.reload(); await later(500);
+          is("it plays or loads before anyone sees it", (await reel(page, which)).paused && !asked.some((url) => name.some((n) => url.endsWith(n))) && await page.evaluate((w) => document.querySelector(w + " video").readyState === 0, which), asked);
+        }
         await show(page);
         is("plays by itself", await plays(page), await reel(page, which));
         const s = await reel(page, which), was = s.film.join();
@@ -673,7 +742,7 @@ const PAGE = {
         is("it does not go on when the visitor is back", await plays(page), await reel(page, which));
       }),
       ...[["calm", { calm: true }], ["saving", { film: "saving" }]].map(([why, more]) => visit(browser, { broken, size, ...more }, "/", async (page, is) => {
-        const asked = []; page.on("request", (r) => { if (r.url().endsWith(".mp4")) asked.push(r.url()); });
+        const asked = []; page.on("request", (r) => { if (/\.(mp4|webm)$/.test(r.url())) asked.push(r.url()); });
         await page.reload(); await show(page); await later(900);
         const s = await reel(page, which);
         is(why + ": only the picture", s.paused && !s.picture && s.still && s.name === zh.off, s);
@@ -712,7 +781,7 @@ const PAGE = {
         await page.waitForFunction((w) => document.querySelector(w).matches(".is-broken"), which, { timeout: 6000 }).catch(() => {});
         const s = await reel(page, which);
         is("not loaded: the picture, no button", !s.picture && s.still && s.name === "" && s.film[0] === was[0], s);
-        is("not loaded: no title or download", await page.isVisible("#hero-title") && await page.locator(".hero-say .button:visible").count() === 2);
+        is("not loaded: no title or download", await page.isVisible(".hero-title:visible") && await page.locator(".hero-say .button:visible").count() === 2);
       }),
     ]; }))).flat();
   },
@@ -721,7 +790,7 @@ const PAGE = {
       for (const lang of ["zh", "en"]) {
         await page.click(`[data-set-lang="${lang}"]`);
         const text = await page.evaluate(() => document.title + document.body.textContent + [...document.querySelectorAll("meta[content], [aria-label]")].map((e) => (e.content || "") + (e.ariaLabel || "")).join());
-        const bad = text.replace("按歪一鍵，仍打出『我快到了你先點』", "").match(/歪|按偏|花|枝|泰戈爾|Tagore|bloom|5,652|寫信告訴我|打不出自己的名字|有人回報|告訴我們|their own name|最強|第一名|唯一|革命|41 鍵|免聲調|端到端|CoreML|Beam|試打|換我按|退一鍵|下一鍵|虛線|自己按按看|Try it|Try typing|Next key|Start over|手滑兩|兩鍵|兩次手滑|two (slips|keys)|both slips|不記錄|零記錄|never recorded|留電話|留成數字|(?<![0-9a-f])09\d{8}|stays in digits|leaving a number/g);
+        const bad = text.replaceAll("按歪一鍵，仍打出『我快到了你先點』", "").match(/歪|按偏|花|枝|泰戈爾|Tagore|bloom|5,652|寫信告訴我|打不出自己的名字|有人回報|告訴我們|their own name|最強|第一名|唯一|革命|41 鍵|免聲調|端到端|CoreML|Beam|試打|換我按|退一鍵|下一鍵|虛線|自己按按看|Try it|Try typing|Next key|Start over|手滑兩|兩鍵|兩次手滑|two (slips|keys)|both slips|不記錄|零記錄|never recorded|留電話|留成數字|(?<![0-9a-f])09\d{8}|stays in digits|leaving a number/g);
         is(lang + ": old words", !bad, bad);
         const english = await page.evaluate(() => [...document.querySelectorAll('main [lang="zh-Hant-TW"]')].map((e) => e.textContent).join(" ").match(/\b(cancel|hold|book|order|call|check|size|party|yoga|cafe)\b/gi));
         is(lang + ": an example says in English what Chinese has a word for", !english, english);
@@ -740,9 +809,9 @@ const PAGE = {
   },
   async "the page fits when iOS enlarges the text"(browser, broken) {
     if (browser.browserType().name() !== "chromium") return [];
-    const jobs = [375, 390, 430].flatMap((wide) => ["zh", "en"].flatMap((lang) => [1.2, 1.5].map((times) => [wide, lang, times])));
+    const jobs = [352, 375, 390, 430].flatMap((wide) => ["zh", "en"].flatMap((lang) => [1.2, 1.5].map((times) => [wide, lang, times])));
     return (await Promise.all((broken ? jobs.slice(0, 4) : jobs).map(([wide, lang, times]) => visit(browser, { size: [wide, 844], mobile: true, calm: true, broken }, lang === "en" ? "/?lang=en" : "/", async (page, is) => {
-      const when = `${wide} ${lang} ${times * 100}%: `, body = () => page.evaluate(() => { const r = document.createRange(), n = document.createTreeWalker(document.querySelector(".hero-for"), NodeFilter.SHOW_TEXT).nextNode(); r.setStart(n, 0); r.setEnd(n, 1); return r.getBoundingClientRect().width; });
+      const when = `${wide} ${lang} ${times * 100}%: `, body = () => page.evaluate(() => { const r = document.createRange(), n = document.createTreeWalker(document.querySelector(".hero-for.on-narrow"), NodeFilter.SHOW_TEXT).nextNode(); r.setStart(n, 0); r.setEnd(n, 1); return r.getBoundingClientRect().width; });
       const small = await body();
       await page.addStyleTag({ content: `html { text-size-adjust: ${times * 100}% !important; }` });
       await later(300);
@@ -753,7 +822,7 @@ const PAGE = {
       const lines = await page.evaluate(() => {
         const range = document.createRange(), out = { title: 0, said: 0, split: [] };
         const count = (el) => { const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), mids = []; for (let n = walk.nextNode(); n; n = walk.nextNode()) { range.selectNodeContents(n); mids.push(...[...range.getClientRects()].filter((r) => r.width > 1).map((r) => [r.top + r.height / 2, r.height / 2])); } mids.sort((a, b) => a[0] - b[0]); return mids.filter(([y, half], i) => !i || y - mids[i - 1][0] > half).length; };
-        out.title = count(document.getElementById("hero-title"));
+        out.title = count(document.querySelector(".hero-title.on-narrow"));
         out.said = count(document.querySelector(".said:not(.is-long) .said-text"));
         for (const el of document.querySelectorAll("h1, h2, .said")) {
           const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
@@ -785,7 +854,7 @@ const PAGE = {
           mids.sort((a, b) => a[0] - b[0]);
           return [mids.filter(([y, half], i) => !i || y - mids[i - 1][0] > half).length, Math.round(right)];
         });
-        return { long: document.querySelector("#hero-title").matches(".is-long"), title: look("#hero-title")[0][0], said: look(".said:not(.is-long) .said-text")[0][0], right: Math.max(...look("h1, h2, .said, .fix-text").map((x) => x[1])), scroll: root.scrollWidth - root.clientWidth, visible: root.clientWidth };
+        return { long: document.querySelector(".hero-title.on-narrow").matches(".is-long"), title: look(".hero-title.on-narrow")[0][0], said: look(".said:not(.is-long) .said-text")[0][0], right: Math.max(...look("h1, h2, .said, .fix-text").map((x) => x[1])), scroll: root.scrollWidth - root.clientWidth, visible: root.clientWidth };
       });
       const when = `${wide} ${lang} text ×${bent[0]} and ×${bent[1]}${framed ? " in a frame" : ""}: `;
       is(when + "the title is not on two lines", lang === "zh" && !m.long ? m.title === 2 : m.title >= 2 && m.title <= 4, m.title); // English, and very large Chinese, may break between words: on one line it would be smaller than the headings below
@@ -887,11 +956,11 @@ const PAGE = {
       const m = await read(), when = `${wide} ${lang} ×${bent[0]}: `, narrow = wide === 320, sizes = (list) => list.map((x) => x[0]), high = (list) => Math.max(...sizes(list)), low = (list) => Math.min(...sizes(list));
       is(when + "the title does not lead", low(m.h1) > 1.17 * high(m.h2) && low(m.h1) > (narrow ? 1.2 : 1.4) * high(m.said), m);
       is(when + "an example is as large as a heading", high(m.said) <= 0.88 * low(m.h2) && (narrow || high(m.body) < low(m.said)), m);
-      is(when + "the text looks like a heading", low(m.h2) > (narrow ? 1.1 : 1.9) * high(m.body) && m.side[0] !== m.side[1] && m.side[2] !== m.side[3] && m.body.every((x) => x[3] < 1.65) && !m.cut, m);
+      is(when + "the text looks like a heading", low(m.h2) > (narrow ? 1.1 : wide < 640 && lang === "en" ? 1.5 /* its title is 32 px, to stay on two lines, and leads */ : 1.9) * high(m.body) && m.side[0] !== m.side[1] && m.side[2] !== m.side[3] && m.body.every((x) => x[3] < 1.65) && !m.cut, m);
       is(when + "the examples do not look alike", (narrow || high(m.said) / low(m.said) < 1.04) && m.said.every((x) => x[1] === 500) && [...m.h1, ...m.h2, ...m.h3].every((x) => x[1] === 800) && m.body.every((x) => x[1] === 400), m);
       is(when + "a heading is no nearer to its own example", m.far > (wide < 640 ? 3 : 4) * m.near, [m.near, m.far]);
       await page.addStyleTag({ content: ".said { font-size: calc(2.5rem * var(--fit, 1)) !important; }" });
-      await page.evaluate(() => { document.querySelector(".hero-for").style.paddingBottom = "1px"; });
+      await page.evaluate(() => { document.querySelectorAll(".hero-for").forEach((e) => { e.style.paddingBottom = "1px"; }); });
       await later(200);
       const more = await read();
       is(when + "an example enlarged by the phone outgrows the headings", high(more.said) <= 0.88 * low(more.h2), more);
@@ -1061,18 +1130,29 @@ if (process.argv.includes("--broken")) {
   const js = (from, to) => ({ file: "app.js", from, to }), css = (from, to) => ({ file: "styles.css", from, to });
   const at = (size, lang, scale) => (b, broken) => layout(b, size, lang, scale, broken);
   const BROKEN = [
+    ["phones load the Mac film, too", { file: "index.html", from: '<source media="not all and (min-width: 640px)" srcset="assets/film/ios-typing-poster.png">', to: "" }, PAGE["phones get the iPhone film, and other screens the Mac film"], "phones get the iPhone film", /352x764 zh 100%: the files of the other film/],
+    ["the picture and the styles change at different widths", { file: "index.html", from: '(min-width: 640px)', to: "(min-width: 900px)" }, PAGE["phones get the iPhone film, and other screens the Mac film"], "phones get the iPhone film", /800x900 zh 200%: typing: the wrong film/],
+    ["the styles change with the size of the letters", css("@media (min-width: 640px) { .on-narrow { display: none; } }", "@container page (min-width: 40rem) { .on-narrow { display: none; } }"), PAGE["phones get the iPhone film, and other screens the Mac film"], "phones get the iPhone film", /800x900 zh 200%: two films/],
+    ["the hidden link takes the space", css(".actions + .hero-meta, .hero-more + .hero-meta { margin-top: 14px; }", ".actions + .hero-meta { margin-top: 14px; }"), PAGE["phones get the iPhone film, and other screens the Mac film"], "phones get the iPhone film", /800x900 zh 200%: the hidden link takes/],
+    ["the English title for phones is small", css("line-height: 1.15; max-width: none; }", "line-height: 1.15; }"), PAGE["phones get the iPhone film, and other screens the Mac film"], "phones get the iPhone film", /352x764 en 100%: the title is small/],
+    ["a film does not loop", { file: "index.html", from: " loop ", to: " " }, PAGE["phones get the iPhone film, and other screens the Mac film"], "phones get the iPhone film", /the wrong film/],
+    ["each film remembers for itself that it was stopped", js("buildFilms([...place.querySelectorAll(\".film\")])", "place.querySelectorAll(\".film\").forEach((film) => buildFilms([film]))"), PAGE["a stopped film stays stopped when the other film takes over"], "a stopped film stays stopped", /against the visitor/],
+    ["the single file links to the Chinese page", js("'a[href*=\"/ios/\"]'", "'a[href^=\"/ios/\"]'"), PAGE["the links of the single file follow the language"], "the links of the single file", /in en/],
+    ["the last file alone tells", js("files.every((file) => failed.has(file))", "failed.has(files[files.length - 1])"), PAGE["one bad file does not take the button away"], "one bad file", /went with the last file/],
+    ["the next file is not tried", js("now.remove();", ""), PAGE["one bad file does not take the button away"], "one bad file", /next one is not tried/],
+    ["other screens show the iPhone film", css("@media (min-width: 640px) { .on-narrow { display: none; } }", ""), PAGE["phones get the iPhone film, and other screens the Mac film"], "phones get the iPhone film", /1280x800 zh 100%: two films/],
     ["the film plays for people who asked for less motion", js("calm.matches || !!", "!!"), PAGE["the film plays by itself, and only when it should"], "the film plays by itself", /calm: only/],
     ["the film plays for people who save data", js("!!(navigator.connection && navigator.connection.saveData)", "false"), PAGE["the film plays by itself, and only when it should"], "the film plays by itself", /saving: only/],
-    ["the film plays where nobody sees it", js("if (!wanted || !near)", "if (!wanted)"), PAGE["the film plays by itself, and only when it should"], "the film plays by itself", /nobody sees/],
-    ["the film starts again by itself", js("near = seen[seen.length - 1].isIntersecting;", "near = seen[seen.length - 1].isIntersecting; if (!near) wanted = true;"), PAGE["the film plays by itself, and only when it should"], "the film plays by itself", /against the visitor/],
+    ["the film plays where nobody sees it", js("if (!wanted() || !near)", "if (!wanted())"), PAGE["the film plays by itself, and only when it should"], "the film plays by itself", /nobody sees/],
+    ["the film starts again by itself", js("near = seen[seen.length - 1].isIntersecting;", "near = seen[seen.length - 1].isIntersecting; if (!near && !wanted()) press();"), PAGE["the film plays by itself, and only when it should"], "the film plays by itself", /against the visitor/],
     ["a stopped film starts again after less motion", js("wanted = !stopped && !quietly();", "wanted = !quietly();"), PAGE["the film plays by itself, and only when it should"], "the film plays by itself", /starts again after less motion/],
     ["the picture of the film cannot be seen", css(".film-still, .film-video { position: absolute;", ".film-still { visibility: hidden; } .film-still, .film-video { position: absolute;"), PAGE["the film plays by itself, and only when it should"], "the film plays by itself", /calm: the picture cannot be seen/],
     ["the film stands still for good", js("video.play().catch(", "Promise.resolve().catch("), PAGE["the film plays by itself, and only when it should"], "the film plays by itself", /plays by itself/],
     ["the film cannot be stopped", { file: "index.html", from: '<div class="film-bar">', to: '<div class="film-bar" hidden style="display: none">' }, PAGE["the film plays by itself, and only when it should"], "the film plays by itself", /button says pause/],
     ["the film is loaded at once", { file: "index.html", from: 'preload="none"', to: 'preload="auto"' }, PAGE["the film plays by itself, and only when it should"], "the film plays by itself", /for nothing/],
     ["the film hides the picture before it plays", css(".js .film-video { opacity: 0; }", ""), PAGE["the film plays by itself, and only when it should"], "the film plays by itself", /only the picture/],
-    ["a refused film says it plays", js('if (e.name !== "NotAllowedError") return;', "return;"), PAGE["the film plays by itself, and only when it should"], "the film plays by itself", /refused/],
-    ["a broken film keeps its button", js('film.classList.add("is-broken")', "void 0"), PAGE["the film plays by itself, and only when it should"], "the film plays by itself", /not loaded/],
+    ["a refused film says it plays", js('if (e.name === "NotAllowedError") refuse();', ""), PAGE["the film plays by itself, and only when it should"], "the film plays by itself", /refused/],
+    ["a broken film keeps its button", js('film.classList.toggle("is-broken", files.every((file) => failed.has(file)))', "void 0"), PAGE["the film plays by itself, and only when it should"], "the film plays by itself", /not loaded/],
     ["the film button forgets what it does", js("word.dataset.i18n = key;", ""), PAGE["the film plays by itself, and only when it should"], "the film plays by itself", /another language/],
     ["the film is pushed down", css(".hero-try { grid-column: 2; grid-row: 1 / 6; align-self: center; margin-top: 0; }", ".hero-try { padding-top: 420px; }"), PAGE["the title, the film and a download button are on the first screen"], "the title, the film and a download button are on the first screen", /below the first screen/],
     ["the string runs through the sentence", js("mid + em * 0.82", "mid + em * 0.4"), PAGE["the string bends at the slip, crosses no letter and ends as the cursor"], "the string", /through a letter/],
@@ -1085,7 +1165,7 @@ if (process.argv.includes("--broken")) {
     ["the string in a colour that is thrown away", css(".cord path { stroke: CanvasText; }", ".cord path { stroke: Canvas; }"), PAGE["the string shows in high contrast"], "the string shows in high contrast", /not there/],
     ["a dark page with a light page’s grey", css("--fg-soft: #b8bcc6; --mark: var(--blue-light); --rule: #717783; }\n  .ground-ink", "--fg-soft: #4a4e57; --mark: var(--blue-light); --rule: #717783; }\n  .ground-ink"), PAGE["light and dark can be read everywhere"], "light and dark can be read everywhere", /dark: too little/],
     ["the dark string in the light page’s blue", css("--mark: var(--blue-light); --rule: #717783; }\n  .ground-ink { --bg: var(--lift);", "--mark: var(--blue); --rule: #717783; }\n  .ground-ink { --bg: var(--lift); --mark: var(--blue);"), PAGE["light and dark can be read everywhere"], "light and dark can be read everywhere", /the string/],
-    ["the dark film runs into the page", css("  .film { --bg: var(--ink); box-shadow: 0 0 0 1px var(--rule); }", "  .film { --bg: var(--ink); }"), PAGE["light and dark can be read everywhere"], "light and dark can be read everywhere", /bottom of the film/],
+    ["the dark film runs into the page", css("box-shadow: 0 0 0 1px var(--rule);", ""), PAGE["light and dark can be read everywhere"], "light and dark can be read everywhere", /bottom of the film/],
     ["a white slab on the dark page", css("--lift: #282b32;", "--lift: #faf9f6;"), PAGE["light and dark can be read everywhere"], "light and dark can be read everywhere", /bright at/],
     ["the icon melts into the dark page", css("outline: 1px solid #717783;", ""), PAGE["light and dark can be read everywhere"], "light and dark can be read everywhere", /icon/],
     ["the dark button keeps the light blue", css(".button:not(.button-line) { background: var(--blue-light); border-color: var(--blue-light); color: var(--ink); }", ""), PAGE["light and dark can be read everywhere"], "light and dark can be read everywhere", /button/],
@@ -1126,12 +1206,12 @@ if (process.argv.includes("--broken")) {
     ["an old word returns", js('dl_title: "免費下載"', 'dl_title: "帶一枝回去"'), PAGE["words that must not come back"], "words that must not come back"],
     ["a phone number comes back", { file: "index.html", from: ">可以用 LINE Pay 嗎<", to: ">我的電話是0912345678<" }, PAGE["words that must not come back"], "words that must not come back", /0912/],
     ["an example goes back to English", { file: "index.html", from: ">我快到了你先點<", to: ">我快到了你先 order<" }, PAGE["words that must not come back"], "words that must not come back", /Chinese has a word/],
-    ["enlarged text is not measured", js("if (!Number.isFinite(share) || (fit === 1 && share > 0.996)) return;", "return;"), PAGE["the page fits when iOS enlarges the text"], "the page fits when iOS enlarges the text", /window|sideways/],
+    ["enlarged text is not measured", js("if (!Number.isFinite(share) || (fit === 1 && share > 0.996)) return;", "return;"), PAGE["the page fits when iOS enlarges the text"], "the page fits when iOS enlarges the text", /window|sideways|a word is split/],
     ["a heading breaks inside a word", css(":is(h1, h2) { word-break: keep-all; }", ":is(h1, h2) { word-break: break-all; }"), PAGE["the page fits when iOS enlarges the text"], "the page fits when iOS enlarges the text", /word is split/],
-    ["the title is sized by the page width again", css(".hero-title { --room: .86; font-size: calc(2.75rem * var(--fit, 1));", ".hero-title { font-size: min(4.5rem, 14.2cqw);"), PAGE["the title and the examples fit when a phone draws text larger"], "the title and the examples fit when a phone draws text larger", /runs past|two lines/],
+    ["the title is sized by the page width again", css("  .hero-title { font-size: calc(2.5rem * var(--fit, 1)); }", "  .hero-title { font-size: min(4.5rem, 14.2cqw); }"), PAGE["the title and the examples fit when a phone draws text larger"], "the title and the examples fit when a phone draws text larger", /runs past|two lines/],
     ["the answer is not measured", js('".hero-title, main h2, .said, .fix-text").forEach', '".hero-title, main h2").forEach'), PAGE["headings lead and examples follow"], "headings lead", /outgrows/],
     ["the note stays small", js("note.style.transform =", 'note.style.fontSize = "15px"; note.style.transform ='), PAGE["the note grows with the text"], "the note grows with the text", /stays small/],
-    ["a link too low for a finger", css(".film-button { display: inline-flex; align-items: center; gap: 8px; min-height: 44px;", ".film-button { display: inline-flex; align-items: center; gap: 8px;"), PAGE["links and buttons are tall enough for a finger"], "links and buttons are tall enough", /lower than 44/],
+    ["a link too low for a finger", css("width: 52px; height: 44px;", "width: 52px; height: 34px; min-height: 0;"), PAGE["links and buttons are tall enough for a finger"], "links and buttons are tall enough", /lower than 44/],
     ["a new tab without a word", js('new_tab: "（開新分頁）"', 'new_tab: ""'), PAGE["names for screen readers, and nothing to stop at in vain"], "names for screen readers", /without saying so/],
     ["it explains too much", js('voice_body: "中文裡_夾著英文_說也可以。"', 'voice_body: "中文裡夾著英文說也可以。|不用切換。|也不用連網。"'), PAGE["the page says little, and says it once"], "the page says little, and says it once", /two sentences/],
     ["the misses come back", js('slip_body: "Taipo 會看_前後文，幫你選字。"', 'slip_body: "Taipo 會看前後文，幫你選字，|另外 28 種會選錯。"'), PAGE["the page says little, and says it once"], "the page says little, and says it once", /this many times/],

@@ -81,20 +81,32 @@
   </header><!-- /page:masthead -->
 
   <main id="main" tabindex="-1">
-    <section id="top" class="hero" aria-labelledby="hero-title">
+    <section id="top" class="hero" aria-label="Taipo">
       <div class="wrap">
-        <h1 class="hero-title" id="hero-title" data-i18n="hero_title"><span class="ph">中英<wbr>一起打，</span><span class="ph">手滑<wbr>不用改</span></h1>
-        <p class="hero-for" data-i18n="hero_for"><span class="whole">一套</span><span class="whole">注音輸入法。</span><span class="whole">回客人、</span><span class="whole">顧店、</span><span class="whole">約朋友</span><span class="whole">吃飯，</span><span class="whole">中英文</span><span class="whole">都不用切換。</span></p>
+        <!-- 手機和電腦的標題、說明、影片不同：on-narrow 只在手機出現，on-wide 只在 640px 以上出現 -->
+        <h1 class="hero-title on-narrow" data-i18n="hero_title_phone"><span class="ph">注音＋<wbr>英文，</span><span class="ph">同一個<wbr>鍵盤打</span></h1>
+        <h1 class="hero-title on-wide" id="hero-title" data-i18n="hero_title"><span class="ph">中英<wbr>一起打，</span><span class="ph">手滑<wbr>不用改</span></h1>
+        <p class="hero-for on-narrow" data-i18n="hero_for_phone"><span class="whole">一套</span><span class="whole">注音輸入法，</span><span class="whole">中英文</span><span class="whole">不用切換。</span></p>
+        <p class="hero-for on-wide" data-i18n="hero_for"><span class="whole">一套</span><span class="whole">注音輸入法。</span><span class="whole">回客人、</span><span class="whole">顧店、</span><span class="whole">約朋友</span><span class="whole">吃飯，</span><span class="whole">中英文</span><span class="whole">都不用切換。</span></p>
 
-        <!-- 首屏的影片，手滑那一段還有一支。換的時候，src、poster 和 styles.css 的 --film 要一起改。沒有 JavaScript 時用瀏覽器自己的播放鍵 -->
+        <!-- 首屏的影片，手滑那一段還有一支。各有電腦和手機兩個版本；兩個版本的 picture 用和 styles.css 一樣的 640px 條件指到同一個檔案，video 不寫 poster，所以沒顯示的那個版本不下載，沒有 JavaScript 時也是。手機的影片是在 iPhone 模擬器錄的，不是實機。換的時候，src 和 styles.css 的 --film 要一起改。沒有 JavaScript 時用瀏覽器自己的播放鍵 -->
         <div class="hero-try" id="try">
-          <div class="film ground-ink" id="film" role="group" aria-label="打字示範影片" data-i18n-label="film_label">
+          <div class="film on-wide ground-ink" id="film" role="group" aria-label="打字示範影片" data-i18n-label="film_label">
             <div class="film-frame">
-              <img class="film-still" src="assets/film/typing.png" alt="" width="1280" height="720" fetchpriority="high">
-              <video class="film-video" id="film-video" src="assets/film/typing.mp4" poster="assets/film/typing.png" width="1280" height="720" preload="none" muted loop playsinline disableremoteplayback controls aria-label="依序打三句話，中間沒有切換中英文：晚上在家看 netflix、我想吃 pizza 配可樂、我快到了你先點。最後一句手滑，把 ㄎ 按成隔壁的 ㄑ，沒有刪。" data-i18n-label="film_story"></video>
+              <picture><source media="not all and (min-width: 640px)" srcset="assets/film/ios-typing-poster.png"><img class="film-still" src="assets/film/typing.png" alt="" width="1280" height="720" fetchpriority="high"></picture>
+              <video class="film-video" id="film-video" src="assets/film/typing.mp4" width="1280" height="720" preload="none" muted loop playsinline disableremoteplayback controls aria-label="依序打三句話，中間沒有切換中英文：晚上在家看 netflix、我想吃 pizza 配可樂、我快到了你先點。最後一句手滑，把 ㄎ 按成隔壁的 ㄑ，沒有刪。" data-i18n-label="film_story"></video>
             </div>
             <div class="film-bar">
               <button type="button" class="film-button" id="film-button"><svg class="film-pause" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg><svg class="film-play" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></svg><span class="film-word" data-i18n="film_play">播放影片</span></button>
+            </div>
+          </div>
+          <div class="film film-ios on-narrow ground-ink" id="film-phone" role="group" aria-label="打字示範影片" data-i18n-label="film_label">
+            <div class="film-frame">
+              <picture><source media="(min-width: 640px)" srcset="assets/film/typing.png"><img class="film-still" src="assets/film/ios-typing-poster.png" alt="" width="1080" height="1040" fetchpriority="high"></picture>
+              <video class="film-video" width="1080" height="1040" preload="none" muted loop playsinline disableremoteplayback controls aria-label="依序打三句話，中間沒有切換中英文：晚上在家看 netflix、我想吃 pizza 配可樂、我快到了你先點。最後一句手滑，把 ㄎ 按成隔壁的 ㄑ，沒有刪。" data-i18n-label="film_story"><source src="assets/film/ios-typing.webm" type="video/webm; codecs=vp9"><source src="assets/film/ios-typing.mp4" type="video/mp4"></video>
+            </div>
+            <div class="film-bar">
+              <button type="button" class="film-button"><svg class="film-pause" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg><svg class="film-play" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></svg><span class="film-word sr" data-i18n="film_play">播放影片</span></button>
             </div>
           </div>
         </div>
@@ -115,6 +127,7 @@
               <a class="button" href="https://apps.apple.com/app/id6845359168" target="_blank" rel="noopener noreferrer"><span data-i18n="cta_ios">下載 iPhone 版</span><span class="sr" data-i18n="new_tab">（開新分頁）</span></a>
               <a class="button button-line" href="https://github.com/unknowntpo/taipo/releases/download/v0.1.4/Taipo-0.1.4-arm64.dmg" data-i18n="cta_mac">下載 Mac 版</a>
             </div>
+            <p class="hero-more on-narrow"><a href="/ios/"><span data-i18n="ios_more">看 iPhone 版介紹</span> <span aria-hidden="true">→</span></a></p>
             <p class="hero-meta" data-i18n="hero_meta_ios"><span class="whole">iPhone：</span><span class="whole">免費，</span>iOS <span class="whole">18 以上。</span></p>
             <p class="hero-meta" data-i18n="hero_meta_mac"><span class="whole">Mac：</span><span class="whole">免費，</span><span class="whole">限</span> <span class="whole">M 系列晶片，</span>macOS <span class="whole">14 以上。</span></p>
           </div>
@@ -139,13 +152,22 @@
             <p class="slip" data-want="ㄒ" data-hit="ㄕ"><!-- slip:slip --><span class="cell">ㄒ</span> 按成 <span class="cell is-slip">ㄕ</span><!-- /slip:slip --></p>
           </div>
           <p class="type-after" data-i18n="slip_body">Taipo <span class="whole">會看</span><span class="whole">前後文，</span><span class="whole">幫你選字。</span></p>
-          <div class="film ground-ink" role="group" aria-label="手滑示範影片" data-i18n-label="slip_film">
+          <div class="film on-wide ground-ink" role="group" aria-label="手滑示範影片" data-i18n-label="slip_film">
             <div class="film-frame">
-              <img class="film-still" src="assets/film/slip.png" alt="" width="1280" height="720" loading="lazy">
+              <picture><source media="not all and (min-width: 640px)" srcset="assets/film/ios-slip-poster.png"><img class="film-still" src="assets/film/slip.png" alt="" width="1280" height="720" loading="lazy"></picture>
               <video class="film-video" src="assets/film/slip.mp4" width="1280" height="720" preload="none" muted loop playsinline disableremoteplayback controls aria-label="按歪一鍵，仍打出『我快到了你先點』" data-i18n-label="slip_film_story"></video>
             </div>
             <div class="film-bar">
               <button type="button" class="film-button"><svg class="film-pause" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg><svg class="film-play" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></svg><span class="film-word" data-i18n="film_play">播放影片</span></button>
+            </div>
+          </div>
+          <div class="film film-ios on-narrow ground-ink" role="group" aria-label="手滑示範影片" data-i18n-label="slip_film">
+            <div class="film-frame">
+              <picture><source media="(min-width: 640px)" srcset="assets/film/slip.png"><img class="film-still" src="assets/film/ios-slip-poster.png" alt="" width="1080" height="1040" loading="lazy"></picture>
+              <video class="film-video" width="1080" height="1040" preload="none" muted loop playsinline disableremoteplayback controls aria-label="按歪一鍵，仍打出『我快到了你先點』" data-i18n-label="slip_film_story"><source src="assets/film/ios-slip.webm" type="video/webm; codecs=vp9"><source src="assets/film/ios-slip.mp4" type="video/mp4"></video>
+            </div>
+            <div class="film-bar">
+              <button type="button" class="film-button"><svg class="film-pause" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg><svg class="film-play" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></svg><span class="film-word sr" data-i18n="film_play">播放影片</span></button>
             </div>
           </div>
         </article>
@@ -274,6 +296,7 @@
             <summary data-i18n="num_title">例句怎麼算的</summary>
             <p data-i18n="num_1"><span class="whole">例句是</span><span class="whole">挑過的，</span><span class="whole">不代表</span><span class="whole">整體的</span><span class="whole">正確率。</span><span class="whole">答案</span><span class="whole">都是</span><span class="whole">預先算好的：</span><span class="whole">有手滑的</span><span class="whole">那一句，</span><span class="whole">是把</span><span class="whole">一個</span><span class="whole">正確的鍵</span><span class="whole">換成</span><span class="whole">相鄰的鍵，</span><span class="whole">記下</span><span class="whole">排第一的答案。</span><span class="whole">更遠的</span><span class="whole">誤按、</span><span class="whole">漏按、</span><span class="whole">多按、</span><span class="whole">手滑多鍵，</span><span class="whole">都沒有算。</span></p>
             <p data-i18n="num_2"><span class="whole">例句</span><span class="whole">都是用</span> Mac 版<span class="whole">算的：</span>Mac v0.1.4 <span class="whole">的模型、</span><span class="whole">同一版的</span><span class="whole">測試程式</span><span class="whole">和空的</span><span class="whole">個人詞庫。</span><span class="whole">正式版的</span><span class="whole">排序</span><span class="whole">可能不同，</span>iPhone 版<span class="whole">也可能</span><span class="whole">選出別的字。</span></p>
+            <p class="on-narrow" data-i18n="num_3"><span class="whole">手機上看到的</span><span class="whole">影片，</span><span class="whole">是在</span> iPhone <span class="whole">模擬器</span><span class="whole">錄的，</span><span class="whole">不是實機，</span><span class="whole">也不代表</span><span class="whole">打字有多快。</span></p>
           </details>
           <details class="fold">
             <summary data-i18n="q_memory">它會記住我打過的字嗎？</summary>

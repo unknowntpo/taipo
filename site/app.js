@@ -9,6 +9,8 @@
 
       hero_title: "中英_一起打，|手滑_不用改",
       hero_for: "一套_注音輸入法。回客人、顧店、約朋友_吃飯，中英文_都不用切換。",
+      hero_title_phone: "注音＋_英文，|同一個_鍵盤打",
+      hero_for_phone: "一套_注音輸入法，中英文_不用切換。",
       cta_mac: "下載 Mac 版",
       cta_ios: "下載 iPhone 版",
       hero_meta_mac: "Mac：免費，限 M\u00a0系列晶片，macOS 14\u00a0以上。",
@@ -86,6 +88,7 @@
       num_title: "例句怎麼算的",
       num_1: "例句是_挑過的，不代表_整體的_正確率。答案_都是_預先算好的：有手滑的_那一句，是把_一個_正確的鍵_換成_相鄰的鍵，記下_排第一的答案。更遠的_誤按、漏按、多按、手滑多鍵，都沒有算。",
       num_2: "例句_都是用 Mac 版_算的：Mac v0.1.4 的模型、同一版的_測試程式_和空的_個人詞庫。正式版的_排序_可能不同，iPhone 版_也可能_選出_別的字。",
+      num_3: "手機上看到的_影片，是在 iPhone 模擬器_錄的，不是實機，也不代表_打字有多快。",
       q_memory: "它會記住我打過的字嗎？",
       a_memory_1: "在 Mac 上，選過的詞_會記在_電腦裡，下次_排前面一點。在密碼欄，Taipo 不會記住_你的選字。只打_一串_英文數字_就按 Enter，也不會記，以免_記下帳號。",
       a_memory_2: "你可以在 Taipo App 裡讓它「忘記」某個詞，把詞_放進「不再學習」，清掉全部，或把學習_整個關掉。",
@@ -108,6 +111,8 @@
 
       hero_title: "Type two languages.|Slip? Keep typing.",
       hero_for: "A Zhuyin (Bopomofo) keyboard. Answer customers, mind the shop, plan dinner with friends, and never switch for English.",
+      hero_title_phone: "Two languages,|one keyboard.",
+      hero_for_phone: "A Zhuyin (Bopomofo) keyboard. Type English without switching.",
       cta_mac: "Download for Mac",
       cta_ios: "Get it for iPhone",
       hero_meta_mac: "Mac: free, M-series chips only, macOS 14 or later.",
@@ -185,6 +190,7 @@
       num_title: "How we ran the examples",
       num_1: "We chose these examples, so they do not show overall accuracy. The answers were run in advance: for the sentence with a slip, we swapped one right key for a key that touches it and recorded the first answer. Keys further away, missed keys, extra keys and more than one slip are not covered.",
       num_2: "All examples were run with the Mac version: the model from Taipo for Mac v0.1.4, a test program of the same version and an empty personal dictionary. Rankings in the released app may differ, and the iPhone app may pick other words.",
+      num_3: "The videos shown on phones were recorded in the iPhone simulator, not on a real iPhone, and say nothing about how fast you can type.",
       q_memory: "Does it remember what I type?",
       a_memory_1: "On Mac, the words you pick are remembered on your own computer and move up the list. In password fields, Taipo does not remember your word choices. It also skips a lone run of letters and digits sent with Enter, in case it was a login.",
       a_memory_2: "In the Taipo app you can forget a word, stop it from being learned again, clear everything, or turn learning off.",
@@ -329,35 +335,52 @@
      When the file does not load, the picture stays and the button goes. */
   const quietly = () => calm.matches || !!(navigator.connection && navigator.connection.saveData);
 
-  function buildFilm(film) {
-    const video = film.querySelector("video"), word = film.querySelector(".film-word");
-    let wanted = !quietly(), near = false, stopped = false; /* stopped: by the visitor, who alone may start it again */
+  /* The films of one place, the Mac film and the iPhone film, share what the visitor chose: only one of them shows, and turning the phone or making the
+     window wider changes which one. */
+  function buildFilms(films) {
+    let wanted = !quietly(), stopped = false; /* stopped: by the visitor, who alone may start it again */
+    const all = films.map((film) => buildFilm(film, { wanted: () => wanted, refuse: () => { wanted = false; show(); }, press: () => { wanted = !wanted; stopped = !wanted; show(); } }));
+    const show = () => all.forEach((run) => run());
+    calm.addEventListener("change", () => {
+      wanted = !stopped && !quietly();
+      if (!wanted) films.forEach((film) => film.classList.remove("has-picture"));
+      show();
+    });
+  }
+
+  function buildFilm(film, { wanted, refuse, press }) {
+    const video = film.querySelector("video"), word = film.querySelector(".film-word"), files = [...video.querySelectorAll("source")], failed = new Set();
+    let near = false;
     const name = () => {
-      const key = wanted ? "film_pause" : "film_play";
-      film.classList.toggle("is-on", wanted);
+      const key = wanted() ? "film_pause" : "film_play";
+      film.classList.toggle("is-on", wanted());
       word.dataset.i18n = key;
       fill(word, I18N[lang][key]);
     };
     const run = () => {
       name();
-      if (!wanted || !near) { video.pause(); return; }
-      video.play().catch((e) => {
-        if (e.name !== "NotAllowedError") return; /* stopped on purpose, or the file is broken: see "error" */
-        wanted = false;
-        name();
-      });
+      if (!wanted() || !near) { video.pause(); return; }
+      video.play().catch((e) => { if (e.name === "NotAllowedError") refuse(); }); /* any other reason: stopped on purpose, or the file is broken, see "error" */
     };
+    const broken = () => film.classList.toggle("is-broken", files.every((file) => failed.has(file)));
     video.controls = false;
     video.muted = true;
     video.addEventListener("playing", () => film.classList.add("has-picture"));
-    video.addEventListener("error", () => film.classList.add("is-broken"));
-    film.querySelector(".film-button").addEventListener("click", () => { wanted = !wanted; stopped = !wanted; near = true; run(); });
-    calm.addEventListener("change", () => {
-      wanted = !stopped && !quietly();
-      if (!wanted) film.classList.remove("has-picture");
+    /* The browser goes to the next file by itself when it cannot open one. A file that breaks later is an error of the video: then the next one is ours to
+       load. The button goes only when no file is left. */
+    files.forEach((file) => file.addEventListener("error", () => { failed.add(file); broken(); }));
+    video.addEventListener("error", () => {
+      const now = files.find((file) => file.src === video.currentSrc);
+      if (now) { failed.add(now); now.remove(); }
+      broken();
+      if (film.matches(".is-broken")) return;
+      film.classList.remove("has-picture");
+      video.load();
       run();
     });
+    film.querySelector(".film-button").addEventListener("click", () => { near = true; press(); });
     new IntersectionObserver((seen) => { near = seen[seen.length - 1].isIntersecting; run(); }, { threshold: 0.25 }).observe(video);
+    return run;
   }
 
   /* A phone may draw text larger than the style sheet asks for, and not by the same amount everywhere. So measure what was drawn against
@@ -403,18 +426,20 @@
     }
   }
   function fitLines() {
-    const top = document.querySelector("h1"), head = document.querySelector("h2"), text = document.querySelector(".hero-for");
+    const seen = (q) => [...document.querySelectorAll(q)].find((el) => el.getClientRects().length); /* phones have a title and a text of their own */
+    const top = seen("h1"), head = document.querySelector("h2"), text = seen(".hero-for");
     const now = [document.documentElement.clientWidth, text ? text.getBoundingClientRect().height : 0, lang].join(" ");
     fresh = now !== fitted;
     fitted = now;
     if (fresh) document.querySelectorAll("[style*=--fit]").forEach((el) => el.style.removeProperty("--fit"));
     document.querySelectorAll(".hero-title, main h2, .said, .fix-text").forEach((el) => { /* in the order of the page, so the title comes first */
+      if (!el.getClientRects().length) return;
       if (el.matches("h2")) { shrink(el, [el], () => el.clientWidth, longest, () => 0.82 * tall(top) / tall(el)); return; } /* a phone enlarges a heading until it is as large as the title, which has to fit its line */
       const phrases = [...el.querySelectorAll(".ph")], room = () => Math.min(el.clientWidth, document.documentElement.clientWidth - el.getBoundingClientRect().left - 16) * taken(el);
       /* A phone may enlarge an example more than a heading. An example stays under 84% of a heading, as drawn. */
       const title = el.matches(".hero-title");
       /* Two lines, unless they would have to be hardly larger than the text: then the title may break between words, too. A broken phrase still adds up to its full width. */
-      const whole = (ph) => { range.selectNodeContents(ph); return across(); }, english = document.documentElement.dataset.lang === "en";
+      const whole = (ph) => { range.selectNodeContents(ph); return across(); }, english = document.documentElement.dataset.lang === "en" && !el.matches(".on-narrow"); /* the English title for phones is short: two lines, like the Chinese one */
       if (title) {
         el.classList.toggle("is-long", tall(el) * 0.85 * text.clientWidth < 1.6 * tall(text) * (english ? longest(el) : Math.max(...phrases.map(whole))));
       }
@@ -441,7 +466,7 @@
       const part = a.dataset.part ? "#" + a.dataset.part + (lang === "en" ? "-en" : "") : "";
       a.setAttribute("href", (lang === "en" ? "/privacy/?lang=en" : "/privacy") + part);
     });
-    document.querySelectorAll('a[href^="/ios/"]').forEach((a) => a.setAttribute("href", lang === "en" ? "/ios/?lang=en" : "/ios/"));
+    document.querySelectorAll('a[href*="/ios/"]').forEach((a) => a.setAttribute("href", a.getAttribute("href").split("?")[0] + (lang === "en" ? "?lang=en" : ""))); /* the single file has the whole address */
     document.querySelectorAll("[data-hit]").forEach((el) => tellSlip(el, el.dataset.want, el.dataset.hit));
     fitLines();
   }
@@ -460,7 +485,7 @@
     if (el && el.tagName === "DETAILS") { el.open = true; el.scrollIntoView(); }
   }
 
-  document.querySelectorAll(".film").forEach(buildFilm);
+  new Set([...document.querySelectorAll(".film")].map((film) => film.parentElement)).forEach((place) => buildFilms([...place.querySelectorAll(".film")]));
   applyLanguage(new URLSearchParams(location.search).get("lang"));
   document.querySelectorAll("[data-set-lang]").forEach((b) => b.addEventListener("click", () => chooseLanguage(b.dataset.setLang)));
   window.addEventListener("hashchange", openTarget);

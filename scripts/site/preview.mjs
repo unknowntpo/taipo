@@ -61,12 +61,15 @@ html = swap(html, /\s*<link rel="preload"[^>]*>/, "");
 for (const icon of ["taipo-mark.svg", "taipo-mark-dark.svg"]) html = swap(html, `href="assets/${icon}"`, `href="${data("assets/" + icon, "image/svg+xml")}"`);
 html = swap(html, '<link rel="stylesheet" href="styles.css">', `<style>${css}</style>`);
 html = swap(html, /\s*<script src="app\.js" defer><\/script>/, "");
-html = html.replaceAll('"assets/film/typing.png"', `"${data("assets/film/typing.png", "image/png")}"`);
+html = html.replace(/<source src="[^"]*\.webm"[^>]*>/g, "").replace(/(<video[^>]*)><source src="([^"]+\.mp4)"[^>]*>/g, '$1 src="$2">'); /* 這個檔案只放 MP4 */
+html = html.replace(/<source media="[^"]*" srcset="[^"]*">/g, "");
+html = swap(html, 'src="assets/film/typing.png"', `src="${data("assets/film/typing.png", "image/png")}"`);
 html = swap(html, 'src="assets/film/slip.png"', `src="${data("assets/film/slip.png", "image/png")}"`);
-for (const name of ["typing", "slip"]) html = swap(html, `src="assets/film/${name}.mp4"`, `src="${data(`assets/film/${name}.mp4`, "video/mp4")}"`);
+for (const name of ["ios-typing-poster", "ios-slip-poster"]) html = swap(html, `src="assets/film/${name}.png"`, `src="${data(`assets/film/${name}.png`, "image/png")}"`);
+for (const name of ["typing", "slip", "ios-typing", "ios-slip"]) html = swap(html, `src="assets/film/${name}.mp4"`, `src="${data(`assets/film/${name}.mp4`, "video/mp4")}"`);
 html = swap(html, "</body>", policy + inline(film) + inline(text("app.js")) + inline(pages) + "\n</body>");
 html = html.replaceAll('href="assets/fonts/LICENSES.txt"', `href="${data("assets/fonts/LICENSES.txt", "text/plain;charset=utf-8")}" download="LICENSES.txt"`);
-html = swap(html, 'href="/ios/"', 'href="https://taipo.dev/ios/"'); /* iPhone 頁不收進來 */
+html = html.replaceAll('href="/ios/"', 'href="https://taipo.dev/ios/"'); /* iPhone 頁不收進來 */
 const left = [...html.matchAll(/(?:src|href)=["'](?!https?:|#|data:|mailto:|\/\/)([^"']*)["']/g)].map((m) => m[1]);
 if (left.length) throw new Error("still external: " + left.join(", "));
 writeFileSync(process.argv[2], html);

@@ -98,6 +98,10 @@ BINARY_ALLOW_PATHS = {
 PINNED_BINARIES = {
     "site/assets/fonts/noto-sans-tc-taipo.woff2": {"7d6f805edaf316d600bf70e9c73fbae6616f1ab17e3198220f25ffae5fac83fa",
                                                    "0ebeed16415b0814542bda8a591b8d9e7423fe0cc2854dfb55a4fefca315fc4e"},
+    "site/assets/film/ios-slip.mp4": {"7d69fc96543dcc8dfb9388808e5a9b8c7ff7d08f6a0d7dadbc1252e47a611a55"},
+    "site/assets/film/ios-slip.webm": {"5fb8d77cfd765616896aca88896077d0067fe43899b1e68be4ed3314a8870d79"},
+    "site/assets/film/ios-typing.mp4": {"435b235adf37ae7ab9ded148631dc8e7ce17931a1f3800a8a76e4f48bf6b0307"},
+    "site/assets/film/ios-typing.webm": {"bdb8ed7050846f71c05c6c0a3fc25cfff87464ed16c2a2d4a70eb41f388bdee6"},
     "site/assets/film/slip.mp4": {"978ca23554475d908a508ee74a70bf19e8ce03ee237c0dcfeb5db9973cb87f8d"},
     "site/assets/film/slip.png": {"40666f0b4dd939cfc1d53d04658f6bd3480c0609642038d4a7e53d26fec07b99"},
     "site/assets/film/typing.mp4": {"e26d22c29b0c635c658625bee35524034d5d46b17cf376e6b0613a32e3405dc3"},

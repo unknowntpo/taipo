@@ -139,7 +139,7 @@ html[data-lang="en"] .hero-for { order: 1; margin-top: 28px; }
 .get-wide { display: none; }
 .hero .actions { margin-top: 20px; }
 .hero-meta { font-size: .9375rem; }
-.actions + .hero-meta { margin-top: 14px; }
+.actions + .hero-meta, .hero-more + .hero-meta { margin-top: 14px; }
 
 /* 影片：手機上左右貼齊螢幕，下面一條放播放鍵，不蓋住畫面。--film 是影片的寬高比，換影片時一起改。
    靜態圖一直在底下，影片真的開始播才蓋上去；影片沒載入時，位置和大小都不變。 */
@@ -154,6 +154,30 @@ html[data-lang="en"] .hero-for { order: 1; margin-top: 28px; }
 .film-button svg { flex: none; width: 1.35em; height: 1.35em; fill: currentColor; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
 .film.is-on .film-play, .film:not(.is-on) .film-pause { display: none; }
 html:not(.js) .film-bar, .film.is-broken .film-bar { display: none; }
+
+/* 手機（不到 640px）：標題、說明和影片都是 iPhone 的，見 index.html 的 on-narrow、on-wide。
+   用 @media 和 px：<picture> 也用這個條件，這樣顯示的和下載的永遠是同一個版本。用 em 的話，WebKit 在 <picture> 會跟著頁面的字級變。 */
+@media (min-width: 640px) { .on-narrow { display: none; } }
+@media not all and (min-width: 640px) {
+  .on-wide { display: none; }
+  .hero .wrap { padding-block: 8px 40px; }
+  .hero-title { font-size: calc(2.5rem * var(--fit, 1)); }
+  html[data-lang="en"] .hero-title { font-size: calc(2rem * var(--fit, 1)); line-height: 1.15; max-width: none; }
+  html[data-lang="en"] .hero-title:not(.is-long) .ph { white-space: nowrap; }
+  .hero-try { margin-top: 16px; }
+  html[data-lang="en"] .hero-try { margin-top: 22px; }
+  .hero .actions { margin-top: 16px; }
+  .hero-more, .hero-more + .hero-meta { margin-top: 4px; }
+  .hero-more a { display: inline-block; padding-block: 10px; min-height: 44px; }
+  /* 高度跟著螢幕縮，下載按鈕才留在首屏。--else 是影片以外的高度，--least 是影片最窄的寬度；英文的兩顆按鈕上下排，兩個值不同。 */
+  .film-ios { --film: 1080 / 1040; --else: 20.75rem; --least: 15rem; position: relative; width: min(100%, 18.5rem, max(var(--least), (100svh - var(--else)) * 1.038)); margin-inline: 0; border-radius: 14px; overflow: hidden; box-shadow: 0 0 0 1px var(--rule); }
+  html[data-lang="en"] .film-ios { --else: 21.5rem; --least: 13.5rem; }
+  /* 播放鍵放在畫面下緣的黑條裡，名稱只給讀屏軟體。焦點框畫在裡面，才不會被圓角框裁掉；底是墨色，在淺色鍵盤上也看得清楚。 */
+  .film-ios .film-button { position: absolute; right: 0; bottom: 0; width: 52px; height: 44px; padding: 0 8px calc(5.2% - .55em) 0; align-items: flex-end; justify-content: flex-end; }
+  .film-ios .film-button:focus-visible { outline: 3px solid var(--blue-light); outline-offset: -5px; border-radius: 10px; background: var(--ink); }
+  .film-ios .film-button svg { position: relative; width: 1.1em; height: 1.1em; } /* 小手機上不碰到影片裡的字 */
+}
+@media (max-width: 21.9em) { .get-narrow .button { padding-inline: 16px; } } /* 很小的手機，兩顆按鈕仍排同一行 */
 
 /* 藍線由 app.js 畫：從頁面左邊進來，走在句子下面，到手滑的那個字彎一下，走到句尾站起來，就是游標。 */
 .strung { --cord: 4px; position: relative; }

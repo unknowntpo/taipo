@@ -469,10 +469,11 @@ class PrivateAssetTests(GateCase):
             with self.subTest(path=other):
                 self.assertFinding(run_gate({other: font}), f"{other}:0 binary")
 
-    FILMS = tuple("site/assets/film/" + name for name in ("slip.mp4", "slip.png", "typing.mp4", "typing.png"))
+    FILMS = tuple("site/assets/film/" + name for name in (
+        "ios-slip.mp4", "ios-slip.webm", "ios-typing.mp4", "ios-typing.webm", "slip.mp4", "slip.png", "typing.mp4", "typing.png"))
 
     def test_PB10_the_site_films_pass_only_at_their_path_with_their_sha256(self):
-        """The owner approved two films and their pictures. Each real file is the control; other bytes and other paths fail."""
+        """The owner approved the site films, and the pictures of the Mac films. Each real file is the control; other bytes and other paths fail."""
         real = {}
         for rel in self.FILMS:
             with open(os.path.join(os.path.dirname(HERE), rel), "rb") as f:
@@ -486,7 +487,7 @@ class PrivateAssetTests(GateCase):
                     self.assertFinding(run_gate({rel: wrong}), f"{rel}:0 {kind}")
             other = rel.replace("film/", "film/more-")
             with self.subTest(path=other):
-                self.assertFinding(run_gate({other: data}), f"{other}:0 media") if kind == "media" else self.assertClean(run_gate({other: data}))
+                self.assertClean(run_gate({other: data})) if rel.endswith(".png") else self.assertFinding(run_gate({other: data}), f"{other}:0 {kind}")
 
     def test_PB10_the_site_font_in_other_letter_case_or_as_a_symlink_fails(self):
         rel = "site/assets/fonts/noto-sans-tc-taipo.woff2"
